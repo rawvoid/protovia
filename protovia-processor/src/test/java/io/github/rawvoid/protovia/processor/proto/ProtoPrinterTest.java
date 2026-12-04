@@ -21,6 +21,7 @@ import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,7 +108,7 @@ class ProtoPrinterTest {
                 .name("javaOptMsg")
                 .kind(FieldKind.MESSAGE)
                 .protoType(ProtoType.MESSAGE)
-                .codecName("io.github.rawvoid.protovia.wkt.TimestampCodec")
+                .wellKnownType(WellKnownType.TIMESTAMP)
                 .javaOptional(true)
                 .optional(false)
                 .build())
@@ -116,7 +117,7 @@ class ProtoPrinterTest {
                 .name("bothOptMsg")
                 .kind(FieldKind.MESSAGE)
                 .protoType(ProtoType.MESSAGE)
-                .codecName("io.github.rawvoid.protovia.wkt.DurationCodec")
+                .wellKnownType(WellKnownType.DURATION)
                 .javaOptional(true)
                 .optional(true)
                 .build())

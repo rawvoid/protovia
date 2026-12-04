@@ -33,7 +33,7 @@ Any future work must preserve these invariants:
 - **Problem**: Protovia already ships built-in codecs for `Timestamp`, `Duration`, `Any`, and all 9 wrapper types, leaving `Struct` / `Value` / `ListValue` as the only missing core proto3 well-known types. These are frequently needed when interoperating with Go, gRPC, or Google APIs carrying dynamic JSON-like metadata.
 - **Direction**:
   - Add immutable value types (`ProtoStruct`, `ProtoValue`, `ProtoListValue`) and their zero-dependency `ProtoCodec` implementations under `io.github.rawvoid.protovia.wkt`.
-  - Register `google/protobuf/struct.proto` in `WellKnownProtos` for `.proto` export and verify bidirectional interoperability against `com.google.protobuf.Struct` / `Value` / `ListValue`.
+  - Register `google/protobuf/struct.proto` in `WellKnownType` for `.proto` export and verify bidirectional interoperability against `com.google.protobuf.Struct` / `Value` / `ListValue`.
 
 ---
 

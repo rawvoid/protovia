@@ -25,11 +25,10 @@ import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.SizeCache;
 import io.github.rawvoid.protovia.wkt.AnyCodec;
-import io.github.rawvoid.protovia.wkt.BytesValue;
 import io.github.rawvoid.protovia.wkt.DurationCodec;
 import io.github.rawvoid.protovia.wkt.Int32Value;
-import io.github.rawvoid.protovia.wkt.StringValue;
 import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.WrapperCodecs;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -479,7 +478,7 @@ class ProtoviaTest {
         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
         assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
         assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
-        assertSame(Int32Value.INSTANCE, CodecLookup.get(Int32Value.class));
+        assertSame(WrapperCodecs.INT32, CodecLookup.get(Int32Value.class));
 
         int readerCount = 4;
         ExecutorService pool = Executors.newFixedThreadPool(readerCount + 1);
@@ -494,7 +493,7 @@ class ProtoviaTest {
                         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
                         assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
                         assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
-                        assertSame(Int32Value.INSTANCE, CodecLookup.get(Int32Value.class));
+                        assertSame(WrapperCodecs.INT32, CodecLookup.get(Int32Value.class));
                     }
                     return null;
                 }));
@@ -527,9 +526,9 @@ class ProtoviaTest {
         assertFalse(TimestampCodec.INSTANCE.needsSizeCache());
         assertFalse(DurationCodec.INSTANCE.needsSizeCache());
         assertFalse(AnyCodec.INSTANCE.needsSizeCache());
-        assertFalse(Int32Value.INSTANCE.needsSizeCache());
-        assertFalse(StringValue.INSTANCE.needsSizeCache());
-        assertFalse(BytesValue.INSTANCE.needsSizeCache());
+        assertFalse(WrapperCodecs.INT32.needsSizeCache());
+        assertFalse(WrapperCodecs.STRING.needsSizeCache());
+        assertFalse(WrapperCodecs.BYTES.needsSizeCache());
         assertTrue(UserProtoCodec.INSTANCE.needsSizeCache());
 
         class FlatValue {

@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia.wkt;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
-
 import java.util.Arrays;
 
 /**
@@ -27,7 +25,6 @@ import java.util.Arrays;
  * @author Rawvoid
  */
 public record BytesValue(byte[] value) {
-    public static final ProtoCodec<BytesValue> INSTANCE = WrapperCodec.bytes();
 
     public BytesValue {
         if (value == null) {

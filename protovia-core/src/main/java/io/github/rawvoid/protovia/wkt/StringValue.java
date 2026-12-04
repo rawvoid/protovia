@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia.wkt;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
-
 /**
  * {@code google.protobuf.StringValue}.
  *
@@ -25,7 +23,6 @@ import io.github.rawvoid.protovia.codec.ProtoCodec;
  * @author Rawvoid
  */
 public record StringValue(String value) {
-    public static final ProtoCodec<StringValue> INSTANCE = WrapperCodec.string();
 
     public StringValue {
         if (value == null) {

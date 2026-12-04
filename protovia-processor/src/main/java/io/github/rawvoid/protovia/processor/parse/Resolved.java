@@ -17,8 +17,10 @@
 package io.github.rawvoid.protovia.processor.parse;
 
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.model.CodecRef;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
 
 import javax.lang.model.element.TypeElement;
 
@@ -35,5 +37,6 @@ final class Resolved {
     boolean byteBuffer;
     EnumModel enumModel;
     TypeElement messageType;
-    String codecName;
+    CodecRef codec;
+    WellKnownType wellKnownType;
 }

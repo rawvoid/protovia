@@ -19,9 +19,11 @@ package io.github.rawvoid.protovia.processor.parse;
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoEnum;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
+import io.github.rawvoid.protovia.processor.model.CodecRef;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.Names;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -29,7 +31,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -38,20 +39,6 @@ import java.util.Set;
  * @author Rawvoid
  */
 final class TypeClassifier {
-
-    static final Map<String, String> WELL_KNOWN_CODECS = Map.ofEntries(
-        Map.entry("java.time.Instant", "io.github.rawvoid.protovia.wkt.TimestampCodec"),
-        Map.entry("java.time.Duration", "io.github.rawvoid.protovia.wkt.DurationCodec"),
-        Map.entry("io.github.rawvoid.protovia.ProtoAny", "io.github.rawvoid.protovia.wkt.AnyCodec"),
-        Map.entry("io.github.rawvoid.protovia.wkt.DoubleValue", "io.github.rawvoid.protovia.wkt.DoubleValue"),
-        Map.entry("io.github.rawvoid.protovia.wkt.FloatValue", "io.github.rawvoid.protovia.wkt.FloatValue"),
-        Map.entry("io.github.rawvoid.protovia.wkt.Int64Value", "io.github.rawvoid.protovia.wkt.Int64Value"),
-        Map.entry("io.github.rawvoid.protovia.wkt.UInt64Value", "io.github.rawvoid.protovia.wkt.UInt64Value"),
-        Map.entry("io.github.rawvoid.protovia.wkt.Int32Value", "io.github.rawvoid.protovia.wkt.Int32Value"),
-        Map.entry("io.github.rawvoid.protovia.wkt.UInt32Value", "io.github.rawvoid.protovia.wkt.UInt32Value"),
-        Map.entry("io.github.rawvoid.protovia.wkt.BoolValue", "io.github.rawvoid.protovia.wkt.BoolValue"),
-        Map.entry("io.github.rawvoid.protovia.wkt.StringValue", "io.github.rawvoid.protovia.wkt.StringValue"),
-        Map.entry("io.github.rawvoid.protovia.wkt.BytesValue", "io.github.rawvoid.protovia.wkt.BytesValue"));
 
     private final TypeEnv env;
     private final Diagnostics diag;
@@ -102,9 +89,9 @@ final class TypeClassifier {
             diag.error(origin, "unsupported type for field '" + name + "': " + type);
             return null;
         }
-        String wellKnownCodec = WELL_KNOWN_CODECS.get(element.getQualifiedName().toString());
-        if (wellKnownCodec != null) {
-            return wellKnown(origin, name, declared, wellKnownCodec);
+        WellKnownType wkt = WellKnownType.byJavaType(element.getQualifiedName().toString());
+        if (wkt != null) {
+            return wellKnown(origin, name, declared, wkt);
         }
         if (element.getKind() == ElementKind.ENUM) {
             if (element.getAnnotation(ProtoEnum.class) == null) {
@@ -135,7 +122,7 @@ final class TypeClassifier {
             r.kind = FieldKind.MESSAGE;
             r.protoType = ProtoType.MESSAGE;
             r.messageType = element;
-            r.codecName = Names.codecFqcn(env.elements, element);
+            r.codec = CodecRef.instance(Names.codecFqcn(env.elements, element));
             return r;
         }
         diag.error(origin, "unsupported type for field '" + name + "': " + element.getQualifiedName()
@@ -152,7 +139,7 @@ final class TypeClassifier {
             || element.getAnnotation(ProtoEnum.class) != null) {
             return true;
         }
-        return WELL_KNOWN_CODECS.containsKey(element.getQualifiedName().toString());
+        return WellKnownType.isWellKnownJavaType(element.getQualifiedName().toString());
     }
 
     String protoAdaptedOnProtoTypeMessage(TypeElement type) {
@@ -182,7 +169,7 @@ final class TypeClassifier {
         };
     }
 
-    private Resolved wellKnown(Element origin, String name, ProtoType declared, String codec) {
+    private Resolved wellKnown(Element origin, String name, ProtoType declared, WellKnownType wkt) {
         if (declared != ProtoType.AUTO && declared != ProtoType.MESSAGE) {
             diag.error(origin, "field '" + name + "' Java type cannot use ProtoType." + declared);
             return null;
@@ -190,7 +177,8 @@ final class TypeClassifier {
         Resolved r = new Resolved();
         r.kind = FieldKind.MESSAGE;
         r.protoType = ProtoType.MESSAGE;
-        r.codecName = codec;
+        r.codec = wkt.codec();
+        r.wellKnownType = wkt;
         return r;
     }
 

@@ -43,15 +43,15 @@ public final class CodecLookup {
         Map.entry(Instant.class, TimestampCodec.INSTANCE),
         Map.entry(Duration.class, DurationCodec.INSTANCE),
         Map.entry(ProtoAny.class, AnyCodec.INSTANCE),
-        Map.entry(DoubleValue.class, DoubleValue.INSTANCE),
-        Map.entry(FloatValue.class, FloatValue.INSTANCE),
-        Map.entry(Int64Value.class, Int64Value.INSTANCE),
-        Map.entry(UInt64Value.class, UInt64Value.INSTANCE),
-        Map.entry(Int32Value.class, Int32Value.INSTANCE),
-        Map.entry(UInt32Value.class, UInt32Value.INSTANCE),
-        Map.entry(BoolValue.class, BoolValue.INSTANCE),
-        Map.entry(StringValue.class, StringValue.INSTANCE),
-        Map.entry(BytesValue.class, BytesValue.INSTANCE)
+        Map.entry(DoubleValue.class, WrapperCodecs.DOUBLE),
+        Map.entry(FloatValue.class, WrapperCodecs.FLOAT),
+        Map.entry(Int64Value.class, WrapperCodecs.INT64),
+        Map.entry(UInt64Value.class, WrapperCodecs.UINT64),
+        Map.entry(Int32Value.class, WrapperCodecs.INT32),
+        Map.entry(UInt32Value.class, WrapperCodecs.UINT32),
+        Map.entry(BoolValue.class, WrapperCodecs.BOOL),
+        Map.entry(StringValue.class, WrapperCodecs.STRING),
+        Map.entry(BytesValue.class, WrapperCodecs.BYTES)
     );
 
     private static final ClassValue<ProtoCodec<?>> GENERATED = new ClassValue<>() {
