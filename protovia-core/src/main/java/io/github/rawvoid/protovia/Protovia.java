@@ -607,7 +607,6 @@ public final class Protovia {
      */
     public static boolean is(ProtoAny any, ProtoCodec<?> codec) {
         Objects.requireNonNull(any, "any");
-        Objects.requireNonNull(codec, "codec");
         return any.is(codec);
     }
 

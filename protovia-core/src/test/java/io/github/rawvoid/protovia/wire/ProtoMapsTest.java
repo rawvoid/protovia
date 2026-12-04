@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -41,12 +40,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class ProtoMapsTest {
 
     @Test
-    void smallMapsAreNotCopied() {
+    void emptyAndSingletonMaps() {
         Map<String, Integer> empty = new LinkedHashMap<>();
         Map<String, Integer> one = new LinkedHashMap<>();
         one.put("a", 1);
-        assertSame(empty.entrySet(), ProtoMaps.sortedEntries(empty, Comparator.naturalOrder()));
-        assertSame(one.entrySet(), ProtoMaps.sortedEntries(one, Comparator.naturalOrder()));
+        assertEquals(0, ProtoMaps.sortedEntriesArray(empty, Comparator.naturalOrder()).length);
+        Map.Entry<String, Integer>[] single = ProtoMaps.sortedEntriesArray(one, Comparator.naturalOrder());
+        assertEquals(1, single.length);
+        assertEquals("a", single[0].getKey());
+        assertEquals(1, single[0].getValue());
     }
 
     @Test
@@ -55,7 +57,6 @@ class ProtoMapsTest {
         map.put("c", 3);
         map.put("a", 1);
         map.put("b", 2);
-        assertEquals(List.of("a", "b", "c"), keys(ProtoMaps.sortedEntries(map, Comparator.naturalOrder())));
 
         Map.Entry<String, Integer>[] arr = ProtoMaps.sortedEntriesArray(map, Comparator.naturalOrder());
         assertEquals(3, arr.length);
@@ -72,21 +73,19 @@ class ProtoMapsTest {
         map.put(0L, "zero");
         assertEquals(
             List.of(0L, 1L, -1L),
-            keys(ProtoMaps.sortedEntries(map, Long::compareUnsigned)));
+            keys(List.of(ProtoMaps.sortedEntriesArray(map, Long::compareUnsigned))));
     }
 
     @Test
     void nullKeyThrowsProtoException() {
         Map<String, Integer> singleNull = new HashMap<>();
         singleNull.put(null, 1);
-        assertThrows(ProtoException.class, () -> ProtoMaps.sortedEntries(singleNull, Comparator.naturalOrder()));
         assertThrows(ProtoException.class, () -> ProtoMaps.sortedEntriesArray(singleNull, Comparator.naturalOrder()));
 
         Map<String, Integer> multiWithNull = new HashMap<>();
         multiWithNull.put("a", 1);
         multiWithNull.put(null, 2);
         multiWithNull.put("b", 3);
-        assertThrows(ProtoException.class, () -> ProtoMaps.sortedEntries(multiWithNull, Comparator.naturalOrder()));
         assertThrows(ProtoException.class, () -> ProtoMaps.sortedEntriesArray(multiWithNull, Comparator.naturalOrder()));
     }
 

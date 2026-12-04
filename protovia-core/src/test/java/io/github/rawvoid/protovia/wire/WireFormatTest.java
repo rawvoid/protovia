@@ -242,6 +242,19 @@ class WireFormatTest {
     }
 
     @Test
+    void constructorValidatesLimitsAndExposesAccessors() {
+        byte[] data = new byte[4];
+        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 0, 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 4, -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 0, 10, 0));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 4, 10, -5));
+
+        ProtoReader custom = new ProtoReader(data, 0, 4, 128, 16);
+        assertEquals(128, custom.maxMessageSize());
+        assertEquals(16, custom.maxDepth());
+    }
+
+    @Test
     void pushLimitRejectsOverflow() {
         byte[] data = new byte[8];
         ProtoReader r = new ProtoReader(data, 4, 4, Integer.MAX_VALUE, 100);

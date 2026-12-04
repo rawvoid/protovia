@@ -188,7 +188,7 @@ class DeterministicProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoMaps.sortedEntries");
+            .contains("ProtoMaps.sortedEntriesArray");
     }
 
     @Test
@@ -247,7 +247,7 @@ class DeterministicProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.OuterProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoMaps.sortedEntries");
+            .contains("ProtoMaps.sortedEntriesArray");
         assertThat(compilation)
             .generatedSourceFile("demo.InnerProtoCodec")
             .contentsAsUtf8String()

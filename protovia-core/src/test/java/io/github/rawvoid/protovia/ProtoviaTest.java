@@ -248,13 +248,16 @@ class ProtoviaTest {
         assertEquals(user, Protovia.unpack(packedUser, User.class));
         assertEquals(deep, Protovia.unpack(packedDeep, Node.class));
 
-        // Global setMaxMessageSize / setMaxDepth apply to both any.unpack(codec) and Protovia.unpack(any, type)
+        // ProtoAny.is(ProtoCodec) rejects null codec
+        assertThrows(NullPointerException.class, () -> packedUser.is((ProtoCodec<?>) null));
+
+        // Global setMaxMessageSize / setMaxDepth apply to both Protovia.unpack(any, codec) and Protovia.unpack(any, type)
         withLimits(4, Protovia.DEFAULT_MAX_DEPTH, () -> {
-            assertThrows(ProtoException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE));
+            assertThrows(ProtoException.class, () -> Protovia.unpack(packedUser, UserProtoCodec.INSTANCE));
             assertThrows(ProtoException.class, () -> Protovia.unpack(packedUser, User.class));
         });
         withLimits(Protovia.DEFAULT_MAX_MESSAGE_SIZE, 2, () -> {
-            assertThrows(ProtoException.class, () -> packedDeep.unpack(NodeCodec.INSTANCE));
+            assertThrows(ProtoException.class, () -> Protovia.unpack(packedDeep, NodeCodec.INSTANCE));
             assertThrows(ProtoException.class, () -> Protovia.unpack(packedDeep, Node.class));
         });
     }

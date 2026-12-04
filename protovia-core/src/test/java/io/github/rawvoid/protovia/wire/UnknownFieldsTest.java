@@ -36,15 +36,16 @@ class UnknownFieldsTest {
 
         ProtoReader r = new ProtoReader(input);
         String name = null;
-        UnknownFields unknown = UnknownFields.EMPTY;
+        UnknownFields.Builder ub = UnknownFields.newBuilder();
         int tag;
         while ((tag = r.readTag()) != 0) {
             if (tag == WireType.tag(1, WireType.LEN)) {
                 name = r.readString();
             } else {
-                unknown = UnknownFields.merge(unknown, r);
+                ub.merge(r);
             }
         }
+        UnknownFields unknown = ub.build();
         assertEquals("a", name);
 
         int size = CodedSize.string(1, name) + unknown.serializedSize();
@@ -74,7 +75,7 @@ class UnknownFieldsTest {
 
         ProtoReader r = new ProtoReader(input);
         assertEquals(WireType.tag(9, WireType.LEN), r.readTag());
-        UnknownFields unknown = UnknownFields.merge(UnknownFields.EMPTY, r);
+        UnknownFields unknown = UnknownFields.newBuilder().merge(r).build();
         assertEquals(input.length, unknown.serializedSize());
 
         ProtoWriter out = new ProtoWriter(unknown.serializedSize());
@@ -84,7 +85,7 @@ class UnknownFieldsTest {
 
     @Test
     void mergeVarintUsesInt32EncodingForNegatives() {
-        UnknownFields unknown = UnknownFields.mergeVarint(UnknownFields.EMPTY, 56, -1);
+        UnknownFields unknown = UnknownFields.newBuilder().mergeVarint(56, -1).build();
         assertEquals(CodedSize.uint32(56) + CodedSize.int32(-1), unknown.serializedSize());
         assertEquals(11, unknown.serializedSize());
         ProtoWriter out = new ProtoWriter(unknown.serializedSize());
@@ -252,8 +253,7 @@ class UnknownFieldsTest {
         assertThrows(ProtoException.class, () -> b.mergeVarint(0, 1));
         assertThrows(ProtoException.class, () -> b.mergeVarint(WireType.tag(0, WireType.VARINT), 1));
         assertThrows(ProtoException.class, () -> b.mergeVarint(WireType.tag(7, WireType.LEN), 1));
-        assertThrows(ProtoException.class, () -> UnknownFields.mergeVarint(UnknownFields.EMPTY, 0, 1));
-        assertThrows(ProtoException.class, () -> UnknownFields.mergeVarint(UnknownFields.EMPTY, WireType.tag(7, WireType.I32), 1));
+        assertThrows(ProtoException.class, () -> b.mergeVarint(WireType.tag(7, WireType.I32), 1));
     }
 
     @Test
@@ -571,16 +571,18 @@ class UnknownFieldsTest {
     }
 
     @Test
-    void legacyStaticMergeAndMergeVarintHandleNullExisting() {
+    void builderSeededWithNullExistingStartsEmpty() {
         ProtoWriter in = ProtoWriter.growing();
         in.writeInt32(8, 55);
         ProtoReader r = new ProtoReader(in.toByteArray());
         assertEquals(WireType.tag(8, WireType.VARINT), r.readTag());
 
-        UnknownFields u1 = UnknownFields.merge(null, r);
+        UnknownFields u1 = UnknownFields.newBuilder(null).merge(r).build();
         assertArrayEquals(in.toByteArray(), toBytes(u1));
 
-        UnknownFields u2 = UnknownFields.mergeVarint(null, WireType.tag(9, WireType.VARINT), -3);
+        UnknownFields u2 = UnknownFields.newBuilder(null)
+            .mergeVarint(WireType.tag(9, WireType.VARINT), -3)
+            .build();
         ProtoWriter expected = ProtoWriter.growing();
         expected.writeInt32(9, -3);
         assertArrayEquals(expected.toByteArray(), toBytes(u2));
@@ -753,21 +755,23 @@ class UnknownFieldsTest {
         assertThrows(ProtoException.class, () -> sliced.writeRangeTo(WireType.tag(1, 7), 3, 3, scratch));
         assertThrows(NullPointerException.class, () -> sliced.writeRangeTo(tag1, 3, 3, null));
 
-        // captureField() with lastTag == 0
+        // captureFieldTo() with lastTag == 0 and out == null
         ProtoReader fresh = new ProtoReader(padded);
-        assertThrows(ProtoException.class, fresh::captureField);
+        assertThrows(ProtoException.class, () -> fresh.captureFieldTo(scratch));
         assertThrows(NullPointerException.class, () -> fresh.captureFieldTo(null));
 
-        // captureField() with START_GROUP captures exact group bytes
+        // captureFieldTo() with START_GROUP captures exact group bytes
         ProtoWriter groupW = ProtoWriter.growing();
         writeGroupField(groupW);
         byte[] groupBytes = groupW.toByteArray();
         ProtoReader groupReader = new ProtoReader(groupBytes);
         assertEquals(WireType.tag(5, WireType.START_GROUP), groupReader.readTag());
-        assertArrayEquals(groupBytes, groupReader.captureField());
+        ProtoWriter capturedGroup = ProtoWriter.growing();
+        groupReader.captureFieldTo(capturedGroup);
+        assertArrayEquals(groupBytes, capturedGroup.toByteArray());
         assertEquals(0, groupReader.readTag());
 
-        // captureField(), captureFieldTo(), and Builder.merge() on END_GROUP, wire type 6, and wire type 7
+        // captureFieldTo() and Builder.merge() on END_GROUP, wire type 6, and wire type 7
         UnknownFields existing = UnknownFields.newBuilder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 7)
             .build();
@@ -780,10 +784,6 @@ class UnknownFieldsTest {
             ProtoWriter badBuf = ProtoWriter.growing();
             badBuf.writeUInt32NoTag(badTag);
             byte[] badBytes = badBuf.toByteArray();
-
-            ProtoReader r1 = new ProtoReader(badBytes);
-            assertEquals(badTag, r1.readTag());
-            assertThrows(ProtoException.class, r1::captureField);
 
             ProtoReader r2 = new ProtoReader(badBytes);
             assertEquals(badTag, r2.readTag());
