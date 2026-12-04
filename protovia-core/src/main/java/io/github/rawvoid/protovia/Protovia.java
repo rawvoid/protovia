@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Entry point for Protobuf serialization of {@code @ProtoMessage} entities.
- * Looks up the generated {@link ProtoCodec} by convention and encodes or decodes proto3 bytes.
+ * Looks up the generated {@link ProtoCodec} by convention, or accepts a {@link ProtoCodec}
+ * directly (e.g. {@code UserProtoCodec.INSTANCE}) for zero-reflection static dispatch.
  *
  * <p>For isolated per-call or per-tenant limits, obtain an immutable {@link ProtoConfig} via
  * {@link #withLimits(int, int)} or {@link ProtoConfig#of(int, int)}.
@@ -129,6 +130,15 @@ public final class Protovia {
     }
 
     /**
+     * @param message entity to measure
+     * @param codec   codec to use directly without {@link CodecLookup}
+     * @return encoded size in bytes
+     */
+    public static <T> int sizeOf(T message, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().sizeOf(message, codec);
+    }
+
+    /**
      * Encodes {@code message} to proto3 bytes using an exact-size buffer.
      *
      * @param message entity to encode
@@ -136,6 +146,18 @@ public final class Protovia {
      */
     public static byte[] toBytes(Object message) {
         return DEFAULT_CONFIG.get().toBytes(message);
+    }
+
+    /**
+     * Encodes {@code message} to proto3 bytes using an exact-size buffer and {@code codec} directly
+     * without {@link CodecLookup}.
+     *
+     * @param message entity to encode
+     * @param codec   codec to use
+     * @return wire bytes
+     */
+    public static <T> byte[] toBytes(T message, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().toBytes(message, codec);
     }
 
     /**
@@ -149,12 +171,33 @@ public final class Protovia {
     }
 
     /**
+     * Encodes {@code message} to a heap {@link ByteBuffer} wrapping
+     * {@link #toBytes(Object, ProtoCodec)} without {@link CodecLookup}.
+     *
+     * @param message entity to encode
+     * @param codec   codec to use
+     * @return read-ready byte buffer positioned at {@code 0}
+     */
+    public static <T> ByteBuffer toByteBuffer(T message, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().toByteBuffer(message, codec);
+    }
+
+    /**
      * @param data complete message bytes
      * @param type entity class
      * @return decoded instance
      */
     public static <T> T fromBytes(byte[] data, Class<T> type) {
         return DEFAULT_CONFIG.get().fromBytes(data, type);
+    }
+
+    /**
+     * @param data  complete message bytes
+     * @param codec codec to use directly without {@link CodecLookup}
+     * @return decoded instance
+     */
+    public static <T> T fromBytes(byte[] data, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().fromBytes(data, codec);
     }
 
     /**
@@ -166,6 +209,17 @@ public final class Protovia {
      */
     public static <T> T fromBytes(byte[] data, int offset, int length, Class<T> type) {
         return DEFAULT_CONFIG.get().fromBytes(data, offset, length, type);
+    }
+
+    /**
+     * @param data   buffer holding the message
+     * @param offset start index in {@code data}
+     * @param length number of bytes to parse
+     * @param codec  codec to use directly without {@link CodecLookup}
+     * @return decoded instance
+     */
+    public static <T> T fromBytes(byte[] data, int offset, int length, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().fromBytes(data, offset, length, codec);
     }
 
     /**
@@ -181,6 +235,18 @@ public final class Protovia {
     }
 
     /**
+     * Decodes one message from {@code [buffer.position(), buffer.limit())} using {@code codec}
+     * directly without {@link CodecLookup} and without mutating {@code buffer}'s position or limit.
+     *
+     * @param buffer source byte buffer
+     * @param codec  codec to use
+     * @return decoded instance
+     */
+    public static <T> T fromByteBuffer(ByteBuffer buffer, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().fromByteBuffer(buffer, codec);
+    }
+
+    /**
      * Merges wire bytes into {@code existing} according to proto3 merge semantics
      * (scalars overwrite, repeated fields append, nested messages merge).
      *
@@ -190,6 +256,19 @@ public final class Protovia {
      */
     public static <T> T mergeFrom(byte[] data, T existing) {
         return DEFAULT_CONFIG.get().mergeFrom(data, existing);
+    }
+
+    /**
+     * Merges wire bytes into {@code existing} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param data     complete message bytes to merge
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public static <T> T mergeFrom(byte[] data, T existing, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().mergeFrom(data, existing, codec);
     }
 
     /**
@@ -206,6 +285,21 @@ public final class Protovia {
     }
 
     /**
+     * Merges a byte slice into {@code existing} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param data     buffer holding the message
+     * @param offset   start index in {@code data}
+     * @param length   number of bytes to parse
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public static <T> T mergeFrom(byte[] data, int offset, int length, T existing, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().mergeFrom(data, offset, length, existing, codec);
+    }
+
+    /**
      * Writes one message as {@link #toBytes(Object)} to {@code out}.
      * There is no length prefix — this matches official {@code toByteArray}
      * followed by a stream write; see {@link #writeDelimited(OutputStream, Object)} for framed output.
@@ -215,6 +309,18 @@ public final class Protovia {
      */
     public static void write(OutputStream out, Object message) {
         DEFAULT_CONFIG.get().write(out, message);
+    }
+
+    /**
+     * Writes one message to {@code out} with no length prefix using {@code codec} directly
+     * without {@link CodecLookup}.
+     *
+     * @param out     destination
+     * @param message entity to encode
+     * @param codec   codec to use
+     */
+    public static <T> void write(OutputStream out, T message, ProtoCodec<T> codec) {
+        DEFAULT_CONFIG.get().write(out, message, codec);
     }
 
     /**
@@ -231,6 +337,18 @@ public final class Protovia {
     }
 
     /**
+     * Reads the remainder of {@code in} (capped at {@link #maxMessageSize()}) as one message using
+     * {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param in    source
+     * @param codec codec to use
+     * @return decoded instance
+     */
+    public static <T> T read(InputStream in, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().read(in, codec);
+    }
+
+    /**
      * Writes a varint32 byte length prefix followed by the encoded message bytes to {@code out},
      * matching official protobuf {@code writeDelimitedTo}.
      *
@@ -239,6 +357,18 @@ public final class Protovia {
      */
     public static void writeDelimited(OutputStream out, Object message) {
         DEFAULT_CONFIG.get().writeDelimited(out, message);
+    }
+
+    /**
+     * Writes a varint32 byte length prefix followed by the encoded message bytes to {@code out}
+     * using {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param out     destination
+     * @param message entity to encode
+     * @param codec   codec to use
+     */
+    public static <T> void writeDelimited(OutputStream out, T message, ProtoCodec<T> codec) {
+        DEFAULT_CONFIG.get().writeDelimited(out, message, codec);
     }
 
     /**
@@ -254,6 +384,18 @@ public final class Protovia {
     }
 
     /**
+     * Reads one varint32 length-delimited message from {@code in} using {@code codec} directly
+     * without {@link CodecLookup}. Returns {@code null} on clean EOF before any header byte is read.
+     *
+     * @param in    source
+     * @param codec codec to use
+     * @return decoded instance, or {@code null} on clean EOF
+     */
+    public static <T> T readDelimited(InputStream in, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().readDelimited(in, codec);
+    }
+
+    /**
      * Packs {@code message} as {@code google.protobuf.Any}.
      * {@code type_url} is {@code type.googleapis.com/} plus {@link ProtoCodec#protoFullName()}.
      *
@@ -265,12 +407,37 @@ public final class Protovia {
     }
 
     /**
+     * Packs {@code message} as {@code google.protobuf.Any} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param message entity to pack
+     * @param codec   codec to use
+     * @return Any envelope
+     */
+    public static <T> ProtoAny pack(T message, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().pack(message, codec);
+    }
+
+    /**
      * @param message       entity to pack
      * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
      * @return Any envelope
      */
     public static ProtoAny pack(Object message, String typeUrlPrefix) {
         return DEFAULT_CONFIG.get().pack(message, typeUrlPrefix);
+    }
+
+    /**
+     * Packs {@code message} as {@code google.protobuf.Any} with {@code typeUrlPrefix} using
+     * {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param message       entity to pack
+     * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
+     * @param codec         codec to use
+     * @return Any envelope
+     */
+    public static <T> ProtoAny pack(T message, String typeUrlPrefix, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().pack(message, typeUrlPrefix, codec);
     }
 
     /**
@@ -284,12 +451,33 @@ public final class Protovia {
     }
 
     /**
+     * Unpacks {@code any} using {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param any   packed Any
+     * @param codec codec whose {@link ProtoCodec#protoFullName()} must match this Any
+     * @return unpacked instance
+     * @throws ProtoException if {@code any} does not match {@code codec}
+     */
+    public static <T> T unpack(ProtoAny any, ProtoCodec<T> codec) {
+        return DEFAULT_CONFIG.get().unpack(any, codec);
+    }
+
+    /**
      * @param any  packed Any
      * @param type candidate entity class
      * @return {@code true} if {@code any}'s type URL names {@code type}
      */
     public static boolean is(ProtoAny any, Class<?> type) {
         return DEFAULT_CONFIG.get().is(any, type);
+    }
+
+    /**
+     * @param any   packed Any
+     * @param codec candidate codec
+     * @return {@code true} if {@code any}'s type URL names {@code codec}'s proto full name
+     */
+    public static boolean is(ProtoAny any, ProtoCodec<?> codec) {
+        return DEFAULT_CONFIG.get().is(any, codec);
     }
 
     static byte[] readBounded(InputStream in, int max) throws IOException {

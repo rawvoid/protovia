@@ -33,6 +33,10 @@ import java.util.Objects;
  * Instances are thread-safe and isolated from the process-wide defaults on {@link Protovia},
  * making them safe for multi-tenant applications and concurrent tests.
  *
+ * <p>Every operation is available in both {@code Class<T>} form (resolving codecs through
+ * {@link CodecLookup}) and direct {@link ProtoCodec} form (zero reflection, static dispatch,
+ * and full tree-shaking under GraalVM Native Image).
+ *
  * @author Rawvoid
  */
 public final class ProtoConfig {
@@ -112,7 +116,17 @@ public final class ProtoConfig {
     @SuppressWarnings("unchecked")
     public int sizeOf(Object message) {
         Objects.requireNonNull(message, "message");
-        ProtoCodec<Object> codec = CodecLookup.get((Class<Object>) message.getClass());
+        return sizeOf(message, CodecLookup.get((Class<Object>) message.getClass()));
+    }
+
+    /**
+     * @param message entity to measure
+     * @param codec   codec to use directly without {@link CodecLookup}
+     * @return encoded size in bytes
+     */
+    public <T> int sizeOf(T message, ProtoCodec<T> codec) {
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(codec, "codec");
         return codec.computeSize(message);
     }
 
@@ -125,8 +139,34 @@ public final class ProtoConfig {
     @SuppressWarnings("unchecked")
     public byte[] toBytes(Object message) {
         Objects.requireNonNull(message, "message");
-        ProtoCodec<Object> codec = CodecLookup.get((Class<Object>) message.getClass());
-        return toBytes(codec, message);
+        return toBytes(message, CodecLookup.get((Class<Object>) message.getClass()));
+    }
+
+    /**
+     * Encodes {@code message} to proto3 bytes using an exact-size buffer and {@code codec} directly
+     * without {@link CodecLookup}.
+     *
+     * @param message entity to encode
+     * @param codec   codec to use
+     * @return wire bytes
+     */
+    public <T> byte[] toBytes(T message, ProtoCodec<T> codec) {
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(codec, "codec");
+        SizeCache sizes = codec.needsSizeCache() ? new SizeCache() : SizeCache.NOOP;
+        int size = codec.computeSize(message, sizes);
+        if (size < 0) {
+            throw new ProtoException("negative computed size: " + size);
+        }
+        if (size > maxMessageSize) {
+            throw new ProtoException("serialized size " + size + " exceeds max " + maxMessageSize);
+        }
+        if (size == 0) {
+            return EMPTY_BYTES;
+        }
+        ProtoWriter writer = new ProtoWriter(size, sizes);
+        codec.writeTo(writer, message);
+        return writer.finish();
     }
 
     /**
@@ -140,6 +180,18 @@ public final class ProtoConfig {
     }
 
     /**
+     * Encodes {@code message} to a heap {@link ByteBuffer} wrapping
+     * {@link #toBytes(Object, ProtoCodec)} without {@link CodecLookup}.
+     *
+     * @param message entity to encode
+     * @param codec   codec to use
+     * @return read-ready byte buffer positioned at {@code 0}
+     */
+    public <T> ByteBuffer toByteBuffer(T message, ProtoCodec<T> codec) {
+        return ByteBuffer.wrap(toBytes(message, codec));
+    }
+
+    /**
      * @param data complete message bytes
      * @param type entity class
      * @return decoded instance
@@ -147,6 +199,16 @@ public final class ProtoConfig {
     public <T> T fromBytes(byte[] data, Class<T> type) {
         Objects.requireNonNull(data, "data");
         return fromBytes(data, 0, data.length, type);
+    }
+
+    /**
+     * @param data  complete message bytes
+     * @param codec codec to use directly without {@link CodecLookup}
+     * @return decoded instance
+     */
+    public <T> T fromBytes(byte[] data, ProtoCodec<T> codec) {
+        Objects.requireNonNull(data, "data");
+        return fromBytes(data, 0, data.length, codec);
     }
 
     /**
@@ -159,7 +221,19 @@ public final class ProtoConfig {
     public <T> T fromBytes(byte[] data, int offset, int length, Class<T> type) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(data, "data");
-        ProtoCodec<T> codec = CodecLookup.get(type);
+        return fromBytes(data, offset, length, CodecLookup.get(type));
+    }
+
+    /**
+     * @param data   buffer holding the message
+     * @param offset start index in {@code data}
+     * @param length number of bytes to parse
+     * @param codec  codec to use directly without {@link CodecLookup}
+     * @return decoded instance
+     */
+    public <T> T fromBytes(byte[] data, int offset, int length, ProtoCodec<T> codec) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
         ProtoReader reader = new ProtoReader(data, offset, length, maxMessageSize, maxDepth);
         return codec.readFrom(reader);
     }
@@ -177,23 +251,37 @@ public final class ProtoConfig {
     public <T> T fromByteBuffer(ByteBuffer buffer, Class<T> type) {
         Objects.requireNonNull(buffer, "buffer");
         Objects.requireNonNull(type, "type");
+        return fromByteBuffer(buffer, CodecLookup.get(type));
+    }
+
+    /**
+     * Decodes one message from {@code [buffer.position(), buffer.limit())} using {@code codec}
+     * directly without {@link CodecLookup} and without mutating {@code buffer}'s position or limit.
+     *
+     * @param buffer source byte buffer
+     * @param codec  codec to use
+     * @return decoded instance
+     */
+    public <T> T fromByteBuffer(ByteBuffer buffer, ProtoCodec<T> codec) {
+        Objects.requireNonNull(buffer, "buffer");
+        Objects.requireNonNull(codec, "codec");
         if (buffer.hasArray()) {
             return fromBytes(
                 buffer.array(),
                 buffer.arrayOffset() + buffer.position(),
                 buffer.remaining(),
-                type);
+                codec);
         }
         int remaining = buffer.remaining();
         if (remaining > maxMessageSize) {
             throw new ProtoException("message exceeds max size " + maxMessageSize);
         }
         if (remaining == 0) {
-            return fromBytes(EMPTY_BYTES, 0, 0, type);
+            return fromBytes(EMPTY_BYTES, 0, 0, codec);
         }
         byte[] copy = new byte[remaining];
         buffer.get(buffer.position(), copy, 0, remaining);
-        return fromBytes(copy, 0, remaining, type);
+        return fromBytes(copy, 0, remaining, codec);
     }
 
     /**
@@ -210,6 +298,20 @@ public final class ProtoConfig {
     }
 
     /**
+     * Merges wire bytes into {@code existing} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param data     complete message bytes to merge
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public <T> T mergeFrom(byte[] data, T existing, ProtoCodec<T> codec) {
+        Objects.requireNonNull(data, "data");
+        return mergeFrom(data, 0, data.length, existing, codec);
+    }
+
+    /**
      * Merges a byte slice into {@code existing} according to proto3 merge semantics.
      *
      * @param data     buffer holding the message
@@ -222,7 +324,24 @@ public final class ProtoConfig {
     public <T> T mergeFrom(byte[] data, int offset, int length, T existing) {
         Objects.requireNonNull(existing, "existing");
         Objects.requireNonNull(data, "data");
-        ProtoCodec<T> codec = CodecLookup.get((Class<T>) existing.getClass());
+        return mergeFrom(data, offset, length, existing, CodecLookup.get((Class<T>) existing.getClass()));
+    }
+
+    /**
+     * Merges a byte slice into {@code existing} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param data     buffer holding the message
+     * @param offset   start index in {@code data}
+     * @param length   number of bytes to parse
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public <T> T mergeFrom(byte[] data, int offset, int length, T existing, ProtoCodec<T> codec) {
+        Objects.requireNonNull(existing, "existing");
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
         ProtoReader reader = new ProtoReader(data, offset, length, maxMessageSize, maxDepth);
         return codec.mergeFrom(reader, existing);
     }
@@ -233,9 +352,24 @@ public final class ProtoConfig {
      * @param out     destination
      * @param message entity to encode
      */
+    @SuppressWarnings("unchecked")
     public void write(OutputStream out, Object message) {
         Objects.requireNonNull(out, "out");
-        byte[] bytes = toBytes(message);
+        Objects.requireNonNull(message, "message");
+        write(out, message, CodecLookup.get((Class<Object>) message.getClass()));
+    }
+
+    /**
+     * Writes one message to {@code out} with no length prefix using {@code codec} directly
+     * without {@link CodecLookup}.
+     *
+     * @param out     destination
+     * @param message entity to encode
+     * @param codec   codec to use
+     */
+    public <T> void write(OutputStream out, T message, ProtoCodec<T> codec) {
+        Objects.requireNonNull(out, "out");
+        byte[] bytes = toBytes(message, codec);
         try {
             out.write(bytes);
         } catch (IOException e) {
@@ -253,9 +387,23 @@ public final class ProtoConfig {
     public <T> T read(InputStream in, Class<T> type) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(in, "in");
+        return read(in, CodecLookup.get(type));
+    }
+
+    /**
+     * Reads the remainder of {@code in} (capped at {@link #maxMessageSize()}) as one message using
+     * {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param in    source
+     * @param codec codec to use
+     * @return decoded instance
+     */
+    public <T> T read(InputStream in, ProtoCodec<T> codec) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(in, "in");
         try {
             byte[] data = Protovia.readBounded(in, maxMessageSize);
-            return fromBytes(data, 0, data.length, type);
+            return fromBytes(data, 0, data.length, codec);
         } catch (IOException e) {
             throw new ProtoException("failed to read protobuf message", e);
         }
@@ -268,9 +416,24 @@ public final class ProtoConfig {
      * @param out     destination
      * @param message entity to encode
      */
+    @SuppressWarnings("unchecked")
     public void writeDelimited(OutputStream out, Object message) {
         Objects.requireNonNull(out, "out");
-        byte[] bytes = toBytes(message);
+        Objects.requireNonNull(message, "message");
+        writeDelimited(out, message, CodecLookup.get((Class<Object>) message.getClass()));
+    }
+
+    /**
+     * Writes a varint32 byte length prefix followed by the encoded message bytes to {@code out}
+     * using {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param out     destination
+     * @param message entity to encode
+     * @param codec   codec to use
+     */
+    public <T> void writeDelimited(OutputStream out, T message, ProtoCodec<T> codec) {
+        Objects.requireNonNull(out, "out");
+        byte[] bytes = toBytes(message, codec);
         int length = bytes.length;
         try {
             writeRawVarint32(out, length);
@@ -293,6 +456,20 @@ public final class ProtoConfig {
     public <T> T readDelimited(InputStream in, Class<T> type) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(in, "in");
+        return readDelimited(in, CodecLookup.get(type));
+    }
+
+    /**
+     * Reads one varint32 length-delimited message from {@code in} using {@code codec} directly
+     * without {@link CodecLookup}. Returns {@code null} on clean EOF before any header byte is read.
+     *
+     * @param in    source
+     * @param codec codec to use
+     * @return decoded instance, or {@code null} on clean EOF
+     */
+    public <T> T readDelimited(InputStream in, ProtoCodec<T> codec) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(in, "in");
         try {
             int firstByte = in.read();
             if (firstByte == -1) {
@@ -306,13 +483,13 @@ public final class ProtoConfig {
                 throw new ProtoException("message exceeds max size " + maxMessageSize);
             }
             if (length == 0) {
-                return fromBytes(EMPTY_BYTES, 0, 0, type);
+                return fromBytes(EMPTY_BYTES, 0, 0, codec);
             }
             byte[] data = in.readNBytes(length);
             if (data.length < length) {
                 throw ProtoException.truncated(length);
             }
-            return fromBytes(data, 0, data.length, type);
+            return fromBytes(data, 0, data.length, codec);
         } catch (IOException e) {
             throw new ProtoException("failed to read delimited protobuf message", e);
         }
@@ -330,6 +507,18 @@ public final class ProtoConfig {
     }
 
     /**
+     * Packs {@code message} as {@code google.protobuf.Any} using {@code codec} directly without
+     * {@link CodecLookup}.
+     *
+     * @param message entity to pack
+     * @param codec   codec to use
+     * @return Any envelope
+     */
+    public <T> ProtoAny pack(T message, ProtoCodec<T> codec) {
+        return pack(message, ProtoAny.TYPE_URL_PREFIX, codec);
+    }
+
+    /**
      * @param message       entity to pack
      * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
      * @return Any envelope
@@ -338,10 +527,25 @@ public final class ProtoConfig {
     public ProtoAny pack(Object message, String typeUrlPrefix) {
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(typeUrlPrefix, "typeUrlPrefix");
-        ProtoCodec<Object> codec = CodecLookup.get((Class<Object>) message.getClass());
+        return pack(message, typeUrlPrefix, CodecLookup.get((Class<Object>) message.getClass()));
+    }
+
+    /**
+     * Packs {@code message} as {@code google.protobuf.Any} with {@code typeUrlPrefix} using
+     * {@code codec} directly without {@link CodecLookup}.
+     *
+     * @param message       entity to pack
+     * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
+     * @param codec         codec to use
+     * @return Any envelope
+     */
+    public <T> ProtoAny pack(T message, String typeUrlPrefix, ProtoCodec<T> codec) {
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(typeUrlPrefix, "typeUrlPrefix");
+        Objects.requireNonNull(codec, "codec");
         return new ProtoAny(
             ProtoAny.typeUrl(typeUrlPrefix, codec.protoFullName()),
-            toBytes(codec, message));
+            toBytes(message, codec));
     }
 
     /**
@@ -354,7 +558,21 @@ public final class ProtoConfig {
      */
     public <T> T unpack(ProtoAny any, Class<T> type) {
         Objects.requireNonNull(any, "any");
-        return any.unpack(Protovia.codec(type), this);
+        return unpack(any, CodecLookup.get(type));
+    }
+
+    /**
+     * Unpacks {@code any} using {@code codec} directly without {@link CodecLookup}, enforcing
+     * this config's limits.
+     *
+     * @param any   packed Any
+     * @param codec codec whose {@link ProtoCodec#protoFullName()} must match this Any
+     * @return unpacked instance
+     * @throws ProtoException if {@code any} does not match {@code codec} or violates limits
+     */
+    public <T> T unpack(ProtoAny any, ProtoCodec<T> codec) {
+        Objects.requireNonNull(any, "any");
+        return any.unpack(codec, this);
     }
 
     /**
@@ -364,7 +582,18 @@ public final class ProtoConfig {
      */
     public boolean is(ProtoAny any, Class<?> type) {
         Objects.requireNonNull(any, "any");
-        return any.is(Protovia.codec(type));
+        return is(any, CodecLookup.get(type));
+    }
+
+    /**
+     * @param any   packed Any
+     * @param codec candidate codec
+     * @return {@code true} if {@code any}'s type URL names {@code codec}'s proto full name
+     */
+    public boolean is(ProtoAny any, ProtoCodec<?> codec) {
+        Objects.requireNonNull(any, "any");
+        Objects.requireNonNull(codec, "codec");
+        return any.is(codec);
     }
 
     @Override
@@ -382,23 +611,6 @@ public final class ProtoConfig {
     @Override
     public String toString() {
         return "ProtoConfig{maxMessageSize=" + maxMessageSize + ", maxDepth=" + maxDepth + "}";
-    }
-
-    private byte[] toBytes(ProtoCodec<Object> codec, Object message) {
-        SizeCache sizes = codec.needsSizeCache() ? new SizeCache() : SizeCache.NOOP;
-        int size = codec.computeSize(message, sizes);
-        if (size < 0) {
-            throw new ProtoException("negative computed size: " + size);
-        }
-        if (size > maxMessageSize) {
-            throw new ProtoException("serialized size " + size + " exceeds max " + maxMessageSize);
-        }
-        if (size == 0) {
-            return EMPTY_BYTES;
-        }
-        ProtoWriter writer = new ProtoWriter(size, sizes);
-        codec.writeTo(writer, message);
-        return writer.finish();
     }
 
     private static void writeRawVarint32(OutputStream out, int value) throws IOException {

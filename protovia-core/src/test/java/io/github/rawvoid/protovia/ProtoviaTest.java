@@ -631,6 +631,191 @@ class ProtoviaTest {
         assertEquals(5, Protovia.unpack(packed, FlatValue.class).v);
     }
 
+    @Test
+    void directCodecOverloadsBypassCodecLookupAndEnforceLimits() {
+        // MergeDoc is intentionally NOT registered in CodecLookup before this test clears overrides;
+        // using a dedicated unregistered local type guarantees CodecLookup would fail if called.
+        class DirectItem {
+            String name;
+            int count;
+
+            DirectItem(String name, int count) {
+                this.name = name;
+                this.count = count;
+            }
+
+            @Override
+            public boolean equals(Object obj) {
+                return obj instanceof DirectItem other
+                    && Objects.equals(name, other.name)
+                    && count == other.count;
+            }
+
+            @Override
+            public int hashCode() {
+                return Objects.hash(name, count);
+            }
+        }
+
+        ProtoCodec<DirectItem> codec = new ProtoCodec<>() {
+            @Override
+            public Class<DirectItem> type() {
+                return DirectItem.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return "demo.DirectItem";
+            }
+
+            @Override
+            public boolean needsSizeCache() {
+                return false;
+            }
+
+            @Override
+            public int computeSize(DirectItem value) {
+                int size = 0;
+                if (value.name != null && !value.name.isEmpty()) {
+                    size += CodedSize.string(1, value.name);
+                }
+                if (value.count != 0) {
+                    size += CodedSize.int32(2, value.count);
+                }
+                return size;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, DirectItem value) {
+                if (value.name != null && !value.name.isEmpty()) {
+                    writer.writeString(1, value.name);
+                }
+                if (value.count != 0) {
+                    writer.writeInt32(2, value.count);
+                }
+            }
+
+            @Override
+            public DirectItem readFrom(ProtoReader reader) {
+                return mergeFrom(reader, new DirectItem("", 0));
+            }
+
+            @Override
+            public DirectItem mergeFrom(ProtoReader reader, DirectItem existing) {
+                DirectItem target = existing != null ? existing : new DirectItem("", 0);
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    switch (tag) {
+                        case 10 -> target.name = reader.readString();
+                        case 16 -> target.count = reader.readInt32();
+                        default -> reader.skipField();
+                    }
+                }
+                return target;
+            }
+        };
+
+        // Prove CodecLookup cannot resolve DirectItem
+        assertThrows(ProtoException.class, () -> CodecLookup.get(DirectItem.class));
+
+        DirectItem item = new DirectItem("alpha", 42);
+        byte[] bytes = Protovia.toBytes(item, codec);
+        assertEquals(bytes.length, Protovia.sizeOf(item, codec));
+        assertEquals(item, Protovia.fromBytes(bytes, codec));
+
+        // Slice fromBytes
+        byte[] padded = new byte[bytes.length + 6];
+        System.arraycopy(bytes, 0, padded, 2, bytes.length);
+        assertEquals(item, Protovia.fromBytes(padded, 2, bytes.length, codec));
+
+        // Heap & direct ByteBuffer without mutating position/limit
+        ByteBuffer heap = Protovia.toByteBuffer(item, codec);
+        assertEquals(0, heap.position());
+        assertEquals(bytes.length, heap.remaining());
+        assertEquals(item, Protovia.fromByteBuffer(heap, codec));
+        assertEquals(0, heap.position());
+        assertEquals(bytes.length, heap.limit());
+
+        ByteBuffer direct = ByteBuffer.allocateDirect(bytes.length + 4);
+        direct.position(2);
+        direct.put(bytes);
+        direct.limit(2 + bytes.length).position(2);
+        assertEquals(item, Protovia.fromByteBuffer(direct, codec));
+        assertEquals(2, direct.position());
+        assertEquals(2 + bytes.length, direct.limit());
+
+        DirectItem emptyDirect = Protovia.fromByteBuffer(ByteBuffer.allocateDirect(0), codec);
+        assertEquals(new DirectItem("", 0), emptyDirect);
+
+        // mergeFrom full & slice
+        DirectItem base = new DirectItem("alpha", 1);
+        byte[] countPatch = Protovia.toBytes(new DirectItem("", 99), codec);
+        DirectItem merged = Protovia.mergeFrom(countPatch, base, codec);
+        assertSame(base, merged);
+        assertEquals(new DirectItem("alpha", 99), merged);
+
+        byte[] namePatch = Protovia.toBytes(new DirectItem("beta", 0), codec);
+        byte[] paddedPatch = new byte[namePatch.length + 4];
+        System.arraycopy(namePatch, 0, paddedPatch, 1, namePatch.length);
+        DirectItem merged2 = Protovia.mergeFrom(paddedPatch, 1, namePatch.length, merged, codec);
+        assertEquals(new DirectItem("beta", 99), merged2);
+
+        // Stream write / read
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Protovia.write(out, item, codec);
+        assertEquals(item, Protovia.read(new ByteArrayInputStream(out.toByteArray()), codec));
+
+        // Delimited stream write / read (including empty message and clean EOF)
+        ByteArrayOutputStream delimited = new ByteArrayOutputStream();
+        Protovia.writeDelimited(delimited, item, codec);
+        Protovia.writeDelimited(delimited, new DirectItem("", 0), codec);
+        ByteArrayInputStream delimitedIn = new ByteArrayInputStream(delimited.toByteArray());
+        assertEquals(item, Protovia.readDelimited(delimitedIn, codec));
+        assertEquals(new DirectItem("", 0), Protovia.readDelimited(delimitedIn, codec));
+        assertNull(Protovia.readDelimited(delimitedIn, codec));
+
+        // Any pack / unpack / is
+        ProtoAny packed = Protovia.pack(item, codec);
+        assertEquals("type.googleapis.com/demo.DirectItem", packed.typeUrl());
+        assertTrue(Protovia.is(packed, codec));
+        assertFalse(Protovia.is(packed, UserProtoCodec.INSTANCE));
+        assertEquals(item, Protovia.unpack(packed, codec));
+
+        ProtoAny customPacked = Protovia.pack(item, "type.example.com", codec);
+        assertEquals("type.example.com/demo.DirectItem", customPacked.typeUrl());
+        assertEquals(item, Protovia.unpack(customPacked, codec));
+
+        // ProtoConfig direct overloads enforce limits
+        ProtoConfig strict = Protovia.withLimits(4, 2);
+        assertTrue(bytes.length > 4);
+        assertThrows(ProtoException.class, () -> strict.toBytes(item, codec));
+        assertThrows(ProtoException.class, () -> strict.toByteBuffer(item, codec));
+        assertThrows(ProtoException.class, () -> strict.fromBytes(bytes, codec));
+        assertThrows(ProtoException.class, () -> strict.fromByteBuffer(direct, codec));
+        assertThrows(ProtoException.class, () -> strict.mergeFrom(bytes, new DirectItem("", 0), codec));
+        assertThrows(ProtoException.class, () -> strict.write(new ByteArrayOutputStream(), item, codec));
+        assertThrows(ProtoException.class, () -> strict.read(new ByteArrayInputStream(bytes), codec));
+        assertThrows(ProtoException.class, () -> strict.writeDelimited(new ByteArrayOutputStream(), item, codec));
+        assertThrows(ProtoException.class, () -> strict.readDelimited(new ByteArrayInputStream(delimited.toByteArray()), codec));
+        assertThrows(ProtoException.class, () -> strict.pack(item, codec));
+        assertThrows(ProtoException.class, () -> strict.unpack(packed, codec));
+
+        // Null checks
+        assertThrows(NullPointerException.class, () -> Protovia.sizeOf(item, null));
+        assertThrows(NullPointerException.class, () -> Protovia.toBytes(item, null));
+        assertThrows(NullPointerException.class, () -> Protovia.fromBytes(bytes, (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.fromByteBuffer(heap, (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(bytes, base, null));
+        assertThrows(NullPointerException.class, () -> Protovia.write(out, item, null));
+        assertThrows(NullPointerException.class, () -> Protovia.read(new ByteArrayInputStream(bytes), (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.writeDelimited(out, item, null));
+        assertThrows(NullPointerException.class, () -> Protovia.readDelimited(new ByteArrayInputStream(bytes), (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.pack(item, (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.pack(item, "type.example.com", null));
+        assertThrows(NullPointerException.class, () -> Protovia.unpack(packed, (ProtoCodec<DirectItem>) null));
+        assertThrows(NullPointerException.class, () -> Protovia.is(packed, (ProtoCodec<?>) null));
+    }
+
     private static final class Node {
         final Node child;
 

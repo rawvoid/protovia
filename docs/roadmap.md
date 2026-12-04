@@ -1,6 +1,6 @@
 # Protovia Roadmap
 
-Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, type adapters, MappedSuperclass inheritance, Lombok interoperability, `ProtoConfig`, and wide-DTO splitting are complete and production-ready.
+Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, type adapters, MappedSuperclass inheritance, Lombok interoperability, `ProtoConfig`, wide-DTO splitting, and GraalVM Native Image support are complete and production-ready.
 
 This document tracks the remaining high-value work planned for Protovia.
 
@@ -49,7 +49,3 @@ Any future work must preserve these invariants:
 #### 4. Kotlin `data class` Interoperability
 - **Use case**: JVM backend services written in Kotlin (Spring Boot Kotlin, Ktor) adopting Protovia.
 - **Direction**: Start with a lightweight compatibility matrix and integration tests under KAPT (default-parameter constructors, Kotlin non-null semantics, `copy()` / immutable construction binding, `@ProtoField` site targets `@field:` / `@get:`) before considering a dedicated KSP processor.
-
-#### 5. GraalVM Native Image / AOT Support
-- **Use case**: Native-compiled cloud-native services where Protovia's zero-`Unsafe`, compile-time codec architecture is already a natural fit.
-- **Direction**: Document and verify Native Image reachability for `CodecLookup`'s `Class.forName` convention (including Isolating-APT-friendly per-type `META-INF/native-image/.../reflect-config.json` files with `condition.typeReachable` registering only `*ProtoCodec` classes and their `INSTANCE` field, plus optional direct `ProtoCodec<T>` entry-point overloads).

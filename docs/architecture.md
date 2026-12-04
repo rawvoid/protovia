@@ -7,6 +7,7 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
         │
         │  javac + APT (protovia-processor, Isolating)
         ├───────────────────────────────────────►  SOURCE_OUTPUT/proto/<path>.proto (+ optional -Aprotovia.protoOut)
+        ├───────────────────────────────────────►  CLASS_OUTPUT/META-INF/native-image/.../reflect-config.json (opt-out: -Aprotovia.nativeMetadata=false)
         ▼
   <pkg>.<Type>ProtoCodec.INSTANCE  (zero entity reflection, zero Unsafe)
         │
@@ -37,7 +38,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 - **`Protovia` & `ProtoConfig`**:
   - `Protovia` holds process-wide defaults (64 MiB max message size, nesting depth 100) in an `AtomicReference<ProtoConfig>`, preventing torn concurrent updates.
   - `ProtoConfig` is immutable and thread-safe (`Protovia.withLimits(maxMessageSize, maxDepth)` / `Protovia.config()` / `ProtoConfig.of(...)`), enabling isolated per-call or multi-tenant limits without mutating global state.
-  - Both expose the full API surface: `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`. `ProtoAny.unpack(codec, ProtoConfig)` also enforces custom limits.
+  - Both expose the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`. `ProtoAny.unpack(codec, ProtoConfig)` also enforces custom limits.
 - **`CodecLookup`**:
   - Resolves `com.example.User` → `com.example.UserProtoCodec.INSTANCE` (nested types: `com.example.Outer$InnerProtoCodec`).
   - Built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) live in an immutable `BUILTINS` map.
@@ -105,6 +106,9 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 ### Code Generation (`protovia-processor/.../gen`)
 
 - **`CodecGenerator`** orchestrates `SizeEmitter`, `WriteEmitter`, `ReadEmitter` (delegating to `PojoReadEmitter`, `ImmutableReadEmitter`, `FieldReadEmitter`, `ReadMode`), `HelperEmitter`, and `WireCodegen`.
+- **GraalVM Native Image metadata (`NativeMetadataWriter`)**:
+  - For each `@ProtoMessage`, emits an Isolating-safe per-type `reflect-config.json` into `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/<pkgPath>/<CodecSimpleName>/reflect-config.json` with `originatingElement = type` (compatible with GraalVM 21–25 and Gradle Isolating incremental builds).
+  - Registers only the generated codec class and its `INSTANCE` field, guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup" }` so pure direct-codec native executables tree-shake all reflection entries. Disable with `-Aprotovia.nativeMetadata=false`.
 - **Wide-DTO method splitting**:
   - To keep every generated method below HotSpot's `HugeMethodLimit` (8,000 bytecode bytes so C2 JIT always compiles it), `WireCodegen` computes a bytecode-weighted unit count per message (`SPLIT_THRESHOLD = 80`, `CHUNK_SIZE = 40`):
     - Weight `1`: scalars, enums, messages, plain maps, non-packable non-message lists, non-enum oneof cases
