@@ -50,7 +50,7 @@ final class TypeClassifier {
         this.enums = enums;
     }
 
-    Resolved classify(Element origin, String name, TypeMirror type, ProtoType declared, String currentPkg) {
+    Resolved classify(Element origin, String name, TypeMirror type, ProtoType declared) {
         TypeKind kind = type.getKind();
         if (kind == TypeKind.INT || env.isSame(type, env.integerType)) {
             return scalar(origin, name, declared, ProtoType.INT32, intFamily());

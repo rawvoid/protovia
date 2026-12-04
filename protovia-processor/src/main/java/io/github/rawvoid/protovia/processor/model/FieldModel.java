@@ -17,7 +17,10 @@
 package io.github.rawvoid.protovia.processor.model;
 
 import io.github.rawvoid.protovia.ProtoType;
-import lombok.*;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Singular;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
@@ -29,7 +32,6 @@ import java.util.List;
  *
  * @author Rawvoid
  */
-@Getter
 @Builder(toBuilder = true)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 public final class FieldModel {
@@ -59,9 +61,7 @@ public final class FieldModel {
     public final String readExpr;
     public final String setterName;
     public final String fieldName;
-    public final String javaTypeName;
     public final TypeMirror javaType;
-    public final String implTypeName;
     public final TypeElement implType;
     @Builder.Default
     public final CollectionKind collectionKind = CollectionKind.NONE;
@@ -70,7 +70,6 @@ public final class FieldModel {
     public final CodecRef codec;
     public final WellKnownType wellKnownType;
     public final TypeElement adapterType;
-    public final TypeMirror wireJavaType;
     public final EnumModel enumModel;
     public final TypeElement messageType;
     public final FieldModel element;
@@ -78,7 +77,6 @@ public final class FieldModel {
     public final FieldModel mapValue;
     public final Element origin;
     public final boolean array;
-    public final String arrayComponentType;
     @Singular("oneofCase")
     public final List<OneofCaseModel> oneofCases;
 
@@ -98,7 +96,11 @@ public final class FieldModel {
     }
 
     public boolean packable() {
-        if (kind != FieldKind.REPEATED || element == null) {
+        return kind == FieldKind.REPEATED && isPackableElement(element);
+    }
+
+    public static boolean isPackableElement(FieldModel element) {
+        if (element == null) {
             return false;
         }
         return switch (element.kind) {
@@ -106,33 +108,5 @@ public final class FieldModel {
             case ENUM -> true;
             default -> false;
         };
-    }
-
-    public String primitiveListClass() {
-        FieldModel el = kind == FieldKind.REPEATED ? element : this;
-        if (el == null || el.kind != FieldKind.SCALAR || el.protoType == null || el.adapterType != null) {
-            return null;
-        }
-        return switch (el.protoType) {
-            case INT32, UINT32, SINT32, FIXED32, SFIXED32 -> "io.github.rawvoid.protovia.collect.IntArrayList";
-            case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> "io.github.rawvoid.protovia.collect.LongArrayList";
-            case FLOAT -> "io.github.rawvoid.protovia.collect.FloatArrayList";
-            case DOUBLE -> "io.github.rawvoid.protovia.collect.DoubleArrayList";
-            case BOOL -> "io.github.rawvoid.protovia.collect.BooleanArrayList";
-            default -> null;
-        };
-    }
-
-    public String primitiveListType() {
-        if (array) {
-            return element != null && element.primitive ? primitiveListClass() : null;
-        }
-        if (collectionKind == CollectionKind.LIST && implType != null) {
-            String qn = implType.getQualifiedName().toString();
-            if (qn.startsWith("io.github.rawvoid.protovia.collect.")) {
-                return qn;
-            }
-        }
-        return null;
     }
 }

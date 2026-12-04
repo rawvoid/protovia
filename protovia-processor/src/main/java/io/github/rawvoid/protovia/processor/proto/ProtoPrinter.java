@@ -163,7 +163,7 @@ public final class ProtoPrinter {
         for (OneofCaseModel c : field.oneofCases) {
             String typeName;
             if (c.empty()) {
-                typeName = c.type != null ? c.type.getSimpleName().toString() : c.typeName;
+                typeName = c.type.getSimpleName().toString();
             } else {
                 typeName = typeRef(c.payload, currentPackage);
             }

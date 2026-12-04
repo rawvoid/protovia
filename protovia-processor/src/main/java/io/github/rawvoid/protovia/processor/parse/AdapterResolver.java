@@ -136,10 +136,8 @@ final class AdapterResolver {
             .kind(FieldKind.SCALAR)
             .protoType(protoType)
             .primitive(false)
-            .javaTypeName(env.renderType(req.declaredJavaType, req.pkg))
             .javaType(req.declaredJavaType)
             .adapterType(adapter.adapterType())
-            .wireJavaType(adapter.w())
             .build();
     }
 
@@ -236,7 +234,7 @@ final class AdapterResolver {
                 + " requires " + requiredWireName(protoType) + ", not " + env.simpleTypeName(w), origins);
             return null;
         }
-        return new ResolvedAdapter(adapter, j, w, protoType);
+        return new ResolvedAdapter(adapter, j, protoType);
     }
 
     private FieldModel resolveProtoAdapted(TypeElement javaType, FieldRequest req) {

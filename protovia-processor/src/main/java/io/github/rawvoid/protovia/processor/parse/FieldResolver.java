@@ -83,7 +83,7 @@ final class FieldResolver {
                 return null;
             }
             field = resolveMap(
-                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, javaOptional, fieldAdapter);
+                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, fieldAdapter);
             if (field != null) {
                 field = field.toBuilder().deterministic(deterministic.resolve(origin)).build();
             }
@@ -93,11 +93,11 @@ final class FieldResolver {
                 return null;
             }
             field = resolveRepeated(
-                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, javaOptional, fieldAdapter);
+                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, fieldAdapter);
         } else {
             field = resolveSingular(new FieldRequest(
                 origin, name, effective, ann.type(), optional, ann.packed(),
-                accessKind, readExpr, setter, fieldName, pkg, javaOptional, type,
+                accessKind, readExpr, setter, fieldName, javaOptional, type,
                 fieldAdapter, ann.number(), AdapterSite.SINGULAR));
         }
         if (field != null && field.kind != FieldKind.MAP) {
@@ -124,7 +124,7 @@ final class FieldResolver {
         if (adapted.done()) {
             return adapted.field();
         }
-        Resolved resolved = classifier.classify(req.origin, req.name, req.type, req.declared, req.pkg);
+        Resolved resolved = classifier.classify(req.origin, req.name, req.type, req.declared);
         if (resolved == null) {
             return null;
         }
@@ -145,7 +145,6 @@ final class FieldResolver {
             .primitive(req.type.getKind().isPrimitive())
             .byteArray(resolved.byteArray)
             .byteBuffer(resolved.byteBuffer)
-            .javaTypeName(env.renderType(req.declaredJavaType, req.pkg))
             .javaType(req.declaredJavaType)
             .codec(resolved.codec)
             .wellKnownType(resolved.wellKnownType)
@@ -164,7 +163,6 @@ final class FieldResolver {
         String setter,
         String fieldName,
         String pkg,
-        boolean javaOptional,
         TypeElement fieldAdapter) {
         boolean array = type.getKind() == TypeKind.ARRAY;
         TypeMirror elementType;
@@ -178,7 +176,7 @@ final class FieldResolver {
         }
         FieldModel element = resolveSingular(new FieldRequest(
             origin, name + "Element", elementType, TypeClassifier.protoOrAuto(ann.type(), ProtoType.AUTO),
-            false, false, accessKind, null, null, null, pkg, false, elementType,
+            false, false, accessKind, null, null, null, false, elementType,
             fieldAdapter, ann.number(), AdapterSite.REPEATED));
         if (element == null) {
             return null;
@@ -194,8 +192,8 @@ final class FieldResolver {
             collectionKind = env.collectionKind(type);
             copyConstructor = env.hasAccessibleCopyConstructor(impl, type, pkg);
         }
-        boolean packed = ann.packed() && isPackable(element);
-        var builder = FieldModel.builder()
+        boolean packed = ann.packed() && FieldModel.isPackableElement(element);
+        return FieldModel.builder()
             .number(ann.number())
             .name(name)
             .localName(Names.safeLocal(name))
@@ -203,24 +201,18 @@ final class FieldResolver {
             .protoType(element.protoType)
             .optional(false)
             .packed(packed)
-            .javaOptional(javaOptional)
             .accessKind(accessKind)
             .readExpr(readExpr)
             .setterName(setter)
             .fieldName(fieldName)
-            .javaTypeName(env.renderType(type, pkg))
             .javaType(type)
-            .implTypeName(impl == null ? null : impl.getQualifiedName().toString())
             .implType(impl)
             .collectionKind(collectionKind)
             .implCopyConstructor(copyConstructor)
             .element(element)
             .origin(origin)
-            .array(array);
-        if (array) {
-            builder.arrayComponentType(env.renderType(elementType, pkg));
-        }
-        return builder.build();
+            .array(array)
+            .build();
     }
 
     private FieldModel resolveMap(
@@ -233,7 +225,6 @@ final class FieldResolver {
         String setter,
         String fieldName,
         String pkg,
-        boolean javaOptional,
         TypeElement fieldAdapter) {
         TypeMirror keyType = env.typeArgument(type, env.mapType, 0, origin, "Map", diag);
         TypeMirror valueType = env.typeArgument(type, env.mapType, 1, origin, "Map", diag);
@@ -246,11 +237,11 @@ final class FieldResolver {
         }
         FieldModel key = resolveSingular(new FieldRequest(
             origin, name + "Key", keyType, TypeClassifier.protoOrAuto(ann.keyType(), ProtoType.AUTO),
-            false, false, accessKind, null, null, null, pkg, false, keyType,
+            false, false, accessKind, null, null, null, false, keyType,
             fieldAdapter, ann.number(), AdapterSite.MAP));
         FieldModel value = resolveSingular(new FieldRequest(
             origin, name + "Value", valueType, TypeClassifier.protoOrAuto(ann.valueType(), ProtoType.AUTO),
-            false, false, accessKind, null, null, null, pkg, false, valueType,
+            false, false, accessKind, null, null, null, false, valueType,
             fieldAdapter, ann.number(), AdapterSite.MAP));
         if (key == null || value == null) {
             return null;
@@ -283,22 +274,12 @@ final class FieldResolver {
             .readExpr(readExpr)
             .setterName(setter)
             .fieldName(fieldName)
-            .javaTypeName(env.renderType(type, pkg))
             .javaType(type)
-            .implTypeName(impl.getQualifiedName().toString())
             .implType(impl)
             .implCopyConstructor(env.hasAccessibleCopyConstructor(impl, type, pkg))
             .mapKey(key)
             .mapValue(value)
             .origin(origin)
             .build();
-    }
-
-    private static boolean isPackable(FieldModel element) {
-        return switch (element.kind) {
-            case ENUM -> true;
-            case SCALAR -> element.protoType != ProtoType.STRING && element.protoType != ProtoType.BYTES;
-            default -> false;
-        };
     }
 }

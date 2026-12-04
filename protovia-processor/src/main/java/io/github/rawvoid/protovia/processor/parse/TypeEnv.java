@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.processor.parse;
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Names;
+import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -204,8 +205,8 @@ final class TypeEnv {
         }
         String qn = element.getQualifiedName().toString();
         if (qn.equals("java.util.List") || qn.equals("java.util.Collection")) {
-            String primitive = elementModel.primitiveListClass();
-            return elements.getTypeElement(primitive != null ? primitive : "java.util.ArrayList");
+            PrimitiveListSpec spec = PrimitiveListSpec.forElement(elementModel);
+            return elements.getTypeElement(spec != null ? spec.fqcn() : "java.util.ArrayList");
         }
         if (qn.equals("java.util.Set")) {
             return elements.getTypeElement("java.util.LinkedHashSet");
@@ -325,7 +326,7 @@ final class TypeEnv {
         return false;
     }
 
-    String renderType(TypeMirror type, String pkg) {
+    String renderType(TypeMirror type) {
         return switch (type.getKind()) {
             case BOOLEAN -> "boolean";
             case BYTE -> "byte";
@@ -335,15 +336,15 @@ final class TypeEnv {
             case CHAR -> "char";
             case FLOAT -> "float";
             case DOUBLE -> "double";
-            case ARRAY -> renderType(((ArrayType) type).getComponentType(), pkg) + "[]";
-            case DECLARED -> renderDeclared((DeclaredType) type, pkg);
+            case ARRAY -> renderType(((ArrayType) type).getComponentType()) + "[]";
+            case DECLARED -> renderDeclared((DeclaredType) type);
             default -> type.toString();
         };
     }
 
-    private String renderDeclared(DeclaredType type, String pkg) {
+    private String renderDeclared(DeclaredType type) {
         TypeElement element = (TypeElement) type.asElement();
-        String name = Names.typeName(element, pkg);
+        String name = Names.typeName(element, "");
         List<? extends TypeMirror> args = type.getTypeArguments();
         if (args.isEmpty()) {
             return name;
@@ -353,7 +354,7 @@ final class TypeEnv {
             if (i > 0) {
                 sb.append(", ");
             }
-            sb.append(renderType(args.get(i), pkg));
+            sb.append(renderType(args.get(i)));
         }
         return sb.append('>').toString();
     }

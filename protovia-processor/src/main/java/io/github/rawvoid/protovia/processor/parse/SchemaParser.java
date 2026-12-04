@@ -70,13 +70,6 @@ public final class SchemaParser {
     }
 
     /**
-     * @return {@code true} if any diagnostic error was reported in this parser
-     */
-    public boolean hasErrors() {
-        return diag.hasErrors();
-    }
-
-    /**
      * @param type {@code @ProtoEnum} type
      * @return model, or {@code null} if the enum is invalid
      */
@@ -89,14 +82,6 @@ public final class SchemaParser {
      */
     public boolean wasDeferred() {
         return deferred;
-    }
-
-    /**
-     * @param type {@code @ProtoMessage} class or record
-     * @return model, or {@code null} if the message is invalid or deferred
-     */
-    public MessageModel parseMessage(TypeElement type) {
-        return parseMessage(type, false);
     }
 
     /**
@@ -139,7 +124,6 @@ public final class SchemaParser {
             diag.error(type, "@ProtoMessage type " + type.getSimpleName() + " is not accessible from " + pkg);
             return null;
         }
-        String typeName = Names.typeName(type, pkg);
         ProtoMessage meta = type.getAnnotation(ProtoMessage.class);
         String protoPackage = Names.protoPackage(type, meta == null ? "" : meta.packageName());
         String protoMessageName = meta == null || meta.name().isBlank()
@@ -190,7 +174,6 @@ public final class SchemaParser {
             return scope.toModel(
                 protoPackage,
                 protoMessageName,
-                typeName,
                 Names.codecSimpleName(env.elements, type),
                 record,
                 instantiation);
@@ -336,7 +319,7 @@ public final class SchemaParser {
         InheritanceWalker.SuperType superType) {
         String inheritedOwner = superType == null
             ? null
-            : env.renderType(superType.declared(), "");
+            : env.renderType(superType.declared());
         Access access = scanner.resolveAccess(
             member, methods, superType == null ? null : superType.declared(), inheritedOwner, scope.pkg);
         if (access == null) {

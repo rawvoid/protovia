@@ -23,6 +23,7 @@ import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
+import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import java.util.ArrayList;
@@ -119,7 +120,7 @@ final class WireCodegen {
             case DOUBLE -> TypeName.DOUBLE;
             case STRING -> ClassName.get(String.class);
             case BYTES -> ArrayTypeName.of(TypeName.BYTE);
-            default -> field.wireJavaType != null ? TypeName.get(field.wireJavaType) : TypeName.INT;
+            default -> TypeName.INT;
         };
     }
 
@@ -438,7 +439,7 @@ final class WireCodegen {
     static TypeName arrayBuilderType(FieldModel field) {
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
         if (spec != null) {
-            return spec.listType();
+            return primitiveListType(spec);
         }
         return ParameterizedTypeName.get(ARRAY_LIST, boxedType(field.element));
     }
@@ -463,7 +464,7 @@ final class WireCodegen {
         String list = write ? field.localName : "values";
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
         int width = packedFixedWidth(field.element);
-        if (spec != null && !field.array && javaType(field).equals(spec.listType())) {
+        if (spec != null && !field.array && javaType(field).equals(primitiveListType(spec))) {
             if (write || width == 0) {
                 primitivePackedLoop(b, field, spec, list, write);
             }
@@ -471,7 +472,7 @@ final class WireCodegen {
         }
         if (spec != null && !field.array && (write || width == 0)) {
             String prim = "_prim_" + field.number;
-            b.beginControlFlow("if ($L instanceof $T $L)", list, spec.listType(), prim);
+            b.beginControlFlow("if ($L instanceof $T $L)", list, primitiveListType(spec), prim);
             primitivePackedLoop(b, field, spec, prim, write);
             b.nextControlFlow("else");
             boxedPackedLoop(b, field, list, write);
@@ -479,7 +480,7 @@ final class WireCodegen {
             return;
         }
         if (spec != null && !field.array && !write && width > 0) {
-            b.beginControlFlow("if (!($L instanceof $T))", list, spec.listType());
+            b.beginControlFlow("if (!($L instanceof $T))", list, primitiveListType(spec));
             boxedPackedLoop(b, field, list, false);
             b.endControlFlow();
             return;

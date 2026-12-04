@@ -18,7 +18,6 @@ package io.github.rawvoid.protovia.processor.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Getter;
 import lombok.Singular;
 
 import javax.lang.model.element.TypeElement;
@@ -30,7 +29,6 @@ import java.util.List;
  *
  * @author Rawvoid
  */
-@Getter
 @Builder(toBuilder = true)
 @AllArgsConstructor
 public final class MessageModel {
@@ -39,7 +37,6 @@ public final class MessageModel {
     public final String packageName;
     public final String protoPackage;
     public final String protoMessageName;
-    public final String typeName;
     public final String codecSimpleName;
     public final boolean record;
     @Singular
@@ -67,15 +64,14 @@ public final class MessageModel {
         String name,
         String localName,
         String readExpr,
-        String setterName,
-        String fieldName) {
+        String setterName) {
 
         /**
          * @param instance generated local holding the message ({@code value} or {@code msg})
          * @return field or getter access on that instance
          */
         public String accessOn(String instance) {
-            return Names.rewriteReceiver(readExpr, fieldName, instance);
+            return Names.rewriteReceiver(readExpr, name, instance);
         }
     }
 }

@@ -161,7 +161,7 @@ public final class Names {
      */
     public static String oneofCaseProtoName(OneofCaseModel c) {
         if (c.selfMessage || c.empty()) {
-            return decapitalize(caseTypeSimpleName(c));
+            return decapitalize(c.type.getSimpleName().toString());
         }
         if (c.payload != null && c.payload.kind == FieldKind.MESSAGE && c.accessor != null) {
             return stripAccessor(c.accessor);
@@ -170,13 +170,6 @@ public final class Names {
             return decapitalize(c.type.getSimpleName().toString());
         }
         return "bytes";
-    }
-
-    private static String caseTypeSimpleName(OneofCaseModel c) {
-        if (c.type != null) {
-            return c.type.getSimpleName().toString();
-        }
-        return c.typeName;
     }
 
     private static String stripAccessor(String accessor) {
