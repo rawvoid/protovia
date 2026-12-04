@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.wire.WireType;
 
 import javax.lang.model.element.Modifier;
 
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.WireTypes.oneofWire;
@@ -39,6 +40,7 @@ public final class CodecGenerator {
         ClassName codecType = ClassName.get(model.packageName, model.codecSimpleName);
 
         TypeSpec.Builder type = TypeSpec.classBuilder(model.codecSimpleName)
+            .addAnnotation(GENERATED)
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
             .addSuperinterface(ParameterizedTypeName.get(PROTO_CODEC, msgType));
 
