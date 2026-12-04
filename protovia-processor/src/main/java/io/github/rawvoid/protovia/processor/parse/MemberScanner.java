@@ -64,8 +64,9 @@ final class MemberScanner {
         Member member,
         Map<String, List<ExecutableElement>> methods,
         DeclaredType owner,
-        String inheritedOwner) {
-        Access access = resolveAccess0(member, methods, owner);
+        String inheritedOwner,
+        String codecPkg) {
+        Access access = resolveAccess0(member, methods, owner, codecPkg);
         if (access == null || inheritedOwner == null || access.kind() != AccessKind.FIELD) {
             return access;
         }
@@ -78,20 +79,21 @@ final class MemberScanner {
     private Access resolveAccess0(
         Member member,
         Map<String, List<ExecutableElement>> methods,
-        DeclaredType owner) {
+        DeclaredType owner,
+        String codecPkg) {
         if (member.recordComponent()) {
             return new Access(AccessKind.RECORD, "value." + member.name() + "()", null);
         }
         if (member.fromField()) {
             return resolvePojoAccess(
-                (VariableElement) member.origin(), member.name(), member.type(), methods, owner);
+                (VariableElement) member.origin(), member.name(), member.type(), methods, owner, codecPkg);
         }
         if (member.fromMethod()) {
             if (member.name() == null) {
                 return null;
             }
             return getterSetter(
-                (ExecutableElement) member.origin(), member.name(), member.type(), methods, owner);
+                (ExecutableElement) member.origin(), member.name(), member.type(), methods, owner, codecPkg);
         }
         return null;
     }
@@ -187,13 +189,14 @@ final class MemberScanner {
         String property,
         TypeMirror propertyType,
         Map<String, List<ExecutableElement>> methods,
-        DeclaredType owner) {
-        if (!method.getModifiers().contains(Modifier.PUBLIC)) {
-            diag.error(method, "annotated getter '" + method.getSimpleName() + "' must be public");
+        DeclaredType owner,
+        String codecPkg) {
+        if (!env.isMemberAccessibleFromCodec(method, codecPkg)) {
+            diag.error(method, "annotated getter '" + method.getSimpleName() + "' is not accessible from " + codecPkg);
             return null;
         }
         String setterName = Names.setterName(property);
-        ExecutableElement set = findSetter(methods, setterName, propertyType, owner);
+        ExecutableElement set = findSetter(methods, setterName, propertyType, owner, codecPkg);
         if (set != null) {
             return new Access(
                 AccessKind.GETTER_SETTER,
@@ -211,13 +214,14 @@ final class MemberScanner {
         String name,
         TypeMirror fieldType,
         Map<String, List<ExecutableElement>> methods,
-        DeclaredType owner) {
+        DeclaredType owner,
+        String codecPkg) {
         boolean primitiveBoolean = fieldType.getKind() == TypeKind.BOOLEAN;
-        ExecutableElement getter = findGetter(methods, Names.getterName(name, primitiveBoolean), fieldType, owner);
+        ExecutableElement getter = findGetter(methods, Names.getterName(name, primitiveBoolean), fieldType, owner, codecPkg);
         if (getter == null) {
-            getter = findGetter(methods, Names.getterName(name, !primitiveBoolean), fieldType, owner);
+            getter = findGetter(methods, Names.getterName(name, !primitiveBoolean), fieldType, owner, codecPkg);
         }
-        ExecutableElement setter = findSetter(methods, Names.setterName(name), fieldType, owner);
+        ExecutableElement setter = findSetter(methods, Names.setterName(name), fieldType, owner, codecPkg);
         if (getter != null && setter != null) {
             return new Access(
                 AccessKind.GETTER_SETTER,
@@ -230,10 +234,10 @@ final class MemberScanner {
                 "value." + getter.getSimpleName() + "()",
                 null);
         }
-        if (field.getModifiers().contains(Modifier.PUBLIC)) {
+        if (env.isMemberAccessibleFromCodec(field, codecPkg)) {
             return new Access(AccessKind.FIELD, "value." + name, null);
         }
-        diag.error(field, "field '" + name + "' needs a public JavaBean getter, or must be public");
+        diag.error(field, "field '" + name + "' needs an accessible JavaBean getter, or must be accessible from " + codecPkg);
         return null;
     }
 
@@ -241,13 +245,14 @@ final class MemberScanner {
         Map<String, List<ExecutableElement>> methods,
         String name,
         TypeMirror fieldType,
-        DeclaredType owner) {
+        DeclaredType owner,
+        String codecPkg) {
         List<ExecutableElement> candidates = methods.get(name);
         if (candidates == null) {
             return null;
         }
         for (ExecutableElement method : candidates) {
-            if (!method.getParameters().isEmpty() || !method.getModifiers().contains(Modifier.PUBLIC)) {
+            if (!method.getParameters().isEmpty() || !env.isMemberAccessibleFromCodec(method, codecPkg)) {
                 continue;
             }
             TypeMirror returnType = returnTypeOf(method, owner);
@@ -262,13 +267,14 @@ final class MemberScanner {
         Map<String, List<ExecutableElement>> methods,
         String name,
         TypeMirror fieldType,
-        DeclaredType owner) {
+        DeclaredType owner,
+        String codecPkg) {
         List<ExecutableElement> candidates = methods.get(name);
         if (candidates == null) {
             return null;
         }
         for (ExecutableElement method : candidates) {
-            if (method.getParameters().size() != 1 || !method.getModifiers().contains(Modifier.PUBLIC)) {
+            if (method.getParameters().size() != 1 || !env.isMemberAccessibleFromCodec(method, codecPkg)) {
                 continue;
             }
             TypeMirror paramType = firstParamTypeOf(method, owner);

@@ -45,7 +45,7 @@ class ReservedProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.internal.UserProtoCodec");
+        assertThat(compilation).generatedSourceFile("demo.UserProtoCodec");
     }
 
     @Test
@@ -93,7 +93,7 @@ class ReservedProcessorTest {
             public record City(@ProtoField(number = 1) String name) {}
             """));
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.internal.CityProtoCodec");
+        assertThat(compilation).generatedSourceFile("demo.CityProtoCodec");
     }
 
     @Test
@@ -125,7 +125,7 @@ class ReservedProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.internal.UserProtoCodec");
+        assertThat(compilation).generatedSourceFile("demo.UserProtoCodec");
     }
 
     @Test

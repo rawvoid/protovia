@@ -22,7 +22,7 @@ import io.github.rawvoid.protovia.itest.model.FactoryUser;
 import io.github.rawvoid.protovia.itest.model.ImmutableUser;
 import io.github.rawvoid.protovia.itest.model.SuperUser;
 import io.github.rawvoid.protovia.itest.model.ValueUser;
-import io.github.rawvoid.protovia.itest.model.internal.ImmutableUserProtoCodec;
+import io.github.rawvoid.protovia.itest.model.ImmutableUserProtoCodec;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import org.junit.jupiter.api.Test;
 

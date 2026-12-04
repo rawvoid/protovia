@@ -47,9 +47,9 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.internal.PointProtoCodec");
-        assertTrue(generated(compilation, "demo.internal.PointProtoCodec").contains("return new Point("));
-        assertTrue(generated(compilation, "demo.internal.PointProtoCodec").contains("existing.getX()"));
+        assertThat(compilation).generatedSourceFile("demo.PointProtoCodec");
+        assertTrue(generated(compilation, "demo.PointProtoCodec").contains("return new Point("));
+        assertTrue(generated(compilation, "demo.PointProtoCodec").contains("existing.getX()"));
     }
 
     @Test
@@ -71,7 +71,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.PointProtoCodec").contains("return Point.of("));
+        assertTrue(generated(compilation, "demo.PointProtoCodec").contains("return Point.of("));
     }
 
     @Test
@@ -92,7 +92,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        String codec = generated(compilation, "demo.internal.PointProtoCodec");
+        String codec = generated(compilation, "demo.PointProtoCodec");
         assertTrue(codec.contains("return new Point(f_y, f_x)"));
     }
 
@@ -120,7 +120,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        String codec = generated(compilation, "demo.internal.PointProtoCodec");
+        String codec = generated(compilation, "demo.PointProtoCodec");
         assertTrue(codec.contains("Point.builder()"));
         assertTrue(codec.contains("builder.x("));
         assertTrue(codec.contains("builder.build()"));
@@ -148,7 +148,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.PointProtoCodec").contains("builder.withX("));
+        assertTrue(generated(compilation, "demo.PointProtoCodec").contains("builder.withX("));
     }
 
     @Test
@@ -172,7 +172,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.PointProtoCodec").contains("new Point.Builder()"));
+        assertTrue(generated(compilation, "demo.PointProtoCodec").contains("new Point.Builder()"));
     }
 
     @Test
@@ -195,7 +195,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        String codec = generated(compilation, "demo.internal.PointProtoCodec");
+        String codec = generated(compilation, "demo.PointProtoCodec");
         assertTrue(codec.contains("new Point()"));
         assertTrue(!codec.contains("Point.builder()"));
     }
@@ -357,7 +357,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.RecordLikeProtoCodec")
+        assertTrue(generated(compilation, "demo.RecordLikeProtoCodec")
             .contains("return new RecordLike(f_zebra, f_middle, f_alpha)"));
     }
 
@@ -378,7 +378,7 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.PairProtoCodec")
+        assertTrue(generated(compilation, "demo.PairProtoCodec")
             .contains("return new Pair(f_second, f_first)"));
     }
 
@@ -399,8 +399,108 @@ class ImmutableProcessorTest {
             }
             """));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "demo.internal.HolderProtoCodec")
+        assertTrue(generated(compilation, "demo.HolderProtoCodec")
             .contains("return new Holder(f_a, f_b)"));
+    }
+
+    @Test
+    void packagePrivateEntitiesConstructorsAndBuildersWork() throws Exception {
+        Compilation pojo = compile(src("demo.LocalPojo", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            class LocalPojo {
+              @ProtoField(number = 1) String name;
+              @ProtoField(number = 2) private int age;
+              LocalPojo() {}
+              int getAge() { return age; }
+              void setAge(int age) { this.age = age; }
+            }
+            """));
+        assertThat(pojo).succeeded();
+        assertTrue(generated(pojo, "demo.LocalPojoProtoCodec").contains("new LocalPojo()"));
+
+        Compilation ctorImmutable = compile(src("demo.LocalPoint", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoCreator;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            class LocalPoint {
+              @ProtoField(number = 1) final int x;
+              @ProtoField(number = 2) final int y;
+              @ProtoCreator
+              LocalPoint(int x, int y) { this.x = x; this.y = y; }
+            }
+            """));
+        assertThat(ctorImmutable).succeeded();
+        assertTrue(generated(ctorImmutable, "demo.LocalPointProtoCodec").contains("return new LocalPoint(f_x, f_y)"));
+
+        Compilation builderImmutable = compile(src("demo.LocalBuilt", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            class LocalBuilt {
+              @ProtoField(number = 1) private final String label;
+              private LocalBuilt(String label) { this.label = label; }
+              String getLabel() { return label; }
+              static Builder builder() { return new Builder(); }
+              static final class Builder {
+                private String label;
+                Builder label(String label) { this.label = label; return this; }
+                LocalBuilt build() { return new LocalBuilt(label); }
+              }
+            }
+            """));
+        assertThat(builderImmutable).succeeded();
+        assertTrue(generated(builderImmutable, "demo.LocalBuiltProtoCodec").contains("LocalBuilt.builder()"));
+    }
+
+    @Test
+    void privateCreatorAndPrivateNestedMessageFail() {
+        Compilation privateCreator = compile(src("demo.BadCreator", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoCreator;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public class BadCreator {
+              @ProtoField(number = 1) private final int x;
+              public int getX() { return x; }
+              @ProtoCreator
+              private BadCreator(int x) { this.x = x; }
+            }
+            """));
+        assertThat(privateCreator).hadErrorContaining("cannot be private");
+
+        Compilation privateMessage = compile(src("demo.Outer", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            public class Outer {
+              @ProtoMessage
+              private static class Secret {
+                @ProtoField(number = 1) int x;
+              }
+            }
+            """));
+        assertThat(privateMessage).hadErrorContaining("is not accessible from demo");
+
+        Compilation nonStaticInner = compile(src("demo.Outer", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            public class Outer {
+              @ProtoMessage
+              public class Inner {
+                @ProtoField(number = 1) int x;
+              }
+            }
+            """));
+        assertThat(nonStaticInner).hadErrorContaining("non-static inner @ProtoMessage is not supported");
+        assertThat(nonStaticInner).hadErrorCount(1);
     }
 
     private static Compilation compile(JavaFileObject... files) {

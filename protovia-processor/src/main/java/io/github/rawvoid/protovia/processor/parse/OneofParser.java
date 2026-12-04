@@ -153,9 +153,8 @@ final class OneofParser {
             diag.error(origin, "oneof case " + caseType.getSimpleName() + " cannot declare type parameters");
             return null;
         }
-        String codecPkg = Names.codecPackageName(pkg);
-        if (caseType != null && !env.isAccessibleFromCodec(caseType, codecPkg)) {
-            diag.error(origin, "oneof case " + caseType.getSimpleName() + " is not accessible from " + codecPkg);
+        if (caseType != null && !env.isAccessibleFromCodec(caseType, pkg)) {
+            diag.error(origin, "oneof case " + caseType.getSimpleName() + " is not accessible from " + pkg);
             return null;
         }
 

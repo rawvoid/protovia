@@ -188,7 +188,6 @@ final class MessageScope {
     }
 
     MessageModel toModel(
-        String codecPackageName,
         String protoPackage,
         String protoMessageName,
         String typeName,
@@ -201,7 +200,6 @@ final class MessageScope {
         return new MessageModel(
             type,
             pkg,
-            codecPackageName,
             protoPackage,
             protoMessageName,
             typeName,

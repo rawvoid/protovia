@@ -186,12 +186,12 @@ final class FieldResolver {
         CollectionKind collectionKind = CollectionKind.NONE;
         boolean copyConstructor = false;
         if (!array) {
-            impl = env.collectionImpl(type, element, origin, Names.codecPackageName(pkg), diag);
+            impl = env.collectionImpl(type, element, origin, pkg, diag);
             if (impl == null) {
                 return null;
             }
             collectionKind = env.collectionKind(type);
-            copyConstructor = env.hasPublicCopyConstructor(impl, type);
+            copyConstructor = env.hasAccessibleCopyConstructor(impl, type, pkg);
         }
         boolean packed = ann.packed() && isPackable(element);
         var builder = FieldModel.builder()
@@ -268,7 +268,7 @@ final class FieldResolver {
             diag.error(origin, "map key of field '" + name + "' must be an integral type, bool, or string");
             return null;
         }
-        TypeElement impl = env.mapImpl(type, origin, Names.codecPackageName(pkg), diag);
+        TypeElement impl = env.mapImpl(type, origin, pkg, diag);
         if (impl == null) {
             return null;
         }
@@ -286,7 +286,7 @@ final class FieldResolver {
             .javaType(type)
             .implTypeName(impl.getQualifiedName().toString())
             .implType(impl)
-            .implCopyConstructor(env.hasPublicCopyConstructor(impl, type))
+            .implCopyConstructor(env.hasAccessibleCopyConstructor(impl, type, pkg))
             .mapKey(key)
             .mapValue(value)
             .origin(origin)

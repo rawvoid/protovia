@@ -100,7 +100,7 @@ final class ConstructionResolver {
             return null;
         }
 
-        Instantiation annotatedBuilder = explicitBuilder(type, members, explicitErrors);
+        Instantiation annotatedBuilder = explicitBuilder(type, members, scope.pkg, explicitErrors);
         if (annotatedBuilder != null) {
             return annotatedBuilder;
         }
@@ -111,11 +111,11 @@ final class ConstructionResolver {
             return null;
         }
 
-        if (mutable(type, members)) {
+        if (env.hasAccessibleNoArgConstructor(type, scope.pkg) && allWritable(members)) {
             return Instantiation.MUTABLE;
         }
 
-        Instantiation builder = detectBuilder(type, members, type.getAnnotation(ProtoBuilder.class));
+        Instantiation builder = detectBuilder(type, members, type.getAnnotation(ProtoBuilder.class), scope.pkg);
         if (builder != null) {
             return builder;
         }
@@ -141,9 +141,9 @@ final class ConstructionResolver {
             return null;
         }
         diag.error(type, "@ProtoMessage class " + type.getSimpleName()
-            + " cannot be instantiated: need a public no-arg constructor and setters, "
-            + "a public all-args constructor or @ProtoCreator factory matching proto members, "
-            + "or a public builder()");
+            + " cannot be instantiated: need an accessible no-arg constructor and setters, "
+            + "an accessible all-args constructor or @ProtoCreator factory matching proto members, "
+            + "or an accessible builder()");
         return null;
     }
 
@@ -196,8 +196,8 @@ final class ConstructionResolver {
             return null;
         }
         ExecutableElement exec = marked.getFirst();
-        if (!exec.getModifiers().contains(Modifier.PUBLIC)) {
-            errors.add("@ProtoCreator " + exec.getSimpleName() + " must be public");
+        if (exec.getModifiers().contains(Modifier.PRIVATE)) {
+            errors.add("@ProtoCreator " + exec.getSimpleName() + " cannot be private");
             return null;
         }
         if (exec.getKind() == ElementKind.METHOD) {
@@ -224,15 +224,16 @@ final class ConstructionResolver {
     private Instantiation explicitBuilder(
         TypeElement type,
         List<ProtoMember> members,
+        String codecPkg,
         List<String> errors) {
         ProtoBuilder ann = type.getAnnotation(ProtoBuilder.class);
         if (ann == null) {
             return null;
         }
-        Instantiation builder = detectBuilder(type, members, ann);
+        Instantiation builder = detectBuilder(type, members, ann, codecPkg);
         if (builder == null) {
             errors.add("@ProtoBuilder on " + type.getSimpleName()
-                + " did not match a public builder factory/class with setters for every proto member");
+                + " did not match an accessible builder factory/class with setters for every proto member");
         }
         return builder;
     }
@@ -249,10 +250,7 @@ final class ConstructionResolver {
         return new Instantiation.Constructor(List.copyOf(slots));
     }
 
-    private boolean mutable(TypeElement type, List<ProtoMember> members) {
-        if (!hasPublicNoArg(type)) {
-            return false;
-        }
+    private static boolean allWritable(List<ProtoMember> members) {
         for (ProtoMember member : members) {
             if (!writable(member)) {
                 return false;
@@ -267,10 +265,7 @@ final class ConstructionResolver {
         List<String> ambiguousErrors) {
         List<List<Instantiation.Slot>> matches = new ArrayList<>();
         for (ExecutableElement ctor : ElementFilter.constructorsIn(type.getEnclosedElements())) {
-            if (!ctor.getModifiers().contains(Modifier.PUBLIC)) {
-                continue;
-            }
-            if (ctor.getParameters().isEmpty()) {
+            if (ctor.getModifiers().contains(Modifier.PRIVATE) || ctor.getParameters().isEmpty()) {
                 continue;
             }
             List<Instantiation.Slot> slots = bindParameters(ctor, members, new ArrayList<>(), ambiguousErrors);
@@ -292,7 +287,7 @@ final class ConstructionResolver {
         List<Instantiation.Slot> matchedSlots = null;
         int matchCount = 0;
         for (ExecutableElement method : ElementFilter.methodsIn(type.getEnclosedElements())) {
-            if (!method.getModifiers().contains(Modifier.PUBLIC)
+            if (method.getModifiers().contains(Modifier.PRIVATE)
                 || !method.getModifiers().contains(Modifier.STATIC)
                 || method.getParameters().isEmpty()
                 || !returnsMessage(method, type)
@@ -316,45 +311,42 @@ final class ConstructionResolver {
         return new Instantiation.Factory(matchedMethod.getSimpleName().toString(), matchedSlots);
     }
 
-    private Instantiation detectBuilder(TypeElement type, List<ProtoMember> members, ProtoBuilder ann) {
+    private Instantiation detectBuilder(
+        TypeElement type, List<ProtoMember> members, ProtoBuilder ann, String codecPkg) {
         String factoryMethod = ann == null ? "builder" : ann.builderMethod();
         String nestedClass = ann == null ? "Builder" : ann.builderClass();
         String buildMethod = ann == null ? "build" : ann.buildMethod();
         String setterPrefix = ann == null ? "" : ann.setterPrefix();
 
-        TypeMirror builderType = null;
+        TypeElement builderElement = null;
         String factory = null;
         String nested = null;
 
         if (factoryMethod != null && !factoryMethod.isEmpty()) {
-            ExecutableElement start = findPublicStatic(type, factoryMethod, 0);
+            ExecutableElement start = findNonPrivateStatic(type, factoryMethod, 0);
             if (start != null) {
-                builderType = start.getReturnType();
-                factory = factoryMethod;
+                TypeElement candidate = env.asTypeElement(env.types.erasure(start.getReturnType()));
+                if (candidate != null && env.isAccessibleFromCodec(candidate, codecPkg)) {
+                    builderElement = candidate;
+                    factory = factoryMethod;
+                }
             }
         }
-        if (builderType == null && nestedClass != null && !nestedClass.isEmpty()) {
+        if (builderElement == null && nestedClass != null && !nestedClass.isEmpty()) {
             TypeElement nestedType = findNested(type, nestedClass);
             if (nestedType != null
-                && nestedType.getModifiers().contains(Modifier.PUBLIC)
-                && hasPublicNoArg(nestedType)) {
-                builderType = nestedType.asType();
+                && env.isAccessibleFromCodec(nestedType, codecPkg)
+                && env.hasAccessibleNoArgConstructor(nestedType, codecPkg)) {
+                builderElement = nestedType;
                 nested = nestedClass;
             }
         }
-        if (builderType == null) {
-            return null;
-        }
-        TypeElement builderElement = env.asTypeElement(env.types.erasure(builderType));
-        if (builderElement == null) {
-            return null;
-        }
-        if (!hasBuildMethod(builderElement, buildMethod, type)) {
+        if (builderElement == null || !hasBuildMethod(builderElement, buildMethod, type, codecPkg)) {
             return null;
         }
         List<Instantiation.BuilderBinding> bindings = new ArrayList<>();
         for (ProtoMember member : members) {
-            String setter = findBuilderSetter(builderElement, member, setterPrefix);
+            String setter = findBuilderSetter(builderElement, member, setterPrefix, codecPkg);
             if (setter == null) {
                 return null;
             }
@@ -438,10 +430,10 @@ final class ConstructionResolver {
         return List.copyOf(slots);
     }
 
-    private String findBuilderSetter(TypeElement builder, ProtoMember member, String prefix) {
+    private String findBuilderSetter(TypeElement builder, ProtoMember member, String prefix, String codecPkg) {
         List<String> names = setterNames(member.name, prefix);
         for (String name : names) {
-            ExecutableElement match = findSetterOnHierarchy(builder, name, member.type);
+            ExecutableElement match = findSetterOnHierarchy(builder, name, member.type, codecPkg);
             if (match != null) {
                 return match.getSimpleName().toString();
             }
@@ -449,12 +441,13 @@ final class ConstructionResolver {
         return null;
     }
 
-    private ExecutableElement findSetterOnHierarchy(TypeElement builder, String name, TypeMirror propertyType) {
+    private ExecutableElement findSetterOnHierarchy(
+        TypeElement builder, String name, TypeMirror propertyType, String codecPkg) {
         TypeElement current = builder;
         while (current != null) {
             for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 if (method.getModifiers().contains(Modifier.STATIC)
-                    || method.getModifiers().contains(Modifier.PRIVATE)
+                    || !env.isMemberAccessibleFromCodec(method, codecPkg)
                     || !method.getSimpleName().contentEquals(name)
                     || method.getParameters().size() != 1) {
                     continue;
@@ -468,12 +461,12 @@ final class ConstructionResolver {
         return null;
     }
 
-    private boolean hasBuildMethod(TypeElement builder, String buildMethod, TypeElement message) {
+    private boolean hasBuildMethod(TypeElement builder, String buildMethod, TypeElement message, String codecPkg) {
         TypeElement current = builder;
         while (current != null) {
             for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 if (method.getModifiers().contains(Modifier.STATIC)
-                    || method.getModifiers().contains(Modifier.PRIVATE)
+                    || !env.isMemberAccessibleFromCodec(method, codecPkg)
                     || !method.getSimpleName().contentEquals(buildMethod)
                     || !method.getParameters().isEmpty()) {
                     continue;
@@ -499,9 +492,9 @@ final class ConstructionResolver {
         return element;
     }
 
-    private ExecutableElement findPublicStatic(TypeElement type, String name, int arity) {
+    private ExecutableElement findNonPrivateStatic(TypeElement type, String name, int arity) {
         for (ExecutableElement method : ElementFilter.methodsIn(type.getEnclosedElements())) {
-            if (method.getModifiers().contains(Modifier.PUBLIC)
+            if (!method.getModifiers().contains(Modifier.PRIVATE)
                 && method.getModifiers().contains(Modifier.STATIC)
                 && method.getSimpleName().contentEquals(name)
                 && method.getParameters().size() == arity) {
@@ -540,17 +533,6 @@ final class ConstructionResolver {
         return env.types.isSameType(erased, expected)
             || env.types.isAssignable(erased, expected)
             || env.types.isSubtype(erased, expected);
-    }
-
-    private static boolean hasPublicNoArg(TypeElement type) {
-        boolean sawCtor = false;
-        for (ExecutableElement ctor : ElementFilter.constructorsIn(type.getEnclosedElements())) {
-            sawCtor = true;
-            if (ctor.getParameters().isEmpty() && ctor.getModifiers().contains(Modifier.PUBLIC)) {
-                return true;
-            }
-        }
-        return !sawCtor;
     }
 
     private static boolean writable(ProtoMember member) {

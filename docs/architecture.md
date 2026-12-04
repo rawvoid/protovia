@@ -8,7 +8,7 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
         │  javac + APT (protovia-processor, Isolating)
         ├───────────────────────────────────────►  SOURCE_OUTPUT/proto/<path>.proto (+ optional -Aprotovia.protoOut)
         ▼
-  <pkg>.internal.<Type>ProtoCodec.INSTANCE  (zero entity reflection, zero Unsafe)
+  <pkg>.<Type>ProtoCodec.INSTANCE  (zero entity reflection, zero Unsafe)
         │
         ▼
   ProtoWriter / ProtoReader / Utf8 / SizeCache  (hand-written proto3 wire engine)
@@ -39,7 +39,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - `ProtoConfig` is immutable and thread-safe (`Protovia.withLimits(maxMessageSize, maxDepth)` / `Protovia.config()` / `ProtoConfig.of(...)`), enabling isolated per-call or multi-tenant limits without mutating global state.
   - Both expose the full API surface: `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`. `ProtoAny.unpack(codec, ProtoConfig)` also enforces custom limits.
 - **`CodecLookup`**:
-  - Resolves `com.example.User` → `com.example.internal.UserProtoCodec.INSTANCE` (nested types: `Outer$InnerProtoCodec`).
+  - Resolves `com.example.User` → `com.example.UserProtoCodec.INSTANCE` (nested types: `com.example.Outer$InnerProtoCodec`).
   - Built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) live in an immutable `BUILTINS` map.
   - Resolved codecs are cached in a `ClassValue<ProtoCodec<?>>` for lock-free hot reads while still allowing dynamically loaded `ClassLoader`s to be garbage-collected.
   - Manual overrides registered via `Protovia.register(type, codec)` live in a separate `OVERRIDES` `ConcurrentHashMap` guarded by a `volatile boolean hasOverrides` fast path (zero map lookup when no override is registered).
@@ -69,7 +69,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - Decoding follows `protobuf-java` 4.36's `ServerProcessor` strategy: delegate directly to JDK `new String(buf, offset, length, UTF_8)`, and only if `U+FFFD` appears in the result, verify round-trip UTF-8 bytes via `Arrays.equals` to reject malformed byte sequences with `ProtoException`.
 - **Unboxed collections & mutability**:
   - `protovia-core` provides 5 specialized `RandomAccess` primitive lists (`IntArrayList`, `LongArrayList`, `FloatArrayList`, `DoubleArrayList`, `BooleanArrayList`) with lazy empty backing arrays, O(1) `clear()`, O(N) `removeRange`, and zero-boxing `equals`/`hashCode`/`indexOf`/`lastIndexOf`/`contains`.
-  - `ProtoLists` supplies PECS-bounded `ensureMutableList`/`Set`/`Collection`/`Map` and `ensureMutablePrimitiveList` across standard interfaces (`List`, `Set`, `SortedSet`, `NavigableSet`, `Collection`, `Map`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`) and concrete mutable implementations with a public no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …).
+  - `ProtoLists` supplies PECS-bounded `ensureMutableList`/`Set`/`Collection`/`Map` and `ensureMutablePrimitiveList` across standard interfaces (`List`, `Set`, `SortedSet`, `NavigableSet`, `Collection`, `Map`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`) and concrete mutable implementations with an accessible no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …).
   - Decoded collections are mutable and owned by the entity; absent repeated/map fields decode to empty collections rather than `null` (array fields remain `null`).
 - **Packed validation & anti-amplification**:
   - Fixed-width packed repeated fields validate alignment before reading (`(_rem & 3) != 0` for 4-byte types, `(_rem & 7) != 0` for 8-byte types → `ProtoException.truncated`) and pre-allocate exact element counts (`_rem >>> 2`, `_rem >>> 3`; `bool` uses `remaining`).
@@ -100,7 +100,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 3. **`FieldResolver` / `OneofParser` / `AdapterResolver` / `TypeEnv` / `ConstructionResolver`**:
    - Resolves adapters in strict precedence (highest to lowest): field / oneof case → leaf `@ProtoMessage` `@ProtoAdapters` → mixin superclasses (near to far) → leaf `package-info` `@ProtoAdapters` → `@ProtoAdapted` on `J` → built-in WKT/scalar mapping.
    - Resolves `@ProtoOneof.Case` solely from member annotations (`sealed`/`permits` is optional syntax sugar only), enforcing non-overlapping case types and throwing `ProtoException` on unmatched runtime values.
-   - Binds immutable construction paths in order: `@ProtoCreator` → `@ProtoBuilder` → `builder()`/`build()` → public all-args constructor/factory. Without `-parameters`, positional binding is allowed only when parameter-to-field type assignment is unambiguous (rejecting silent cross-position swaps).
+   - Binds immutable construction paths in order: `@ProtoCreator` → `@ProtoBuilder` → `builder()`/`build()` → accessible all-args constructor/factory. Without `-parameters`, positional binding is allowed only when parameter-to-field type assignment is unambiguous (rejecting silent cross-position swaps).
 
 ### Code Generation (`protovia-processor/.../gen`)
 

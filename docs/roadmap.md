@@ -52,4 +52,4 @@ Any future work must preserve these invariants:
 
 #### 5. GraalVM Native Image / AOT Support
 - **Use case**: Native-compiled cloud-native services where Protovia's zero-`Unsafe`, compile-time codec architecture is already a natural fit.
-- **Direction**: Document and verify Native Image reachability for `CodecLookup`'s `Class.forName` convention (or provide an optional APT-generated `META-INF/native-image/.../reflect-config.json` registering only `*.internal.*ProtoCodec` classes and their `INSTANCE` field).
+- **Direction**: Document and verify Native Image reachability for `CodecLookup`'s `Class.forName` convention (including Isolating-APT-friendly per-type `META-INF/native-image/.../reflect-config.json` files with `condition.typeReachable` registering only `*ProtoCodec` classes and their `INSTANCE` field, plus optional direct `ProtoCodec<T>` entry-point overloads).

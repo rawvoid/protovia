@@ -56,8 +56,8 @@ class ProtoviaProcessorTest {
                     "public record City(@ProtoField(number = 1) String name) {}"));
 
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.internal.PersonProtoCodec");
-        assertThat(compilation).generatedSourceFile("demo.internal.CityProtoCodec");
+        assertThat(compilation).generatedSourceFile("demo.PersonProtoCodec");
+        assertThat(compilation).generatedSourceFile("demo.CityProtoCodec");
     }
 
     @Test
@@ -73,7 +73,7 @@ class ProtoviaProcessorTest {
                 "public class Bad {",
                 "  @ProtoField(number = 1) private int age;",
                 "}"));
-        assertThat(compilation).hadErrorContaining("needs a public JavaBean getter");
+        assertThat(compilation).hadErrorContaining("needs an accessible JavaBean getter");
     }
 
     @Test
@@ -258,15 +258,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("else if (f_target instanceof Home");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoException");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("unexpected type");
     }
@@ -314,7 +314,7 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getTarget()");
     }
@@ -352,11 +352,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MailProtoCodec")
+            .generatedSourceFile("demo.MailProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_1");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MailProtoCodec")
+            .generatedSourceFile("demo.MailProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_10");
     }
@@ -400,11 +400,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
-            .contains("import other.internal.AddrProtoCodec");
+            .contains("import other.AddrProtoCodec");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("AddrProtoCodec.INSTANCE");
     }
@@ -525,11 +525,11 @@ class ProtoviaProcessorTest {
                     "}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("else if (f_data instanceof Home");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain(" T ");
     }
@@ -553,15 +553,15 @@ class ProtoviaProcessorTest {
                     "  }) T data) {}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxRecordProtoCodec")
+            .generatedSourceFile("demo.BoxRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("Target f_data = existing != null ? existing.data() : null");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxRecordProtoCodec")
+            .generatedSourceFile("demo.BoxRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("return new BoxRecord(");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxRecordProtoCodec")
+            .generatedSourceFile("demo.BoxRecordProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain(" T ");
     }
@@ -587,11 +587,11 @@ class ProtoviaProcessorTest {
                     "}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getData()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
     }
@@ -636,11 +636,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain(" T ");
     }
@@ -664,15 +664,15 @@ class ProtoviaProcessorTest {
                     "}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("Object f_data =");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain(" T ");
     }
@@ -710,11 +710,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("unexpected type");
     }
@@ -734,19 +734,19 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof String");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("readString()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeStringNoTag(_c)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("new String(");
     }
@@ -922,11 +922,11 @@ class ProtoviaProcessorTest {
                     "}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("else if (f_target instanceof Home");
     }
@@ -958,15 +958,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BagProtoCodec")
+            .generatedSourceFile("demo.BagProtoCodec")
             .contentsAsUtf8String()
             .contains("reader.readMessage(AddressProtoCodec.INSTANCE, _cur instanceof Address _prev ? _prev : null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BagProtoCodec")
+            .generatedSourceFile("demo.BagProtoCodec")
             .contentsAsUtf8String()
             .contains("AddressProtoCodec.INSTANCE.writeTo(writer, _c)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BagProtoCodec")
+            .generatedSourceFile("demo.BagProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("new Address(");
     }
@@ -993,19 +993,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlaceProtoCodec")
+            .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()
             .contains("reader.readMessage(CityProtoCodec.INSTANCE, _cur instanceof City _prev ? _prev : null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlaceProtoCodec")
+            .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()
             .contains("CityProtoCodec.INSTANCE.writeTo(writer, _c)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlaceProtoCodec")
+            .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("new City(");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlaceProtoCodec")
+            .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("reader.readString()");
     }
@@ -1051,15 +1051,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Email");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("else if (f_target instanceof Home");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("instanceof Phone");
     }
@@ -1082,15 +1082,15 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof Integer");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeSInt32NoTag");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("readSInt32()");
     }
@@ -1115,15 +1115,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof LocalDate");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire(_c)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire");
     }
@@ -1143,11 +1143,11 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof byte[]");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeBytesNoTag");
     }
@@ -1183,37 +1183,37 @@ class ProtoviaProcessorTest {
                     "}")));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_10");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_11");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ContactProtoCodec")
+            .generatedSourceFile("demo.ContactProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("TAG_1 =");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AliasProtoCodec")
+            .generatedSourceFile("demo.AliasProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_1");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AliasProtoCodec")
+            .generatedSourceFile("demo.AliasProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_2");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AliasProtoCodec")
+            .generatedSourceFile("demo.AliasProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("TAG_10");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AliasProtoCodec")
+            .generatedSourceFile("demo.AliasProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("TAG_11");
     }
 
     @Test
-    void oneofRejectsPackagePrivateCase() {
+    void oneofAllowsSamePackagePrivateCase() {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -1230,7 +1230,8 @@ class ProtoviaProcessorTest {
                     "  @ProtoOneof({ @ProtoOneof.Case(number = 10, of = LocalNote.class) })",
                     "  public Object note;",
                     "}"));
-        assertThat(compilation).hadErrorContaining("is not accessible");
+        assertThat(compilation).succeeded();
+        assertThat(compilation).generatedSourceFile("demo.HolderProtoCodec");
     }
 
     @Test
@@ -1324,11 +1325,11 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EnvProtoCodec")
+            .generatedSourceFile("demo.EnvProtoCodec")
             .contentsAsUtf8String()
             .contains("UnknownFields.newBuilder");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EnvProtoCodec")
+            .generatedSourceFile("demo.EnvProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.merge(reader)");
     }
@@ -1392,19 +1393,19 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("return \"example.v1.Box\";");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("AnyCodec.INSTANCE");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("Int32Value.INSTANCE");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("TimestampCodec.INSTANCE");
     }
@@ -1425,19 +1426,19 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("import io.github.rawvoid.protovia.collect.IntArrayList");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("instanceof IntArrayList");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("IntArrayList::new");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("getInt(_i)");
     }
@@ -1458,11 +1459,11 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("toIntArray()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.NumsProtoCodec")
+            .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
             .contains("toArray(Integer[]::new)");
     }
@@ -1628,27 +1629,27 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("toWire(item)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_1_PACKED");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("fromWire(reader.readInt32())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("ArrayList");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("addInt");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("IntArrayList");
     }
@@ -1672,23 +1673,23 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("toWire(item)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("CodedSize.int32(2, itemWire)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("writeInt32NoTag(itemWire)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("fromWire(reader.readInt32())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("addInt");
     }
@@ -1887,23 +1888,23 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_birthDate != null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("f_birthDate != 0");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("int _wire_3 =");
     }
@@ -1925,15 +1926,15 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 2, adapter = LocalDateEpochDay.class) LocalDate on) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .contains("value.on()");
     }
@@ -1956,19 +1957,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("isPresent()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("birthDate.get()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("birthDate != 0");
     }
@@ -1992,23 +1993,23 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AuditProtoCodec")
+            .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
             .contains("InstantEpochMilli.INSTANCE.toWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AuditProtoCodec")
+            .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
             .contains("InstantEpochMilli.INSTANCE.fromWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AuditProtoCodec")
+            .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
             .contains("writeUInt64NoTag(_wire_2)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AuditProtoCodec")
+            .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
             .contains("TimestampCodec.INSTANCE");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AuditProtoCodec")
+            .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("TimestampCodec.INSTANCE.writeTo(writer, f_created)");
     }
@@ -2045,15 +2046,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeSInt32NoTag");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("CodedSize.sint32");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("readSInt32()");
     }
@@ -2077,30 +2078,30 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("int vWire = LocalDateEpochDay.INSTANCE.toWire(v)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("if (vWire != 0)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("int vWire = 0");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire(vWire)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("fromWire(\"\")");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("fromWire(0)");
-        String source = compilation.generatedSourceFile("demo.internal.HolderProtoCodec")
+        String source = compilation.generatedSourceFile("demo.HolderProtoCodec")
             .orElseThrow()
             .getCharContent(false)
             .toString();
@@ -2147,19 +2148,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("vWire.length != 0");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("if (vWire != 0)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("byte[] vWire = new byte[0]");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("UuidBytes.INSTANCE.fromWire(vWire)");
     }
@@ -2197,31 +2198,31 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("int _wire_10 = LocalDateEpochDay.INSTANCE.toWire(_p)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("if (_p == null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("CodedSize.int32(10, _wire_10)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeRawByte(TAG_10)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("writeInt32NoTag(_wire_10)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("new Born(LocalDateEpochDay.INSTANCE.fromWire(reader.readInt32()))");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("if (_wire_10 != 0)");
     }
@@ -2247,15 +2248,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire(f_birth)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire(f_hired)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire");
     }
@@ -2282,11 +2283,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire(f_birth)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateIso.INSTANCE.toWire(f_hired)");
     }
@@ -2311,7 +2312,7 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire");
     }
@@ -2346,23 +2347,23 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .contains("InstantEpochMilli.INSTANCE.toWire(f_created)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .contains("InstantEpochMilli.INSTANCE.toWire(f_updated)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.EventProtoCodec")
+            .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("TimestampCodec");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.TimedProtoCodec")
+            .generatedSourceFile("demo.TimedProtoCodec")
             .contentsAsUtf8String()
             .contains("TimestampCodec.INSTANCE");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.TimedProtoCodec")
+            .generatedSourceFile("demo.TimedProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("InstantEpochMilli");
     }
@@ -2386,15 +2387,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CounterProtoCodec")
+            .generatedSourceFile("demo.CounterProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_count != null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CounterProtoCodec")
+            .generatedSourceFile("demo.CounterProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("f_count != 0");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CounterProtoCodec")
+            .generatedSourceFile("demo.CounterProtoCodec")
             .contentsAsUtf8String()
             .contains("AlwaysWriteInt.INSTANCE.toWire");
     }
@@ -2440,15 +2441,15 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OrderProtoCodec")
+            .generatedSourceFile("demo.OrderProtoCodec")
             .contentsAsUtf8String()
             .contains("MoneyCents.INSTANCE.toWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OrderProtoCodec")
+            .generatedSourceFile("demo.OrderProtoCodec")
             .contentsAsUtf8String()
             .contains("MoneyCents.INSTANCE.fromWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OrderProtoCodec")
+            .generatedSourceFile("demo.OrderProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_total != null)");
     }
@@ -2551,11 +2552,11 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("UuidString.INSTANCE.toWire");
     }
@@ -2583,22 +2584,22 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("String kWire = \"\"");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("fromWire(\"\")");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("UuidString.INSTANCE.fromWire(kWire)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.fromWire(vWire)");
-        String source = compilation.generatedSourceFile("demo.internal.HolderProtoCodec")
+        String source = compilation.generatedSourceFile("demo.HolderProtoCodec")
             .orElseThrow()
             .getCharContent(false)
             .toString();
@@ -2703,27 +2704,27 @@ class ProtoviaProcessorTest {
                 "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getName()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.setName(");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getActive()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.setActive(");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getTitle()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OverloadedProtoCodec")
+            .generatedSourceFile("demo.OverloadedProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.setTitle(");
     }
@@ -2799,23 +2800,23 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 2) Optional<byte[]> opt) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BlobPojoProtoCodec")
+            .generatedSourceFile("demo.BlobPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_raw != null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BlobPojoProtoCodec")
+            .generatedSourceFile("demo.BlobPojoProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("f_raw.length != 0");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BlobPojoProtoCodec")
+            .generatedSourceFile("demo.BlobPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_opt != null && f_opt.isPresent())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BlobPojoProtoCodec")
+            .generatedSourceFile("demo.BlobPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("Optional.of(reader.readBytes())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BlobRecordProtoCodec")
+            .generatedSourceFile("demo.BlobRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("Optional.of(reader.readBytes())");
     }
@@ -2884,25 +2885,41 @@ class ProtoviaProcessorTest {
                     "@ProtoMessage public class BadList {",
                     "  @ProtoField(number = 1) public NoDefaultList<String> items;",
                     "}"));
-        assertThat(noDefaultCtor).hadErrorContaining("must have a public no-arg constructor");
+        assertThat(noDefaultCtor).hadErrorContaining("must have an accessible no-arg constructor");
 
-        Compilation hiddenList = javac()
+        Compilation localList = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
                 JavaFileObjects.forSourceLines(
-                    "demo.HiddenList",
+                    "demo.LocalList",
                     "package demo;",
                     "import java.util.ArrayList;",
-                    "class HiddenList extends ArrayList<String> {}"),
+                    "class LocalList extends ArrayList<String> {}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.WithLocalList",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "@ProtoMessage public class WithLocalList {",
+                    "  @ProtoField(number = 1) LocalList items;",
+                    "}"));
+        assertThat(localList).succeeded();
+        assertThat(localList).generatedSourceFile("demo.WithLocalListProtoCodec");
+
+        Compilation privateList = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
                 JavaFileObjects.forSourceLines(
                     "demo.BadHidden",
                     "package demo;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.ArrayList;",
                     "@ProtoMessage public class BadHidden {",
-                    "  @ProtoField(number = 1) public HiddenList items;",
+                    "  private static class HiddenList extends ArrayList<String> {}",
+                    "  @ProtoField(number = 1) HiddenList items;",
                     "}"));
-        assertThat(hiddenList).hadErrorContaining("is not accessible from demo.internal");
+        assertThat(privateList).hadErrorContaining("is not accessible from demo");
     }
 
     @Test
@@ -2989,35 +3006,35 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 16) ScoreMap customMap) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsPojoProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoLists.ensureMutableCollection(msg.collection, ArrayList::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsPojoProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoLists.ensureMutableCollection(msg.intCollection, IntArrayList::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsPojoProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoLists.ensureMutableSet(msg.sortedSet, TreeSet::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsPojoProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoLists.ensureMutablePrimitiveList(msg.ints, IntArrayList::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsPojoProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoLists.ensureMutableMap(msg.sortedMap, TreeMap::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsRecordProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("new TreeSet<>(existing.sortedSet())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsRecordProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("customList.addAll(existing.customList())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.AllCollectionsRecordProtoCodec")
+            .generatedSourceFile("demo.AllCollectionsRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("customMap.putAll(existing.customMap())");
     }
@@ -3057,19 +3074,19 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 2) TaggedMap entries) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("items.addAll(existing.items())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("entries.putAll(existing.entries())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("new TaggedList(existing.items())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("new TaggedMap(existing.entries())");
     }
@@ -3257,19 +3274,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CollidingPublicPojoProtoCodec")
+            .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("packedSizeOf_20");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CollidingPublicPojoProtoCodec")
+            .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("packedSizeOf_21");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CollidingPublicPojoProtoCodec")
+            .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("sizeOfEntry_22");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CollidingPublicPojoProtoCodec")
+            .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("sizeOfEntry_23");
     }
@@ -3328,19 +3345,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("numberOf_com_a_Status");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("numberOf_com_b_Status");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("numberOf_com_a_0b_Status");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("numberOf_com_a_b_0Status");
     }
@@ -3402,19 +3419,19 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 4) Optional<Instant> at) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OptPojoProtoCodec")
+            .generatedSourceFile("demo.OptPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_addr != null && f_addr.isPresent())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OptPojoProtoCodec")
+            .generatedSourceFile("demo.OptPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("if (f_status != null && f_status.isPresent())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OptPojoProtoCodec")
+            .generatedSourceFile("demo.OptPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("if (_ev_2 != Status.UNRECOGNIZED)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OptRecordProtoCodec")
+            .generatedSourceFile("demo.OptRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("Instant _msg_4 = f_at.get()");
     }
@@ -3449,19 +3466,19 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 2) byte[][] chunks) {}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BytesPojoProtoCodec")
+            .generatedSourceFile("demo.BytesPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("ByteBuffer.allocate(0)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BytesPojoProtoCodec")
+            .generatedSourceFile("demo.BytesPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("toArray(byte[][]::new)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BytesRecordProtoCodec")
+            .generatedSourceFile("demo.BytesRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("ByteBuffer.allocate(0)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BytesRecordProtoCodec")
+            .generatedSourceFile("demo.BytesRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("toArray(byte[][]::new)");
     }
@@ -3516,23 +3533,23 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("oneof case email payload cannot be null");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("oneof case num payload cannot be null");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("oneof case born payload cannot be null");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("oneof case blob payload cannot be null");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("oneof case count payload cannot be null");
     }
@@ -3628,63 +3645,63 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlainUnknownProtoCodec")
+            .generatedSourceFile("demo.PlainUnknownProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("serializedSizeExcluding");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PlainUnknownProtoCodec")
+            .generatedSourceFile("demo.PlainUnknownProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("writeToExcluding");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("UnknownFields.newBuilder(existing != null ? existing.extra() : null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("UnknownFields f_extra = _ub.build()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeField(1)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeFields(10, 11, 12, 13)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeFields(11, 12, 13)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeFields(10, 12, 13)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeFields(10, 11, 13)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.removeFields(10, 11, 12)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("f_choice = null;");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("serializedSizeExcluding(_excl, _exclN)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.RichRecordProtoCodec")
+            .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("writeToExcluding(writer, _excl, _exclN)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ImmutableWithUnknownProtoCodec")
+            .generatedSourceFile("demo.ImmutableWithUnknownProtoCodec")
             .contentsAsUtf8String()
             .contains("UnknownFields f_extra = _ub.build()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ImmutableWithUnknownProtoCodec")
+            .generatedSourceFile("demo.ImmutableWithUnknownProtoCodec")
             .contentsAsUtf8String()
             .contains("return ImmutableWithUnknown.of(f_status, f_extra)");
     }
@@ -3727,19 +3744,19 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ClosedHolderProtoCodec")
+            .generatedSourceFile("demo.ClosedHolderProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.plain = null;");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ClosedHolderProtoCodec")
+            .generatedSourceFile("demo.ClosedHolderProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.opt = Optional.empty();");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ClosedHolderProtoCodec")
+            .generatedSourceFile("demo.ClosedHolderProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.choice = null;");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ClosedHolderProtoCodec")
+            .generatedSourceFile("demo.ClosedHolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("_ub.removeFields(");
     }
@@ -3802,31 +3819,31 @@ class ProtoviaProcessorTest {
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.SingleCaseRecordProtoCodec")
+            .generatedSourceFile("demo.SingleCaseRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("reader.readMessage(CityProtoCodec.INSTANCE, f_direct instanceof City _prev ? _prev : null)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.SingleCaseRecordProtoCodec")
+            .generatedSourceFile("demo.SingleCaseRecordProtoCodec")
             .contentsAsUtf8String()
             .contains("new CityWrap(reader.readMessage(CityProtoCodec.INSTANCE, f_wrapped instanceof CityWrap _prev ? _prev.city() : null))");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MapHolderWithUnknownProtoCodec")
+            .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
             .contains("readEntry_1(reader, _col_1, _ub)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MapHolderWithUnknownProtoCodec")
+            .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.mergeRange(reader, TAG_1, _entryStart, reader.position())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MapHolderWithUnknownProtoCodec")
+            .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
             .contains("v = reader.readMessage(CityProtoCodec.INSTANCE, v)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MapHolderBareProtoCodec")
+            .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()
             .contains("readEntry_1(reader, _col_1)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.MapHolderBareProtoCodec")
+            .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("mergeRange");
     }

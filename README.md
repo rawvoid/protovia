@@ -108,7 +108,7 @@ Without that option, the files still land in generated sources as `proto/example
 ## How it works
 
 1. You mark types with `@ProtoMessage` / `@ProtoEnum` and members with `@ProtoField(number = N)`.
-2. At compile time the processor writes `internal.UserProtoCodec` and a `.proto` file under `SOURCE_OUTPUT/proto/` (`example.v1.User` → `proto/example/v1/user.proto`). Nested types become `Outer$InnerProtoCodec`.
+2. At compile time the processor writes `UserProtoCodec` in the same package and a `.proto` file under `SOURCE_OUTPUT/proto/` (`example.v1.User` → `proto/example/v1/user.proto`). Nested types become `Outer$InnerProtoCodec`.
 3. `Protovia.codec(User.class)` loads `UserProtoCodec.INSTANCE` by convention and caches it via `ClassValue`. No reflection on entity fields. The `.proto` is for other languages and docs; the runtime codec does not read it.
 
 Generated codecs:
@@ -120,7 +120,7 @@ Generated codecs:
 - decode a repeated / map field absent from the wire as an empty collection, never `null` (array-typed repeated fields stay `null`)
 - skip unknown fields (or capture and write them back via `@ProtoUnknown UnknownFields`)
 
-**Decoded collections are mutable.** A repeated / map field is decoded into a mutable implementation chosen for the declared type — `ArrayList` (or `protovia-core`'s specialized primitive `*ArrayList` for repeated primitive scalars) for `List`/`Collection`, `LinkedHashSet` for `Set`, `TreeSet` for `SortedSet`/`NavigableSet`, `LinkedHashMap` for `Map`, `TreeMap` for `SortedMap`/`NavigableMap`, `ConcurrentHashMap`/`ConcurrentSkipListMap` for `ConcurrentMap`/`ConcurrentNavigableMap`, or the declared concrete mutable type directly (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …) when it exposes a public no-arg constructor — and the entity owns it. This differs from `protobuf-java`, where `Message` getters return read-only collections and all mutation goes through a `Builder`. Protovia decodes into user-owned entities, so modifying a decoded collection in place is valid. If you need a frozen collection, copy or wrap it in the model itself, for example in a record compact constructor (`tags = List.copyOf(tags)`), a setter, or with `Collections.unmodifiableList(...)`.
+**Decoded collections are mutable.** A repeated / map field is decoded into a mutable implementation chosen for the declared type — `ArrayList` (or `protovia-core`'s specialized primitive `*ArrayList` for repeated primitive scalars) for `List`/`Collection`, `LinkedHashSet` for `Set`, `TreeSet` for `SortedSet`/`NavigableSet`, `LinkedHashMap` for `Map`, `TreeMap` for `SortedMap`/`NavigableMap`, `ConcurrentHashMap`/`ConcurrentSkipListMap` for `ConcurrentMap`/`ConcurrentNavigableMap`, or the declared concrete mutable type directly (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …) when it exposes an accessible no-arg constructor — and the entity owns it. This differs from `protobuf-java`, where `Message` getters return read-only collections and all mutation goes through a `Builder`. Protovia decodes into user-owned entities, so modifying a decoded collection in place is valid. If you need a frozen collection, copy or wrap it in the model itself, for example in a record compact constructor (`tags = List.copyOf(tags)`), a setter, or with `Collections.unmodifiableList(...)`.
 
 ## Type mapping
 
@@ -145,7 +145,7 @@ Generated codecs:
 | `Map<K, V>`                                               | `map`                                 | `keyType` / `valueType`                   |
 | `Optional<T>`                                             | proto3 `optional T`                   |                                           |
 
-Map keys must be integral, `bool`, or `string`. Field numbers are **required** and must stay stable. Concrete mutable collections/maps with a public no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …), sorted/concurrent interfaces (`SortedSet`, `NavigableSet`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`), `byte[][]` (`repeated bytes`), `Map<K, ByteBuffer>`, and `Optional<byte[]>` / `@ProtoField(optional = true) byte[]` are all supported.
+Map keys must be integral, `bool`, or `string`. Field numbers are **required** and must stay stable. Concrete mutable collections/maps with an accessible no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …), sorted/concurrent interfaces (`SortedSet`, `NavigableSet`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`), `byte[][]` (`repeated bytes`), `Map<K, ByteBuffer>`, and `Optional<byte[]>` / `@ProtoField(optional = true) byte[]` are all supported.
 
 **Export names.** Wire uses numbers only. `.proto` field names default to the Java member (or the oneof-case rule below). Override with `@ProtoField(name = …)`, `@ProtoOneof(name = …)`, or `@ProtoOneof.Case(name = …)`. There is no automatic snake_case for fields. Names must be proto identifiers and cannot be keywords (`string`, `message`, …).
 
@@ -345,20 +345,20 @@ private Event event;
 
 **POJO (mutable)**
 
-- Public no-arg constructor
-- Each `@ProtoField` needs a JavaBean getter+setter, or a non-final public field
+- Accessible no-arg constructor (public or package-private)
+- Each `@ProtoField` needs an accessible JavaBean getter+setter, or a non-final accessible field
 - Unannotated members are ignored
 - Preferred when both a JavaBean path and a builder / all-args constructor exist
 
 **Immutable class**
 
-- Public getters (or public fields) for encode
-- Decode uses one public construction path, chosen in this order:
+- Accessible getters (or accessible fields) for encode
+- Decode uses one accessible construction path, chosen in this order:
   1. `@ProtoCreator` constructor or static factory
   2. `@ProtoBuilder` (non-standard `builder()` / setter names)
   3. `builder()` + `build()` + a setter per proto member (Lombok `@Builder` / `@SuperBuilder`, handwritten)
-  4. Public all-args constructor or public static factory whose parameters match proto members (without `-parameters`, positional binding requires unambiguous parameter types)
-- Generated codecs live in `*.internal`, so the constructor / factory / `builder()` must be **public**. Lombok `@Value` defaults to a private constructor — use `@Builder`, `@Value(staticConstructor = "of")`, or `@AllArgsConstructor(access = PUBLIC)`
+  4. Accessible all-args constructor or static factory whose parameters match proto members (without `-parameters`, positional binding requires unambiguous parameter types)
+- Generated codecs live in the entity's own package, so package-private entities, fields, getters/setters, constructors, factories, and builders work directly (`private` members remain inaccessible)
 - `mergeFrom` returns a new instance
 
 **Record**
@@ -378,7 +378,7 @@ private Event event;
 - A concrete `@ProtoMessage` class may extend a non-message class or abstract class. Superclass `@ProtoField` / `@ProtoOneof` / `@ProtoUnknown` members are merged into the leaf codec as one flat proto3 message.
 - The superclass must **not** be `@ProtoMessage`. No codec is generated for it; this is not wire polymorphism.
 - Duplicate field numbers, proto export names, or Java property names across the hierarchy fail compilation. There is no override and no same-name coexistence.
-- Inherited members need a public getter (and a public setter when the leaf is a mutable JavaBean) or a public field (the generated codec lives in `.internal`). Field access casts to the superclass, so that type must be public; a package-private mixin must expose public getters (and setters if mutable). An immutable leaf must bind inherited properties on its constructor, factory, or builder.
+- Inherited members must be accessible from the leaf's package: same-package mixins may use package-private, `protected`, or `public` fields/getters/setters; cross-package mixins need `public` getters (and `public` setters when mutable) or a `public` field on a `public` superclass. An immutable leaf must bind inherited properties on its constructor, factory, or builder.
 - Generic bases work when the leaf binds the type arguments (`class UserPage extends PageResult<User> {}`). Raw / wildcard superclasses fail.
 - Prefer numbers 1–15 on shared bases, 16+ on leaves. If you change only annotations on a superclass and the leaf codec does not rebuild, clean rebuild (Isolating APT).
 
