@@ -199,7 +199,7 @@ final class TypeEnv {
         TypeElement element = asTypeElement(type);
         if (element == null) {
             diag.error(origin, "unsupported collection type " + type
-                + "; use List, Set, SortedSet, Collection, or a concrete mutable collection with a public no-arg constructor");
+                + "; use List, Set, SortedSet, Collection, or a concrete mutable collection with an accessible no-arg constructor");
             return null;
         }
         String qn = element.getQualifiedName().toString();
@@ -219,15 +219,15 @@ final class TypeEnv {
                     + " is not accessible from " + codecPkg);
                 return null;
             }
-            if (!hasPublicNoArgConstructor(element)) {
+            if (!hasAccessibleNoArgConstructor(element, codecPkg)) {
                 diag.error(origin, "collection type " + element.getSimpleName()
-                    + " must have a public no-arg constructor");
+                    + " must have an accessible no-arg constructor");
                 return null;
             }
             return element;
         }
         diag.error(origin, "unsupported collection type " + element.getSimpleName()
-            + "; use List, Set, SortedSet, Collection, or a concrete mutable collection with a public no-arg constructor");
+            + "; use List, Set, SortedSet, Collection, or a concrete mutable collection with an accessible no-arg constructor");
         return null;
     }
 
@@ -239,7 +239,7 @@ final class TypeEnv {
         TypeElement element = asTypeElement(type);
         if (element == null) {
             diag.error(origin, "unsupported map type " + type
-                + "; use Map, SortedMap, NavigableMap, ConcurrentMap, or a concrete mutable map with a public no-arg constructor");
+                + "; use Map, SortedMap, NavigableMap, ConcurrentMap, or a concrete mutable map with an accessible no-arg constructor");
             return null;
         }
         String qn = element.getQualifiedName().toString();
@@ -261,37 +261,37 @@ final class TypeEnv {
                     + " is not accessible from " + codecPkg);
                 return null;
             }
-            if (!hasPublicNoArgConstructor(element)) {
+            if (!hasAccessibleNoArgConstructor(element, codecPkg)) {
                 diag.error(origin, "map type " + element.getSimpleName()
-                    + " must have a public no-arg constructor");
+                    + " must have an accessible no-arg constructor");
                 return null;
             }
             return element;
         }
         diag.error(origin, "unsupported map type " + element.getSimpleName()
-            + "; use Map, SortedMap, NavigableMap, ConcurrentMap, or a concrete mutable map with a public no-arg constructor");
+            + "; use Map, SortedMap, NavigableMap, ConcurrentMap, or a concrete mutable map with an accessible no-arg constructor");
         return null;
     }
 
-    static boolean hasPublicNoArgConstructor(TypeElement type) {
+    boolean hasAccessibleNoArgConstructor(TypeElement type, String codecPkg) {
         boolean sawCtor = false;
         for (ExecutableElement ctor : ElementFilter.constructorsIn(type.getEnclosedElements())) {
             sawCtor = true;
-            if (ctor.getParameters().isEmpty() && ctor.getModifiers().contains(Modifier.PUBLIC)) {
+            if (ctor.getParameters().isEmpty() && isMemberAccessibleFromCodec(ctor, codecPkg)) {
                 return true;
             }
         }
-        return !sawCtor && type.getModifiers().contains(Modifier.PUBLIC);
+        return !sawCtor && isAccessibleFromCodec(type, codecPkg);
     }
 
-    boolean hasPublicCopyConstructor(TypeElement impl, TypeMirror declaredType) {
+    boolean hasAccessibleCopyConstructor(TypeElement impl, TypeMirror declaredType, String codecPkg) {
         if (impl == null || !(declaredType instanceof DeclaredType declared)) {
             return false;
         }
         boolean sameRaw = types.isSameType(types.erasure(declaredType), types.erasure(impl.asType()));
         TypeMirror targetErasure = isMap(declaredType) ? mapType : collectionType;
         for (ExecutableElement ctor : ElementFilter.constructorsIn(impl.getEnclosedElements())) {
-            if (!ctor.getModifiers().contains(Modifier.PUBLIC) || ctor.getParameters().size() != 1) {
+            if (!isMemberAccessibleFromCodec(ctor, codecPkg) || ctor.getParameters().size() != 1) {
                 continue;
             }
             if (sameRaw) {
@@ -381,9 +381,24 @@ final class TypeEnv {
     }
 
     /**
-     * Whether a sibling top-level codec in {@code parentPkg} can mention {@code type}.
+     * Whether a top-level codec in {@code codecPkg} can access {@code member}
+     * (field, method, or constructor) directly.
      */
-    boolean isAccessibleFromCodec(TypeElement type, String parentPkg) {
+    boolean isMemberAccessibleFromCodec(Element member, String codecPkg) {
+        Set<Modifier> mods = member.getModifiers();
+        if (mods.contains(Modifier.PRIVATE)) {
+            return false;
+        }
+        if (mods.contains(Modifier.PUBLIC)) {
+            return true;
+        }
+        return Names.packageName(member).equals(codecPkg);
+    }
+
+    /**
+     * Whether a sibling top-level codec in {@code codecPkg} can mention {@code type}.
+     */
+    boolean isAccessibleFromCodec(TypeElement type, String codecPkg) {
         Element current = type;
         while (current instanceof TypeElement te) {
             if (te.getModifiers().contains(Modifier.PRIVATE)) {
@@ -394,7 +409,7 @@ final class TypeEnv {
                 return false;
             }
             if (!te.getModifiers().contains(Modifier.PUBLIC)
-                && !Names.packageName(te).equals(parentPkg)) {
+                && !Names.packageName(te).equals(codecPkg)) {
                 return false;
             }
             current = enclosing;

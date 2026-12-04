@@ -32,8 +32,8 @@ public final class Names {
     private Names() {
     }
 
-    public static String packageName(TypeElement type) {
-        Element e = type;
+    public static String packageName(Element element) {
+        Element e = element;
         while (e != null && e.getKind() != ElementKind.PACKAGE) {
             e = e.getEnclosingElement();
         }
@@ -51,23 +51,12 @@ public final class Names {
         return packageName(type);
     }
 
-    public static String codecPackageName(TypeElement type) {
-        return codecPackageName(packageName(type));
-    }
-
-    public static String codecPackageName(String entityPackage) {
-        return entityPackage.isEmpty() ? "internal" : entityPackage + ".internal";
-    }
-
     public static String binaryName(Elements elements, TypeElement type) {
         return elements.getBinaryName(type).toString();
     }
 
     public static String codecFqcn(Elements elements, TypeElement type) {
-        String binaryName = binaryName(elements, type);
-        String pkg = packageName(type);
-        String typePart = pkg.isEmpty() ? binaryName : binaryName.substring(pkg.length() + 1);
-        return codecPackageName(pkg) + "." + typePart + "ProtoCodec";
+        return binaryName(elements, type) + "ProtoCodec";
     }
 
     public static String codecSimpleName(Elements elements, TypeElement type) {

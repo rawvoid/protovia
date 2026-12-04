@@ -53,11 +53,11 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getId()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("setId");
     }
@@ -80,11 +80,11 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("((demo.Base) value).id");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("((demo.Base) msg).id");
     }
@@ -117,11 +117,11 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CProtoCodec")
+            .generatedSourceFile("demo.CProtoCodec")
             .contentsAsUtf8String()
             .contains("((demo.A) value).createdAt");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.CProtoCodec")
+            .generatedSourceFile("demo.CProtoCodec")
             .contentsAsUtf8String()
             .contains("((demo.B) value).tenant");
     }
@@ -155,7 +155,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.ItemPageProtoCodec")
+            .generatedSourceFile("demo.ItemPageProtoCodec")
             .contentsAsUtf8String()
             .contains("ItemProtoCodec");
     }
@@ -191,7 +191,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.LeafProtoCodec")
+            .generatedSourceFile("demo.LeafProtoCodec")
             .contentsAsUtf8String()
             .contains("NodeProtoCodec");
     }
@@ -218,7 +218,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.PersonProtoCodec")
+            .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
             .contains("LocalDateEpochDay.INSTANCE.toWire");
     }
@@ -273,7 +273,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.BoxProtoCodec")
+            .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("TAG_10");
     }
@@ -299,23 +299,23 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("UnknownFields.newBuilder");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("_ub.merge(reader)");
     }
 
     @Test
-    void packagePrivateMixinPublicFieldFails() {
+    void samePackagePrivateMixinFieldWorks() {
         Compilation compilation = compile(
             src("demo.Base", """
                 package demo;
                 import io.github.rawvoid.protovia.annotation.ProtoField;
                 class Base {
-                  @ProtoField(number = 1) public String id;
+                  @ProtoField(number = 1) String id;
                 }
                 """),
             src("demo.User", """
@@ -324,7 +324,35 @@ class InheritanceProcessorTest {
                 @ProtoMessage
                 public class User extends Base {}
                 """));
-        assertThat(compilation).hadErrorContaining("not accessible from demo.internal");
+        assertThat(compilation).succeeded();
+        assertThat(compilation)
+            .generatedSourceFile("demo.UserProtoCodec")
+            .contentsAsUtf8String()
+            .contains("((demo.Base) value).id");
+    }
+
+    @Test
+    void crossPackageInaccessibleMixinFieldFails() {
+        Compilation compilation = compile(
+            src("lib.HiddenBase", """
+                package lib;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                class HiddenBase {
+                  @ProtoField(number = 1) public String id;
+                }
+                """),
+            src("lib.PublicMid", """
+                package lib;
+                public class PublicMid extends HiddenBase {}
+                """),
+            src("demo.User", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import lib.PublicMid;
+                @ProtoMessage
+                public class User extends PublicMid {}
+                """));
+        assertThat(compilation).hadErrorContaining("not accessible from demo");
     }
 
     @Test
@@ -350,11 +378,11 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getId()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("demo.Base");
     }
@@ -381,7 +409,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("((lib.Base) value).n");
     }
@@ -410,7 +438,7 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getN()");
     }
@@ -589,22 +617,23 @@ class InheritanceProcessorTest {
     }
 
     @Test
-    void packagePrivateInheritedFieldFails() {
+    void crossPackageProtectedInheritedFieldFails() {
         Compilation compilation = compile(
-            src("demo.Base", """
-                package demo;
+            src("lib.Base", """
+                package lib;
                 import io.github.rawvoid.protovia.annotation.ProtoField;
                 public class Base {
-                  @ProtoField(number = 1) String id;
+                  @ProtoField(number = 1) protected String id;
                 }
                 """),
             src("demo.User", """
                 package demo;
                 import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import lib.Base;
                 @ProtoMessage
                 public class User extends Base {}
                 """));
-        assertThat(compilation).hadErrorContaining("needs a public JavaBean getter");
+        assertThat(compilation).hadErrorContaining("needs an accessible JavaBean getter");
     }
 
     @Test
@@ -684,11 +713,11 @@ class InheritanceProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.LeafProtoCodec")
+            .generatedSourceFile("demo.LeafProtoCodec")
             .contentsAsUtf8String()
             .contains("value.getData()");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.LeafProtoCodec")
+            .generatedSourceFile("demo.LeafProtoCodec")
             .contentsAsUtf8String()
             .contains("msg.setData(");
     }

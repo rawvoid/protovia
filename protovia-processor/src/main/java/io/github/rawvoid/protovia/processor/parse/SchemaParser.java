@@ -125,6 +125,7 @@ public final class SchemaParser {
             && type.getKind() == ElementKind.CLASS
             && !type.getModifiers().contains(Modifier.STATIC)) {
             diag.error(type, "non-static inner @ProtoMessage is not supported");
+            return null;
         }
 
         boolean record = type.getKind() == ElementKind.RECORD;
@@ -132,6 +133,10 @@ public final class SchemaParser {
         String pkg = Names.packageName(type);
         if (pkg.isEmpty()) {
             diag.error(type, "@ProtoMessage type " + type.getSimpleName() + " cannot be in the default (unnamed) package");
+            return null;
+        }
+        if (!env.isAccessibleFromCodec(type, pkg)) {
+            diag.error(type, "@ProtoMessage type " + type.getSimpleName() + " is not accessible from " + pkg);
             return null;
         }
         String typeName = Names.typeName(type, pkg);
@@ -183,7 +188,6 @@ public final class SchemaParser {
                 return null;
             }
             return scope.toModel(
-                Names.codecPackageName(type),
                 protoPackage,
                 protoMessageName,
                 typeName,
@@ -334,16 +338,16 @@ public final class SchemaParser {
             ? null
             : env.renderType(superType.declared(), "");
         Access access = scanner.resolveAccess(
-            member, methods, superType == null ? null : superType.declared(), inheritedOwner);
+            member, methods, superType == null ? null : superType.declared(), inheritedOwner, scope.pkg);
         if (access == null) {
             return null;
         }
         if (superType != null
             && access.kind() == AccessKind.FIELD
-            && !env.typeVisibleFromCodec(superType.declared(), Names.codecPackageName(scope.type))) {
+            && !env.typeVisibleFromCodec(superType.declared(), scope.pkg)) {
             diag.error(member.origin(), "inherited field '" + member.name()
                 + "' on " + superType.element().getSimpleName()
-                + " is not accessible from " + Names.codecPackageName(scope.type)
+                + " is not accessible from " + scope.pkg
                 + "; make the superclass public, or provide a public getter");
             return null;
         }

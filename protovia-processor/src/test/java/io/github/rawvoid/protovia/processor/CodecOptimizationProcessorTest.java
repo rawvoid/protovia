@@ -85,7 +85,7 @@ class CodecOptimizationProcessorTest {
                     }
                     """));
         assertThat(compilation).succeededWithoutWarnings();
-        String code = generated(compilation, "demo.internal.TaggedProtoCodec");
+        String code = generated(compilation, "demo.TaggedProtoCodec");
         assertTrue(code.contains("writer.writeRawByte(TAG_1);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_13);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_14_PACKED);"));
@@ -198,15 +198,15 @@ class CodecOptimizationProcessorTest {
                     """));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String flat = generated(compilation, "demo.internal.FlatMsgProtoCodec");
+        String flat = generated(compilation, "demo.FlatMsgProtoCodec");
         assertTrue(flat.contains("public boolean needsSizeCache()"));
         assertTrue(flat.contains("return false;"));
         assertTrue(flat.contains("public boolean cachesNestedSizes()"));
 
-        assertFalse(generated(compilation, "demo.internal.HasNestedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.internal.HasMapProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.internal.HasPackedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.internal.HasMsgOneofProtoCodec").contains("needsSizeCache()"));
+        assertFalse(generated(compilation, "demo.HasNestedProtoCodec").contains("needsSizeCache()"));
+        assertFalse(generated(compilation, "demo.HasMapProtoCodec").contains("needsSizeCache()"));
+        assertFalse(generated(compilation, "demo.HasPackedProtoCodec").contains("needsSizeCache()"));
+        assertFalse(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("needsSizeCache()"));
     }
 
     @Test
@@ -234,7 +234,7 @@ class CodecOptimizationProcessorTest {
                 }
                 """));
         assertThat(compilation).succeededWithoutWarnings();
-        String code = generated(compilation, "demo.internal.PackedHolderProtoCodec");
+        String code = generated(compilation, "demo.PackedHolderProtoCodec");
         assertTrue(code.contains("(_rem & 7) != 0"));
         assertTrue(code.contains("(_rem & 3) != 0"));
         assertTrue(code.contains("ProtoLists.ensureDoubleCapacity(_prim, _rem >>> 3)"));
@@ -285,7 +285,7 @@ class CodecOptimizationProcessorTest {
                     }
                     """));
         assertThat(compilation).succeededWithoutWarnings();
-        String code = generated(compilation, "demo.internal.DetMapsProtoCodec");
+        String code = generated(compilation, "demo.DetMapsProtoCodec");
         assertTrue(code.contains("ProtoMaps.sortedEntriesArray(f_plain, Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_1)"));
         assertTrue(code.contains("writer.hasCachedObject() ? writer.takeObject() : ProtoMaps.sortedEntriesArray("));
@@ -348,7 +348,7 @@ class CodecOptimizationProcessorTest {
                 src("demo.WidePojo", sb.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String source = generated(compilation, "demo.internal.WidePojoProtoCodec");
+        String source = generated(compilation, "demo.WidePojoProtoCodec");
         assertTrue(source.contains("_computeSize_0("));
         assertTrue(source.contains("_writeTo_0("));
         assertTrue(source.contains("_readChunk_0("));
@@ -356,8 +356,8 @@ class CodecOptimizationProcessorTest {
         assertTrue(source.contains("_writeUnknown("));
         assertTrue(source.contains("_collectExcludedEnums("));
 
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WidePojoProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WidePojoProtoCodec$_ArrayState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WidePojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WidePojoProtoCodec$_ArrayState.class");
     }
 
     @Test
@@ -405,7 +405,7 @@ class CodecOptimizationProcessorTest {
                 src("demo.WideRecord", sb.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String source = generated(compilation, "demo.internal.WideRecordProtoCodec");
+        String source = generated(compilation, "demo.WideRecordProtoCodec");
         assertTrue(source.contains("private static final class _ReadState"));
         assertTrue(source.contains("_initState_0("));
         assertTrue(source.contains("_readChunk_0("));
@@ -413,8 +413,8 @@ class CodecOptimizationProcessorTest {
         assertTrue(source.contains("_computeSize_0("));
         assertTrue(source.contains("_writeTo_0("));
 
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WideRecordProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WideRecordProtoCodec$_ReadState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WideRecordProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WideRecordProtoCodec$_ReadState.class");
     }
 
     @Test
@@ -499,13 +499,13 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         // 41 enum fields (> CHUNK_SIZE = 40) -> _collectExcludedEnums splits into _collectExcludedEnums_0 / _1.
-        String accessorSource = generated(compilation, "demo.internal.WideAccessorPojoProtoCodec");
+        String accessorSource = generated(compilation, "demo.WideAccessorPojoProtoCodec");
         assertTrue(accessorSource.contains("_collectExcludedEnums_0("));
         assertTrue(accessorSource.contains("_fillAbsent_0("));
 
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WideAccessorPojoProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WideBuilderMsgProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/WideBuilderMsgProtoCodec$_ReadState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WideAccessorPojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WideBuilderMsgProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/WideBuilderMsgProtoCodec$_ReadState.class");
     }
 
     @Test
@@ -590,21 +590,21 @@ class CodecOptimizationProcessorTest {
                 src("demo.MediumRecord", rec.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String pojoSrc = generated(compilation, "demo.internal.MediumPojoProtoCodec");
+        String pojoSrc = generated(compilation, "demo.MediumPojoProtoCodec");
         assertFalse(pojoSrc.contains("_readChunk_0("));
         assertFalse(pojoSrc.contains("_computeSize_0("));
         assertFalse(pojoSrc.contains("_writeTo_0("));
         assertFalse(pojoSrc.contains("_ArrayState"));
         assertTrue(pojoSrc.contains("_col_1"));
 
-        String recSrc = generated(compilation, "demo.internal.MediumRecordProtoCodec");
+        String recSrc = generated(compilation, "demo.MediumRecordProtoCodec");
         assertFalse(recSrc.contains("_readChunk_0("));
         assertFalse(recSrc.contains("_computeSize_0("));
         assertFalse(recSrc.contains("_writeTo_0("));
         assertFalse(recSrc.contains("_ReadState"));
 
-        assertAllMethodsUnderLimit(compilation, "demo/internal/MediumPojoProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/MediumRecordProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/MediumPojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/MediumRecordProtoCodec.class");
     }
 
     @Test
@@ -642,20 +642,20 @@ class CodecOptimizationProcessorTest {
                 src("demo.AllPackedDoublesRecord", rec.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String pojoSrc = generated(compilation, "demo.internal.AllPackedDoublesPojoProtoCodec");
+        String pojoSrc = generated(compilation, "demo.AllPackedDoublesPojoProtoCodec");
         assertTrue(pojoSrc.contains("_readChunk_0("));
         assertTrue(pojoSrc.contains("_computeSize_0("));
         assertTrue(pojoSrc.contains("_writeTo_0("));
 
-        String recSrc = generated(compilation, "demo.internal.AllPackedDoublesRecordProtoCodec");
+        String recSrc = generated(compilation, "demo.AllPackedDoublesRecordProtoCodec");
         assertTrue(recSrc.contains("private static final class _ReadState"));
         assertTrue(recSrc.contains("_readChunk_0("));
         assertTrue(recSrc.contains("_computeSize_0("));
         assertTrue(recSrc.contains("_writeTo_0("));
 
-        assertAllMethodsUnderLimit(compilation, "demo/internal/AllPackedDoublesPojoProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/AllPackedDoublesRecordProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/AllPackedDoublesRecordProtoCodec$_ReadState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/AllPackedDoublesPojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/AllPackedDoublesRecordProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/AllPackedDoublesRecordProtoCodec$_ReadState.class");
     }
 
     @Test
@@ -715,10 +715,10 @@ class CodecOptimizationProcessorTest {
                 src("demo.ManyEnumOneofs", sb.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String source = generated(compilation, "demo.internal.ManyEnumOneofsProtoCodec");
+        String source = generated(compilation, "demo.ManyEnumOneofsProtoCodec");
         assertTrue(source.contains("_collectExcludedEnums_0("));
         assertTrue(source.contains("_collectExcludedEnums_1("));
-        assertAllMethodsUnderLimit(compilation, "demo/internal/ManyEnumOneofsProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/ManyEnumOneofsProtoCodec.class");
     }
 
     @Test
@@ -777,14 +777,14 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         for (String name : new String[]{"NestedList80Pojo", "StringArray80Pojo", "AddrArray80Pojo"}) {
-            String src = generated(compilation, "demo.internal." + name + "ProtoCodec");
+            String src = generated(compilation, "demo." + name + "ProtoCodec");
             assertTrue(src.contains("_computeSize_0("), name + " should split computeSize");
             assertTrue(src.contains("_writeTo_0("), name + " should split writeTo");
             assertTrue(src.contains("_readChunk_0("), name + " should split read");
-            assertAllMethodsUnderLimit(compilation, "demo/internal/" + name + "ProtoCodec.class");
+            assertAllMethodsUnderLimit(compilation, "demo/" + name + "ProtoCodec.class");
         }
-        assertAllMethodsUnderLimit(compilation, "demo/internal/StringArray80PojoProtoCodec$_ArrayState.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/AddrArray80PojoProtoCodec$_ArrayState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/StringArray80PojoProtoCodec$_ArrayState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/AddrArray80PojoProtoCodec$_ArrayState.class");
     }
 
     @Test
@@ -820,11 +820,11 @@ class CodecOptimizationProcessorTest {
                 src("demo.DetMap80Pojo", mapPojo.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String src = generated(compilation, "demo.internal.DetMap80PojoProtoCodec");
+        String src = generated(compilation, "demo.DetMap80PojoProtoCodec");
         assertTrue(src.contains("_computeSize_0("));
         assertTrue(src.contains("_writeTo_0("));
         assertTrue(src.contains("_readChunk_0("));
-        assertAllMethodsUnderLimit(compilation, "demo/internal/DetMap80PojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/DetMap80PojoProtoCodec.class");
     }
 
     @Test
@@ -901,19 +901,19 @@ class CodecOptimizationProcessorTest {
                 src("demo.EnumArray26AccessorPojo", enumArrPojo.toString()));
         assertThat(compilation).succeededWithoutWarnings();
 
-        String oneofSrc = generated(compilation, "demo.internal.EnumOneof40PojoProtoCodec");
+        String oneofSrc = generated(compilation, "demo.EnumOneof40PojoProtoCodec");
         assertTrue(oneofSrc.contains("_computeSize_0("));
         assertTrue(oneofSrc.contains("_writeTo_0("));
         assertTrue(oneofSrc.contains("_readChunk_0("));
         assertTrue(oneofSrc.contains("_collectExcludedEnums_0("));
-        assertAllMethodsUnderLimit(compilation, "demo/internal/EnumOneof40PojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/EnumOneof40PojoProtoCodec.class");
 
-        String enumArrSrc = generated(compilation, "demo.internal.EnumArray26AccessorPojoProtoCodec");
+        String enumArrSrc = generated(compilation, "demo.EnumArray26AccessorPojoProtoCodec");
         assertTrue(enumArrSrc.contains("_computeSize_0("));
         assertTrue(enumArrSrc.contains("_writeTo_0("));
         assertTrue(enumArrSrc.contains("_readChunk_0("));
-        assertAllMethodsUnderLimit(compilation, "demo/internal/EnumArray26AccessorPojoProtoCodec.class");
-        assertAllMethodsUnderLimit(compilation, "demo/internal/EnumArray26AccessorPojoProtoCodec$_ArrayState.class");
+        assertAllMethodsUnderLimit(compilation, "demo/EnumArray26AccessorPojoProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/EnumArray26AccessorPojoProtoCodec$_ArrayState.class");
     }
 
     @Test
@@ -1037,11 +1037,11 @@ class CodecOptimizationProcessorTest {
 
         for (String name : new String[]{
             "List40Boundary", "AddrArr40Boundary", "DetMap40Boundary", "EnumOneof20Boundary", "EnumArr20Boundary"}) {
-            String src = generated(compilation, "demo.internal." + name + "ProtoCodec");
+            String src = generated(compilation, "demo." + name + "ProtoCodec");
             assertFalse(src.contains("_computeSize_0("), name + " should stay unsplit at exact 80 units");
             assertFalse(src.contains("_writeTo_0("), name + " should stay unsplit at exact 80 units");
             assertFalse(src.contains("_readChunk_0("), name + " should stay unsplit at exact 80 units");
-            assertAllMethodsUnderLimit(compilation, "demo/internal/" + name + "ProtoCodec.class");
+            assertAllMethodsUnderLimit(compilation, "demo/" + name + "ProtoCodec.class");
         }
     }
 

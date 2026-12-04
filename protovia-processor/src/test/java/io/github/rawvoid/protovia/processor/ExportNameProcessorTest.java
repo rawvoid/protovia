@@ -44,11 +44,11 @@ class ExportNameProcessorTest {
             """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("packedSizeOf_1");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("the_tags");
     }

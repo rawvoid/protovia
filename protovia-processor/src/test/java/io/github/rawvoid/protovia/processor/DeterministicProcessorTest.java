@@ -44,7 +44,7 @@ class DeterministicProcessorTest {
             """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("ProtoMaps");
     }
@@ -65,11 +65,11 @@ class DeterministicProcessorTest {
             """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntriesArray(f_scores, Comparator.naturalOrder())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("f_extra.entrySet()");
     }
@@ -91,11 +91,11 @@ class DeterministicProcessorTest {
             """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntriesArray(f_headers, Comparator.naturalOrder())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("f_blobs.entrySet()");
     }
@@ -125,11 +125,11 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntriesArray(f_inherited, Comparator.naturalOrder())");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntriesArray(f_own, Comparator.naturalOrder())");
     }
@@ -161,7 +161,7 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.UserProtoCodec")
+            .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("ProtoMaps");
     }
@@ -186,7 +186,7 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntries");
     }
@@ -212,7 +212,7 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("ProtoMaps");
     }
@@ -245,11 +245,11 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.OuterProtoCodec")
+            .generatedSourceFile("demo.OuterProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedEntries");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.InnerProtoCodec")
+            .generatedSourceFile("demo.InnerProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("ProtoMaps");
     }
@@ -274,11 +274,11 @@ class DeterministicProcessorTest {
                 """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("UuidString.INSTANCE.toWire(_k)");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("ProtoMaps.sortedAdaptedEntries");
     }
@@ -301,11 +301,11 @@ class DeterministicProcessorTest {
             """));
         assertThat(compilation).succeeded();
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("Long::compareUnsigned");
         assertThat(compilation)
-            .generatedSourceFile("demo.internal.HolderProtoCodec")
+            .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .contains("sortedEntriesArray(f_values, Long::compareUnsigned)");
     }

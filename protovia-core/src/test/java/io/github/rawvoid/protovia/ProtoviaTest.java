@@ -19,7 +19,7 @@ package io.github.rawvoid.protovia;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 import io.github.rawvoid.protovia.support.User;
-import io.github.rawvoid.protovia.support.internal.UserProtoCodec;
+import io.github.rawvoid.protovia.support.UserProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
@@ -496,6 +496,7 @@ class ProtoviaTest {
         assertSame(tempCodec, CodecLookup.get(TempType.class));
 
         CodecLookup.clear();
+        assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
         assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));

@@ -29,8 +29,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Resolves a {@link ProtoCodec} by convention {@code package + ".internal." + TypeName + "ProtoCodec.INSTANCE"},
- * with an optional manual {@link #register(Class, ProtoCodec) override}.
+ * Resolves a {@link ProtoCodec} by convention {@code <TypeName>ProtoCodec.INSTANCE} in the same
+ * package as the entity, with an optional manual {@link #register(Class, ProtoCodec) override}.
  * Generated and well-known codecs are cached per-class via {@link ClassValue} so dynamically loaded
  * classes can be unloaded cleanly, while well-known builtins ({@code Instant}, {@code Duration},
  * {@link ProtoAny}, wrappers) live in an immutable table that is never cleared.
@@ -114,11 +114,7 @@ public final class CodecLookup {
 
     @SuppressWarnings("unchecked")
     private static <T> ProtoCodec<T> loadGenerated(Class<T> type) {
-        String pkg = type.getPackageName();
-        String simpleBinaryName = pkg.isEmpty() ? type.getName() : type.getName().substring(pkg.length() + 1);
-        String codecName = pkg.isEmpty()
-            ? "internal." + simpleBinaryName + "ProtoCodec"
-            : pkg + ".internal." + simpleBinaryName + "ProtoCodec";
+        String codecName = type.getName() + "ProtoCodec";
         try {
             Class<?> codecClass = Class.forName(codecName, true, type.getClassLoader());
             Field instance = codecClass.getField("INSTANCE");

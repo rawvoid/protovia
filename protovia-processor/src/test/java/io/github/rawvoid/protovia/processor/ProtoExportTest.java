@@ -80,7 +80,7 @@ class ProtoExportTest {
                 """));
         assertThat(compilation).succeeded();
         assertTrue(compilation.generatedFile(StandardLocation.CLASS_OUTPUT, "demo/user.proto").isEmpty());
-        assertThat(compilation).generatedSourceFile("demo.internal.UserProtoCodec")
+        assertThat(compilation).generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String().contains("return \"demo.User\"");
         assertEquals("""
             syntax = "proto3";

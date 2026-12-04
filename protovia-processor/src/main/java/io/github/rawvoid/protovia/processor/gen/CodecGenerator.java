@@ -36,9 +36,7 @@ public final class CodecGenerator {
 
     public String generate(MessageModel model) {
         TypeName msgType = messageType(model);
-        ClassName codecType = model.codecPackageName.isEmpty()
-            ? ClassName.get("", model.codecSimpleName)
-            : ClassName.get(model.codecPackageName, model.codecSimpleName);
+        ClassName codecType = ClassName.get(model.packageName, model.codecSimpleName);
 
         TypeSpec.Builder type = TypeSpec.classBuilder(model.codecSimpleName)
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
@@ -86,7 +84,7 @@ public final class CodecGenerator {
         ReadEmitter.emit(type, codecType, model, msgType);
         HelperEmitter.helpers(model, msgType).forEach(type::addMethod);
 
-        JavaFile file = JavaFile.builder(model.codecPackageName, type.build())
+        JavaFile file = JavaFile.builder(model.packageName, type.build())
             .skipJavaLangImports(true)
             .indent("    ")
             .build();
