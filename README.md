@@ -108,7 +108,7 @@ Without that option, the files still land in generated sources as `proto/example
 ## How it works
 
 1. You mark types with `@ProtoMessage` / `@ProtoEnum` and members with `@ProtoField(number = N)`.
-2. At compile time the processor writes `UserProtoCodec` in the same package and a `.proto` file under `SOURCE_OUTPUT/proto/` (`example.v1.User` → `proto/example/v1/user.proto`). Nested types become `Outer$InnerProtoCodec`.
+2. At compile time the processor writes `UserProtoCodec` in the same package, a per-type GraalVM `reflect-config.json` under `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/…`, and a `.proto` file under `SOURCE_OUTPUT/proto/` (`example.v1.User` → `proto/example/v1/user.proto`). Nested types become `Outer$InnerProtoCodec`.
 3. `Protovia.codec(User.class)` loads `UserProtoCodec.INSTANCE` by convention and caches it via `ClassValue`. No reflection on entity fields. The `.proto` is for other languages and docs; the runtime codec does not read it.
 
 Generated codecs:
@@ -443,6 +443,13 @@ User boundedAny = packed.unpack(Protovia.codec(User.class), limits);
 ### Safety limits
 
 Default limits are 64 MiB per message and nesting depth 100. Prefer immutable `ProtoConfig` (`Protovia.withLimits(maxMessageSize, maxDepth)` / `Protovia.config()`) for isolated per-call or multi-tenant limits without mutating global defaults (`Protovia.setMaxMessageSize` / `setMaxDepth`). `ProtoConfig` exposes the same encoding, decoding, merging, `ByteBuffer`, delimited stream, and `Any` operations as `Protovia`; `ProtoAny.unpack(codec, config)` also accepts a `ProtoConfig`.
+
+### GraalVM Native Image
+
+Protovia works out of the box with GraalVM Native Image (JDK 21+):
+
+- **Zero-config convention API (`Protovia.fromBytes(bytes, User.class)`):** For each `@ProtoMessage`, the processor emits an Isolating-APT-safe `META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/reflect-config.json` into `CLASS_OUTPUT`. Each file registers only the generated `*ProtoCodec` class and its `INSTANCE` field (never the entity class) and is guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup" }`. Pass `-Aprotovia.nativeMetadata=false` to disable emitting these files.
+- **Zero-reflection direct codec API:** Every `Protovia.*` and `ProtoConfig.*` operation also accepts a `ProtoCodec<T>` directly as the last argument (`Protovia.toBytes(user, UserProtoCodec.INSTANCE)`, `Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE)`, `limits.readDelimited(in, UserProtoCodec.INSTANCE)`, `Protovia.pack(user, UserProtoCodec.INSTANCE)`, etc.). When an application uses only direct codec overloads, `CodecLookup` is unreachable and GraalVM tree-shakes all reflection metadata and unused codecs completely.
 
 ## Not in this release
 

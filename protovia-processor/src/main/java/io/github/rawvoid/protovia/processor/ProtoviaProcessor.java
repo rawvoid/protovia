@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.processor;
 import io.github.rawvoid.protovia.annotation.ProtoEnum;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.gen.CodecGenerator;
+import io.github.rawvoid.protovia.processor.gen.NativeMetadataWriter;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
@@ -43,7 +44,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Isolating annotation processor that writes {@code XxxProtoCodec} and a
+ * Isolating annotation processor that writes {@code XxxProtoCodec}, a per-type GraalVM
+ * {@code reflect-config.json} under {@code CLASS_OUTPUT/META-INF/native-image/}, and a
  * {@code .proto} file under {@code SOURCE_OUTPUT/proto/} for each
  * {@code @ProtoMessage} / {@code @ProtoEnum}.
  *
@@ -53,13 +55,17 @@ import java.util.Set;
     "io.github.rawvoid.protovia.annotation.ProtoMessage",
     "io.github.rawvoid.protovia.annotation.ProtoEnum"
 })
-@SupportedOptions(ProtoFileWriter.PROTO_OUT_OPTION)
+@SupportedOptions({
+    ProtoFileWriter.PROTO_OUT_OPTION,
+    NativeMetadataWriter.NATIVE_METADATA_OPTION
+})
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class ProtoviaProcessor extends AbstractProcessor {
 
     private final CodecGenerator generator = new CodecGenerator();
     private final Map<String, TypeElement> deferredMessages = new LinkedHashMap<>();
     private ProtoFileWriter protoFiles;
+    private NativeMetadataWriter nativeMetadata;
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
@@ -83,6 +89,9 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         if (protoFiles == null) {
             protoFiles = new ProtoFileWriter(processingEnv);
         }
+        if (nativeMetadata == null) {
+            nativeMetadata = new NativeMetadataWriter(processingEnv);
+        }
 
         for (Element element : roundEnv.getElementsAnnotatedWith(ProtoEnum.class)) {
             if (element instanceof TypeElement type) {
@@ -100,12 +109,12 @@ public final class ProtoviaProcessor extends AbstractProcessor {
             }
         }
         for (TypeElement type : messages.values()) {
-            handleMessage(parser, protoFiles, type);
+            handleMessage(parser, type);
         }
         return false;
     }
 
-    private void handleMessage(SchemaParser parser, ProtoFileWriter protoFiles, TypeElement type) {
+    private void handleMessage(SchemaParser parser, TypeElement type) {
         String fqcn = type.getQualifiedName().toString();
         boolean retry = deferredMessages.containsKey(fqcn);
         MessageModel model = parser.parseMessage(type, !retry);
@@ -117,12 +126,13 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         if (model == null) {
             return;
         }
-        writeCodec(type, model);
+        String codecFqcn = Names.codecFqcn(processingEnv.getElementUtils(), type);
+        writeCodec(type, model, codecFqcn);
+        nativeMetadata.write(type, codecFqcn);
         protoFiles.write(type, model.protoFullName(), ProtoPrinter.print(model));
     }
 
-    private void writeCodec(TypeElement type, MessageModel model) {
-        String fqcn = Names.codecFqcn(processingEnv.getElementUtils(), type);
+    private void writeCodec(TypeElement type, MessageModel model, String fqcn) {
         try {
             JavaFileObject file = processingEnv.getFiler().createSourceFile(fqcn, type);
             try (Writer writer = file.openWriter()) {
