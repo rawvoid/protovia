@@ -244,7 +244,6 @@ final class ConstructionResolver {
             boolean unknown = scope.unknown != null && component.name().equals(scope.unknown.name());
             slots.add(new Instantiation.Slot(
                 Names.safeLocal(component.name()),
-                component.field(),
                 unknown));
         }
         return new Instantiation.Constructor(List.copyOf(slots));
@@ -351,7 +350,7 @@ final class ConstructionResolver {
                 return null;
             }
             bindings.add(new Instantiation.BuilderBinding(
-                setter, member.localName, member.field, member.unknown != null));
+                setter, member.localName, member.unknown != null));
         }
         return new Instantiation.Builder(factory, nested, buildMethod, List.copyOf(bindings));
     }
@@ -425,7 +424,7 @@ final class ConstructionResolver {
     private static List<Instantiation.Slot> toSlots(List<ProtoMember> members) {
         List<Instantiation.Slot> slots = new ArrayList<>(members.size());
         for (ProtoMember member : members) {
-            slots.add(new Instantiation.Slot(member.localName, member.field, member.unknown != null));
+            slots.add(new Instantiation.Slot(member.localName, member.unknown != null));
         }
         return List.copyOf(slots);
     }

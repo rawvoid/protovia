@@ -25,6 +25,7 @@ import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
+import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +40,7 @@ import static io.github.rawvoid.protovia.processor.gen.GenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.oneofCaseType;
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.primitiveListType;
 import static io.github.rawvoid.protovia.processor.gen.ReadMode.collectionCacheVar;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.collectionEnsure;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.fromWire;
@@ -245,7 +247,7 @@ final class FieldReadEmitter {
         if (field.packable()) {
             int width = packedFixedWidth(field.element);
             PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
-            boolean directPrimitive = spec != null && (field.array || javaType(field).equals(spec.listType()));
+            boolean directPrimitive = spec != null && (field.array || javaType(field).equals(primitiveListType(spec)));
             b.beginControlFlow("case $L, $L_PACKED ->", tag, tag);
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
             b.addStatement("int _oldLimit = reader.pushLengthDelimited()");
@@ -295,7 +297,7 @@ final class FieldReadEmitter {
             return;
         }
         if (spec != null) {
-            b.beginControlFlow("if ($L instanceof $T _prim)", target, spec.listType());
+            b.beginControlFlow("if ($L instanceof $T _prim)", target, primitiveListType(spec));
             emitPackedCapacity(b, spec, "_prim", width);
             b.beginControlFlow("while (reader.remaining() > 0)");
             b.addStatement("_prim.$L($L)", spec.add(), readCall(field.element));
@@ -434,7 +436,7 @@ final class FieldReadEmitter {
     private static void repeatedAddValue(CodeBlock.Builder b, FieldModel field, ReadMode mode, CodeBlock addend) {
         String target = mode.repeatedVar(field);
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
-        if (spec != null && (field.array || javaType(field).equals(spec.listType()))) {
+        if (spec != null && (field.array || javaType(field).equals(primitiveListType(spec)))) {
             b.addStatement("$L.$L($L)", target, spec.add(), addend);
             return;
         }

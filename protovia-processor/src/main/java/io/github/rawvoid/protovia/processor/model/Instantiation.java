@@ -69,15 +69,14 @@ public sealed interface Instantiation {
      * One constructor / factory argument, bound to a proto member or record component.
      *
      * @param localName generated local holding the value
-     * @param field     proto field, or {@code null} for unknown / unannotated record components
      * @param unknown   whether this slot is the {@code @ProtoUnknown} member
      */
-    record Slot(String localName, FieldModel field, boolean unknown) {
+    record Slot(String localName, boolean unknown) {
     }
 
     /**
      * One builder setter call {@code builder.setter(localName)}.
      */
-    record BuilderBinding(String setterName, String localName, FieldModel field, boolean unknown) {
+    record BuilderBinding(String setterName, String localName, boolean unknown) {
     }
 }

@@ -104,6 +104,10 @@ final class GenTypes {
         return ClassName.get(field.implType);
     }
 
+    static ClassName primitiveListType(PrimitiveListSpec spec) {
+        return ClassName.get(PROTO_LISTS.packageName(), spec.simpleName());
+    }
+
     static CodeBlock implConstructorRef(FieldModel field) {
         return CodeBlock.of("$T::new", implType(field));
     }

@@ -26,5 +26,5 @@ import javax.lang.model.type.TypeMirror;
  *
  * @author Rawvoid
  */
-record ResolvedAdapter(TypeElement adapterType, TypeMirror j, TypeMirror w, ProtoType p) {
+record ResolvedAdapter(TypeElement adapterType, TypeMirror j, ProtoType p) {
 }

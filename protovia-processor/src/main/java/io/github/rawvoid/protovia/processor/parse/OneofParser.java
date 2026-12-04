@@ -113,7 +113,6 @@ final class OneofParser {
             .readExpr(readExpr)
             .setterName(setter)
             .fieldName(fieldName)
-            .javaTypeName(env.renderType(erased, pkg))
             .javaType(erased)
             .oneofCases(cases)
             .origin(origin)
@@ -161,7 +160,7 @@ final class OneofParser {
         ProtoType declared = protoType(caseMirror);
         TypeElement fieldAdapter = adapters.adapterFrom(caseMirror, origin);
         OneofCaseModel model = shape(
-            origin, fieldName, ofType, caseType, declared, fieldAdapter, pkg);
+            origin, fieldName, ofType, caseType, declared, fieldAdapter);
         if (model == null) {
             return null;
         }
@@ -205,17 +204,16 @@ final class OneofParser {
         TypeMirror ofType,
         TypeElement caseType,
         ProtoType declared,
-        TypeElement fieldAdapter,
-        String pkg) {
+        TypeElement fieldAdapter) {
         if (caseType != null && caseType.getAnnotation(ProtoMessage.class) != null) {
             if (!rejectNonScalarOverrides(origin, declared, fieldAdapter)) {
                 return null;
             }
-            return selfMessage(caseType, pkg);
+            return selfMessage(caseType);
         }
         if (caseType != null && caseType.getKind() == ElementKind.RECORD
             && !WellKnownType.isWellKnownJavaType(caseType.getQualifiedName().toString())) {
-            return recordShape(origin, fieldName, ofType, caseType, declared, fieldAdapter, pkg);
+            return recordShape(origin, fieldName, caseType, declared, fieldAdapter);
         }
         if (env.isMap(ofType) || env.isOptional(ofType)
             || (env.isRepeatedContainer(ofType) && !isByteArray(ofType))
@@ -223,29 +221,26 @@ final class OneofParser {
             diag.error(origin, shapeMessage(caseType, ofType));
             return null;
         }
-        FieldModel payload = resolvePayload(origin, fieldName, ofType, caseType, declared, fieldAdapter, pkg);
+        FieldModel payload = resolvePayload(origin, fieldName, ofType, caseType, declared, fieldAdapter);
         if (payload == null) {
             return null;
         }
         boolean message = payload.kind == FieldKind.MESSAGE;
-        return new OneofCaseModel(
-            0, caseType, typeName(caseType, ofType, pkg), null, payload, null, message, "");
+        return new OneofCaseModel(0, caseType, null, payload, null, message, "");
     }
 
     private OneofCaseModel recordShape(
         Element origin,
         String fieldName,
-        TypeMirror ofType,
         TypeElement caseType,
         ProtoType declared,
-        TypeElement fieldAdapter,
-        String pkg) {
+        TypeElement fieldAdapter) {
         List<? extends RecordComponentElement> components = caseType.getRecordComponents();
         if (components.isEmpty()) {
             if (!rejectNonScalarOverrides(origin, declared, fieldAdapter)) {
                 return null;
             }
-            return new OneofCaseModel(0, caseType, Names.typeName(caseType, pkg), null, null, null, false, "");
+            return new OneofCaseModel(0, caseType, null, null, null, false, "");
         }
         if (components.size() != 1) {
             diag.error(origin, "oneof case record " + caseType.getSimpleName() + " must have 0 or 1 component");
@@ -267,12 +262,12 @@ final class OneofParser {
             return null;
         }
         FieldModel payload = resolvePayload(
-            origin, fieldName, payloadType, caseType, declared, fieldAdapter, pkg);
+            origin, fieldName, payloadType, caseType, declared, fieldAdapter);
         if (payload == null) {
             return null;
         }
         return new OneofCaseModel(
-            0, caseType, Names.typeName(caseType, pkg), null, payload, component.getSimpleName() + "()", false, "");
+            0, caseType, null, payload, component.getSimpleName() + "()", false, "");
     }
 
     private FieldModel resolvePayload(
@@ -281,8 +276,7 @@ final class OneofParser {
         TypeMirror payloadType,
         TypeElement caseType,
         ProtoType declared,
-        TypeElement fieldAdapter,
-        String pkg) {
+        TypeElement fieldAdapter) {
         String payloadName = (caseType != null ? caseType.getSimpleName() : fieldName) + "Payload";
         return fields.resolveSingular(new FieldRequest(
             origin,
@@ -295,7 +289,6 @@ final class OneofParser {
             null,
             null,
             null,
-            pkg,
             false,
             payloadType,
             fieldAdapter,
@@ -303,18 +296,16 @@ final class OneofParser {
             AdapterSite.ONEOF));
     }
 
-    private OneofCaseModel selfMessage(TypeElement caseType, String pkg) {
-        String typeName = Names.typeName(caseType, pkg);
+    private OneofCaseModel selfMessage(TypeElement caseType) {
         CodecRef codec = CodecRef.instance(Names.codecFqcn(env.elements, caseType));
         FieldModel payload = FieldModel.builder()
             .kind(FieldKind.MESSAGE)
             .protoType(ProtoType.MESSAGE)
             .codec(codec)
             .messageType(caseType)
-            .javaTypeName(typeName)
             .javaType(caseType.asType())
             .build();
-        return new OneofCaseModel(0, caseType, typeName, null, payload, null, true, "");
+        return new OneofCaseModel(0, caseType, null, payload, null, true, "");
     }
 
     private boolean rejectNonScalarOverrides(Element origin, ProtoType declared, TypeElement fieldAdapter) {
@@ -435,13 +426,6 @@ final class OneofParser {
             return n.intValue();
         }
         return 0;
-    }
-
-    private String typeName(TypeElement caseType, TypeMirror ofType, String pkg) {
-        if (caseType != null) {
-            return Names.typeName(caseType, pkg);
-        }
-        return env.renderType(ofType, pkg);
     }
 
     private String shapeMessage(TypeElement caseType, TypeMirror ofType) {

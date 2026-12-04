@@ -58,10 +58,6 @@ final class Diagnostics {
         return current;
     }
 
-    boolean hasErrors() {
-        return current;
-    }
-
     void error(Element element, String message) {
         current = true;
         messager.printMessage(Diagnostic.Kind.ERROR, message, element);

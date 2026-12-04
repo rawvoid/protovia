@@ -18,7 +18,6 @@ package io.github.rawvoid.protovia.processor.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Getter;
 
 import javax.lang.model.element.TypeElement;
 
@@ -27,7 +26,6 @@ import javax.lang.model.element.TypeElement;
  *
  * @author Rawvoid
  */
-@Getter
 @Builder(toBuilder = true)
 @AllArgsConstructor
 public final class OneofCaseModel {
@@ -37,7 +35,6 @@ public final class OneofCaseModel {
      * Case Java type, or {@code null} for a naked {@code byte[]} case.
      */
     public final TypeElement type;
-    public final String typeName;
     public final String tagConstant;
     /**
      * {@code null} when the case is an empty record.

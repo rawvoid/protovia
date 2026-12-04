@@ -178,8 +178,7 @@ final class MessageScope {
             name,
             Names.safeLocal(name),
             access.readExpr(),
-            access.setter(),
-            name);
+            access.setter());
         return true;
     }
 
@@ -190,7 +189,6 @@ final class MessageScope {
     MessageModel toModel(
         String protoPackage,
         String protoMessageName,
-        String typeName,
         String codecSimpleName,
         boolean record,
         Instantiation instantiation) {
@@ -202,7 +200,6 @@ final class MessageScope {
             pkg,
             protoPackage,
             protoMessageName,
-            typeName,
             codecSimpleName,
             record,
             fields,

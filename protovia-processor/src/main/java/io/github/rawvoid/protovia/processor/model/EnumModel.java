@@ -18,7 +18,6 @@ package io.github.rawvoid.protovia.processor.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Getter;
 import lombok.Singular;
 
 import javax.lang.model.element.TypeElement;
@@ -29,7 +28,6 @@ import java.util.List;
  *
  * @author Rawvoid
  */
-@Getter
 @Builder(toBuilder = true)
 @AllArgsConstructor
 public final class EnumModel {

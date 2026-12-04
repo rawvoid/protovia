@@ -18,8 +18,6 @@ package io.github.rawvoid.protovia.processor.parse;
 
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
-import io.github.rawvoid.protovia.processor.model.FieldModel;
-import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
@@ -42,7 +40,6 @@ final class FieldRequest {
     final String readExpr;
     final String setter;
     final String fieldName;
-    final String pkg;
     final boolean javaOptional;
     final TypeMirror declaredJavaType;
     final TypeElement fieldAdapter;
@@ -60,7 +57,6 @@ final class FieldRequest {
         String readExpr,
         String setter,
         String fieldName,
-        String pkg,
         boolean javaOptional,
         TypeMirror declaredJavaType,
         TypeElement fieldAdapter,
@@ -76,7 +72,6 @@ final class FieldRequest {
         this.readExpr = readExpr;
         this.setter = setter;
         this.fieldName = fieldName;
-        this.pkg = pkg;
         this.javaOptional = javaOptional;
         this.declaredJavaType = declaredJavaType;
         this.fieldAdapter = fieldAdapter;
