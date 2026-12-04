@@ -62,11 +62,6 @@ public final class TimestampCodec implements ProtoCodec<Instant> {
     }
 
     @Override
-    public boolean cachesNestedSizes() {
-        return true;
-    }
-
-    @Override
     public boolean needsSizeCache() {
         return false;
     }

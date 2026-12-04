@@ -66,11 +66,6 @@ public final class DurationCodec implements ProtoCodec<Duration> {
     }
 
     @Override
-    public boolean cachesNestedSizes() {
-        return true;
-    }
-
-    @Override
     public boolean needsSizeCache() {
         return false;
     }

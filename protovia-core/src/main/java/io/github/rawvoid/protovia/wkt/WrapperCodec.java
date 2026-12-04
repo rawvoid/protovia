@@ -77,11 +77,6 @@ final class WrapperCodec<T> implements ProtoCodec<T> {
     }
 
     @Override
-    public boolean cachesNestedSizes() {
-        return true;
-    }
-
-    @Override
     public boolean needsSizeCache() {
         return false;
     }

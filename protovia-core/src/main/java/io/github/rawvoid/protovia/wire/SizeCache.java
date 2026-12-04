@@ -17,7 +17,6 @@
 package io.github.rawvoid.protovia.wire;
 
 import java.util.Arrays;
-import java.util.function.IntSupplier;
 
 /**
  * Per-serialization table of length-delimited sizes (nested messages, packed blobs, map entries)
@@ -27,8 +26,8 @@ import java.util.function.IntSupplier;
  * consume the same slots in pre-order, so a nested {@code computeSize} never runs twice. Backing
  * arrays are allocated lazily so flat messages allocate neither array.
  *
- * <p>{@link #NOOP} discards reservations and cached objects; {@link #take(IntSupplier)} then runs
- * the fallback.
+ * <p>{@link #NOOP} discards reservations and cached objects; callers check {@link #hasNext()} and
+ * {@link #hasNextObject()} before taking.
  *
  * @author Rawvoid
  */
@@ -87,10 +86,6 @@ public final class SizeCache {
         return slots[readPos++];
     }
 
-    public int take(IntSupplier fallback) {
-        return hasNext() ? slots[readPos++] : fallback.getAsInt();
-    }
-
     public void pushObject(Object value) {
         if (noop) {
             return;
@@ -114,19 +109,6 @@ public final class SizeCache {
         Object value = objects[objReadPos];
         objects[objReadPos++] = null;
         return value;
-    }
-
-    public void reset() {
-        if (noop) {
-            return;
-        }
-        writePos = 0;
-        readPos = 0;
-        if (objects != null && objReadPos < objWritePos) {
-            Arrays.fill(objects, objReadPos, objWritePos, null);
-        }
-        objWritePos = 0;
-        objReadPos = 0;
     }
 
     private static int growCapacity(int currentLength) {

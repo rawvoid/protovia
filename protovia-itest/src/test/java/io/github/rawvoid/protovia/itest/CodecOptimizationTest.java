@@ -226,12 +226,10 @@ class CodecOptimizationTest {
     @Test
     void flatMessagesSkipSizeCacheAndRoundTripCleanly() {
         assertFalse(Protovia.codec(Address.class).needsSizeCache());
-        assertTrue(Protovia.codec(Address.class).cachesNestedSizes());
         Address addr = new Address("Tokyo", "Shibuya");
         assertEquals(addr, Protovia.fromBytes(Protovia.toBytes(addr), Address.class));
 
         assertFalse(Protovia.codec(FlatAllFeatures.class).needsSizeCache());
-        assertTrue(Protovia.codec(FlatAllFeatures.class).cachesNestedSizes());
         FlatAllFeatures flat = new FlatAllFeatures();
         flat.id = 77;
         flat.name = "flat";

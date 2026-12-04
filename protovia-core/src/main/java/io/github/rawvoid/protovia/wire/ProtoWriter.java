@@ -23,7 +23,6 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.function.IntSupplier;
 
 /**
  * Size-preallocated proto3 encoder. Not thread-safe.
@@ -41,7 +40,7 @@ public final class ProtoWriter {
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final boolean exact;
-    private final SizeCache sizes;
+    private SizeCache sizes;
     private byte[] buffer;
     private int pos;
 
@@ -70,7 +69,7 @@ public final class ProtoWriter {
         }
         this.buffer = size == 0 ? EMPTY : new byte[size];
         this.exact = exact;
-        this.sizes = sizes;
+        this.sizes = sizes != null ? sizes : SizeCache.NOOP;
     }
 
     public boolean hasCachedSize() {
@@ -79,10 +78,6 @@ public final class ProtoWriter {
 
     public int takeSize() {
         return sizes.take();
-    }
-
-    public int takeSize(IntSupplier fallback) {
-        return sizes.take(fallback);
     }
 
     public boolean hasCachedObject() {
@@ -301,11 +296,22 @@ public final class ProtoWriter {
     }
 
     public <T> void writeMessageNoTag(ProtoCodec<T> codec, T value) {
-        int size = codec.cachesNestedSizes() && hasCachedSize()
-            ? takeSize()
-            : codec.computeSize(value);
+        int size = codec.computeSize(value);
+        if (size < 0) {
+            throw new ProtoException("negative computed size: " + size);
+        }
         writeUInt32NoTag(size);
-        codec.writeTo(this, value);
+        SizeCache saved = this.sizes;
+        if (saved == SizeCache.NOOP) {
+            codec.writeTo(this, value);
+            return;
+        }
+        this.sizes = SizeCache.NOOP;
+        try {
+            codec.writeTo(this, value);
+        } finally {
+            this.sizes = saved;
+        }
     }
 
     public void writeInt32NoTag(int value) {
