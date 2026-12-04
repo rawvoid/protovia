@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readCases;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readLoop;
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS_BUILDER;
@@ -102,6 +103,7 @@ final class ImmutableReadEmitter {
         List<FieldModel> arrayFields = arrayFields(model);
 
         TypeSpec.Builder state = TypeSpec.classBuilder("_ReadState")
+            .addAnnotation(GENERATED)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL);
         if (model.record) {
             for (MessageModel.RecordComponentModel component : model.recordComponents) {

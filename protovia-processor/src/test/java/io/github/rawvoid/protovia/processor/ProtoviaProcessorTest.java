@@ -56,8 +56,18 @@ class ProtoviaProcessorTest {
                     "public record City(@ProtoField(number = 1) String name) {}"));
 
         assertThat(compilation).succeeded();
-        assertThat(compilation).generatedSourceFile("demo.PersonProtoCodec");
-        assertThat(compilation).generatedSourceFile("demo.CityProtoCodec");
+        assertThat(compilation)
+            .generatedSourceFile("demo.PersonProtoCodec")
+            .contentsAsUtf8String()
+            .contains("import io.github.rawvoid.protovia.runtime.Generated;\n");
+        assertThat(compilation)
+            .generatedSourceFile("demo.PersonProtoCodec")
+            .contentsAsUtf8String()
+            .contains("@Generated\npublic final class PersonProtoCodec");
+        assertThat(compilation)
+            .generatedSourceFile("demo.CityProtoCodec")
+            .contentsAsUtf8String()
+            .contains("@Generated\npublic final class CityProtoCodec");
     }
 
     @Test

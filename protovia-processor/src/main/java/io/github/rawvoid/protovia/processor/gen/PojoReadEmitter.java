@@ -32,6 +32,7 @@ import java.util.List;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.assign;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readCases;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readLoop;
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS_BUILDER;
@@ -96,6 +97,7 @@ final class PojoReadEmitter {
 
         if (hasArrays) {
             TypeSpec.Builder arrState = TypeSpec.classBuilder("_ArrayState")
+                .addAnnotation(GENERATED)
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL);
             for (FieldModel field : arrayFields) {
                 arrState.addField(FieldSpec.builder(arrayBuilderType(field), arrayBuilderVar(field)).build());

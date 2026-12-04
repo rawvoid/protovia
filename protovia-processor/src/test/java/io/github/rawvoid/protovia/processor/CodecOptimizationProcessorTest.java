@@ -349,6 +349,8 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         String source = generated(compilation, "demo.WidePojoProtoCodec");
+        assertTrue(source.contains("@Generated\npublic final class WidePojoProtoCodec"));
+        assertTrue(source.contains("@Generated\n    private static final class _ArrayState"));
         assertTrue(source.contains("_computeSize_0("));
         assertTrue(source.contains("_writeTo_0("));
         assertTrue(source.contains("_readChunk_0("));
@@ -406,7 +408,8 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         String source = generated(compilation, "demo.WideRecordProtoCodec");
-        assertTrue(source.contains("private static final class _ReadState"));
+        assertTrue(source.contains("@Generated\npublic final class WideRecordProtoCodec"));
+        assertTrue(source.contains("@Generated\n    private static final class _ReadState"));
         assertTrue(source.contains("_initState_0("));
         assertTrue(source.contains("_readChunk_0("));
         assertTrue(source.contains("_finalizeArrays_0("));
