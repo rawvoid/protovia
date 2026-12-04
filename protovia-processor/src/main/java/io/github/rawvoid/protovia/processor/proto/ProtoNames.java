@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.ProtoIdent;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
 
 import javax.lang.model.element.TypeElement;
 
@@ -54,7 +55,7 @@ final class ProtoNames {
     }
 
     static String qualify(String fullName, String currentPackage) {
-        if (WellKnownProtos.isWellKnownFullName(fullName)) {
+        if (WellKnownType.isWellKnownFullName(fullName)) {
             return "." + fullName;
         }
         String pkg = packageName(fullName);
@@ -87,9 +88,8 @@ final class ProtoNames {
             String full = messageFullName(field.messageType);
             return new Named(full, filePath(full));
         }
-        WellKnownProtos.Type wkt = WellKnownProtos.ofCodec(field.codecName);
-        if (wkt != null) {
-            return new Named(wkt.fullName(), wkt.importPath());
+        if (field.wellKnownType != null) {
+            return new Named(field.wellKnownType.protoFullName(), field.wellKnownType.importPath());
         }
         return null;
     }

@@ -1413,11 +1413,44 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
-            .contains("Int32Value.INSTANCE");
+            .contains("WrapperCodecs.INT32");
         assertThat(compilation)
             .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
             .contains("TimestampCodec.INSTANCE");
+    }
+
+    @Test
+    void wellKnownWrapperRecordInOneofUsesMessageCodecAndProtoImport() throws Exception {
+        Compilation compilation = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(JavaFileObjects.forSourceLines(
+                "demo.Choice",
+                "package demo;",
+                "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                "import io.github.rawvoid.protovia.annotation.ProtoOneof;",
+                "import io.github.rawvoid.protovia.wkt.Int32Value;",
+                "@ProtoMessage",
+                "public class Choice {",
+                "  @ProtoOneof({",
+                "    @ProtoOneof.Case(number = 1, of = Int32Value.class),",
+                "    @ProtoOneof.Case(number = 2, of = String.class, name = \"text\")",
+                "  })",
+                "  public Object value;",
+                "}"));
+        assertThat(compilation).succeeded();
+        assertThat(compilation)
+            .generatedSourceFile("demo.ChoiceProtoCodec")
+            .contentsAsUtf8String()
+            .contains("WrapperCodecs.INT32");
+        assertThat(compilation)
+            .generatedFile(javax.tools.StandardLocation.SOURCE_OUTPUT, "proto/demo/choice.proto")
+            .contentsAsUtf8String()
+            .contains("import \"google/protobuf/wrappers.proto\";");
+        assertThat(compilation)
+            .generatedFile(javax.tools.StandardLocation.SOURCE_OUTPUT, "proto/demo/choice.proto")
+            .contentsAsUtf8String()
+            .contains(".google.protobuf.Int32Value int32Value = 1;");
     }
 
     @Test

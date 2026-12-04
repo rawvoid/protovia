@@ -107,7 +107,7 @@ final class WrapperCodec<T> implements ProtoCodec<T> {
         return value;
     }
 
-    static ProtoCodec<DoubleValue> float64() {
+    static ProtoCodec<DoubleValue> doubleValue() {
         return new WrapperCodec<>(
             DoubleValue.class,
             "google.protobuf.DoubleValue",
@@ -119,7 +119,7 @@ final class WrapperCodec<T> implements ProtoCodec<T> {
             r -> new DoubleValue(r.readDouble()));
     }
 
-    static ProtoCodec<FloatValue> float32() {
+    static ProtoCodec<FloatValue> floatValue() {
         return new WrapperCodec<>(
             FloatValue.class,
             "google.protobuf.FloatValue",

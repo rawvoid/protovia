@@ -147,7 +147,8 @@ final class FieldResolver {
             .byteBuffer(resolved.byteBuffer)
             .javaTypeName(env.renderType(req.declaredJavaType, req.pkg))
             .javaType(req.declaredJavaType)
-            .codecName(resolved.codecName)
+            .codec(resolved.codec)
+            .wellKnownType(resolved.wellKnownType)
             .enumModel(resolved.enumModel)
             .messageType(resolved.messageType)
             .build();

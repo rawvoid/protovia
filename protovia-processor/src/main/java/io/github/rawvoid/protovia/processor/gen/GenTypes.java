@@ -92,12 +92,8 @@ final class GenTypes {
         return javaType(field).box();
     }
 
-    static ClassName codecType(FieldModel field) {
-        return className(field.codecName);
-    }
-
     static CodeBlock codecInstance(FieldModel field) {
-        return CodeBlock.of("$T.INSTANCE", codecType(field));
+        return CodeBlock.of("$T.$L", className(field.codec.ownerFqcn()), field.codec.member());
     }
 
     static CodeBlock adapterInstance(FieldModel field) {
@@ -157,8 +153,7 @@ final class GenTypes {
     }
 
     /**
-     * Package/simple split for codec names. Same-package codecs are stored as a
-     * bare simple name; well-known codecs are stored as a fully-qualified name.
+     * Splits a fully-qualified top-level class name into package and simple name for JavaPoet.
      */
     private static ClassName className(String name) {
         int dot = name.lastIndexOf('.');

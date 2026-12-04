@@ -37,25 +37,25 @@ class WellKnownCodecTest {
 
     @Test
     void int32ValueOmitsZero() {
-        assertEquals(0, encode(Int32Value.INSTANCE, new Int32Value(0)).length);
-        assertArrayEquals(new byte[]{0x08, 0x2A}, encode(Int32Value.INSTANCE, new Int32Value(42)));
-        assertEquals(new Int32Value(42), decode(Int32Value.INSTANCE, new byte[]{0x08, 0x2A}));
-        assertEquals(new Int32Value(0), decode(Int32Value.INSTANCE, new byte[0]));
+        assertEquals(0, encode(WrapperCodecs.INT32, new Int32Value(0)).length);
+        assertArrayEquals(new byte[]{0x08, 0x2A}, encode(WrapperCodecs.INT32, new Int32Value(42)));
+        assertEquals(new Int32Value(42), decode(WrapperCodecs.INT32, new byte[]{0x08, 0x2A}));
+        assertEquals(new Int32Value(0), decode(WrapperCodecs.INT32, new byte[0]));
     }
 
     @Test
     void stringAndBytesOmitEmpty() {
-        assertEquals(0, encode(StringValue.INSTANCE, new StringValue("")).length);
-        assertArrayEquals(new byte[]{0x0A, 0x02, 'h', 'i'}, encode(StringValue.INSTANCE, new StringValue("hi")));
-        assertEquals(0, encode(BytesValue.INSTANCE, new BytesValue(new byte[0])).length);
-        assertEquals(new BytesValue(new byte[]{1, 2}), decode(BytesValue.INSTANCE, new byte[]{0x0A, 0x02, 1, 2}));
+        assertEquals(0, encode(WrapperCodecs.STRING, new StringValue("")).length);
+        assertArrayEquals(new byte[]{0x0A, 0x02, 'h', 'i'}, encode(WrapperCodecs.STRING, new StringValue("hi")));
+        assertEquals(0, encode(WrapperCodecs.BYTES, new BytesValue(new byte[0])).length);
+        assertEquals(new BytesValue(new byte[]{1, 2}), decode(WrapperCodecs.BYTES, new byte[]{0x0A, 0x02, 1, 2}));
     }
 
     @Test
     void floatWritesNegativeZero() {
-        byte[] bits = encode(FloatValue.INSTANCE, new FloatValue(-0.0f));
+        byte[] bits = encode(WrapperCodecs.FLOAT, new FloatValue(-0.0f));
         assertTrue(bits.length > 0);
-        assertEquals(-0.0f, decode(FloatValue.INSTANCE, bits).value());
+        assertEquals(-0.0f, decode(WrapperCodecs.FLOAT, bits).value());
     }
 
     @Test
@@ -111,7 +111,15 @@ class WellKnownCodecTest {
 
     @Test
     void wrapperFullNames() {
-        assertEquals("google.protobuf.Int32Value", Int32Value.INSTANCE.protoFullName());
+        assertEquals("google.protobuf.DoubleValue", WrapperCodecs.DOUBLE.protoFullName());
+        assertEquals("google.protobuf.FloatValue", WrapperCodecs.FLOAT.protoFullName());
+        assertEquals("google.protobuf.Int64Value", WrapperCodecs.INT64.protoFullName());
+        assertEquals("google.protobuf.UInt64Value", WrapperCodecs.UINT64.protoFullName());
+        assertEquals("google.protobuf.Int32Value", WrapperCodecs.INT32.protoFullName());
+        assertEquals("google.protobuf.UInt32Value", WrapperCodecs.UINT32.protoFullName());
+        assertEquals("google.protobuf.BoolValue", WrapperCodecs.BOOL.protoFullName());
+        assertEquals("google.protobuf.StringValue", WrapperCodecs.STRING.protoFullName());
+        assertEquals("google.protobuf.BytesValue", WrapperCodecs.BYTES.protoFullName());
         assertEquals("google.protobuf.Any", AnyCodec.INSTANCE.protoFullName());
         assertEquals("google.protobuf.Timestamp", TimestampCodec.INSTANCE.protoFullName());
         assertEquals("google.protobuf.Duration", DurationCodec.INSTANCE.protoFullName());

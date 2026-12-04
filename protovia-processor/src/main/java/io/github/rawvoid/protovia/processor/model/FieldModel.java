@@ -67,7 +67,8 @@ public final class FieldModel {
     public final CollectionKind collectionKind = CollectionKind.NONE;
     @Builder.Default
     public final boolean implCopyConstructor = true;
-    public final String codecName;
+    public final CodecRef codec;
+    public final WellKnownType wellKnownType;
     public final TypeElement adapterType;
     public final TypeMirror wireJavaType;
     public final EnumModel enumModel;

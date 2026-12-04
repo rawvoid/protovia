@@ -213,7 +213,8 @@ final class OneofParser {
             }
             return selfMessage(caseType, pkg);
         }
-        if (caseType != null && caseType.getKind() == ElementKind.RECORD) {
+        if (caseType != null && caseType.getKind() == ElementKind.RECORD
+            && !WellKnownType.isWellKnownJavaType(caseType.getQualifiedName().toString())) {
             return recordShape(origin, fieldName, ofType, caseType, declared, fieldAdapter, pkg);
         }
         if (env.isMap(ofType) || env.isOptional(ofType)
@@ -304,11 +305,11 @@ final class OneofParser {
 
     private OneofCaseModel selfMessage(TypeElement caseType, String pkg) {
         String typeName = Names.typeName(caseType, pkg);
-        String codec = Names.codecFqcn(env.elements, caseType);
+        CodecRef codec = CodecRef.instance(Names.codecFqcn(env.elements, caseType));
         FieldModel payload = FieldModel.builder()
             .kind(FieldKind.MESSAGE)
             .protoType(ProtoType.MESSAGE)
-            .codecName(codec)
+            .codec(codec)
             .messageType(caseType)
             .javaTypeName(typeName)
             .javaType(caseType.asType())
@@ -469,7 +470,7 @@ final class OneofParser {
             return false;
         }
         return element.getKind() == ElementKind.ENUM
-            || TypeClassifier.WELL_KNOWN_CODECS.containsKey(element.getQualifiedName().toString())
+            || WellKnownType.isWellKnownJavaType(element.getQualifiedName().toString())
             || adapters.findAnnotation(element, AdapterResolver.PROTO_ADAPTED_ANN) != null;
     }
 
