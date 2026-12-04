@@ -24,7 +24,7 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
 
 | Module | Responsibility | Runtime Dependencies |
 |---|---|---|
-| `protovia-core` | Annotations, `ProtoType`, `ProtoCodec`, `ProtoAdapter`, wire engine (`ProtoReader`/`ProtoWriter`/`CodedSize`/`Utf8`/`SizeCache`/`ProtoMaps`), unboxed primitive lists, well-known types, 28 opt-in built-in adapters, `UnknownFields`, `ProtoConfig`, `Protovia`, `CodecLookup` | None (zero third-party deps) |
+| `protovia-core` | Annotations, `ProtoType`, `ProtoCodec`, `ProtoAdapter`, wire engine (`ProtoReader`/`ProtoWriter`/`CodedSize`/`Utf8`/`SizeCache`/`ProtoMaps`), unboxed primitive lists, well-known types, 28 opt-in built-in adapters, `UnknownFields`, `Protovia`, `CodecLookup` | None (zero third-party deps) |
 | `protovia-processor` | Isolating APT (`ProtoviaProcessor`): parses Java models, validates proto3 schema rules, emits `*ProtoCodec` sources (via JavaPoet) and per-type `.proto` files | `protovia-core`, `javapoet` (compile-time only for users) |
 | `protovia-itest` | End-to-end tests + bidirectional interoperability against official `protobuf-java` `DynamicMessage` and WKT classes | Test-only (`protobuf-java`, JUnit, Lombok) |
 | `protovia-bench` | JMH benchmarks comparing Protovia against `protoc`-generated `protobuf-java` classes | Benchmark only (not published) |
@@ -35,17 +35,16 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 
 ## 2. Runtime Entry Points & Codec Lookup
 
-- **`Protovia` & `ProtoConfig`**:
-  - `Protovia` holds process-wide defaults (64 MiB max message size, nesting depth 100) in an `AtomicReference<ProtoConfig>`, preventing torn concurrent updates.
-  - `ProtoConfig` is immutable and thread-safe (`Protovia.withLimits(maxMessageSize, maxDepth)` / `Protovia.config()` / `ProtoConfig.of(...)`), enabling isolated per-call or multi-tenant limits without mutating global state.
-  - Both expose the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`. `ProtoAny.unpack(codec, ProtoConfig)` also enforces custom limits.
+- **`Protovia`**:
+  - Holds process-wide safety limits (64 MiB max message size, nesting depth 100) in an `AtomicReference<Limits>`, preventing torn concurrent updates. Per-call custom limits are supported directly at the wire layer via `new ProtoReader(data, offset, length, maxMessageSize, maxDepth)` and `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
+  - Exposes the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`.
 - **`CodecLookup`**:
   - Resolves `com.example.User` → `com.example.UserProtoCodec.INSTANCE` (nested types: `com.example.Outer$InnerProtoCodec`).
   - Built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) live in an immutable `BUILTINS` map.
   - Resolved codecs are cached in a `ClassValue<ProtoCodec<?>>` for lock-free hot reads while still allowing dynamically loaded `ClassLoader`s to be garbage-collected.
   - Manual overrides registered via `Protovia.register(type, codec)` live in a separate `OVERRIDES` `ConcurrentHashMap` guarded by a `volatile boolean hasOverrides` fast path (zero map lookup when no override is registered).
 - **Static dispatch & `Protovia.register` scope**:
-  - `Protovia.register` overrides top-level `Protovia.*` and `ProtoConfig.*` lookups (including `Protovia.unpack` and `ProtoConfig.unpack`).
+  - `Protovia.register` overrides top-level `Protovia.*` lookups (including `Protovia.unpack`).
   - Generated parent codecs invoke child `XxxProtoCodec.INSTANCE` statically rather than going through `CodecLookup`.
   - No global aggregated registry class is generated, preserving Gradle Isolating incremental compilation.
 - **`ProtoCodec.protoFullName()`**:
@@ -57,7 +56,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 ## 3. Wire Engine & Hot-Path Design
 
 - **Exact two-pass encoding & `SizeCache`**:
-  - `ProtoConfig.toBytes` runs `computeSize(msg, sizes)` first, allocates an exact-size `byte[]` (or returns a shared `EMPTY_BYTES` singleton when size is `0`), then runs `writeTo(writer, msg)`.
+  - `Protovia.toBytes` runs `computeSize(msg, sizes)` first, allocates an exact-size `byte[]` (or returns a shared `EMPTY_BYTES` singleton when size is `0`), then runs `writeTo(writer, msg)`.
   - `SizeCache` records nested message lengths, packed repeated byte lengths, map entry lengths, and cached deterministic map snapshots in strict pre-order so `writeTo` never recomputes nested sizes.
   - Flat messages (no nested messages, maps, packed repeated fields, message repeated fields, or non-empty-message oneofs) override `ProtoCodec.needsSizeCache()` to return `false`, allowing `toBytes` to pass `SizeCache.NOOP` and avoid allocating a `SizeCache` completely.
   - All codecs are stateless and thread-safe; `ProtoReader`, `ProtoWriter`, and `SizeCache` are single-threaded per operation.

@@ -17,7 +17,6 @@
 package io.github.rawvoid.protovia.itest;
 
 import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.ProtoConfig;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.itest.model.Address;
 import io.github.rawvoid.protovia.itest.model.AddressProtoCodec;
@@ -79,16 +78,15 @@ class NativeImageSupportTest {
         ByteBuffer buf = Protovia.toByteBuffer(original, UserRecordProtoCodec.INSTANCE);
         assertEquals(original, Protovia.fromByteBuffer(buf, UserRecordProtoCodec.INSTANCE));
 
-        ProtoConfig config = Protovia.withLimits(1024, 16);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        config.writeDelimited(out, original, UserRecordProtoCodec.INSTANCE);
+        Protovia.writeDelimited(out, original, UserRecordProtoCodec.INSTANCE);
         ByteArrayInputStream in = new ByteArrayInputStream(out.toByteArray());
-        assertEquals(original, config.readDelimited(in, UserRecordProtoCodec.INSTANCE));
-        assertNull(config.readDelimited(in, UserRecordProtoCodec.INSTANCE));
+        assertEquals(original, Protovia.readDelimited(in, UserRecordProtoCodec.INSTANCE));
+        assertNull(Protovia.readDelimited(in, UserRecordProtoCodec.INSTANCE));
 
-        ProtoAny packed = config.pack(original, UserRecordProtoCodec.INSTANCE);
-        assertTrue(config.is(packed, UserRecordProtoCodec.INSTANCE));
-        assertEquals(original, config.unpack(packed, UserRecordProtoCodec.INSTANCE));
+        ProtoAny packed = Protovia.pack(original, UserRecordProtoCodec.INSTANCE);
+        assertTrue(Protovia.is(packed, UserRecordProtoCodec.INSTANCE));
+        assertEquals(original, Protovia.unpack(packed, UserRecordProtoCodec.INSTANCE));
 
         // Mutable POJO merge via direct codec
         User pojo = new User();
@@ -96,8 +94,8 @@ class NativeImageSupportTest {
         pojo.setAge(36);
         User patch = new User();
         patch.setAge(37);
-        byte[] patchBytes = config.toBytes(patch, UserProtoCodec.INSTANCE);
-        User merged = config.mergeFrom(patchBytes, pojo, UserProtoCodec.INSTANCE);
+        byte[] patchBytes = Protovia.toBytes(patch, UserProtoCodec.INSTANCE);
+        User merged = Protovia.mergeFrom(patchBytes, pojo, UserProtoCodec.INSTANCE);
         assertEquals("Ada", merged.getName());
         assertEquals(37, merged.getAge());
 

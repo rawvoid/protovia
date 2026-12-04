@@ -80,19 +80,7 @@ public final class ProtoAny {
      * @return decoded payload
      */
     public <T> T unpack(ProtoCodec<T> codec) {
-        return unpack(codec, Protovia.config());
-    }
-
-    /**
-     * Unpacks the payload using {@code codec} and the limits from {@code config}.
-     *
-     * @param codec  codec whose {@link ProtoCodec#protoFullName()} must match this Any
-     * @param config limits configuration
-     * @return decoded payload
-     */
-    public <T> T unpack(ProtoCodec<T> codec, ProtoConfig config) {
-        Objects.requireNonNull(config, "config");
-        return unpack(codec, config.maxMessageSize(), config.maxDepth());
+        return Protovia.unpack(this, codec);
     }
 
     /**

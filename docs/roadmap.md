@@ -1,6 +1,6 @@
 # Protovia Roadmap
 
-Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, type adapters, MappedSuperclass inheritance, Lombok interoperability, `ProtoConfig`, wide-DTO splitting, and GraalVM Native Image support are complete and production-ready.
+Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, type adapters, MappedSuperclass inheritance, Lombok interoperability, wide-DTO splitting, and GraalVM Native Image support are complete and production-ready.
 
 This document tracks the remaining high-value work planned for Protovia.
 
@@ -24,7 +24,7 @@ Any future work must preserve these invariants:
 ### High Priority (Production Polish & Core Completeness)
 
 #### 1. True Streaming I/O (`InputStream` refill & buffered `OutputStream` writing)
-- **Problem**: `ProtoConfig.read(InputStream)`, `readDelimited(InputStream)`, `write(OutputStream)`, and `writeDelimited(OutputStream)` currently buffer the entire message into a single `byte[]` (`readBounded` / `readNBytes` / `toBytes`). For multi-megabyte payloads or high-throughput framed streams (sockets, Kafka batches, delimited log files), this doubles peak memory usage and adds GC pressure compared to `protobuf-java`'s streaming `CodedInputStream`/`CodedOutputStream`.
+- **Problem**: `Protovia.read(InputStream)`, `readDelimited(InputStream)`, `write(OutputStream)`, and `writeDelimited(OutputStream)` currently buffer the entire message into a single `byte[]` (`readBounded` / `readNBytes` / `toBytes`). For multi-megabyte payloads or high-throughput framed streams (sockets, Kafka batches, delimited log files), this doubles peak memory usage and adds GC pressure compared to `protobuf-java`'s streaming `CodedInputStream`/`CodedOutputStream`.
 - **Direction**:
   - Add a streaming refill path (or dedicated streaming reader/writer mode) that parses directly from a reusable fixed-size buffer (e.g., 4–8 KiB) while still strictly enforcing `maxMessageSize` and `maxDepth`.
   - Keep the zero-overhead `byte[]` fast path completely untouched for small/in-memory messages.
