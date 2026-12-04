@@ -24,9 +24,9 @@ import java.util.Objects;
 
 /**
  * {@code google.protobuf.Any}: a type URL plus the serialized payload.
- * {@code pack}/{@code unpack} by {@code Class} live on {@code Protovia} so this
- * type does not depend on codec lookup. Use {@link #unpack(ProtoCodec)} when
- * you already have a codec.
+ * Global-limit {@code pack}/{@code unpack}/{@code is} live on {@code Protovia} so this
+ * value object does not depend on codec lookup or global limits. Use
+ * {@link #unpack(ProtoCodec, int, int)} when you need explicit per-call limits.
  *
  * <p>{@code type_url} is {@code type.googleapis.com/<protoFullName>}. The proto
  * full name comes from {@code @ProtoMessage(packageName, name)}, not the Java
@@ -69,18 +69,8 @@ public final class ProtoAny {
     }
 
     public boolean is(ProtoCodec<?> codec) {
+        Objects.requireNonNull(codec, "codec");
         return is(codec.protoFullName());
-    }
-
-    /**
-     * Unpacks the payload using {@code codec} and the current global limits
-     * ({@link Protovia#maxMessageSize()} and {@link Protovia#maxDepth()}).
-     *
-     * @param codec codec whose {@link ProtoCodec#protoFullName()} must match this Any
-     * @return decoded payload
-     */
-    public <T> T unpack(ProtoCodec<T> codec) {
-        return Protovia.unpack(this, codec);
     }
 
     /**

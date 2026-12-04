@@ -67,6 +67,12 @@ public final class ProtoReader {
      */
     public ProtoReader(byte[] data, int offset, int length, int maxMessageSize, int maxDepth) {
         Objects.requireNonNull(data, "data");
+        if (maxMessageSize <= 0) {
+            throw new IllegalArgumentException("maxMessageSize must be positive: " + maxMessageSize);
+        }
+        if (maxDepth <= 0) {
+            throw new IllegalArgumentException("maxDepth must be positive: " + maxDepth);
+        }
         if (offset < 0 || length < 0 || offset > data.length || length > data.length - offset) {
             throw new ProtoException("invalid slice offset=" + offset + " length=" + length);
         }
@@ -84,6 +90,10 @@ public final class ProtoReader {
 
     public int maxMessageSize() {
         return maxMessageSize;
+    }
+
+    public int maxDepth() {
+        return maxDepth;
     }
 
     /**
@@ -135,28 +145,6 @@ public final class ProtoReader {
             case WireType.I32 -> skipRaw(4);
             default -> throw new ProtoException("invalid wire type " + WireType.getWireType(tag));
         }
-    }
-
-    /**
-     * Copies the field at {@link #lastTag()} (tag varint + payload) and advances past it.
-     *
-     * @return raw tag+payload bytes
-     */
-    public byte[] captureField() {
-        int tag = lastTag;
-        if (WireType.fieldNumber(tag) == 0) {
-            throw ProtoException.invalidTag(tag);
-        }
-        int payloadStart = pos;
-        skipField(tag);
-        int payloadLen = pos - payloadStart;
-        int tagSize = CodedSize.uint32(tag);
-        byte[] out = new byte[tagSize + payloadLen];
-        writeRawVarint32(out, tag);
-        if (payloadLen > 0) {
-            System.arraycopy(buffer, payloadStart, out, tagSize, payloadLen);
-        }
-        return out;
     }
 
     /**
@@ -336,16 +324,6 @@ public final class ProtoReader {
      */
     public <T> T readMessage(ProtoCodec<T> codec) {
         return readMessage(codec, null);
-    }
-
-    /**
-     * Same as {@link #readMessage(ProtoCodec, Object)}.
-     *
-     * @param codec    nested codec
-     * @param existing value to merge into; {@code null} means {@link ProtoCodec#readFrom}
-     */
-    public <T> T readMessageMerging(ProtoCodec<T> codec, T existing) {
-        return readMessage(codec, existing);
     }
 
     /**
@@ -573,14 +551,5 @@ public final class ProtoReader {
         if (length > maxMessageSize) {
             throw new ProtoException("length-delimited field exceeds max size " + maxMessageSize);
         }
-    }
-
-    private static void writeRawVarint32(byte[] out, int value) {
-        int i = 0;
-        while ((value & ~0x7F) != 0) {
-            out[i++] = (byte) (value | 0x80);
-            value >>>= 7;
-        }
-        out[i] = (byte) value;
     }
 }

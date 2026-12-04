@@ -22,7 +22,6 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -46,29 +45,6 @@ public final class ProtoMaps {
      * @param <V> map value type
      */
     public record KeyedEntry<W, V>(W wireKey, V value) {
-    }
-
-    /**
-     * Entries of {@code map} ordered by {@code byKey}. Maps of size {@code 0}
-     * or {@code 1} are returned as-is after validating non-null keys.
-     *
-     * @param map   non-null map
-     * @param byKey non-null key comparator (wire key order)
-     * @return a stable iteration of {@code map}'s entries
-     */
-    public static <K, V> Iterable<Map.Entry<K, V>> sortedEntries(Map<K, V> map, Comparator<? super K> byKey) {
-        Objects.requireNonNull(map, "map");
-        Objects.requireNonNull(byKey, "byKey");
-        if (map.size() < 2) {
-            Set<Map.Entry<K, V>> entrySet = map.entrySet();
-            for (Map.Entry<K, V> entry : entrySet) {
-                if (entry == null || entry.getKey() == null) {
-                    throw new ProtoException("map key cannot be null");
-                }
-            }
-            return entrySet;
-        }
-        return Arrays.asList(sortedEntriesArray(map, byKey));
     }
 
     /**

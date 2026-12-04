@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.WireType;
@@ -192,21 +191,6 @@ public final class UnknownFields {
         return new Builder(this);
     }
 
-    UnknownFields append(byte[] chunk) {
-        if (chunk.length == 0) {
-            return this;
-        }
-        if (bytes.length == 0) {
-            return new UnknownFields(chunk);
-        }
-        if (chunk.length > Integer.MAX_VALUE - bytes.length) {
-            throw new ProtoException("unknown fields size overflow");
-        }
-        byte[] next = Arrays.copyOf(bytes, bytes.length + chunk.length);
-        System.arraycopy(chunk, 0, next, bytes.length, chunk.length);
-        return new UnknownFields(next);
-    }
-
     @Override
     public int hashCode() {
         return Arrays.hashCode(bytes);
@@ -215,33 +199,6 @@ public final class UnknownFields {
     @Override
     public boolean equals(Object o) {
         return o instanceof UnknownFields other && Arrays.equals(bytes, other.bytes);
-    }
-
-    /**
-     * Captures the field at the reader's current tag and appends it.
-     *
-     * @param existing previous capture; {@code null} is treated as {@link #EMPTY}
-     * @param reader   positioned on the unknown tag
-     * @return a new instance if anything was appended
-     */
-    public static UnknownFields merge(UnknownFields existing, ProtoReader reader) {
-        UnknownFields base = existing == null ? EMPTY : existing;
-        return base.append(reader.captureField());
-    }
-
-    /**
-     * Appends an already-consumed varint field (used when an enum number is unrecognized).
-     * {@code number} is encoded as proto {@code int32} (10 bytes when negative).
-     *
-     * @param existing previous capture; {@code null} is treated as {@link #EMPTY}
-     * @param tag      wire tag (unpacked varint)
-     * @param number   enum number
-     * @return a new instance if anything was appended
-     */
-    public static UnknownFields mergeVarint(UnknownFields existing, int tag, int number) {
-        validateVarintTag(tag);
-        UnknownFields base = existing == null ? EMPTY : existing;
-        return base.append(encodeTagAndVarint(tag, number));
     }
 
     private static ProtoReader internalReader(byte[] data) {
@@ -291,37 +248,6 @@ public final class UnknownFields {
             }
         }
         return false;
-    }
-
-    private static byte[] encodeTagAndVarint(int tag, int number) {
-        int tagSize = CodedSize.uint32(tag);
-        int numSize = CodedSize.int32(number);
-        byte[] out = new byte[tagSize + numSize];
-        int i = writeVarint32(out, 0, tag);
-        if (number >= 0) {
-            writeVarint32(out, i, number);
-        } else {
-            writeVarint64(out, i, number);
-        }
-        return out;
-    }
-
-    private static int writeVarint32(byte[] out, int i, int value) {
-        while ((value & ~0x7F) != 0) {
-            out[i++] = (byte) (value | 0x80);
-            value >>>= 7;
-        }
-        out[i++] = (byte) value;
-        return i;
-    }
-
-    private static int writeVarint64(byte[] out, int i, long value) {
-        while ((value & ~0x7FL) != 0L) {
-            out[i++] = (byte) ((int) value | 0x80);
-            value >>>= 7;
-        }
-        out[i++] = (byte) value;
-        return i;
     }
 
     /**
@@ -432,47 +358,7 @@ public final class UnknownFields {
             if (fieldNumber <= 0 || isEmpty() || (presentMask & fieldBit(fieldNumber)) == 0L) {
                 return this;
             }
-            byte[] source = buffer == null ? base.bytes : buffer.toByteArray();
-            ProtoReader r = internalReader(source);
-            int runStart = 0;
-            ProtoWriter kept = null;
-            long newMask = 0L;
-            while (true) {
-                int start = r.position();
-                int tag = r.readTag();
-                if (tag == 0) {
-                    break;
-                }
-                r.skipField(tag);
-                int end = r.position();
-                int fn = WireType.fieldNumber(tag);
-                if (fn == fieldNumber) {
-                    if (kept == null) {
-                        kept = ProtoWriter.growing();
-                    }
-                    if (start > runStart) {
-                        kept.writeRawBytes(source, runStart, start - runStart);
-                    }
-                    runStart = end;
-                } else {
-                    newMask |= fieldBit(fn);
-                }
-            }
-            presentMask = newMask;
-            if (kept == null) {
-                return this;
-            }
-            if (source.length > runStart) {
-                kept.writeRawBytes(source, runStart, source.length - runStart);
-            }
-            if (kept.position() == 0) {
-                base = EMPTY;
-                buffer = null;
-            } else {
-                base = EMPTY;
-                buffer = kept;
-            }
-            return this;
+            return removeMatching(fieldNumber, null, 0L);
         }
 
         /**
@@ -493,6 +379,10 @@ public final class UnknownFields {
             if (queryMask == 0L || (presentMask & queryMask) == 0L) {
                 return this;
             }
+            return removeMatching(0, fieldNumbers, queryMask);
+        }
+
+        private Builder removeMatching(int singleField, int[] multiFields, long queryMask) {
             byte[] source = buffer == null ? base.bytes : buffer.toByteArray();
             ProtoReader r = internalReader(source);
             int runStart = 0;
@@ -508,7 +398,10 @@ public final class UnknownFields {
                 int end = r.position();
                 int fn = WireType.fieldNumber(tag);
                 long bit = fieldBit(fn);
-                if ((queryMask & bit) != 0L && containsField(fieldNumbers, fieldNumbers.length, fn)) {
+                boolean matched = multiFields == null
+                    ? fn == singleField
+                    : (queryMask & bit) != 0L && containsField(multiFields, multiFields.length, fn);
+                if (matched) {
                     if (kept == null) {
                         kept = ProtoWriter.growing();
                     }
