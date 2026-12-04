@@ -64,14 +64,6 @@ public interface ProtoCodec<T> {
     }
 
     /**
-     * Generated codecs that fill {@link SizeCache} return true so {@code writeMessage} consumes
-     * reserved slots. Hand-written codecs stay false and never steal a sibling length.
-     */
-    default boolean cachesNestedSizes() {
-        return false;
-    }
-
-    /**
      * Whether top-level serialization should allocate a {@link SizeCache} when encoding this type.
      * Generated codecs for flat messages (no nested messages, maps, packed repeated fields, or
      * non-empty-message oneofs) and flat well-known codecs return {@code false} so

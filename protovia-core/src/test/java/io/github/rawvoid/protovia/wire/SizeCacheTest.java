@@ -16,10 +16,13 @@
 
 package io.github.rawvoid.protovia.wire;
 
+import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.wkt.TimestampCodec;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -45,17 +48,16 @@ class SizeCacheTest {
     }
 
     @Test
-    void noopAlwaysFallsBack() {
+    void noopDiscardsWritesAndThrowsOnTake() {
         assertFalse(SizeCache.NOOP.hasNext());
         SizeCache.NOOP.push(4);
-        assertEquals(9, SizeCache.NOOP.take(() -> 9));
+        assertFalse(SizeCache.NOOP.hasNext());
         assertThrows(IllegalStateException.class, SizeCache.NOOP::take);
 
         assertFalse(SizeCache.NOOP.hasNextObject());
         SizeCache.NOOP.pushObject("ignored");
         assertFalse(SizeCache.NOOP.hasNextObject());
         assertThrows(IllegalStateException.class, SizeCache.NOOP::takeObject);
-        SizeCache.NOOP.reset();
     }
 
     @Test
@@ -72,9 +74,6 @@ class SizeCacheTest {
         assertFalse(unused.hasNextObject());
         assertThrows(IllegalStateException.class, unused::take);
         assertThrows(IllegalStateException.class, unused::takeObject);
-        unused.reset();
-        assertNull(slotsField.get(unused));
-        assertNull(objectsField.get(unused));
 
         SizeCache sizesOnly = new SizeCache();
         sizesOnly.push(42);
@@ -90,7 +89,7 @@ class SizeCacheTest {
     }
 
     @Test
-    void objectCacheFifoGrowthResetAndProtoWriterForwarding() throws Exception {
+    void objectCacheFifoGrowthAndProtoWriterForwarding() {
         SizeCache cache = new SizeCache();
         for (int i = 0; i < 20; i++) {
             cache.push(i * 10);
@@ -112,35 +111,16 @@ class SizeCacheTest {
         assertFalse(writer.hasCachedObject());
         assertThrows(IllegalStateException.class, writer::takeObject);
 
-        // Push unread objects, then reset and verify references are cleared and cache is reusable
-        cache.push(7);
-        cache.pushObject("stale-1");
-        cache.pushObject("stale-2");
-        cache.reset();
-        assertFalse(cache.hasNext());
-        assertFalse(cache.hasNextObject());
-        assertThrows(IllegalStateException.class, cache::take);
-        assertThrows(IllegalStateException.class, cache::takeObject);
-
-        Field objectsField = SizeCache.class.getDeclaredField("objects");
-        objectsField.setAccessible(true);
-        Object[] backing = (Object[]) objectsField.get(cache);
-        for (Object slot : backing) {
-            assertNull(slot);
-        }
-
-        // Reuse after reset
-        cache.push(99);
-        cache.pushObject("fresh");
-        assertTrue(cache.hasNext());
-        assertTrue(cache.hasNextObject());
-        assertEquals(99, cache.take());
-        assertEquals("fresh", cache.takeObject());
-
-        // ProtoWriter with SizeCache.NOOP
+        // ProtoWriter with SizeCache.NOOP or null SizeCache
         ProtoWriter noopWriter = new ProtoWriter(0);
         assertFalse(noopWriter.hasCachedObject());
         assertThrows(IllegalStateException.class, noopWriter::takeObject);
+
+        ProtoWriter nullCacheWriter = new ProtoWriter(0, null);
+        assertFalse(nullCacheWriter.hasCachedSize());
+        assertFalse(nullCacheWriter.hasCachedObject());
+        assertThrows(IllegalStateException.class, nullCacheWriter::takeSize);
+        assertThrows(IllegalStateException.class, nullCacheWriter::takeObject);
     }
 
     @Test
@@ -177,6 +157,113 @@ class SizeCacheTest {
         writer.writeMessage(1, handwritten, mid);
         assertEquals(handwritten.computeSize(mid), writer.takeSize());
         assertEquals(99, writer.takeSize());
+    }
+
+    @Test
+    void writeMessageIsolatesWktAndCacheReadingChildFromOuterSizeCache() {
+        // Trace A: WKT child written via writer.writeMessage must not steal outer sibling slots.
+        Instant ts = Instant.ofEpochSecond(1_700_000_000L, 123);
+        int tsFieldSize = CodedSize.message(1, TimestampCodec.INSTANCE, ts);
+        SizeCache cacheA = new SizeCache();
+        cacheA.push(50);
+        cacheA.pushObject("outer-map");
+
+        ProtoWriter writerA = new ProtoWriter(tsFieldSize, cacheA);
+        writerA.writeMessage(1, TimestampCodec.INSTANCE, ts);
+        assertTrue(writerA.hasCachedSize());
+        assertEquals(50, writerA.takeSize());
+        assertTrue(writerA.hasCachedObject());
+        assertEquals("outer-map", writerA.takeObject());
+        ProtoReader readerA = new ProtoReader(writerA.finish());
+        assertEquals(WireType.tag(1, WireType.LEN), readerA.readTag());
+        assertEquals(ts, readerA.readMessage(TimestampCodec.INSTANCE));
+        assertEquals(0, readerA.readTag());
+
+        // Trace B: Structured child codec that reads SizeCache in writeTo must see SizeCache.NOOP
+        // inside writer.writeMessage and leave outer sibling slots/objects untouched.
+        Nested inner = new Nested(42);
+        Nested mid = new Nested(7);
+        mid.child = inner;
+        CacheReadingStructuredCodec structuredChild = new CacheReadingStructuredCodec();
+        int structuredFieldSize = CodedSize.message(1, structuredChild, mid);
+        SizeCache cacheB = new SizeCache();
+        cacheB.push(50);
+        cacheB.pushObject("outer-sorted-entries");
+
+        ProtoWriter writerB = new ProtoWriter(structuredFieldSize, cacheB);
+        writerB.writeMessage(1, structuredChild, mid);
+        assertFalse(structuredChild.sawCachedSize);
+        assertFalse(structuredChild.sawCachedObject);
+        assertTrue(writerB.hasCachedSize());
+        assertEquals(50, writerB.takeSize());
+        assertTrue(writerB.hasCachedObject());
+        assertEquals("outer-sorted-entries", writerB.takeObject());
+
+        ProtoReader readerB = new ProtoReader(writerB.finish());
+        assertEquals(WireType.tag(1, WireType.LEN), readerB.readTag());
+        Nested decoded = readerB.readMessage(structuredChild);
+        assertEquals(7, decoded.a);
+        assertNotNull(decoded.child);
+        assertEquals(42, decoded.child.a);
+        assertEquals(0, readerB.readTag());
+
+        // Restore outer SizeCache even if child writeTo throws.
+        SizeCache cacheC = new SizeCache();
+        cacheC.push(77);
+        ProtoWriter writerC = new ProtoWriter(16, cacheC);
+        ProtoCodec<Nested> throwingChild = new ProtoCodec<>() {
+            @Override
+            public Class<Nested> type() {
+                return Nested.class;
+            }
+
+            @Override
+            public int computeSize(Nested value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Nested value) {
+                throw new IllegalStateException("boom");
+            }
+
+            @Override
+            public Nested readFrom(ProtoReader reader) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        assertThrows(IllegalStateException.class, () -> writerC.writeMessage(1, throwingChild, inner));
+        assertTrue(writerC.hasCachedSize());
+        assertEquals(77, writerC.takeSize());
+
+        // Reject negative computed size before writing and preserve outer SizeCache.
+        SizeCache cacheD = new SizeCache();
+        cacheD.push(88);
+        ProtoWriter writerD = new ProtoWriter(16, cacheD);
+        ProtoCodec<Nested> negativeSizeChild = new ProtoCodec<>() {
+            @Override
+            public Class<Nested> type() {
+                return Nested.class;
+            }
+
+            @Override
+            public int computeSize(Nested value) {
+                return -1;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Nested value) {
+                fail("writeTo must not run when computeSize is negative");
+            }
+
+            @Override
+            public Nested readFrom(ProtoReader reader) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        assertThrows(ProtoException.class, () -> writerD.writeMessage(1, negativeSizeChild, inner));
+        assertTrue(writerD.hasCachedSize());
+        assertEquals(88, writerD.takeSize());
     }
 
     static final class Nested {
@@ -297,7 +384,7 @@ class SizeCacheTest {
             }
             if (value.child != null) {
                 writer.writeTag(2, WireType.LEN);
-                int childSize = writer.takeSize(() -> child.computeSize(value.child));
+                int childSize = writer.hasCachedSize() ? writer.takeSize() : child.computeSize(value.child);
                 writer.writeUInt32NoTag(childSize);
                 child.writeTo(writer, value.child);
             }
@@ -306,6 +393,72 @@ class SizeCacheTest {
         @Override
         public Nested readFrom(ProtoReader reader) {
             throw new UnsupportedOperationException();
+        }
+    }
+
+    static final class CacheReadingStructuredCodec implements ProtoCodec<Nested> {
+        boolean sawCachedSize;
+        boolean sawCachedObject;
+
+        @Override
+        public Class<Nested> type() {
+            return Nested.class;
+        }
+
+        @Override
+        public int computeSize(Nested value) {
+            return computeSize(value, SizeCache.NOOP);
+        }
+
+        @Override
+        public int computeSize(Nested value, SizeCache cache) {
+            int size = 0;
+            if (value.a != 0) {
+                size += CodedSize.int32(1, value.a);
+            }
+            if (value.child != null) {
+                int slot = cache.reserve();
+                int childSize = computeSize(value.child, cache);
+                cache.set(slot, childSize);
+                size += CodedSize.message(2, childSize);
+            }
+            return size;
+        }
+
+        @Override
+        public void writeTo(ProtoWriter writer, Nested value) {
+            if (writer.hasCachedSize()) {
+                sawCachedSize = true;
+            }
+            if (writer.hasCachedObject()) {
+                sawCachedObject = true;
+            }
+            if (value.a != 0) {
+                writer.writeInt32(1, value.a);
+            }
+            if (value.child != null) {
+                writer.writeTag(2, WireType.LEN);
+                int childSize = writer.hasCachedSize() ? writer.takeSize() : computeSize(value.child);
+                writer.writeUInt32NoTag(childSize);
+                writeTo(writer, value.child);
+            }
+        }
+
+        @Override
+        public Nested readFrom(ProtoReader reader) {
+            int a = 0;
+            Nested child = null;
+            int tag;
+            while ((tag = reader.readTag()) != 0) {
+                switch (tag) {
+                    case 8 -> a = reader.readInt32();
+                    case 18 -> child = reader.readMessage(this, child);
+                    default -> reader.skipField();
+                }
+            }
+            Nested n = new Nested(a);
+            n.child = child;
+            return n;
         }
     }
 }

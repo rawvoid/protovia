@@ -201,7 +201,7 @@ class CodecOptimizationProcessorTest {
         String flat = generated(compilation, "demo.FlatMsgProtoCodec");
         assertTrue(flat.contains("public boolean needsSizeCache()"));
         assertTrue(flat.contains("return false;"));
-        assertTrue(flat.contains("public boolean cachesNestedSizes()"));
+        assertFalse(flat.contains("cachesNestedSizes"));
 
         assertFalse(generated(compilation, "demo.HasNestedProtoCodec").contains("needsSizeCache()"));
         assertFalse(generated(compilation, "demo.HasMapProtoCodec").contains("needsSizeCache()"));

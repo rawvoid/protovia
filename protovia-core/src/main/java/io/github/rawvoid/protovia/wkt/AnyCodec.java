@@ -59,11 +59,6 @@ public final class AnyCodec implements ProtoCodec<ProtoAny> {
     }
 
     @Override
-    public boolean cachesNestedSizes() {
-        return true;
-    }
-
-    @Override
     public boolean needsSizeCache() {
         return false;
     }

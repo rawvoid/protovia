@@ -66,12 +66,6 @@ public final class CodecGenerator {
             .returns(ClassName.get(String.class))
             .addStatement("return $S", model.protoFullName())
             .build());
-        type.addMethod(MethodSpec.methodBuilder("cachesNestedSizes")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(TypeName.BOOLEAN)
-            .addStatement("return true")
-            .build());
         if (!needsSizeCache(model)) {
             type.addMethod(MethodSpec.methodBuilder("needsSizeCache")
                 .addAnnotation(Override.class)
