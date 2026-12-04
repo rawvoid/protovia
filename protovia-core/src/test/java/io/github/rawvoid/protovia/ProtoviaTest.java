@@ -180,63 +180,57 @@ class ProtoviaTest {
     }
 
     @Test
-    void protoConfigValidationAndValueSemantics() {
-        assertSame(ProtoConfig.DEFAULT,
-            ProtoConfig.of(Protovia.DEFAULT_MAX_MESSAGE_SIZE, Protovia.DEFAULT_MAX_DEPTH));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.of(0, 10));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.of(-1, 10));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.of(10, 0));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.of(10, -5));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.DEFAULT.withMaxMessageSize(0));
-        assertThrows(IllegalArgumentException.class, () -> ProtoConfig.DEFAULT.withMaxDepth(0));
+    void globalLimitValidationAndEnforcement() {
+        assertEquals(Protovia.DEFAULT_MAX_MESSAGE_SIZE, Protovia.maxMessageSize());
+        assertEquals(Protovia.DEFAULT_MAX_DEPTH, Protovia.maxDepth());
+        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxMessageSize(0));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxMessageSize(-1));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxDepth(0));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxDepth(-5));
 
-        ProtoConfig a = Protovia.withLimits(128, 4);
-        ProtoConfig b = ProtoConfig.DEFAULT.withMaxMessageSize(128).withMaxDepth(4);
-        assertEquals(a, b);
-        assertEquals(a.hashCode(), b.hashCode());
-        assertEquals(128, a.maxMessageSize());
-        assertEquals(4, a.maxDepth());
-        assertSame(a, a.withMaxMessageSize(128));
-        assertSame(a, a.withMaxDepth(4));
-        assertTrue(a.toString().contains("128"));
-        assertTrue(a.toString().contains("4"));
-        assertEquals(ProtoConfig.DEFAULT, Protovia.config());
-    }
-
-    @Test
-    void protoConfigIsolatesSizeAndDepthLimitsFromGlobal() {
         Protovia.register(Node.class, NodeCodec.INSTANCE);
-        ProtoConfig strict = Protovia.withLimits(4, 2);
 
-        // Size limit: 7-byte payload rejected by strict config, allowed by global/DEFAULT
+        // Size limit: 7-byte payload rejected when maxMessageSize=4, allowed at default
         User user = new User();
         user.setName("hello"); // 1 tag + 1 len + 5 bytes = 7 bytes
         byte[] userBytes = Protovia.toBytes(user);
         assertTrue(userBytes.length > 4);
 
-        assertThrows(ProtoException.class, () -> strict.toBytes(user));
-        assertThrows(ProtoException.class, () -> strict.fromBytes(userBytes, User.class));
-        assertThrows(ProtoException.class, () -> strict.pack(user));
+        withLimits(4, Protovia.DEFAULT_MAX_DEPTH, () -> {
+            assertEquals(4, Protovia.maxMessageSize());
+            assertThrows(ProtoException.class, () -> Protovia.toBytes(user));
+            assertThrows(ProtoException.class, () -> Protovia.fromBytes(userBytes, User.class));
+            assertThrows(ProtoException.class, () -> Protovia.pack(user));
+        });
         assertEquals(user, Protovia.fromBytes(userBytes, User.class));
-        assertEquals(user, ProtoConfig.DEFAULT.fromBytes(userBytes, User.class));
 
         // Depth limit: 3 levels of nesting exceeds maxDepth=2
         Node depth2 = new Node(new Node(null)); // 1 nested read
         Node depth3 = new Node(new Node(new Node(null))); // 2 nested reads
         Node depth4 = new Node(new Node(new Node(new Node(null)))); // 3 nested reads
 
+        byte[] depth2Bytes = Protovia.toBytes(depth2);
         byte[] depth3Bytes = Protovia.toBytes(depth3);
         byte[] depth4Bytes = Protovia.toBytes(depth4);
-        ProtoConfig depthOnlyStrict = Protovia.withLimits(1024, 2);
-        assertEquals(depth2, depthOnlyStrict.fromBytes(Protovia.toBytes(depth2), Node.class));
-        assertEquals(depth3, depthOnlyStrict.fromBytes(depth3Bytes, Node.class));
-        assertThrows(ProtoException.class, () -> depthOnlyStrict.fromBytes(depth4Bytes, Node.class));
+        withLimits(Protovia.DEFAULT_MAX_MESSAGE_SIZE, 2, () -> {
+            assertEquals(2, Protovia.maxDepth());
+            assertEquals(depth2, Protovia.fromBytes(depth2Bytes, Node.class));
+            assertEquals(depth3, Protovia.fromBytes(depth3Bytes, Node.class));
+            assertThrows(ProtoException.class, () -> Protovia.fromBytes(depth4Bytes, Node.class));
+        });
         assertEquals(depth4, Protovia.fromBytes(depth4Bytes, Node.class));
-        assertEquals(depth4, ProtoConfig.DEFAULT.fromBytes(depth4Bytes, Node.class));
+
+        // Per-call custom limits via low-level ProtoReader without touching global limits
+        assertThrows(ProtoException.class, () ->
+            UserProtoCodec.INSTANCE.readFrom(new ProtoReader(userBytes, 0, userBytes.length, 4, 100)));
+        assertThrows(ProtoException.class, () ->
+            NodeCodec.INSTANCE.readFrom(new ProtoReader(depth4Bytes, 0, depth4Bytes.length, 1024, 2)));
+        assertEquals(depth3,
+            NodeCodec.INSTANCE.readFrom(new ProtoReader(depth3Bytes, 0, depth3Bytes.length, 1024, 2)));
     }
 
     @Test
-    void protoAnyUnpackEnforcesGlobalAndConfigLimits() {
+    void protoAnyUnpackEnforcesGlobalAndExplicitLimits() {
         Protovia.register(Node.class, NodeCodec.INSTANCE);
         User user = sample();
         ProtoAny packedUser = Protovia.pack(user);
@@ -245,15 +239,8 @@ class ProtoviaTest {
         Node deep = new Node(new Node(new Node(new Node(null)))); // 3 nested levels
         ProtoAny packedDeep = Protovia.pack(deep);
 
-        // Per-config limits without mutating global
-        ProtoConfig smallSize = Protovia.withLimits(4, 100);
-        ProtoConfig smallDepth = Protovia.withLimits(1024, 2);
-        assertTrue(smallSize.is(packedUser, User.class));
-        assertThrows(ProtoException.class, () -> smallSize.unpack(packedUser, User.class));
-        assertThrows(ProtoException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, smallSize));
+        // Per-call explicit limits without mutating global
         assertThrows(ProtoException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 4, 100));
-        assertThrows(ProtoException.class, () -> smallDepth.unpack(packedDeep, Node.class));
-        assertThrows(ProtoException.class, () -> packedDeep.unpack(NodeCodec.INSTANCE, smallDepth));
         assertThrows(ProtoException.class, () -> packedDeep.unpack(NodeCodec.INSTANCE, 1024, 2));
         assertThrows(IllegalArgumentException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 0, 10));
         assertThrows(IllegalArgumentException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 10, 0));
@@ -263,25 +250,14 @@ class ProtoviaTest {
         assertEquals(deep, Protovia.unpack(packedDeep, Node.class));
 
         // Global setMaxMessageSize / setMaxDepth apply to both any.unpack(codec) and Protovia.unpack(any, type)
-        int prevSize = Protovia.maxMessageSize();
-        int prevDepth = Protovia.maxDepth();
-        try {
-            Protovia.setMaxMessageSize(4);
-            assertEquals(4, Protovia.maxMessageSize());
-            assertEquals(4, Protovia.config().maxMessageSize());
+        withLimits(4, Protovia.DEFAULT_MAX_DEPTH, () -> {
             assertThrows(ProtoException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE));
             assertThrows(ProtoException.class, () -> Protovia.unpack(packedUser, User.class));
-
-            Protovia.setMaxMessageSize(prevSize);
-            Protovia.setMaxDepth(2);
-            assertEquals(2, Protovia.maxDepth());
-            assertEquals(2, Protovia.config().maxDepth());
+        });
+        withLimits(Protovia.DEFAULT_MAX_MESSAGE_SIZE, 2, () -> {
             assertThrows(ProtoException.class, () -> packedDeep.unpack(NodeCodec.INSTANCE));
             assertThrows(ProtoException.class, () -> Protovia.unpack(packedDeep, Node.class));
-        } finally {
-            Protovia.setMaxMessageSize(prevSize);
-            Protovia.setMaxDepth(prevDepth);
-        }
+        });
     }
 
     @Test
@@ -326,9 +302,9 @@ class ProtoviaTest {
         assertEquals("bob", merged2.meta.author);
         assertEquals("published", merged2.meta.status);
 
-        // Config limit enforced on mergeFrom
-        ProtoConfig tiny = Protovia.withLimits(2, 10);
-        assertThrows(ProtoException.class, () -> tiny.mergeFrom(patchBytes, base));
+        // Global limit enforced on mergeFrom
+        withLimits(2, 10, () ->
+            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(patchBytes, base)));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(patchBytes, null));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(null, base));
     }
@@ -383,13 +359,14 @@ class ProtoviaTest {
         assertEquals(0, emptyBack.getAge());
 
         // 6. Oversized direct buffer rejected before allocation, leaving position/limit untouched
-        ProtoConfig strict = Protovia.withLimits(4, 10);
-        assertThrows(ProtoException.class, () -> strict.fromByteBuffer(direct, User.class));
-        assertEquals(3, direct.position());
-        assertEquals(3 + raw.length, direct.limit());
-        assertThrows(ProtoException.class, () -> strict.fromByteBuffer(slicedHeap, User.class));
-        assertEquals(2, slicedHeap.position());
-        assertEquals(2 + raw.length, slicedHeap.limit());
+        withLimits(4, 10, () -> {
+            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(direct, User.class));
+            assertEquals(3, direct.position());
+            assertEquals(3 + raw.length, direct.limit());
+            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(slicedHeap, User.class));
+            assertEquals(2, slicedHeap.position());
+            assertEquals(2 + raw.length, slicedHeap.limit());
+        });
     }
 
     @Test
@@ -455,15 +432,16 @@ class ProtoviaTest {
             Protovia.readDelimited(new ByteArrayInputStream(new byte[]{10, 0x0A, 0x01, 'a'}), User.class));
 
         // Length > maxMessageSize rejected BEFORE allocating (claims ~1 GB, 0 body bytes)
-        ProtoConfig strict = Protovia.withLimits(16, 10);
         byte[] hugeHeader = {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x04}; // 1 << 30
-        assertThrows(ProtoException.class, () ->
-            strict.readDelimited(new ByteArrayInputStream(hugeHeader), User.class));
+        withLimits(16, 10, () -> {
+            assertThrows(ProtoException.class, () ->
+                Protovia.readDelimited(new ByteArrayInputStream(hugeHeader), User.class));
 
-        // writeDelimited respects maxMessageSize without writing partial output
-        ByteArrayOutputStream blocked = new ByteArrayOutputStream();
-        assertThrows(ProtoException.class, () -> strict.writeDelimited(blocked, u2));
-        assertEquals(0, blocked.size());
+            // writeDelimited respects maxMessageSize without writing partial output
+            ByteArrayOutputStream blocked = new ByteArrayOutputStream();
+            assertThrows(ProtoException.class, () -> Protovia.writeDelimited(blocked, u2));
+            assertEquals(0, blocked.size());
+        });
     }
 
     @Test
@@ -785,20 +763,21 @@ class ProtoviaTest {
         assertEquals("type.example.com/demo.DirectItem", customPacked.typeUrl());
         assertEquals(item, Protovia.unpack(customPacked, codec));
 
-        // ProtoConfig direct overloads enforce limits
-        ProtoConfig strict = Protovia.withLimits(4, 2);
+        // Direct overloads enforce global limits
         assertTrue(bytes.length > 4);
-        assertThrows(ProtoException.class, () -> strict.toBytes(item, codec));
-        assertThrows(ProtoException.class, () -> strict.toByteBuffer(item, codec));
-        assertThrows(ProtoException.class, () -> strict.fromBytes(bytes, codec));
-        assertThrows(ProtoException.class, () -> strict.fromByteBuffer(direct, codec));
-        assertThrows(ProtoException.class, () -> strict.mergeFrom(bytes, new DirectItem("", 0), codec));
-        assertThrows(ProtoException.class, () -> strict.write(new ByteArrayOutputStream(), item, codec));
-        assertThrows(ProtoException.class, () -> strict.read(new ByteArrayInputStream(bytes), codec));
-        assertThrows(ProtoException.class, () -> strict.writeDelimited(new ByteArrayOutputStream(), item, codec));
-        assertThrows(ProtoException.class, () -> strict.readDelimited(new ByteArrayInputStream(delimited.toByteArray()), codec));
-        assertThrows(ProtoException.class, () -> strict.pack(item, codec));
-        assertThrows(ProtoException.class, () -> strict.unpack(packed, codec));
+        withLimits(4, 2, () -> {
+            assertThrows(ProtoException.class, () -> Protovia.toBytes(item, codec));
+            assertThrows(ProtoException.class, () -> Protovia.toByteBuffer(item, codec));
+            assertThrows(ProtoException.class, () -> Protovia.fromBytes(bytes, codec));
+            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(direct, codec));
+            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(bytes, new DirectItem("", 0), codec));
+            assertThrows(ProtoException.class, () -> Protovia.write(new ByteArrayOutputStream(), item, codec));
+            assertThrows(ProtoException.class, () -> Protovia.read(new ByteArrayInputStream(bytes), codec));
+            assertThrows(ProtoException.class, () -> Protovia.writeDelimited(new ByteArrayOutputStream(), item, codec));
+            assertThrows(ProtoException.class, () -> Protovia.readDelimited(new ByteArrayInputStream(delimited.toByteArray()), codec));
+            assertThrows(ProtoException.class, () -> Protovia.pack(item, codec));
+            assertThrows(ProtoException.class, () -> Protovia.unpack(packed, codec));
+        });
 
         // Null checks
         assertThrows(NullPointerException.class, () -> Protovia.sizeOf(item, null));
@@ -1013,6 +992,19 @@ class ProtoviaTest {
                 }
             }
             return target;
+        }
+    }
+
+    private static void withLimits(int maxMessageSize, int maxDepth, Runnable action) {
+        int prevSize = Protovia.maxMessageSize();
+        int prevDepth = Protovia.maxDepth();
+        try {
+            Protovia.setMaxMessageSize(maxMessageSize);
+            Protovia.setMaxDepth(maxDepth);
+            action.run();
+        } finally {
+            Protovia.setMaxMessageSize(prevSize);
+            Protovia.setMaxDepth(prevDepth);
         }
     }
 

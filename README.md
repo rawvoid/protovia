@@ -46,7 +46,7 @@ The bytes are readable by official Protocol Buffers implementations (Go, Python,
 
 | Artifact             | Role                                                             |
 |----------------------|------------------------------------------------------------------|
-| `protovia-core`      | Annotations, wire engine, codecs, built-in adapters, `Protovia` / `ProtoConfig` facade |
+| `protovia-core`      | Annotations, wire engine, codecs, built-in adapters, `Protovia` facade |
 | `protovia-processor` | Isolating annotation processor generating `XxxProtoCodec` and `.proto` files |
 | `protovia-itest`     | End-to-end + official `protobuf-java` interop tests              |
 | `protovia-bench`     | JMH benchmarks against official `protobuf-java`                  |
@@ -410,20 +410,20 @@ Protovia.sizeOf(message);
 Protovia.codec(User.class);
 Protovia.register(User.class, handWrittenCodec);      // top-level lookup override
 
-ProtoConfig limits = Protovia.withLimits(1024 * 1024, 32); // isolated limits without mutating global defaults
-ProtoConfig snapshot = Protovia.config();
-User bounded = limits.fromBytes(bytes, User.class);
+// Zero-reflection direct codec overloads (available on all Protovia operations)
+Protovia.toBytes(user, UserProtoCodec.INSTANCE);
+Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE);
 
 ProtoAny packed = Protovia.pack(user);                // type.googleapis.com/<protoFullName>
 User back = Protovia.unpack(packed, User.class);
-User boundedAny = packed.unpack(Protovia.codec(User.class), limits);
+User boundedAny = packed.unpack(UserProtoCodec.INSTANCE, 1024 * 1024, 32);
 ```
 
 `pack` uses `@ProtoMessage(packageName, name)`, not the Java FQCN. Blank `packageName` defaults to the Java package (`demo.User` → `type.googleapis.com/demo.User`). `Integer` stays `int32`; use `Int32Value` when you need the wrapper message.
 
 ### Merge semantics (`mergeFrom`)
 
-`Protovia.mergeFrom` and `ProtoConfig.mergeFrom` follow official proto3 merge rules. Mutable POJOs are updated in place and returned; records and immutable classes return a new merged instance.
+`Protovia.mergeFrom` follows official proto3 merge rules. Mutable POJOs are updated in place and returned; records and immutable classes return a new merged instance.
 
 | Field kind | Merge behavior |
 |---|---|
@@ -438,18 +438,18 @@ User boundedAny = packed.unpack(Protovia.codec(User.class), limits);
 
 ### `Protovia.register(...)` scope
 
-`Protovia.register(type, codec)` overrides top-level `Protovia.*` / `ProtoConfig.*` lookups (including `Protovia.unpack` and `ProtoConfig.unpack`). Generated codecs invoke child `XxxProtoCodec.INSTANCE` directly for static dispatch, so registering an override for a nested child type does not intercept generated parent codecs — to customize a nested type, replace the parent codec, invoke a custom codec at the call site, or use a `ProtoAdapter`.
+`Protovia.register(type, codec)` overrides top-level `Protovia.*` lookups (including `Protovia.unpack`). Generated codecs invoke child `XxxProtoCodec.INSTANCE` directly for static dispatch, so registering an override for a nested child type does not intercept generated parent codecs — to customize a nested type, replace the parent codec, invoke a custom codec at the call site, or use a `ProtoAdapter`.
 
 ### Safety limits
 
-Default limits are 64 MiB per message and nesting depth 100. Prefer immutable `ProtoConfig` (`Protovia.withLimits(maxMessageSize, maxDepth)` / `Protovia.config()`) for isolated per-call or multi-tenant limits without mutating global defaults (`Protovia.setMaxMessageSize` / `setMaxDepth`). `ProtoConfig` exposes the same encoding, decoding, merging, `ByteBuffer`, delimited stream, and `Any` operations as `Protovia`; `ProtoAny.unpack(codec, config)` also accepts a `ProtoConfig`.
+Default limits are 64 MiB per message and nesting depth 100. Adjust them at startup via `Protovia.setMaxMessageSize(int)` and `Protovia.setMaxDepth(int)`. For isolated per-call limits without changing process-wide defaults, construct `new ProtoReader(data, offset, length, maxMessageSize, maxDepth)` directly with `ProtoCodec.readFrom` / `mergeFrom`, or use `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
 
 ### GraalVM Native Image
 
 Protovia works out of the box with GraalVM Native Image (JDK 21+):
 
 - **Zero-config convention API (`Protovia.fromBytes(bytes, User.class)`):** For each `@ProtoMessage`, the processor emits an Isolating-APT-safe `META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/reflect-config.json` into `CLASS_OUTPUT`. Each file registers only the generated `*ProtoCodec` class and its `INSTANCE` field (never the entity class) and is guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup" }`. Pass `-Aprotovia.nativeMetadata=false` to disable emitting these files.
-- **Zero-reflection direct codec API:** Every `Protovia.*` and `ProtoConfig.*` operation also accepts a `ProtoCodec<T>` directly as the last argument (`Protovia.toBytes(user, UserProtoCodec.INSTANCE)`, `Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE)`, `limits.readDelimited(in, UserProtoCodec.INSTANCE)`, `Protovia.pack(user, UserProtoCodec.INSTANCE)`, etc.). When an application uses only direct codec overloads, `CodecLookup` is unreachable and GraalVM tree-shakes all reflection metadata and unused codecs completely.
+- **Zero-reflection direct codec API:** Every `Protovia.*` operation also accepts a `ProtoCodec<T>` directly as the last argument (`Protovia.toBytes(user, UserProtoCodec.INSTANCE)`, `Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE)`, `Protovia.readDelimited(in, UserProtoCodec.INSTANCE)`, `Protovia.pack(user, UserProtoCodec.INSTANCE)`, etc.). When an application uses only direct codec overloads, `CodecLookup` is unreachable and GraalVM tree-shakes all reflection metadata and unused codecs completely.
 
 ## Not in this release
 

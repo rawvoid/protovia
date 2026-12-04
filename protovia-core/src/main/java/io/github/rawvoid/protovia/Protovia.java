@@ -19,20 +19,27 @@ package io.github.rawvoid.protovia;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 import io.github.rawvoid.protovia.wire.ProtoReader;
+import io.github.rawvoid.protovia.wire.ProtoWriter;
+import io.github.rawvoid.protovia.wire.SizeCache;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Entry point for Protobuf serialization of {@code @ProtoMessage} entities.
- * Looks up the generated {@link ProtoCodec} by convention, or accepts a {@link ProtoCodec}
- * directly (e.g. {@code UserProtoCodec.INSTANCE}) for zero-reflection static dispatch.
+ * Every operation is available in both {@code Class<T>} form (resolving generated codecs through
+ * {@link CodecLookup}) and direct {@link ProtoCodec} form (e.g. {@code UserProtoCodec.INSTANCE})
+ * for zero-reflection static dispatch and full tree-shaking under GraalVM Native Image.
  *
- * <p>For isolated per-call or per-tenant limits, obtain an immutable {@link ProtoConfig} via
- * {@link #withLimits(int, int)} or {@link ProtoConfig#of(int, int)}.
+ * <p>Default safety limits are {@link #DEFAULT_MAX_MESSAGE_SIZE} (64 MiB) and
+ * {@link #DEFAULT_MAX_DEPTH} (100) and can be adjusted process-wide via
+ * {@link #setMaxMessageSize(int)} and {@link #setMaxDepth(int)}. For per-call custom limits,
+ * construct {@link ProtoReader#ProtoReader(byte[], int, int, int, int)} directly or use
+ * {@link ProtoAny#unpack(ProtoCodec, int, int)}.
  *
  * @author Rawvoid
  */
@@ -41,62 +48,52 @@ public final class Protovia {
     public static final int DEFAULT_MAX_MESSAGE_SIZE = ProtoReader.DEFAULT_MAX_MESSAGE_SIZE;
     public static final int DEFAULT_MAX_DEPTH = ProtoReader.DEFAULT_MAX_DEPTH;
 
-    private static final AtomicReference<ProtoConfig> DEFAULT_CONFIG =
-        new AtomicReference<>(ProtoConfig.DEFAULT);
+    private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final AtomicReference<Limits> LIMITS =
+        new AtomicReference<>(new Limits(DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH));
+
+    private record Limits(int maxMessageSize, int maxDepth) {
+    }
 
     private Protovia() {
     }
 
     /**
-     * Caps encoded size and {@link #fromBytes} input length for the global default config.
-     * Default is {@link #DEFAULT_MAX_MESSAGE_SIZE}.
+     * Caps encoded size and decoding input length for {@code Protovia} operations.
+     * Default is {@link #DEFAULT_MAX_MESSAGE_SIZE}. Intended for startup configuration.
      *
      * @param maxMessageSize positive byte limit
      */
     public static void setMaxMessageSize(int maxMessageSize) {
         if (maxMessageSize <= 0) {
-            throw new IllegalArgumentException("maxMessageSize must be positive");
+            throw new IllegalArgumentException("maxMessageSize must be positive: " + maxMessageSize);
         }
-        DEFAULT_CONFIG.updateAndGet(config -> config.withMaxMessageSize(maxMessageSize));
+        LIMITS.updateAndGet(cur -> cur.maxMessageSize == maxMessageSize
+            ? cur
+            : new Limits(maxMessageSize, cur.maxDepth));
     }
 
     /**
-     * Caps nested-message depth while parsing for the global default config.
-     * Default is {@link #DEFAULT_MAX_DEPTH}.
+     * Caps nested-message depth while parsing for {@code Protovia} operations.
+     * Default is {@link #DEFAULT_MAX_DEPTH}. Intended for startup configuration.
      *
      * @param maxDepth positive nesting limit
      */
     public static void setMaxDepth(int maxDepth) {
         if (maxDepth <= 0) {
-            throw new IllegalArgumentException("maxDepth must be positive");
+            throw new IllegalArgumentException("maxDepth must be positive: " + maxDepth);
         }
-        DEFAULT_CONFIG.updateAndGet(config -> config.withMaxDepth(maxDepth));
+        LIMITS.updateAndGet(cur -> cur.maxDepth == maxDepth
+            ? cur
+            : new Limits(cur.maxMessageSize, maxDepth));
     }
 
     public static int maxMessageSize() {
-        return DEFAULT_CONFIG.get().maxMessageSize();
+        return LIMITS.get().maxMessageSize;
     }
 
     public static int maxDepth() {
-        return DEFAULT_CONFIG.get().maxDepth();
-    }
-
-    /**
-     * @return immutable snapshot of the current global {@link ProtoConfig}
-     */
-    public static ProtoConfig config() {
-        return DEFAULT_CONFIG.get();
-    }
-
-    /**
-     * Creates an isolated {@link ProtoConfig} with the given limits without mutating global defaults.
-     *
-     * @param maxMessageSize positive byte limit
-     * @param maxDepth       positive nesting limit
-     * @return immutable config instance
-     */
-    public static ProtoConfig withLimits(int maxMessageSize, int maxDepth) {
-        return ProtoConfig.of(maxMessageSize, maxDepth);
+        return LIMITS.get().maxDepth;
     }
 
     /**
@@ -108,11 +105,10 @@ public final class Protovia {
     }
 
     /**
-     * Overrides top-level codec lookup for {@code type} (used by {@code Protovia.*} and
-     * {@link ProtoConfig}, including {@link #unpack(ProtoAny, Class)} and
-     * {@link ProtoConfig#unpack(ProtoAny, Class)}). Generated codecs invoke child
-     * {@code XxxProtoCodec.INSTANCE} directly for static dispatch, so registering a child
-     * type does not intercept parent-generated codecs.
+     * Overrides top-level codec lookup for {@code type} (used by {@code Protovia.*}, including
+     * {@link #unpack(ProtoAny, Class)}). Generated codecs invoke child {@code XxxProtoCodec.INSTANCE}
+     * directly for static dispatch, so registering a child type does not intercept parent-generated
+     * codecs.
      *
      * @param type  entity class
      * @param codec codec to use
@@ -125,8 +121,10 @@ public final class Protovia {
      * @param message entity to measure
      * @return encoded size in bytes
      */
+    @SuppressWarnings("unchecked")
     public static int sizeOf(Object message) {
-        return DEFAULT_CONFIG.get().sizeOf(message);
+        Objects.requireNonNull(message, "message");
+        return sizeOf(message, CodecLookup.get((Class<Object>) message.getClass()));
     }
 
     /**
@@ -135,7 +133,9 @@ public final class Protovia {
      * @return encoded size in bytes
      */
     public static <T> int sizeOf(T message, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().sizeOf(message, codec);
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(codec, "codec");
+        return codec.computeSize(message);
     }
 
     /**
@@ -144,8 +144,10 @@ public final class Protovia {
      * @param message entity to encode
      * @return wire bytes
      */
+    @SuppressWarnings("unchecked")
     public static byte[] toBytes(Object message) {
-        return DEFAULT_CONFIG.get().toBytes(message);
+        Objects.requireNonNull(message, "message");
+        return toBytes(message, CodecLookup.get((Class<Object>) message.getClass()));
     }
 
     /**
@@ -157,7 +159,23 @@ public final class Protovia {
      * @return wire bytes
      */
     public static <T> byte[] toBytes(T message, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().toBytes(message, codec);
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(codec, "codec");
+        int maxMessageSize = LIMITS.get().maxMessageSize;
+        SizeCache sizes = codec.needsSizeCache() ? new SizeCache() : SizeCache.NOOP;
+        int size = codec.computeSize(message, sizes);
+        if (size < 0) {
+            throw new ProtoException("negative computed size: " + size);
+        }
+        if (size > maxMessageSize) {
+            throw new ProtoException("serialized size " + size + " exceeds max " + maxMessageSize);
+        }
+        if (size == 0) {
+            return EMPTY_BYTES;
+        }
+        ProtoWriter writer = new ProtoWriter(size, sizes);
+        codec.writeTo(writer, message);
+        return writer.finish();
     }
 
     /**
@@ -167,7 +185,7 @@ public final class Protovia {
      * @return read-ready byte buffer positioned at {@code 0}
      */
     public static ByteBuffer toByteBuffer(Object message) {
-        return DEFAULT_CONFIG.get().toByteBuffer(message);
+        return ByteBuffer.wrap(toBytes(message));
     }
 
     /**
@@ -179,7 +197,7 @@ public final class Protovia {
      * @return read-ready byte buffer positioned at {@code 0}
      */
     public static <T> ByteBuffer toByteBuffer(T message, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().toByteBuffer(message, codec);
+        return ByteBuffer.wrap(toBytes(message, codec));
     }
 
     /**
@@ -188,7 +206,8 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T fromBytes(byte[] data, Class<T> type) {
-        return DEFAULT_CONFIG.get().fromBytes(data, type);
+        Objects.requireNonNull(data, "data");
+        return fromBytes(data, 0, data.length, type);
     }
 
     /**
@@ -197,7 +216,8 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T fromBytes(byte[] data, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().fromBytes(data, codec);
+        Objects.requireNonNull(data, "data");
+        return fromBytes(data, 0, data.length, codec);
     }
 
     /**
@@ -208,7 +228,9 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T fromBytes(byte[] data, int offset, int length, Class<T> type) {
-        return DEFAULT_CONFIG.get().fromBytes(data, offset, length, type);
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(data, "data");
+        return fromBytes(data, offset, length, CodecLookup.get(type));
     }
 
     /**
@@ -219,19 +241,25 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T fromBytes(byte[] data, int offset, int length, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().fromBytes(data, offset, length, codec);
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
+        return readFrom(data, offset, length, codec, LIMITS.get());
     }
 
     /**
-     * Decodes one message from {@code [buffer.position(), buffer.limit())} without mutating
-     * {@code buffer}'s position or limit.
+     * Decodes one message from the remaining bytes {@code [buffer.position(), buffer.limit())}
+     * without mutating {@code buffer}'s position or limit. Heap-backed buffers are decoded
+     * zero-copy; direct and read-only buffers are bounds-checked against {@link #maxMessageSize()}
+     * before copying.
      *
      * @param buffer source byte buffer
      * @param type   entity class
      * @return decoded instance
      */
     public static <T> T fromByteBuffer(ByteBuffer buffer, Class<T> type) {
-        return DEFAULT_CONFIG.get().fromByteBuffer(buffer, type);
+        Objects.requireNonNull(buffer, "buffer");
+        Objects.requireNonNull(type, "type");
+        return fromByteBuffer(buffer, CodecLookup.get(type));
     }
 
     /**
@@ -243,7 +271,27 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T fromByteBuffer(ByteBuffer buffer, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().fromByteBuffer(buffer, codec);
+        Objects.requireNonNull(buffer, "buffer");
+        Objects.requireNonNull(codec, "codec");
+        Limits limits = LIMITS.get();
+        if (buffer.hasArray()) {
+            return readFrom(
+                buffer.array(),
+                buffer.arrayOffset() + buffer.position(),
+                buffer.remaining(),
+                codec,
+                limits);
+        }
+        int remaining = buffer.remaining();
+        if (remaining > limits.maxMessageSize) {
+            throw new ProtoException("message exceeds max size " + limits.maxMessageSize);
+        }
+        if (remaining == 0) {
+            return readFrom(EMPTY_BYTES, 0, 0, codec, limits);
+        }
+        byte[] copy = new byte[remaining];
+        buffer.get(buffer.position(), copy, 0, remaining);
+        return readFrom(copy, 0, remaining, codec, limits);
     }
 
     /**
@@ -255,7 +303,8 @@ public final class Protovia {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public static <T> T mergeFrom(byte[] data, T existing) {
-        return DEFAULT_CONFIG.get().mergeFrom(data, existing);
+        Objects.requireNonNull(data, "data");
+        return mergeFrom(data, 0, data.length, existing);
     }
 
     /**
@@ -268,7 +317,8 @@ public final class Protovia {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public static <T> T mergeFrom(byte[] data, T existing, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().mergeFrom(data, existing, codec);
+        Objects.requireNonNull(data, "data");
+        return mergeFrom(data, 0, data.length, existing, codec);
     }
 
     /**
@@ -280,8 +330,11 @@ public final class Protovia {
      * @param existing existing entity instance to merge into
      * @return merged instance (may be {@code existing} or a new object)
      */
+    @SuppressWarnings("unchecked")
     public static <T> T mergeFrom(byte[] data, int offset, int length, T existing) {
-        return DEFAULT_CONFIG.get().mergeFrom(data, offset, length, existing);
+        Objects.requireNonNull(existing, "existing");
+        Objects.requireNonNull(data, "data");
+        return mergeFrom(data, offset, length, existing, CodecLookup.get((Class<T>) existing.getClass()));
     }
 
     /**
@@ -296,7 +349,12 @@ public final class Protovia {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public static <T> T mergeFrom(byte[] data, int offset, int length, T existing, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().mergeFrom(data, offset, length, existing, codec);
+        Objects.requireNonNull(existing, "existing");
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
+        Limits limits = LIMITS.get();
+        ProtoReader reader = new ProtoReader(data, offset, length, limits.maxMessageSize, limits.maxDepth);
+        return codec.mergeFrom(reader, existing);
     }
 
     /**
@@ -307,8 +365,11 @@ public final class Protovia {
      * @param out     destination
      * @param message entity to encode
      */
+    @SuppressWarnings("unchecked")
     public static void write(OutputStream out, Object message) {
-        DEFAULT_CONFIG.get().write(out, message);
+        Objects.requireNonNull(out, "out");
+        Objects.requireNonNull(message, "message");
+        write(out, message, CodecLookup.get((Class<Object>) message.getClass()));
     }
 
     /**
@@ -320,7 +381,13 @@ public final class Protovia {
      * @param codec   codec to use
      */
     public static <T> void write(OutputStream out, T message, ProtoCodec<T> codec) {
-        DEFAULT_CONFIG.get().write(out, message, codec);
+        Objects.requireNonNull(out, "out");
+        byte[] bytes = toBytes(message, codec);
+        try {
+            out.write(bytes);
+        } catch (IOException e) {
+            throw new ProtoException("failed to write protobuf message", e);
+        }
     }
 
     /**
@@ -333,7 +400,9 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T read(InputStream in, Class<T> type) {
-        return DEFAULT_CONFIG.get().read(in, type);
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(in, "in");
+        return read(in, CodecLookup.get(type));
     }
 
     /**
@@ -345,18 +414,29 @@ public final class Protovia {
      * @return decoded instance
      */
     public static <T> T read(InputStream in, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().read(in, codec);
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(in, "in");
+        Limits limits = LIMITS.get();
+        try {
+            byte[] data = readBounded(in, limits.maxMessageSize);
+            return readFrom(data, 0, data.length, codec, limits);
+        } catch (IOException e) {
+            throw new ProtoException("failed to read protobuf message", e);
+        }
     }
 
     /**
      * Writes a varint32 byte length prefix followed by the encoded message bytes to {@code out},
-     * matching official protobuf {@code writeDelimitedTo}.
+     * matching official protobuf {@code writeDelimitedTo}. Respects {@link #maxMessageSize()}.
      *
      * @param out     destination
      * @param message entity to encode
      */
+    @SuppressWarnings("unchecked")
     public static void writeDelimited(OutputStream out, Object message) {
-        DEFAULT_CONFIG.get().writeDelimited(out, message);
+        Objects.requireNonNull(out, "out");
+        Objects.requireNonNull(message, "message");
+        writeDelimited(out, message, CodecLookup.get((Class<Object>) message.getClass()));
     }
 
     /**
@@ -368,7 +448,17 @@ public final class Protovia {
      * @param codec   codec to use
      */
     public static <T> void writeDelimited(OutputStream out, T message, ProtoCodec<T> codec) {
-        DEFAULT_CONFIG.get().writeDelimited(out, message, codec);
+        Objects.requireNonNull(out, "out");
+        byte[] bytes = toBytes(message, codec);
+        int length = bytes.length;
+        try {
+            writeRawVarint32(out, length);
+            if (length > 0) {
+                out.write(bytes);
+            }
+        } catch (IOException e) {
+            throw new ProtoException("failed to write delimited protobuf message", e);
+        }
     }
 
     /**
@@ -380,7 +470,9 @@ public final class Protovia {
      * @return decoded instance, or {@code null} on clean EOF
      */
     public static <T> T readDelimited(InputStream in, Class<T> type) {
-        return DEFAULT_CONFIG.get().readDelimited(in, type);
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(in, "in");
+        return readDelimited(in, CodecLookup.get(type));
     }
 
     /**
@@ -392,7 +484,32 @@ public final class Protovia {
      * @return decoded instance, or {@code null} on clean EOF
      */
     public static <T> T readDelimited(InputStream in, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().readDelimited(in, codec);
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(in, "in");
+        Limits limits = LIMITS.get();
+        try {
+            int firstByte = in.read();
+            if (firstByte == -1) {
+                return null;
+            }
+            int length = readRawVarint32(firstByte, in);
+            if (length < 0) {
+                throw ProtoException.negativeSize();
+            }
+            if (length > limits.maxMessageSize) {
+                throw new ProtoException("message exceeds max size " + limits.maxMessageSize);
+            }
+            if (length == 0) {
+                return readFrom(EMPTY_BYTES, 0, 0, codec, limits);
+            }
+            byte[] data = in.readNBytes(length);
+            if (data.length < length) {
+                throw ProtoException.truncated(length);
+            }
+            return readFrom(data, 0, data.length, codec, limits);
+        } catch (IOException e) {
+            throw new ProtoException("failed to read delimited protobuf message", e);
+        }
     }
 
     /**
@@ -403,7 +520,7 @@ public final class Protovia {
      * @return Any envelope
      */
     public static ProtoAny pack(Object message) {
-        return DEFAULT_CONFIG.get().pack(message);
+        return pack(message, ProtoAny.TYPE_URL_PREFIX);
     }
 
     /**
@@ -415,7 +532,7 @@ public final class Protovia {
      * @return Any envelope
      */
     public static <T> ProtoAny pack(T message, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().pack(message, codec);
+        return pack(message, ProtoAny.TYPE_URL_PREFIX, codec);
     }
 
     /**
@@ -423,8 +540,11 @@ public final class Protovia {
      * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
      * @return Any envelope
      */
+    @SuppressWarnings("unchecked")
     public static ProtoAny pack(Object message, String typeUrlPrefix) {
-        return DEFAULT_CONFIG.get().pack(message, typeUrlPrefix);
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(typeUrlPrefix, "typeUrlPrefix");
+        return pack(message, typeUrlPrefix, CodecLookup.get((Class<Object>) message.getClass()));
     }
 
     /**
@@ -437,7 +557,12 @@ public final class Protovia {
      * @return Any envelope
      */
     public static <T> ProtoAny pack(T message, String typeUrlPrefix, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().pack(message, typeUrlPrefix, codec);
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(typeUrlPrefix, "typeUrlPrefix");
+        Objects.requireNonNull(codec, "codec");
+        return new ProtoAny(
+            ProtoAny.typeUrl(typeUrlPrefix, codec.protoFullName()),
+            toBytes(message, codec));
     }
 
     /**
@@ -447,7 +572,8 @@ public final class Protovia {
      * @throws ProtoException if {@code any} is not {@code type}
      */
     public static <T> T unpack(ProtoAny any, Class<T> type) {
-        return DEFAULT_CONFIG.get().unpack(any, type);
+        Objects.requireNonNull(any, "any");
+        return unpack(any, CodecLookup.get(type));
     }
 
     /**
@@ -459,7 +585,9 @@ public final class Protovia {
      * @throws ProtoException if {@code any} does not match {@code codec}
      */
     public static <T> T unpack(ProtoAny any, ProtoCodec<T> codec) {
-        return DEFAULT_CONFIG.get().unpack(any, codec);
+        Objects.requireNonNull(any, "any");
+        Limits limits = LIMITS.get();
+        return any.unpack(codec, limits.maxMessageSize, limits.maxDepth);
     }
 
     /**
@@ -468,7 +596,8 @@ public final class Protovia {
      * @return {@code true} if {@code any}'s type URL names {@code type}
      */
     public static boolean is(ProtoAny any, Class<?> type) {
-        return DEFAULT_CONFIG.get().is(any, type);
+        Objects.requireNonNull(any, "any");
+        return is(any, CodecLookup.get(type));
     }
 
     /**
@@ -477,7 +606,9 @@ public final class Protovia {
      * @return {@code true} if {@code any}'s type URL names {@code codec}'s proto full name
      */
     public static boolean is(ProtoAny any, ProtoCodec<?> codec) {
-        return DEFAULT_CONFIG.get().is(any, codec);
+        Objects.requireNonNull(any, "any");
+        Objects.requireNonNull(codec, "codec");
+        return any.is(codec);
     }
 
     static byte[] readBounded(InputStream in, int max) throws IOException {
@@ -489,5 +620,53 @@ public final class Protovia {
             throw new ProtoException("input exceeds max message size " + max);
         }
         return buf;
+    }
+
+    private static <T> T readFrom(byte[] data, int offset, int length, ProtoCodec<T> codec, Limits limits) {
+        ProtoReader reader = new ProtoReader(data, offset, length, limits.maxMessageSize, limits.maxDepth);
+        return codec.readFrom(reader);
+    }
+
+    private static void writeRawVarint32(OutputStream out, int value) throws IOException {
+        if ((value & ~0x7F) == 0) {
+            out.write(value);
+            return;
+        }
+        byte[] header = new byte[5];
+        int i = 0;
+        while ((value & ~0x7F) != 0) {
+            header[i++] = (byte) (value | 0x80);
+            value >>>= 7;
+        }
+        header[i++] = (byte) value;
+        out.write(header, 0, i);
+    }
+
+    private static int readRawVarint32(int firstByte, InputStream in) throws IOException {
+        if ((firstByte & 0x80) == 0) {
+            return firstByte;
+        }
+        int result = firstByte & 0x7F;
+        int offset = 7;
+        for (; offset < 32; offset += 7) {
+            int b = in.read();
+            if (b == -1) {
+                throw ProtoException.truncatedVarint();
+            }
+            result |= (b & 0x7F) << offset;
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+        }
+        for (; offset < 64; offset += 7) {
+            int b = in.read();
+            if (b == -1) {
+                throw ProtoException.truncatedVarint();
+            }
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+        }
+        throw ProtoException.malformedVarint();
     }
 }
