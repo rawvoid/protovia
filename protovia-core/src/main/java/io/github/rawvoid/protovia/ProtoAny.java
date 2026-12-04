@@ -82,13 +82,6 @@ public final class ProtoAny {
      * @return decoded payload
      */
     public <T> T unpack(ProtoCodec<T> codec, int maxMessageSize, int maxDepth) {
-        Objects.requireNonNull(codec, "codec");
-        if (maxMessageSize <= 0) {
-            throw new IllegalArgumentException("maxMessageSize must be positive: " + maxMessageSize);
-        }
-        if (maxDepth <= 0) {
-            throw new IllegalArgumentException("maxDepth must be positive: " + maxDepth);
-        }
         if (!is(codec)) {
             throw new ProtoException("Any type mismatch: " + typeUrl + " is not " + codec.protoFullName());
         }

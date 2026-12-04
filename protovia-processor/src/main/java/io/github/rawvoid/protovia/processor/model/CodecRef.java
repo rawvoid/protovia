@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.model;
 
-import java.util.Objects;
-
 /**
  * Static {@code ProtoCodec} singleton reference ({@code OwnerType.MEMBER}) emitted by code generation.
  *
@@ -26,11 +24,6 @@ import java.util.Objects;
  * @author Rawvoid
  */
 public record CodecRef(String ownerFqcn, String member) {
-
-    public CodecRef {
-        Objects.requireNonNull(ownerFqcn, "ownerFqcn");
-        Objects.requireNonNull(member, "member");
-    }
 
     public static CodecRef instance(String ownerFqcn) {
         return new CodecRef(ownerFqcn, "INSTANCE");

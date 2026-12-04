@@ -16,6 +16,11 @@
 
 package io.github.rawvoid.protovia.processor.model;
 
+import io.github.rawvoid.protovia.ProtoAny;
+import io.github.rawvoid.protovia.wkt.*;
+
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.function.Function;
@@ -28,83 +33,35 @@ import java.util.stream.Collectors;
  */
 public enum WellKnownType {
 
-    TIMESTAMP(
-        "java.time.Instant",
-        CodecRef.instance("io.github.rawvoid.protovia.wkt.TimestampCodec"),
-        "google.protobuf.Timestamp",
-        "google/protobuf/timestamp.proto"),
-    DURATION(
-        "java.time.Duration",
-        CodecRef.instance("io.github.rawvoid.protovia.wkt.DurationCodec"),
-        "google.protobuf.Duration",
-        "google/protobuf/duration.proto"),
-    ANY(
-        "io.github.rawvoid.protovia.ProtoAny",
-        CodecRef.instance("io.github.rawvoid.protovia.wkt.AnyCodec"),
-        "google.protobuf.Any",
-        "google/protobuf/any.proto"),
-    DOUBLE_VALUE(
-        "io.github.rawvoid.protovia.wkt.DoubleValue",
-        wrapperCodec("DOUBLE"),
-        "google.protobuf.DoubleValue",
-        Constants.WRAPPERS_PROTO),
-    FLOAT_VALUE(
-        "io.github.rawvoid.protovia.wkt.FloatValue",
-        wrapperCodec("FLOAT"),
-        "google.protobuf.FloatValue",
-        Constants.WRAPPERS_PROTO),
-    INT64_VALUE(
-        "io.github.rawvoid.protovia.wkt.Int64Value",
-        wrapperCodec("INT64"),
-        "google.protobuf.Int64Value",
-        Constants.WRAPPERS_PROTO),
-    UINT64_VALUE(
-        "io.github.rawvoid.protovia.wkt.UInt64Value",
-        wrapperCodec("UINT64"),
-        "google.protobuf.UInt64Value",
-        Constants.WRAPPERS_PROTO),
-    INT32_VALUE(
-        "io.github.rawvoid.protovia.wkt.Int32Value",
-        wrapperCodec("INT32"),
-        "google.protobuf.Int32Value",
-        Constants.WRAPPERS_PROTO),
-    UINT32_VALUE(
-        "io.github.rawvoid.protovia.wkt.UInt32Value",
-        wrapperCodec("UINT32"),
-        "google.protobuf.UInt32Value",
-        Constants.WRAPPERS_PROTO),
-    BOOL_VALUE(
-        "io.github.rawvoid.protovia.wkt.BoolValue",
-        wrapperCodec("BOOL"),
-        "google.protobuf.BoolValue",
-        Constants.WRAPPERS_PROTO),
-    STRING_VALUE(
-        "io.github.rawvoid.protovia.wkt.StringValue",
-        wrapperCodec("STRING"),
-        "google.protobuf.StringValue",
-        Constants.WRAPPERS_PROTO),
-    BYTES_VALUE(
-        "io.github.rawvoid.protovia.wkt.BytesValue",
-        wrapperCodec("BYTES"),
-        "google.protobuf.BytesValue",
-        Constants.WRAPPERS_PROTO);
+    TIMESTAMP(Instant.class, TimestampCodec.class, "INSTANCE", "google.protobuf.Timestamp", "google/protobuf/timestamp.proto"),
+    DURATION(Duration.class, DurationCodec.class, "INSTANCE", "google.protobuf.Duration", "google/protobuf/duration.proto"),
+    ANY(ProtoAny.class, AnyCodec.class, "INSTANCE", "google.protobuf.Any", "google/protobuf/any.proto"),
+    DOUBLE_VALUE(DoubleValue.class, WrapperCodecs.class, "DOUBLE", "google.protobuf.DoubleValue", "google/protobuf/wrappers.proto"),
+    FLOAT_VALUE(FloatValue.class, WrapperCodecs.class, "FLOAT", "google.protobuf.FloatValue", "google/protobuf/wrappers.proto"),
+    INT64_VALUE(Int64Value.class, WrapperCodecs.class, "INT64", "google.protobuf.Int64Value", "google/protobuf/wrappers.proto"),
+    UINT64_VALUE(UInt64Value.class, WrapperCodecs.class, "UINT64", "google.protobuf.UInt64Value", "google/protobuf/wrappers.proto"),
+    INT32_VALUE(Int32Value.class, WrapperCodecs.class, "INT32", "google.protobuf.Int32Value", "google/protobuf/wrappers.proto"),
+    UINT32_VALUE(UInt32Value.class, WrapperCodecs.class, "UINT32", "google.protobuf.UInt32Value", "google/protobuf/wrappers.proto"),
+    BOOL_VALUE(BoolValue.class, WrapperCodecs.class, "BOOL", "google.protobuf.BoolValue", "google/protobuf/wrappers.proto"),
+    STRING_VALUE(StringValue.class, WrapperCodecs.class, "STRING", "google.protobuf.StringValue", "google/protobuf/wrappers.proto"),
+    BYTES_VALUE(BytesValue.class, WrapperCodecs.class, "BYTES", "google.protobuf.BytesValue", "google/protobuf/wrappers.proto");
 
     private static final Map<String, WellKnownType> BY_JAVA_TYPE = Arrays.stream(values())
-        .collect(Collectors.toUnmodifiableMap(WellKnownType::javaType, Function.identity()));
+        .collect(Collectors.toUnmodifiableMap(w -> w.javaType.getCanonicalName(), Function.identity()));
 
-    private final String javaType;
+    private final Class<?> javaType;
     private final CodecRef codec;
     private final String protoFullName;
     private final String importPath;
 
-    WellKnownType(String javaType, CodecRef codec, String protoFullName, String importPath) {
+    WellKnownType(Class<?> javaType, Class<?> codecOwner, String codecMember, String protoFullName, String importPath) {
         this.javaType = javaType;
-        this.codec = codec;
+        this.codec = new CodecRef(codecOwner.getName(), codecMember);
         this.protoFullName = protoFullName;
         this.importPath = importPath;
     }
 
-    public String javaType() {
+    public Class<?> javaType() {
         return javaType;
     }
 
@@ -130,14 +87,5 @@ public enum WellKnownType {
 
     public static boolean isWellKnownFullName(String fullName) {
         return fullName != null && fullName.startsWith("google.protobuf.");
-    }
-
-    private static CodecRef wrapperCodec(String member) {
-        return new CodecRef(Constants.WRAPPER_CODECS, member);
-    }
-
-    private static final class Constants {
-        static final String WRAPPER_CODECS = "io.github.rawvoid.protovia.wkt.WrapperCodecs";
-        static final String WRAPPERS_PROTO = "google/protobuf/wrappers.proto";
     }
 }
