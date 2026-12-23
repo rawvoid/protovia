@@ -31,7 +31,6 @@ import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
 import javax.annotation.processing.SupportedOptions;
-import javax.annotation.processing.SupportedSourceVersion;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
@@ -59,13 +58,17 @@ import java.util.Set;
     ProtoFileWriter.PROTO_OUT_OPTION,
     NativeMetadataWriter.NATIVE_METADATA_OPTION
 })
-@SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class ProtoviaProcessor extends AbstractProcessor {
 
     private final CodecGenerator generator = new CodecGenerator();
     private final Map<String, TypeElement> deferredMessages = new LinkedHashMap<>();
     private ProtoFileWriter protoFiles;
     private NativeMetadataWriter nativeMetadata;
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
