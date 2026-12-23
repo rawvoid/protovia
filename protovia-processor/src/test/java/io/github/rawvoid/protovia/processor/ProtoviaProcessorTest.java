@@ -20,8 +20,13 @@ import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.processing.SupportedSourceVersion;
+import javax.lang.model.SourceVersion;
+
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * @author Rawvoid
@@ -4166,6 +4171,27 @@ class ProtoviaProcessorTest {
             "  public Long toWire(Money value) { return value.cents; }",
             "  public Money fromWire(Long wire) { Money m = new Money(); m.cents = wire; return m; }",
             "}");
+    }
+
+    @Test
+    void processorSupportsLatestRuntimeSourceVersionWithoutWarnings() {
+        ProtoviaProcessor processor = new ProtoviaProcessor();
+        assertEquals(SourceVersion.latestSupported(), processor.getSupportedSourceVersion());
+        assertNull(ProtoviaProcessor.class.getAnnotation(SupportedSourceVersion.class));
+
+        Compilation compilation = javac()
+            .withOptions("--release", String.valueOf(Runtime.version().feature()), "-Werror")
+            .withProcessors(processor)
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.Ping",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "@ProtoMessage public class Ping {",
+                    "  @ProtoField(number = 1) public int value;",
+                    "}"));
+        assertThat(compilation).succeededWithoutWarnings();
     }
 
     private static javax.tools.JavaFileObject addressJsonAdapter() {
