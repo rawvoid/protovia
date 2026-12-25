@@ -42,7 +42,7 @@ public final class YearMonthEpochMonthAdapter implements ProtoAdapter<YearMonth,
     public Integer toWire(YearMonth value) {
         long epochMonth = value.getYear() * 12L + (value.getMonthValue() - 1);
         if (epochMonth < Integer.MIN_VALUE || epochMonth > Integer.MAX_VALUE) {
-            throw new ProtoException("YearMonth out of int32 epoch-month range: " + value);
+            throw ProtoException.encodeError("YearMonth out of int32 epoch-month range: " + value);
         }
         return (int) epochMonth;
     }

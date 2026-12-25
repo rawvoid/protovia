@@ -50,7 +50,7 @@ public final class LocalTimeMilliOfDayAdapter implements ProtoAdapter<LocalTime,
     @Override
     public LocalTime fromWire(Integer wire) {
         if (wire < 0 || wire > MAX_MILLI_OF_DAY) {
-            throw new ProtoException("LocalTime milli-of-day out of range [0, 86399999]: " + wire);
+            throw ProtoException.wireFormat("LocalTime milli-of-day out of range [0, 86399999]: " + wire);
         }
         return LocalTime.ofNanoOfDay((long) wire * 1_000_000L);
     }

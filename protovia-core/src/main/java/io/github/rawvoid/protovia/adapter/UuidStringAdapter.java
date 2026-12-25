@@ -47,7 +47,7 @@ public final class UuidStringAdapter implements ProtoAdapter<UUID, String> {
         try {
             return UUID.fromString(wire);
         } catch (IllegalArgumentException e) {
-            throw new ProtoException("invalid UUID: " + wire, e);
+            throw ProtoException.wireFormat("invalid UUID: " + wire, e);
         }
     }
 }

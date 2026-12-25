@@ -48,7 +48,7 @@ public final class ZonedDateTimeEpochMilliAdapter implements ProtoAdapter<ZonedD
         try {
             return value.toInstant().toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("ZonedDateTime out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("ZonedDateTime out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

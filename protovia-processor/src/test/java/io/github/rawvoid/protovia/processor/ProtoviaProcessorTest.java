@@ -3946,11 +3946,11 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("serializedSizeExcluding(_excl, _exclN)");
+            .contains("UnknownFieldsSupport.serializedSizeExcluding(f_extra, _excl, _exclN)");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeToExcluding(writer, _excl, _exclN)");
+            .contains("UnknownFieldsSupport.writeToExcluding(f_extra, writer, _excl, _exclN)");
         assertThat(compilation)
             .generatedSourceFile("demo.ImmutableWithUnknownProtoCodec")
             .contentsAsUtf8String()

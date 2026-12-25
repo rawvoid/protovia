@@ -43,7 +43,7 @@ public final class InstantEpochMilliAdapter implements ProtoAdapter<Instant, Lon
         try {
             return value.toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Instant out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("Instant out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

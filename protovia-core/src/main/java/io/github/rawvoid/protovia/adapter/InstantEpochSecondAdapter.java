@@ -50,7 +50,7 @@ public final class InstantEpochSecondAdapter implements ProtoAdapter<Instant, Lo
         try {
             return Instant.ofEpochSecond(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("Instant epoch second out of range: " + wire, e);
+            throw ProtoException.wireFormat("Instant epoch second out of range: " + wire, e);
         }
     }
 }

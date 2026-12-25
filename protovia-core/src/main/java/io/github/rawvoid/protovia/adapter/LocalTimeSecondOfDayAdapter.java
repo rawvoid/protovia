@@ -47,7 +47,7 @@ public final class LocalTimeSecondOfDayAdapter implements ProtoAdapter<LocalTime
     @Override
     public LocalTime fromWire(Integer wire) {
         if (wire < 0 || wire > 86399) {
-            throw new ProtoException("LocalTime second-of-day out of range [0, 86399]: " + wire);
+            throw ProtoException.wireFormat("LocalTime second-of-day out of range [0, 86399]: " + wire);
         }
         return LocalTime.ofSecondOfDay(wire);
     }

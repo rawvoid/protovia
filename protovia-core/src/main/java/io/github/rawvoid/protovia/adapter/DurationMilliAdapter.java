@@ -43,7 +43,7 @@ public final class DurationMilliAdapter implements ProtoAdapter<Duration, Long> 
         try {
             return value.toMillis();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Duration out of int64 milliseconds range: " + value, e);
+            throw ProtoException.encodeError("Duration out of int64 milliseconds range: " + value, e);
         }
     }
 

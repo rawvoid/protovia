@@ -45,7 +45,7 @@ public final class DurationNanoAdapter implements ProtoAdapter<Duration, Long> {
         try {
             return value.toNanos();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Duration out of int64 nanoseconds range: " + value, e);
+            throw ProtoException.encodeError("Duration out of int64 nanoseconds range: " + value, e);
         }
     }
 

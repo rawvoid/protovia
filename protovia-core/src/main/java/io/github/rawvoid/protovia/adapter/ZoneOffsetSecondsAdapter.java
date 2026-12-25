@@ -48,7 +48,7 @@ public final class ZoneOffsetSecondsAdapter implements ProtoAdapter<ZoneOffset, 
         try {
             return ZoneOffset.ofTotalSeconds(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid ZoneOffset seconds: " + wire, e);
+            throw ProtoException.wireFormat("invalid ZoneOffset seconds: " + wire, e);
         }
     }
 }

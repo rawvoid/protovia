@@ -199,14 +199,14 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         String flat = generated(compilation, "demo.FlatMsgProtoCodec");
-        assertTrue(flat.contains("public boolean needsSizeCache()"));
-        assertTrue(flat.contains("return false;"));
+        assertFalse(flat.contains("needsSizeCache()"));
+        assertFalse(flat.contains("SizeCache"));
         assertFalse(flat.contains("cachesNestedSizes"));
 
-        assertFalse(generated(compilation, "demo.HasNestedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasMapProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasPackedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasNestedProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMapProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasPackedProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("protected boolean needsSizeCache()"));
     }
 
     @Test

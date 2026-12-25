@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.ProtoException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * UTF-8 encode/decode matching official {@code protobuf-java}:
@@ -66,7 +67,7 @@ public final class Utf8 {
             }
         }
         if (utf8Length < utf16Length) {
-            throw new ProtoException("UTF-8 length does not fit in int: " + (utf8Length + (1L << 32)));
+            throw ProtoException.encodeError("UTF-8 length does not fit in int: " + (utf8Length + (1L << 32)));
         }
         return utf8Length;
     }
@@ -77,6 +78,9 @@ public final class Utf8 {
      * @return the offset immediately after the last written byte
      */
     public static int encode(String in, byte[] out, int offset, int length) {
+        Objects.requireNonNull(in, "in");
+        Objects.requireNonNull(out, "out");
+        Objects.checkFromIndexSize(offset, length, out.length);
         int utf16Length = in.length();
         int j = offset;
         int i = 0;
@@ -113,18 +117,15 @@ public final class Utf8 {
                 if (Character.isSurrogate(c) && (i + 1 == in.length() || !Character.isSurrogatePair(c, in.charAt(i + 1)))) {
                     return encodeNaive(in, out, offset, length);
                 }
-                throw new ProtoException("Not enough space in output buffer to encode UTF-8 string");
+                throw ProtoException.encodeError("Not enough space in output buffer to encode UTF-8 string");
             }
         }
         return j;
     }
 
     public static String decode(byte[] bytes, int offset, int length) {
-        int end = offset + length;
-        if ((offset | length | end | (bytes.length - end)) < 0) {
-            throw new ProtoException(
-                "invalid UTF-8 slice offset=" + offset + " length=" + length + " buffer=" + bytes.length);
-        }
+        Objects.requireNonNull(bytes, "bytes");
+        Objects.checkFromIndexSize(offset, length, bytes.length);
         if (length == 0) {
             return "";
         }
@@ -133,7 +134,7 @@ public final class Utf8 {
             return s;
         }
         byte[] reencoded = s.getBytes(StandardCharsets.UTF_8);
-        if (Arrays.equals(reencoded, 0, reencoded.length, bytes, offset, end)) {
+        if (Arrays.equals(reencoded, 0, reencoded.length, bytes, offset, offset + length)) {
             return s;
         }
         throw invalidUtf8();
@@ -163,13 +164,13 @@ public final class Utf8 {
     private static int encodeNaive(String in, byte[] out, int offset, int length) {
         byte[] bytes = in.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > length) {
-            throw new ProtoException("Not enough space in output buffer to encode UTF-8 string");
+            throw ProtoException.encodeError("Not enough space in output buffer to encode UTF-8 string");
         }
         System.arraycopy(bytes, 0, out, offset, bytes.length);
         return offset + bytes.length;
     }
 
     private static ProtoException invalidUtf8() {
-        return new ProtoException("invalid UTF-8 in string field");
+        return ProtoException.wireFormat("invalid UTF-8 in string field");
     }
 }

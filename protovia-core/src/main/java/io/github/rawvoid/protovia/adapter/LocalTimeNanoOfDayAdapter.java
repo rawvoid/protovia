@@ -46,7 +46,7 @@ public final class LocalTimeNanoOfDayAdapter implements ProtoAdapter<LocalTime, 
     @Override
     public LocalTime fromWire(Long wire) {
         if (wire < 0 || wire > MAX_NANO_OF_DAY) {
-            throw new ProtoException("LocalTime nano-of-day out of range [0, 86399999999999]: " + wire);
+            throw ProtoException.wireFormat("LocalTime nano-of-day out of range [0, 86399999999999]: " + wire);
         }
         return LocalTime.ofNanoOfDay(wire);
     }

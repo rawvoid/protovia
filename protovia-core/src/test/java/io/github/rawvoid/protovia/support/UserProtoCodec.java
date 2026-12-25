@@ -33,7 +33,7 @@ import java.util.Map;
  *
  * @author Rawvoid
  */
-public final class UserProtoCodec implements ProtoCodec<User> {
+public final class UserProtoCodec extends ProtoCodec<User> {
 
     public static final UserProtoCodec INSTANCE = new UserProtoCodec();
 
@@ -196,7 +196,7 @@ public final class UserProtoCodec implements ProtoCodec<User> {
         target.put(key, value);
     }
 
-    public static final class AddressProtoCodec implements ProtoCodec<User.Address> {
+    public static final class AddressProtoCodec extends ProtoCodec<User.Address> {
         public static final AddressProtoCodec INSTANCE = new AddressProtoCodec();
 
         private AddressProtoCodec() {

@@ -116,8 +116,16 @@ public final class CodedSize {
         return tag(fieldNumber) + 4;
     }
 
+    public static int sfixed32(int fieldNumber) {
+        return fixed32(fieldNumber);
+    }
+
     public static int fixed64(int fieldNumber) {
         return tag(fieldNumber) + 8;
+    }
+
+    public static int sfixed64(int fieldNumber) {
+        return fixed64(fieldNumber);
     }
 
     public static int float32(int fieldNumber) {

@@ -48,7 +48,7 @@ public final class LocalDateTimeEpochMilliAdapter implements ProtoAdapter<LocalD
         try {
             return value.toInstant(ZoneOffset.UTC).toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("LocalDateTime out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("LocalDateTime out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

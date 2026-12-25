@@ -48,7 +48,7 @@ public final class YearInt32Adapter implements ProtoAdapter<Year, Integer> {
         try {
             return Year.of(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid Year value: " + wire, e);
+            throw ProtoException.wireFormat("invalid Year value: " + wire, e);
         }
     }
 }

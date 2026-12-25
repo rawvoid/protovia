@@ -50,7 +50,7 @@ public final class ZonedDateTimeIsoStringAdapter implements ProtoAdapter<ZonedDa
         try {
             return ZonedDateTime.parse(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid ZonedDateTime string: " + wire, e);
+            throw ProtoException.wireFormat("invalid ZonedDateTime string: " + wire, e);
         }
     }
 }

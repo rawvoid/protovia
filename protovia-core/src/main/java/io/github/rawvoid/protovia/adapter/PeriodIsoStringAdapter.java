@@ -48,7 +48,7 @@ public final class PeriodIsoStringAdapter implements ProtoAdapter<Period, String
         try {
             return Period.parse(wire);
         } catch (DateTimeException | ArithmeticException e) {
-            throw new ProtoException("invalid Period string: " + wire, e);
+            throw ProtoException.wireFormat("invalid Period string: " + wire, e);
         }
     }
 }

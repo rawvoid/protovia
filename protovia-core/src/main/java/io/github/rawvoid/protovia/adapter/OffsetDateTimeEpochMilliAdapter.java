@@ -48,7 +48,7 @@ public final class OffsetDateTimeEpochMilliAdapter implements ProtoAdapter<Offse
         try {
             return value.toInstant().toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("OffsetDateTime out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("OffsetDateTime out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.collect;
+package io.github.rawvoid.protovia.runtime;
+
+import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.DoubleArrayList;
+import io.github.rawvoid.protovia.collect.FloatArrayList;
+import io.github.rawvoid.protovia.collect.IntArrayList;
+import io.github.rawvoid.protovia.collect.LongArrayList;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -77,7 +83,7 @@ public final class ProtoLists {
      * by {@code empty} without boxing or throwaway allocations.
      */
     public static <E, C extends List<E>> C ensureMutablePrimitiveList(C list, Supplier<? extends C> empty) {
-        if (list == null || (list.isEmpty() && !(list instanceof AbstractPrimitiveList<?>))) {
+        if (list == null || (list.isEmpty() && !isPrimitiveList(list))) {
             return empty.get();
         }
         if (isMutableList(list)) {
@@ -132,7 +138,7 @@ public final class ProtoLists {
 
     public static boolean isMutableList(List<?> list) {
         return list instanceof ArrayList
-            || list instanceof AbstractPrimitiveList
+            || isPrimitiveList(list)
             || list instanceof LinkedList
             || list instanceof Vector
             || list instanceof CopyOnWriteArrayList;
@@ -206,7 +212,7 @@ public final class ProtoLists {
             return;
         }
         if (list instanceof IntArrayList ints) {
-            ints.ensureCapacity(AbstractPrimitiveList.checkedCapacity(ints.size(), additional));
+            ints.ensureCapacity(checkedCapacity(ints.size(), additional));
         }
     }
 
@@ -215,7 +221,7 @@ public final class ProtoLists {
             return;
         }
         if (list instanceof LongArrayList longs) {
-            longs.ensureCapacity(AbstractPrimitiveList.checkedCapacity(longs.size(), additional));
+            longs.ensureCapacity(checkedCapacity(longs.size(), additional));
         }
     }
 
@@ -224,7 +230,7 @@ public final class ProtoLists {
             return;
         }
         if (list instanceof FloatArrayList floats) {
-            floats.ensureCapacity(AbstractPrimitiveList.checkedCapacity(floats.size(), additional));
+            floats.ensureCapacity(checkedCapacity(floats.size(), additional));
         }
     }
 
@@ -233,7 +239,7 @@ public final class ProtoLists {
             return;
         }
         if (list instanceof DoubleArrayList doubles) {
-            doubles.ensureCapacity(AbstractPrimitiveList.checkedCapacity(doubles.size(), additional));
+            doubles.ensureCapacity(checkedCapacity(doubles.size(), additional));
         }
     }
 
@@ -242,7 +248,23 @@ public final class ProtoLists {
             return;
         }
         if (list instanceof BooleanArrayList booleans) {
-            booleans.ensureCapacity(AbstractPrimitiveList.checkedCapacity(booleans.size(), additional));
+            booleans.ensureCapacity(checkedCapacity(booleans.size(), additional));
         }
+    }
+
+    private static boolean isPrimitiveList(List<?> list) {
+        return list instanceof IntArrayList
+            || list instanceof LongArrayList
+            || list instanceof FloatArrayList
+            || list instanceof DoubleArrayList
+            || list instanceof BooleanArrayList;
+    }
+
+    private static int checkedCapacity(int currentSize, int additional) {
+        int target = currentSize + additional;
+        if (target < 0) {
+            throw new OutOfMemoryError("list capacity overflow");
+        }
+        return target;
     }
 }

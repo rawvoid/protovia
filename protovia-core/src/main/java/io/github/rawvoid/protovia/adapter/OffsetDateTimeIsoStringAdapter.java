@@ -49,7 +49,7 @@ public final class OffsetDateTimeIsoStringAdapter implements ProtoAdapter<Offset
         try {
             return OffsetDateTime.parse(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid OffsetDateTime string: " + wire, e);
+            throw ProtoException.wireFormat("invalid OffsetDateTime string: " + wire, e);
         }
     }
 }

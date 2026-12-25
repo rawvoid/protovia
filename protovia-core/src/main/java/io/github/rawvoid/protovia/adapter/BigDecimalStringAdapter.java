@@ -48,7 +48,7 @@ public final class BigDecimalStringAdapter implements ProtoAdapter<BigDecimal, S
         try {
             return new BigDecimal(wire);
         } catch (NumberFormatException e) {
-            throw new ProtoException("invalid BigDecimal string: " + wire, e);
+            throw ProtoException.wireFormat("invalid BigDecimal string: " + wire, e);
         }
     }
 }

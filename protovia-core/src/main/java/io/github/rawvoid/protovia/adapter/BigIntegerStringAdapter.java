@@ -47,7 +47,7 @@ public final class BigIntegerStringAdapter implements ProtoAdapter<BigInteger, S
         try {
             return new BigInteger(wire);
         } catch (NumberFormatException e) {
-            throw new ProtoException("invalid BigInteger string: " + wire, e);
+            throw ProtoException.wireFormat("invalid BigInteger string: " + wire, e);
         }
     }
 }

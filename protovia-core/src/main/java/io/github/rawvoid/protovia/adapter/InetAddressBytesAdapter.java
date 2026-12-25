@@ -48,7 +48,7 @@ public final class InetAddressBytesAdapter implements ProtoAdapter<InetAddress, 
         try {
             return InetAddress.getByAddress(wire);
         } catch (UnknownHostException e) {
-            throw new ProtoException("invalid IP address bytes: " + (wire == null ? 0 : wire.length) + " bytes", e);
+            throw ProtoException.wireFormat("invalid IP address bytes: " + (wire == null ? 0 : wire.length) + " bytes", e);
         }
     }
 }

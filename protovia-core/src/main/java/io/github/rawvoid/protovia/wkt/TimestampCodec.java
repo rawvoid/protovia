@@ -30,7 +30,7 @@ import java.time.Instant;
  *
  * @author Rawvoid
  */
-public final class TimestampCodec implements ProtoCodec<Instant> {
+public final class TimestampCodec extends ProtoCodec<Instant> {
 
     public static final TimestampCodec INSTANCE = new TimestampCodec();
 
@@ -59,11 +59,6 @@ public final class TimestampCodec implements ProtoCodec<Instant> {
             size += CodedSize.int32(2, nanos);
         }
         return size;
-    }
-
-    @Override
-    public boolean needsSizeCache() {
-        return false;
     }
 
     @Override
@@ -96,12 +91,12 @@ public final class TimestampCodec implements ProtoCodec<Instant> {
             }
         }
         if (nanos < 0 || nanos > 999_999_999) {
-            throw new ProtoException("Timestamp nanos out of range: " + nanos);
+            throw ProtoException.wireFormat("Timestamp nanos out of range: " + nanos);
         }
         try {
             return Instant.ofEpochSecond(seconds, nanos);
         } catch (DateTimeException e) {
-            throw new ProtoException("Timestamp out of range: seconds=" + seconds + ", nanos=" + nanos, e);
+            throw ProtoException.wireFormat("Timestamp out of range: seconds=" + seconds + ", nanos=" + nanos, e);
         }
     }
 }

@@ -47,16 +47,16 @@ public final class InetAddressStringAdapter implements ProtoAdapter<InetAddress,
     @Override
     public InetAddress fromWire(String wire) {
         if (wire == null || wire.isEmpty()) {
-            throw new ProtoException("invalid IP address string: " + wire);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire);
         }
         byte[] addr = parseIpLiteral(wire);
         if (addr == null) {
-            throw new ProtoException("invalid IP address string: " + wire);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire);
         }
         try {
             return InetAddress.getByAddress(addr);
         } catch (UnknownHostException e) {
-            throw new ProtoException("invalid IP address string: " + wire, e);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire, e);
         }
     }
 

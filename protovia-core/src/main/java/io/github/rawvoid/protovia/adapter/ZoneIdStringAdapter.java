@@ -48,7 +48,7 @@ public final class ZoneIdStringAdapter implements ProtoAdapter<ZoneId, String> {
         try {
             return ZoneId.of(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid ZoneId: " + wire, e);
+            throw ProtoException.wireFormat("invalid ZoneId: " + wire, e);
         }
     }
 }

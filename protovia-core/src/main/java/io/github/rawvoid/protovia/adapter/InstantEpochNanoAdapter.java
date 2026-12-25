@@ -46,7 +46,7 @@ public final class InstantEpochNanoAdapter implements ProtoAdapter<Instant, Long
         try {
             return Math.addExact(Math.multiplyExact(value.getEpochSecond(), NANOS_PER_SECOND), value.getNano());
         } catch (ArithmeticException e) {
-            throw new ProtoException("Instant out of int64 epoch nanoseconds range: " + value, e);
+            throw ProtoException.encodeError("Instant out of int64 epoch nanoseconds range: " + value, e);
         }
     }
 
