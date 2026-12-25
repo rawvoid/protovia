@@ -27,8 +27,10 @@ import java.util.Objects;
 
 /**
  * Convenience static facade for Protobuf serialization of {@code @ProtoMessage} entities using
- * {@code Class<T>} codec lookup via {@link CodecLookup} and default safety limits
- * ({@link ProtoLimits#DEFAULT}).
+ * {@code Class<T>} codec lookup via {@link CodecLookup}. Each operation applies the resolved
+ * codec's {@link ProtoCodec#limits()} ({@link ProtoLimits#DEFAULT} for all built-in and generated
+ * codecs, or custom limits when configured on a fallback codec registered via
+ * {@link #register(Class, ProtoCodec)}).
  *
  * <p>For zero-reflection static dispatch (recommended for GraalVM Native Image) or isolated
  * per-trust-domain safety limits, invoke the methods directly on the generated codec
@@ -123,8 +125,9 @@ public final class Protovia {
     /**
      * Decodes one message from the remaining bytes {@code [buffer.position(), buffer.limit())}
      * without mutating {@code buffer}'s position or limit. Heap-backed buffers are decoded
-     * zero-copy; direct and read-only buffers are bounds-checked against
-     * {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE} before copying.
+     * zero-copy; direct and read-only buffers are bounds-checked against the resolved codec's
+     * {@link ProtoCodec#limits()}{@code .maxMessageSize()} ({@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE}
+     * for built-in and generated codecs) before copying.
      *
      * @param buffer source byte buffer
      * @param type   entity class
@@ -172,8 +175,9 @@ public final class Protovia {
     /**
      * Merges one message from {@code [buffer.position(), buffer.limit())} into {@code existing}
      * without mutating {@code buffer}'s position or limit. Heap-backed buffers are decoded
-     * zero-copy; direct and read-only buffers are bounds-checked against
-     * {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE} before copying.
+     * zero-copy; direct and read-only buffers are bounds-checked against the resolved codec's
+     * {@link ProtoCodec#limits()}{@code .maxMessageSize()} ({@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE}
+     * for built-in and generated codecs) before copying.
      *
      * @param buffer   source byte buffer
      * @param existing existing entity instance to merge into
@@ -187,8 +191,9 @@ public final class Protovia {
     }
 
     /**
-     * Merges the remainder of {@code in} (capped at {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE})
-     * into {@code existing}. Validates arguments before reading from {@code in}.
+     * Merges the remainder of {@code in} (capped at the resolved codec's
+     * {@link ProtoCodec#limits()}{@code .maxMessageSize()}, {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE}
+     * for built-in and generated codecs) into {@code existing}. Validates arguments before reading from {@code in}.
      *
      * @param in       source stream
      * @param existing existing entity instance to merge into
@@ -217,8 +222,9 @@ public final class Protovia {
     }
 
     /**
-     * Reads the remainder of {@code in} (capped at {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE})
-     * as one message.
+     * Reads the remainder of {@code in} (capped at the resolved codec's
+     * {@link ProtoCodec#limits()}{@code .maxMessageSize()}, {@link ProtoLimits#DEFAULT_MAX_MESSAGE_SIZE}
+     * for built-in and generated codecs) as one message.
      *
      * @param in   source stream
      * @param type entity class

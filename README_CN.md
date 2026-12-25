@@ -197,7 +197,7 @@ ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
 User untrusted = strict.fromBytes(bytes);
 User untrustedAny = strict.unpack(packed);
 
-// Class<T> 静态快捷门面（使用默认 ProtoLimits.DEFAULT）
+// Class<T> 静态快捷门面（使用对应 codec 的 limits()，内置与生成 codec 为 ProtoLimits.DEFAULT）
 byte[] b = Protovia.toBytes(user);
 User u = Protovia.fromBytes(b, User.class);
 Protovia.register(ThirdParty.class, thirdPartyCodec);                // 仅用于未注解第三方类型兜底

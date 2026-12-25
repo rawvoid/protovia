@@ -41,7 +41,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - Safety limits (default 64 MiB max message size, nesting depth 100) are immutable `ProtoLimits` values applied per trust domain via `codec.withLimits(...)` (backed by non-nesting package-private `BoundedProtoCodec`, which forwards all metadata and optimization hooks and unwraps back to the delegate when reset). There are no global mutable limit setters.
   - `ProtoCodec.protoFullName()` defaults to `<javaPackage>.<simpleName>` via `Class#getPackageName()`, matching `@ProtoMessage` defaults; `ProtoCodec.mergeFrom(ProtoReader, T)` defaults to throwing `UnsupportedOperationException` (Fail-Fast).
 - **`Protovia`**:
-  - Compact `Class<T>` static facade delegating to `CodecLookup.get(...)` with `ProtoLimits.DEFAULT` (no duplicate `ProtoCodec` overloads, no `toByteBuffer`, no `Protovia.is`).
+  - Compact `Class<T>` static facade delegating to `CodecLookup.get(...)` and applying the resolved codec's `limits()` (`ProtoLimits.DEFAULT` for built-in and generated codecs; no duplicate `ProtoCodec` overloads, no `toByteBuffer`, no `Protovia.is`).
 - **`CodecLookup`**:
   - Resolves built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) from an immutable `BUILTINS` map and compile-time generated codecs (`com.example.User` → `com.example.UserProtoCodec.INSTANCE`; nested types: `com.example.Outer$InnerProtoCodec`) via a `ClassValue<Object>` cache.
   - Only `ClassNotFoundException` is cached as a private `NONE` sentinel; `ReflectiveOperationException` and malformed `INSTANCE` fields fail fast with `ProtoException` without poisoning the cache.
