@@ -41,8 +41,6 @@ public final class ProtoReader {
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final byte[] buffer;
-    private final int start;
-    private final int end;
     private final int maxMessageSize;
     private final int maxDepth;
     private int pos;
@@ -50,22 +48,7 @@ public final class ProtoReader {
     private int lastTag;
     private int depth;
 
-    public ProtoReader(byte[] data) {
-        this(Objects.requireNonNull(data, "data"), 0, data.length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH);
-    }
-
-    public ProtoReader(byte[] data, int offset, int length) {
-        this(data, offset, length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH);
-    }
-
-    /**
-     * @param data           backing buffer
-     * @param offset         start index
-     * @param length         number of bytes that belong to this message
-     * @param maxMessageSize cap on this slice and on nested length-delimited fields
-     * @param maxDepth       cap on nested message / group depth
-     */
-    public ProtoReader(byte[] data, int offset, int length, int maxMessageSize, int maxDepth) {
+    private ProtoReader(byte[] data, int offset, int length, int maxMessageSize, int maxDepth, int depth) {
         Objects.requireNonNull(data, "data");
         if (maxMessageSize <= 0) {
             throw new IllegalArgumentException("maxMessageSize must be positive: " + maxMessageSize);
@@ -80,12 +63,45 @@ public final class ProtoReader {
             throw new ProtoException("message exceeds max size " + maxMessageSize);
         }
         this.buffer = data;
-        this.start = offset;
         this.pos = offset;
-        this.end = offset + length;
-        this.currentLimit = this.end;
+        this.currentLimit = offset + length;
         this.maxMessageSize = maxMessageSize;
         this.maxDepth = maxDepth;
+        this.depth = depth;
+    }
+
+    public static ProtoReader of(byte[] data) {
+        Objects.requireNonNull(data, "data");
+        return new ProtoReader(data, 0, data.length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH, 0);
+    }
+
+    public static ProtoReader of(byte[] data, int offset, int length) {
+        return new ProtoReader(data, offset, length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH, 0);
+    }
+
+    /**
+     * Creates a reader over {@code data[offset..offset+length)} with explicit safety limits.
+     *
+     * @param data           backing buffer
+     * @param offset         start index
+     * @param length         number of bytes that belong to this message
+     * @param maxMessageSize cap on this slice and on nested length-delimited fields
+     * @param maxDepth       cap on nested message / group depth
+     */
+    public static ProtoReader of(byte[] data, int offset, int length, int maxMessageSize, int maxDepth) {
+        return new ProtoReader(data, offset, length, maxMessageSize, maxDepth, 0);
+    }
+
+    /**
+     * Creates a reader over {@code data} inheriting this reader's {@link #maxMessageSize()},
+     * {@link #maxDepth()}, and current nesting depth.
+     *
+     * @param data bytes to decode
+     * @return sub-reader over {@code data}
+     */
+    public ProtoReader subReader(byte[] data) {
+        Objects.requireNonNull(data, "data");
+        return new ProtoReader(data, 0, data.length, maxMessageSize, maxDepth, depth);
     }
 
     public int maxMessageSize() {
@@ -155,36 +171,16 @@ public final class ProtoReader {
     public void captureFieldTo(ProtoWriter out) {
         Objects.requireNonNull(out, "out");
         int tag = lastTag;
-        if (WireType.fieldNumber(tag) == 0) {
-            throw ProtoException.invalidTag(tag);
-        }
-        int payloadStart = pos;
-        skipField(tag);
-        writeRangeTo(tag, payloadStart, pos, out);
-    }
-
-    /**
-     * Writes {@code tag} followed by the raw payload bytes {@code [payloadStart, payloadEnd)}
-     * from this reader's backing buffer into {@code out}.
-     *
-     * @param tag          wire tag (must have non-zero field number and a valid start wire type)
-     * @param payloadStart inclusive start index obtained from {@link #position()}
-     * @param payloadEnd   exclusive end index obtained from {@link #position()}
-     * @param out          destination writer
-     */
-    public void writeRangeTo(int tag, int payloadStart, int payloadEnd, ProtoWriter out) {
-        Objects.requireNonNull(out, "out");
         int wireType = WireType.getWireType(tag);
         if (WireType.fieldNumber(tag) == 0
             || wireType == WireType.END_GROUP
             || wireType > WireType.I32) {
             throw ProtoException.invalidTag(tag);
         }
-        if (payloadStart < start || payloadEnd < payloadStart || payloadEnd > end) {
-            throw new ProtoException("invalid range [" + payloadStart + ", " + payloadEnd + ")");
-        }
+        int payloadStart = pos;
+        skipField(tag);
         out.writeUInt32NoTag(tag);
-        int payloadLen = payloadEnd - payloadStart;
+        int payloadLen = pos - payloadStart;
         if (payloadLen > 0) {
             out.writeRawBytes(buffer, payloadStart, payloadLen);
         }

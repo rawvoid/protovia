@@ -101,7 +101,7 @@ class WireFormatTest {
         byte[] encoded = w.toByteArray();
         byte[] padded = new byte[encoded.length];
         System.arraycopy(encoded, 0, padded, 0, encoded.length);
-        ProtoReader r = new ProtoReader(padded, 0, encoded.length);
+        ProtoReader r = ProtoReader.of(padded, 0, encoded.length);
         assertEquals(300, r.readUInt32());
         assertEquals(0, r.remaining());
     }
@@ -229,27 +229,27 @@ class WireFormatTest {
     @Test
     void constructorRejectsOverflowingSlice() {
         byte[] data = new byte[8];
-        assertThrows(ProtoException.class, () -> new ProtoReader(data, 4, Integer.MAX_VALUE));
-        assertThrows(ProtoException.class, () -> new ProtoReader(data, Integer.MAX_VALUE, 4));
+        assertThrows(ProtoException.class, () -> ProtoReader.of(data, 4, Integer.MAX_VALUE));
+        assertThrows(ProtoException.class, () -> ProtoReader.of(data, Integer.MAX_VALUE, 4));
     }
 
     @Test
     void constructorRejectsNullBufferWithNpe() {
-        assertThrows(NullPointerException.class, () -> new ProtoReader(null));
-        assertThrows(NullPointerException.class, () -> new ProtoReader(null, 0, 0));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(null));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(null, 0, 0));
         assertThrows(NullPointerException.class,
-            () -> new ProtoReader(null, 0, 0, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, ProtoReader.DEFAULT_MAX_DEPTH));
+            () -> ProtoReader.of(null, 0, 0, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, ProtoReader.DEFAULT_MAX_DEPTH));
     }
 
     @Test
     void constructorValidatesLimitsAndExposesAccessors() {
         byte[] data = new byte[4];
-        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 0, 0, 10));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 4, -1, 10));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 0, 10, 0));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoReader(data, 0, 4, 10, -5));
+        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 0, 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 4, -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 0, 10, 0));
+        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 4, 10, -5));
 
-        ProtoReader custom = new ProtoReader(data, 0, 4, 128, 16);
+        ProtoReader custom = ProtoReader.of(data, 0, 4, 128, 16);
         assertEquals(128, custom.maxMessageSize());
         assertEquals(16, custom.maxDepth());
     }
@@ -257,7 +257,7 @@ class WireFormatTest {
     @Test
     void pushLimitRejectsOverflow() {
         byte[] data = new byte[8];
-        ProtoReader r = new ProtoReader(data, 4, 4, Integer.MAX_VALUE, 100);
+        ProtoReader r = ProtoReader.of(data, 4, 4, Integer.MAX_VALUE, 100);
         assertThrows(ProtoException.class, () -> r.pushLimit(Integer.MAX_VALUE));
     }
 
@@ -301,7 +301,7 @@ class WireFormatTest {
     void sizeOfStringMatchesWrite() {
         String s = "héllo 世界";
         int size = CodedSize.string(1, s);
-        ProtoWriter w = new ProtoWriter(size);
+        ProtoWriter w = ProtoWriter.of(size);
         w.writeString(1, s);
         assertEquals(size, w.finish().length);
     }
@@ -342,10 +342,10 @@ class WireFormatTest {
             cur = child;
         }
         int size = codec.computeSize(root);
-        ProtoWriter w = new ProtoWriter(size);
+        ProtoWriter w = ProtoWriter.of(size);
         codec.writeTo(w, root);
         byte[] bytes = w.finish();
-        ProtoReader shallow = new ProtoReader(bytes, 0, bytes.length, 64 * 1024, 3);
+        ProtoReader shallow = ProtoReader.of(bytes, 0, bytes.length, 64 * 1024, 3);
         assertThrows(ProtoException.class, () -> codec.readFrom(shallow));
     }
 
@@ -418,7 +418,7 @@ class WireFormatTest {
     void requireOverflowAtMaxIntMessageSize() {
         // field 1 LEN tag (0x0A), length = Integer.MAX_VALUE (FF FF FF FF 07), only 2 payload bytes
         byte[] data = bytes(0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x01, 0x02);
-        ProtoReader r = new ProtoReader(data, 0, data.length, Integer.MAX_VALUE, 100);
+        ProtoReader r = ProtoReader.of(data, 0, data.length, Integer.MAX_VALUE, 100);
         assertEquals(WireType.tag(1, WireType.LEN), r.readTag());
         assertThrows(ProtoException.class, r::skipField);
     }
@@ -437,7 +437,7 @@ class WireFormatTest {
         assertFalse(direct.hasArray());
 
         int directSize = CodedSize.bytes(1, direct);
-        ProtoWriter exactDirect = new ProtoWriter(directSize);
+        ProtoWriter exactDirect = ProtoWriter.of(directSize);
         exactDirect.writeBytes(1, direct);
         byte[] exactDirectBytes = exactDirect.finish();
         assertEquals(2, direct.position());
@@ -462,7 +462,7 @@ class WireFormatTest {
         assertFalse(readOnly.hasArray());
 
         int roSize = CodedSize.bytes(2, readOnly);
-        ProtoWriter exactRo = new ProtoWriter(roSize);
+        ProtoWriter exactRo = ProtoWriter.of(roSize);
         exactRo.writeBytes(2, readOnly);
         byte[] roBytes = exactRo.finish();
         assertEquals(2, readOnly.position());
@@ -475,7 +475,7 @@ class WireFormatTest {
         // Empty DirectByteBuffer and empty read-only ByteBuffer
         ByteBuffer emptyDirect = ByteBuffer.allocateDirect(4);
         emptyDirect.position(2).limit(2);
-        ProtoWriter emptyW = new ProtoWriter(CodedSize.bytes(3, emptyDirect));
+        ProtoWriter emptyW = ProtoWriter.of(CodedSize.bytes(3, emptyDirect));
         emptyW.writeBytes(3, emptyDirect);
         byte[] emptyOut = emptyW.finish();
         assertEquals(2, emptyDirect.position());
@@ -509,7 +509,7 @@ class WireFormatTest {
         assertHex("08 00", write(w -> w.writeBool(1, false)));
 
         int size = CodedSize.bool(1, true) + CodedSize.bool(2, false);
-        ProtoWriter exact = new ProtoWriter(size);
+        ProtoWriter exact = ProtoWriter.of(size);
         exact.writeBool(1, true);
         exact.writeBool(2, false);
         byte[] encoded = exact.finish();
@@ -573,8 +573,8 @@ class WireFormatTest {
 
     @Test
     void emptyWriterSharesZeroLengthArrayAndRejectsNegativeWriteRawBytes() {
-        byte[] a = new ProtoWriter(0).finish();
-        byte[] b = new ProtoWriter(0).finish();
+        byte[] a = ProtoWriter.of(0).finish();
+        byte[] b = ProtoWriter.of(0).finish();
         byte[] c = ProtoWriter.growing().toByteArray();
         assertEquals(0, a.length);
         assertSame(a, b);
@@ -607,7 +607,7 @@ class WireFormatTest {
             for (int i = 0; i < utf8.length; i++) {
                 assertEquals(utf8[i], out[61 + i], sample);
             }
-            ProtoReader r = new ProtoReader(out, 60, 1 + utf8.length);
+            ProtoReader r = ProtoReader.of(out, 60, 1 + utf8.length);
             assertEquals(sample, r.readString());
             assertEquals(0, r.remaining());
         }
@@ -622,7 +622,7 @@ class WireFormatTest {
         byte[] emptyOut = emptyAt63.toByteArray();
         assertEquals(64, emptyOut.length);
         assertEquals((byte) 0x00, emptyOut[63]);
-        ProtoReader rempty = new ProtoReader(emptyOut, 63, 1);
+        ProtoReader rempty = ProtoReader.of(emptyOut, 63, 1);
         assertEquals("", rempty.readString());
         assertEquals(0, rempty.remaining());
 
@@ -634,7 +634,7 @@ class WireFormatTest {
         growAt61.writeStringNoTag("中");
         byte[] growOut = growAt61.toByteArray();
         assertEquals(61 + 4, growOut.length);
-        ProtoReader rgrow = new ProtoReader(growOut, 61, 4);
+        ProtoReader rgrow = ProtoReader.of(growOut, 61, 4);
         assertEquals("中", rgrow.readString());
         assertEquals(0, rgrow.remaining());
     }
@@ -669,7 +669,7 @@ class WireFormatTest {
         for (ByteBuffer buf : new ByteBuffer[]{slicedDirect, slicedReadOnly, slicedHeap}) {
             // Exact writer
             int size = CodedSize.bytes(1, buf);
-            ProtoWriter exact = new ProtoWriter(size);
+            ProtoWriter exact = ProtoWriter.of(size);
             exact.writeBytes(1, buf);
             byte[] exactBytes = exact.finish();
             assertEquals(2, buf.position());
@@ -697,7 +697,7 @@ class WireFormatTest {
     }
 
     private static ProtoReader reader(byte[] data) {
-        return new ProtoReader(data);
+        return ProtoReader.of(data);
     }
 
     private static byte[] bytes(int... values) {

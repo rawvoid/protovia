@@ -44,6 +44,9 @@ public final class ProtoAny {
     private final byte[] value;
 
     /**
+     * Stores {@code value} without defensive copying for zero-copy performance; callers must not
+     * mutate the passed array after constructing this instance.
+     *
      * @param typeUrl {@code type.googleapis.com/<fullName>}; {@code null} becomes empty
      * @param value   serialized payload; {@code null} or empty is stored as a shared empty array
      */
@@ -56,6 +59,12 @@ public final class ProtoAny {
         return typeUrl;
     }
 
+    /**
+     * Returns the backing payload array without defensive copying; callers must treat the returned
+     * array as read-only and must not mutate it.
+     *
+     * @return serialized payload bytes
+     */
     public byte[] value() {
         return value;
     }
@@ -85,7 +94,7 @@ public final class ProtoAny {
         if (!is(codec)) {
             throw new ProtoException("Any type mismatch: " + typeUrl + " is not " + codec.protoFullName());
         }
-        return codec.readFrom(new ProtoReader(value, 0, value.length, maxMessageSize, maxDepth));
+        return codec.readFrom(ProtoReader.of(value, 0, value.length, maxMessageSize, maxDepth));
     }
 
     @Override

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.wire;
+package io.github.rawvoid.protovia.runtime;
 
 import io.github.rawvoid.protovia.ProtoException;
 import org.junit.jupiter.api.Test;

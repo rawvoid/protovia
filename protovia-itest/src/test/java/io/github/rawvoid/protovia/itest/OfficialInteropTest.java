@@ -116,12 +116,12 @@ class OfficialInteropTest {
             .build();
         assertArrayEquals(officialTs.toByteArray(), encode(TimestampCodec.INSTANCE, at));
         assertEquals(at, TimestampCodec.INSTANCE.readFrom(
-            new io.github.rawvoid.protovia.wire.ProtoReader(officialTs.toByteArray())));
+            io.github.rawvoid.protovia.wire.ProtoReader.of(officialTs.toByteArray())));
 
         com.google.protobuf.Duration officialDur = com.google.protobuf.Duration.parseFrom(
             encode(DurationCodec.INSTANCE, wait));
         assertEquals(wait, DurationCodec.INSTANCE.readFrom(
-            new io.github.rawvoid.protovia.wire.ProtoReader(officialDur.toByteArray())));
+            io.github.rawvoid.protovia.wire.ProtoReader.of(officialDur.toByteArray())));
 
         Timed timed = new Timed();
         timed.at = at;
@@ -428,7 +428,7 @@ class OfficialInteropTest {
                 encode(WrapperCodecs.INT32, new Int32Value(42))).getValue());
         assertEquals(
             new Int32Value(-7),
-            WrapperCodecs.INT32.readFrom(new io.github.rawvoid.protovia.wire.ProtoReader(
+            WrapperCodecs.INT32.readFrom(io.github.rawvoid.protovia.wire.ProtoReader.of(
                 com.google.protobuf.Int32Value.of(-7).toByteArray())));
 
         assertArrayEquals(
@@ -523,7 +523,7 @@ class OfficialInteropTest {
     private static <T> byte[] encode(io.github.rawvoid.protovia.codec.ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         io.github.rawvoid.protovia.wire.ProtoWriter w =
-            new io.github.rawvoid.protovia.wire.ProtoWriter(size);
+            io.github.rawvoid.protovia.wire.ProtoWriter.of(size);
         codec.writeTo(w, value);
         return w.finish();
     }

@@ -96,9 +96,32 @@ public final class CodecLookup {
     public static <T> void register(Class<T> type, ProtoCodec<T> codec) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(codec, "codec");
+        Class<?> codecType = Objects.requireNonNull(codec.type(), "codec.type()");
+        if (!type.equals(codecType)) {
+            throw new IllegalArgumentException(
+                "codec for " + codecType.getName() + " cannot be registered for " + type.getName());
+        }
         synchronized (OVERRIDE_LOCK) {
             OVERRIDES.put(type, codec);
             hasOverrides = true;
+        }
+    }
+
+    /**
+     * Removes a manual override registered for {@code type}, restoring default generated or
+     * well-known codec lookup.
+     *
+     * @param type entity class
+     * @return {@code true} if an override was present and removed
+     */
+    public static boolean unregister(Class<?> type) {
+        Objects.requireNonNull(type, "type");
+        synchronized (OVERRIDE_LOCK) {
+            boolean removed = OVERRIDES.remove(type) != null;
+            if (removed && OVERRIDES.isEmpty()) {
+                hasOverrides = false;
+            }
+            return removed;
         }
     }
 

@@ -21,14 +21,19 @@ import java.util.Arrays;
 /**
  * {@code google.protobuf.BytesValue}.
  *
- * @param value wrapped bytes; {@code null} is stored as an empty array
+ * <p>The wrapped {@code byte[]} is stored and returned without defensive copying for zero-copy
+ * performance; callers must treat it as read-only and must not mutate it.
+ *
+ * @param value wrapped bytes; {@code null} or empty is stored as a shared empty array
  * @author Rawvoid
  */
 public record BytesValue(byte[] value) {
 
+    private static final byte[] EMPTY = new byte[0];
+
     public BytesValue {
-        if (value == null) {
-            value = new byte[0];
+        if (value == null || value.length == 0) {
+            value = EMPTY;
         }
     }
 
@@ -40,5 +45,10 @@ public record BytesValue(byte[] value) {
     @Override
     public int hashCode() {
         return Arrays.hashCode(value);
+    }
+
+    @Override
+    public String toString() {
+        return "BytesValue{" + value.length + " bytes}";
     }
 }

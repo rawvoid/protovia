@@ -24,7 +24,7 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
 
 | Module | Responsibility | Runtime Dependencies |
 |---|---|---|
-| `protovia-core` | Annotations, `ProtoType`, `ProtoCodec`, `ProtoAdapter`, wire engine (`ProtoReader`/`ProtoWriter`/`CodedSize`/`Utf8`/`SizeCache`/`ProtoMaps`), unboxed primitive lists, well-known types, 28 opt-in built-in adapters, `UnknownFields`, `Protovia`, `CodecLookup` | None (zero third-party deps) |
+| `protovia-core` | Annotations, `ProtoType`, `ProtoCodec`, `ProtoAdapter`, wire engine (`ProtoReader`/`ProtoWriter`/`CodedSize`/`Utf8`/`SizeCache`), runtime SPI (`CodecLookup`/`ProtoMaps`), unboxed primitive lists, well-known types, 28 opt-in built-in adapters, `UnknownFields`, `Protovia` | None (zero third-party deps) |
 | `protovia-processor` | Isolating APT (`ProtoviaProcessor`): parses Java models, validates proto3 schema rules, emits `*ProtoCodec` sources (via JavaPoet) and per-type `.proto` files | `protovia-core`, `javapoet` (compile-time only for users) |
 | `protovia-itest` | End-to-end tests + bidirectional interoperability against official `protobuf-java` `DynamicMessage` and WKT classes | Test-only (`protobuf-java`, JUnit, Lombok) |
 | `protovia-bench` | JMH benchmarks comparing Protovia against `protoc`-generated `protobuf-java` classes | Benchmark only (not published) |
@@ -36,13 +36,16 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 ## 2. Runtime Entry Points & Codec Lookup
 
 - **`Protovia`**:
-  - Holds process-wide safety limits (64 MiB max message size, nesting depth 100) in an `AtomicReference<Limits>`, preventing torn concurrent updates. Per-call custom limits are supported directly at the wire layer via `new ProtoReader(data, offset, length, maxMessageSize, maxDepth)` and `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
-  - Exposes the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, and `is`.
+  - Holds process-wide safety limits (64 MiB max message size, nesting depth 100) in an `AtomicReference<Limits>`, preventing torn concurrent updates. Per-call custom limits are supported directly at the wire layer via `ProtoReader.of(data, offset, length, maxMessageSize, maxDepth)` and `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
+  - Exposes the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom` (`byte[]`, `ByteBuffer`, `InputStream`), `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, `is`, `register`, and `unregister`.
 - **`CodecLookup`**:
   - Resolves `com.example.User` → `com.example.UserProtoCodec.INSTANCE` (nested types: `com.example.Outer$InnerProtoCodec`).
   - Built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) live in an immutable `BUILTINS` map.
   - Resolved codecs are cached in a `ClassValue<ProtoCodec<?>>` for lock-free hot reads while still allowing dynamically loaded `ClassLoader`s to be garbage-collected.
-  - Manual overrides registered via `Protovia.register(type, codec)` live in a separate `OVERRIDES` `ConcurrentHashMap` guarded by a `volatile boolean hasOverrides` fast path (zero map lookup when no override is registered).
+  - Manual overrides registered via `Protovia.register(type, codec)` (symmetric removal via `Protovia.unregister(type)`) live in a separate `OVERRIDES` `ConcurrentHashMap` guarded by a `volatile boolean hasOverrides` fast path (zero map lookup when no override is registered).
+- **JPMS module names & generated-code SPI**:
+  - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`; `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
+  - Generated-code runtime SPI classes (`runtime.ProtoMaps`, `collect.ProtoLists`, `wire.SizeCache`) require matching `protovia-core` and `protovia-processor` versions.
 - **Static dispatch & `Protovia.register` scope**:
   - `Protovia.register` overrides top-level `Protovia.*` lookups (including `Protovia.unpack`).
   - Generated parent codecs invoke child `XxxProtoCodec.INSTANCE` statically rather than going through `CodecLookup`.
@@ -83,7 +86,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - Opt-in `@ProtoUnknown UnknownFields` captures raw tags via `UnknownFields.Builder` (lazily allocated growing `ProtoWriter`, amortized O(N) capture, 64-bit `presentMask` for O(1) miss checks on `removeField`/`removeFields`).
   - Singular and oneof unknown enum values captured in `UnknownFields` are stripped both on wire overwrite (`_ub.removeField`/`removeFields` during decode/`mergeFrom`) and on application-layer mutation (`serializedSizeExcluding`/`writeToExcluding` during `computeSize`/`writeTo`), preventing stale unknown enums from resurrecting.
   - Closed enums receiving an unknown value clear the Java field to `null` / `Optional.empty()` so untouched round-trips preserve the captured varint.
-  - Map entries whose enum value is unknown are never coerced to `0`: they are captured raw via `_ub.mergeRange(...)` when `@ProtoUnknown` is present, or dropped cleanly otherwise.
+  - Map entries whose enum value is unknown are never coerced to `0`: when `@ProtoUnknown` is present, the entry bytes are read via `reader.readBytes()`, parsed via `reader.subReader(_entryBytes)` (inheriting limits and nesting depth), and captured raw via `_ub.mergeLengthDelimited(...)`; otherwise the entry is dropped cleanly on the zero-copy `pushLengthDelimited()` path.
 
 ---
 
