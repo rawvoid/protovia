@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.itest;
 
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.itest.model.AdaptedSorted;
+import io.github.rawvoid.protovia.itest.model.DualAdaptedMapHolder;
 import io.github.rawvoid.protovia.itest.model.SortedByField;
 import io.github.rawvoid.protovia.itest.model.SortedByType;
 import io.github.rawvoid.protovia.itest.model.SortedLeaf;
@@ -131,6 +132,27 @@ class DeterministicMapTest {
         b.ids.put(early, 1);
         b.ids.put(late, 2);
         assertArrayEquals(Protovia.toBytes(a), Protovia.toBytes(b));
+    }
+
+    @Test
+    void dualAdaptedSameTypeMapRoundTripsDeterministically() {
+        UUID k1 = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID k2 = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID v1 = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID v2 = UUID.fromString("22222222-2222-2222-2222-222222222222");
+
+        DualAdaptedMapHolder a = new DualAdaptedMapHolder();
+        a.links.put(k2, v2);
+        a.links.put(k1, v1);
+        DualAdaptedMapHolder b = new DualAdaptedMapHolder();
+        b.links.put(k1, v1);
+        b.links.put(k2, v2);
+
+        byte[] bytesA = Protovia.toBytes(a);
+        byte[] bytesB = Protovia.toBytes(b);
+        assertArrayEquals(bytesA, bytesB);
+        DualAdaptedMapHolder decoded = Protovia.fromBytes(bytesA, DualAdaptedMapHolder.class);
+        assertEquals(a.links, decoded.links);
     }
 
     private static Map<String, Integer> linked(Object... kv) {

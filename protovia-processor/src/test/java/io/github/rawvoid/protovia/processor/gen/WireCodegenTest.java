@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.gen;
 
-import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import org.junit.jupiter.api.Test;
@@ -38,7 +37,6 @@ class WireCodegenTest {
             .name("value")
             .localName("v")
             .kind(FieldKind.MESSAGE)
-            .protoType(ProtoType.MESSAGE)
             .build();
         IllegalStateException ex = assertThrows(
             IllegalStateException.class,

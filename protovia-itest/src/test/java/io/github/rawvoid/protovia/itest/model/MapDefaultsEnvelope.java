@@ -75,7 +75,7 @@ public class MapDefaultsEnvelope {
     @ProtoField(number = 12)
     public Map<String, ByteBuffer> buffers;
 
-    @ProtoField(number = 13, adapter = EmptySafeBytesAdapter.class)
+    @ProtoField(number = 13, valueAdapter = EmptySafeBytesAdapter.class)
     public Map<UUID, String> adaptedKeyAndBytesVal;
 
     @ProtoField(number = 14)

@@ -17,7 +17,7 @@
 package io.github.rawvoid.protovia;
 
 /**
- * Protobuf scalar / composite type. {@link #AUTO} lets the processor infer from the Java type.
+ * Protobuf scalar wire type. {@link #AUTO} lets the processor infer from the Java type.
  *
  * @author Rawvoid
  */
@@ -37,7 +37,5 @@ public enum ProtoType {
     FLOAT,
     DOUBLE,
     STRING,
-    BYTES,
-    ENUM,
-    MESSAGE
+    BYTES
 }

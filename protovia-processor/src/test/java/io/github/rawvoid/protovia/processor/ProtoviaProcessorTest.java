@@ -1597,20 +1597,20 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void adapterProtoScalarMessageFails() {
+    void adapterProtoScalarAutoFails() {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
                 JavaFileObjects.forSourceLines(
-                    "demo.AsMessage",
+                    "demo.AsAuto",
                     "package demo;",
                     "import io.github.rawvoid.protovia.ProtoType;",
                     "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
                     "import io.github.rawvoid.protovia.codec.ProtoAdapter;",
                     "import java.time.LocalDate;",
-                    "@ProtoScalar(ProtoType.MESSAGE)",
-                    "public final class AsMessage implements ProtoAdapter<LocalDate, Integer> {",
-                    "  public static final AsMessage INSTANCE = new AsMessage();",
+                    "@ProtoScalar(ProtoType.AUTO)",
+                    "public final class AsAuto implements ProtoAdapter<LocalDate, Integer> {",
+                    "  public static final AsAuto INSTANCE = new AsAuto();",
                     "  public Integer toWire(LocalDate value) { return 0; }",
                     "  public LocalDate fromWire(Integer wire) { return LocalDate.ofEpochDay(wire); }",
                     "}"),
@@ -1621,7 +1621,7 @@ class ProtoviaProcessorTest {
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage public class Person {",
-                    "  @ProtoField(number = 1, adapter = AsMessage.class) public LocalDate birthDate;",
+                    "  @ProtoField(number = 1, adapter = AsAuto.class) public LocalDate birthDate;",
                     "}"));
         assertThat(compilation).hadErrorContaining("@ProtoScalar must name a scalar ProtoType");
     }
@@ -2121,7 +2121,7 @@ class ProtoviaProcessorTest {
                     "import java.time.LocalDate;",
                     "import java.util.Map;",
                     "@ProtoMessage public class Holder {",
-                    "  @ProtoField(number = 5, adapter = LocalDateEpochDay.class)",
+                    "  @ProtoField(number = 5, valueAdapter = LocalDateEpochDay.class)",
                     "  public Map<String, LocalDate> dates;",
                     "}"));
         assertThat(compilation).succeeded();
@@ -2172,7 +2172,7 @@ class ProtoviaProcessorTest {
                     "import java.util.Map;",
                     "import java.util.UUID;",
                     "@ProtoMessage public class Holder {",
-                    "  @ProtoField(number = 1, adapter = UuidBytes.class) public Map<UUID, String> ids;",
+                    "  @ProtoField(number = 1, keyAdapter = UuidBytes.class) public Map<UUID, String> ids;",
                     "}"));
         assertThat(compilation).hadErrorContaining(
             "map key of field 'ids' must be an integral type, bool, or string");
@@ -2192,7 +2192,7 @@ class ProtoviaProcessorTest {
                     "import java.util.Map;",
                     "import java.util.UUID;",
                     "@ProtoMessage public class Holder {",
-                    "  @ProtoField(number = 1, adapter = UuidBytes.class) public Map<String, UUID> ids;",
+                    "  @ProtoField(number = 1, valueAdapter = UuidBytes.class) public Map<String, UUID> ids;",
                     "}"));
         assertThat(compilation).succeeded();
         assertThat(compilation)
@@ -2695,7 +2695,7 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 1, adapter = UuidString.class)",
                     "  public Map<String, LocalDate> dates;",
                     "}"));
-        assertThat(compilation).hadErrorContaining("handles UUID, not Map");
+        assertThat(compilation).hadErrorContaining("cannot use adapter; use keyAdapter / valueAdapter");
         assertThat(compilation).failed();
     }
 
@@ -2738,7 +2738,180 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 1, adapter = UuidString.class)",
                     "  public Map<String, Integer> scores;",
                     "}"));
-        assertThat(compilation).hadErrorContaining("handles UUID, not Map");
+        assertThat(compilation).hadErrorContaining("cannot use adapter; use keyAdapter / valueAdapter");
+    }
+
+    @Test
+    void mapKeyAndValueAdaptersSupportSameAndDifferentTypes() {
+        Compilation compilation = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                uuidBytesAdapter(),
+                localDateAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoDeterministic;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "import java.util.Map;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage public class Holder {",
+                    "  @ProtoField(number = 1, keyAdapter = UuidString.class, valueAdapter = UuidBytes.class)",
+                    "  public Map<UUID, UUID> links;",
+                    "  @ProtoField(number = 2, keyAdapter = UuidString.class, valueAdapter = UuidBytes.class)",
+                    "  @ProtoDeterministic",
+                    "  public Map<UUID, UUID> detLinks;",
+                    "  @ProtoField(number = 3, keyAdapter = UuidString.class, valueAdapter = LocalDateEpochDay.class)",
+                    "  public Map<UUID, LocalDate> dates;",
+                    "}"));
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("UuidString.INSTANCE.toWire(k)");
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("UuidBytes.INSTANCE.toWire(v)");
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("LocalDateEpochDay.INSTANCE.toWire(v)");
+    }
+
+    @Test
+    void mapSideAdapterOverridesWhileOtherSideInheritsProtoAdapters() {
+        Compilation compilation = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                uuidBytesAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.Map;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage @ProtoAdapters(UuidString.class)",
+                    "public class Holder {",
+                    "  @ProtoField(number = 1, valueAdapter = UuidBytes.class)",
+                    "  public Map<UUID, UUID> links;",
+                    "}"));
+        assertThat(compilation).succeededWithoutWarnings();
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("UuidString.INSTANCE.toWire(k)");
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("UuidBytes.INSTANCE.toWire(v)");
+    }
+
+    @Test
+    void mapKeyAndValueAdaptersValidateSideAndContainer() {
+        // Mismatched keyAdapter must not fall through to @ProtoAdapters
+        Compilation badKey = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                localDateAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "import java.util.Map;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage @ProtoAdapters(UuidString.class)",
+                    "public class Holder {",
+                    "  @ProtoField(number = 1, keyAdapter = LocalDateEpochDay.class)",
+                    "  public Map<UUID, String> bad;",
+                    "}"));
+        assertThat(badKey).hadErrorContaining("handles LocalDate, not UUID");
+
+        // Mismatched valueAdapter must not fall through to @ProtoAdapters
+        Compilation badVal = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                localDateAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "import java.util.Map;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage @ProtoAdapters(LocalDateEpochDay.class)",
+                    "public class Holder {",
+                    "  @ProtoField(number = 1, valueAdapter = UuidString.class)",
+                    "  public Map<String, LocalDate> bad;",
+                    "}"));
+        assertThat(badVal).hadErrorContaining("handles UUID, not LocalDate");
+
+        // keyAdapter / valueAdapter rejected on singular and repeated fields
+        Compilation badSingular = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage public class Holder {",
+                    "  @ProtoField(number = 1, keyAdapter = UuidString.class) public UUID id;",
+                    "}"));
+        assertThat(badSingular).hadErrorContaining("keyAdapter / valueAdapter can only be used on Map fields");
+
+        Compilation badRepeated = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                uuidAdapter(),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.List;",
+                    "import java.util.UUID;",
+                    "@ProtoMessage public class Holder {",
+                    "  @ProtoField(number = 1, valueAdapter = UuidString.class) public List<UUID> ids;",
+                    "}"));
+        assertThat(badRepeated).hadErrorContaining("keyAdapter / valueAdapter can only be used on Map fields");
+
+        // Enum map key still rejected cleanly without NPE
+        Compilation enumKey = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.State",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoEnum;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoEnumValue;",
+                    "@ProtoEnum public enum State { @ProtoEnumValue(0) ZERO }",
+                    ""),
+                JavaFileObjects.forSourceLines(
+                    "demo.Holder",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.Map;",
+                    "@ProtoMessage public class Holder {",
+                    "  @ProtoField(number = 1) public Map<State, String> byState;",
+                    "}"));
+        assertThat(enumKey).hadErrorContaining("map key of field 'byState' must be an integral type, bool, or string");
     }
 
     @Test

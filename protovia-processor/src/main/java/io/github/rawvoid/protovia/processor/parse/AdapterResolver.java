@@ -94,15 +94,12 @@ final class AdapterResolver {
                 return AdapterApplication.rejected();
             }
             if (!env.types.isSameType(adapter.j(), type)) {
-                if (req.site != AdapterSite.MAP) {
-                    diag.error(req.origin, "adapter " + req.fieldAdapter.getSimpleName()
-                        + " handles " + env.simpleTypeName(adapter.j()) + ", not " + env.simpleTypeName(type));
-                    return AdapterApplication.rejected();
-                }
-            } else {
-                FieldModel applied = applyAdapter(adapter, req);
-                return applied == null ? AdapterApplication.rejected() : AdapterApplication.applied(applied);
+                diag.error(req.origin, "adapter " + req.fieldAdapter.getSimpleName()
+                    + " handles " + env.simpleTypeName(adapter.j()) + ", not " + env.simpleTypeName(type));
+                return AdapterApplication.rejected();
             }
+            FieldModel applied = applyAdapter(adapter, req);
+            return applied == null ? AdapterApplication.rejected() : AdapterApplication.applied(applied);
         }
         if (discovered != null) {
             FieldModel applied = applyAdapter(discovered, req);
@@ -141,15 +138,19 @@ final class AdapterResolver {
             .build();
     }
 
-    TypeElement adapterFrom(Element origin, String annotationName) {
-        return adapterFrom(findAnnotation(origin, annotationName), origin);
+    TypeElement adapterFrom(Element origin, String annotationName, String member) {
+        return adapterFrom(findAnnotation(origin, annotationName), origin, member);
     }
 
     TypeElement adapterFrom(AnnotationMirror caseMirror, Element origin) {
+        return adapterFrom(caseMirror, origin, "adapter");
+    }
+
+    TypeElement adapterFrom(AnnotationMirror caseMirror, Element origin, String member) {
         if (caseMirror == null) {
             return null;
         }
-        TypeElement adapter = typeElementFrom(annotationMember(caseMirror, "adapter"), origin, "adapter");
+        TypeElement adapter = typeElementFrom(annotationMember(caseMirror, member), origin, member);
         if (adapter == null) {
             return null;
         }
@@ -206,7 +207,7 @@ final class AdapterResolver {
             return null;
         }
         ProtoType protoType = scalar.value();
-        if (protoType == ProtoType.AUTO || protoType == ProtoType.ENUM || protoType == ProtoType.MESSAGE) {
+        if (protoType == ProtoType.AUTO) {
             diag.error("@ProtoScalar must name a scalar ProtoType", origins);
             return null;
         }

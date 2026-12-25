@@ -99,7 +99,7 @@ final class TypeClassifier {
                     + " must be annotated with @ProtoEnum");
                 return null;
             }
-            if (declared != ProtoType.AUTO && declared != ProtoType.ENUM) {
+            if (declared != ProtoType.AUTO) {
                 diag.error(origin, "field '" + name + "' Java type cannot use ProtoType." + declared);
                 return null;
             }
@@ -109,18 +109,16 @@ final class TypeClassifier {
             }
             Resolved r = new Resolved();
             r.kind = FieldKind.ENUM;
-            r.protoType = ProtoType.ENUM;
             r.enumModel = enumModel;
             return r;
         }
         if (element.getAnnotation(ProtoMessage.class) != null) {
-            if (declared != ProtoType.AUTO && declared != ProtoType.MESSAGE) {
+            if (declared != ProtoType.AUTO) {
                 diag.error(origin, "field '" + name + "' Java type cannot use ProtoType." + declared);
                 return null;
             }
             Resolved r = new Resolved();
             r.kind = FieldKind.MESSAGE;
-            r.protoType = ProtoType.MESSAGE;
             r.messageType = element;
             r.codec = CodecRef.instance(Names.codecFqcn(env.elements, element));
             return r;
@@ -170,13 +168,12 @@ final class TypeClassifier {
     }
 
     private Resolved wellKnown(Element origin, String name, ProtoType declared, WellKnownType wkt) {
-        if (declared != ProtoType.AUTO && declared != ProtoType.MESSAGE) {
+        if (declared != ProtoType.AUTO) {
             diag.error(origin, "field '" + name + "' Java type cannot use ProtoType." + declared);
             return null;
         }
         Resolved r = new Resolved();
         r.kind = FieldKind.MESSAGE;
-        r.protoType = ProtoType.MESSAGE;
         r.codec = wkt.codec();
         r.wellKnownType = wkt;
         return r;
@@ -207,6 +204,9 @@ final class TypeClassifier {
     }
 
     static boolean isValidMapKey(ProtoType type) {
+        if (type == null) {
+            return false;
+        }
         return switch (type) {
             case INT32, INT64, UINT32, UINT64, SINT32, SINT64,
                  FIXED32, FIXED64, SFIXED32, SFIXED64, BOOL, STRING -> true;
