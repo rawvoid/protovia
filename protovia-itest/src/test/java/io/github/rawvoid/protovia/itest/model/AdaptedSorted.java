@@ -17,7 +17,7 @@
 package io.github.rawvoid.protovia.itest.model;
 
 import io.github.rawvoid.protovia.adapter.UuidStringAdapter;
-import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
 import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
 import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
@@ -30,7 +30,7 @@ import java.util.UUID;
  * @author Rawvoid
  */
 @ProtoMessage
-@ProtoAdapters(UuidStringAdapter.class)
+@ProtoUseAdapters(UuidStringAdapter.class)
 public class AdaptedSorted {
 
     @ProtoField(number = 1)

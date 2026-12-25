@@ -25,7 +25,7 @@ import io.github.rawvoid.protovia.wire.ProtoWriter;
  *
  * @author Rawvoid
  */
-public final class MismatchedTypeTargetProtoCodec implements ProtoCodec<String> {
+public final class MismatchedTypeTargetProtoCodec extends ProtoCodec<String> {
     public static final MismatchedTypeTargetProtoCodec INSTANCE = new MismatchedTypeTargetProtoCodec();
 
     private MismatchedTypeTargetProtoCodec() {

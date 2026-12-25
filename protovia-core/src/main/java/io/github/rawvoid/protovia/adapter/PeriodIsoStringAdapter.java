@@ -26,7 +26,7 @@ import java.time.Period;
 
 /**
  * Opt-in {@link Period} as proto3 {@code string} in ISO-8601 period format (e.g. {@code "P1Y2M3D"}).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -48,7 +48,7 @@ public final class PeriodIsoStringAdapter implements ProtoAdapter<Period, String
         try {
             return Period.parse(wire);
         } catch (DateTimeException | ArithmeticException e) {
-            throw new ProtoException("invalid Period string: " + wire, e);
+            throw ProtoException.wireFormat("invalid Period string: " + wire, e);
         }
     }
 }

@@ -30,7 +30,7 @@ import java.lang.annotation.*;
 @Documented
 @Target({ElementType.TYPE, ElementType.PACKAGE})
 @Retention(RetentionPolicy.CLASS)
-public @interface ProtoAdapters {
+public @interface ProtoUseAdapters {
 
     /**
      * Adapter classes to apply when a field's Java type matches the adapter's {@code J}.

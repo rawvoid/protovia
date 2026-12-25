@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import org.junit.jupiter.api.Test;
 
@@ -229,35 +230,38 @@ class WireFormatTest {
     @Test
     void constructorRejectsOverflowingSlice() {
         byte[] data = new byte[8];
-        assertThrows(ProtoException.class, () -> ProtoReader.of(data, 4, Integer.MAX_VALUE));
-        assertThrows(ProtoException.class, () -> ProtoReader.of(data, Integer.MAX_VALUE, 4));
+        assertThrows(IndexOutOfBoundsException.class, () -> ProtoReader.of(data, 4, Integer.MAX_VALUE));
+        assertThrows(IndexOutOfBoundsException.class, () -> ProtoReader.of(data, Integer.MAX_VALUE, 4));
     }
 
     @Test
     void constructorRejectsNullBufferWithNpe() {
         assertThrows(NullPointerException.class, () -> ProtoReader.of(null));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(null, ProtoLimits.DEFAULT));
         assertThrows(NullPointerException.class, () -> ProtoReader.of(null, 0, 0));
-        assertThrows(NullPointerException.class,
-            () -> ProtoReader.of(null, 0, 0, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, ProtoReader.DEFAULT_MAX_DEPTH));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(null, 0, 0, ProtoLimits.DEFAULT));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(new byte[4], null));
+        assertThrows(NullPointerException.class, () -> ProtoReader.of(new byte[4], 0, 4, null));
     }
 
     @Test
     void constructorValidatesLimitsAndExposesAccessors() {
         byte[] data = new byte[4];
-        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 0, 0, 10));
-        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 4, -1, 10));
-        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 0, 10, 0));
-        assertThrows(IllegalArgumentException.class, () -> ProtoReader.of(data, 0, 4, 10, -5));
-
-        ProtoReader custom = ProtoReader.of(data, 0, 4, 128, 16);
+        ProtoLimits customLimits = ProtoLimits.of(128, 16);
+        ProtoReader custom = ProtoReader.of(data, 0, 4, customLimits);
+        assertSame(customLimits, custom.limits());
         assertEquals(128, custom.maxMessageSize());
         assertEquals(16, custom.maxDepth());
+
+        ProtoReader full = ProtoReader.of(data, customLimits);
+        assertSame(customLimits, full.limits());
+        assertEquals(4, full.remaining());
     }
 
     @Test
     void pushLimitRejectsOverflow() {
         byte[] data = new byte[8];
-        ProtoReader r = ProtoReader.of(data, 4, 4, Integer.MAX_VALUE, 100);
+        ProtoReader r = ProtoReader.of(data, 4, 4, ProtoLimits.of(Integer.MAX_VALUE, 100));
         assertThrows(ProtoException.class, () -> r.pushLimit(Integer.MAX_VALUE));
     }
 
@@ -345,8 +349,9 @@ class WireFormatTest {
         ProtoWriter w = ProtoWriter.of(size);
         codec.writeTo(w, root);
         byte[] bytes = w.finish();
-        ProtoReader shallow = ProtoReader.of(bytes, 0, bytes.length, 64 * 1024, 3);
-        assertThrows(ProtoException.class, () -> codec.readFrom(shallow));
+        ProtoReader shallow = ProtoReader.of(bytes, ProtoLimits.of(64 * 1024, 3));
+        ProtoException depthEx = assertThrows(ProtoException.class, () -> codec.readFrom(shallow));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, depthEx.kind());
     }
 
     @Test
@@ -418,7 +423,7 @@ class WireFormatTest {
     void requireOverflowAtMaxIntMessageSize() {
         // field 1 LEN tag (0x0A), length = Integer.MAX_VALUE (FF FF FF FF 07), only 2 payload bytes
         byte[] data = bytes(0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x01, 0x02);
-        ProtoReader r = ProtoReader.of(data, 0, data.length, Integer.MAX_VALUE, 100);
+        ProtoReader r = ProtoReader.of(data, ProtoLimits.of(Integer.MAX_VALUE, 100));
         assertEquals(WireType.tag(1, WireType.LEN), r.readTag());
         assertThrows(ProtoException.class, r::skipField);
     }
@@ -581,8 +586,39 @@ class WireFormatTest {
         assertSame(a, c);
 
         ProtoWriter w = ProtoWriter.growing();
-        assertThrows(ProtoException.class, () -> w.writeRawBytes(new byte[4], 0, -1));
-        assertThrows(ProtoException.class, () -> w.writeBytesNoTag(new byte[4], 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> w.writeRawBytes(new byte[4], 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> w.writeBytesNoTag(new byte[4], 0, -1));
+        assertThrows(IllegalArgumentException.class, () -> ProtoWriter.of(-1));
+        assertThrows(IllegalArgumentException.class, () -> ProtoWriter.of(-1, SizeCache.NOOP));
+        assertEquals(0, w.position());
+
+        // Pre-tag validation: failing calls must not advance writer position
+        assertThrows(NullPointerException.class, () -> w.writeString(1, null));
+        assertThrows(NullPointerException.class, () -> w.writeBytes(1, (byte[]) null));
+        assertThrows(NullPointerException.class, () -> w.writeBytes(1, null, 0, 0));
+        assertThrows(IndexOutOfBoundsException.class, () -> w.writeBytes(1, new byte[2], 1, 2));
+        assertThrows(NullPointerException.class, () -> w.writeBytes(1, (ByteBuffer) null));
+        assertThrows(NullPointerException.class, () -> w.writeMessage(1, null, new Nested(1)));
+        assertThrows(NullPointerException.class, () -> w.writeMessage(1, new NestedCodec(), null));
+        assertThrows(NullPointerException.class, () -> w.writeRawBytes(null, 0, 0));
+        assertThrows(IndexOutOfBoundsException.class, () -> w.writeRawBytes(new byte[2], 5, 0));
+        assertEquals(0, w.position());
+
+        // toByteArray() always returns a copy even when pos == buffer.length
+        ProtoWriter exact = ProtoWriter.of(2);
+        exact.writeRawByte(0x08);
+        exact.writeRawByte(0x01);
+        byte[] snap1 = exact.toByteArray();
+        snap1[0] = 0x7F;
+        byte[] snap2 = exact.toByteArray();
+        assertArrayEquals(new byte[]{0x08, 0x01}, snap2);
+        assertArrayEquals(new byte[]{0x08, 0x01}, exact.finish());
+
+        // CodedSize sfixed32 / sfixed64
+        assertEquals(CodedSize.fixed32(1), CodedSize.sfixed32(1));
+        assertEquals(CodedSize.fixed32(16), CodedSize.sfixed32(16));
+        assertEquals(CodedSize.fixed64(1), CodedSize.sfixed64(1));
+        assertEquals(CodedSize.fixed64(16), CodedSize.sfixed64(16));
     }
 
     @Test
@@ -746,7 +782,7 @@ class WireFormatTest {
         }
     }
 
-    static final class NestedCodec implements ProtoCodec<Nested> {
+    static final class NestedCodec extends ProtoCodec<Nested> {
         @Override
         public Class<Nested> type() {
             return Nested.class;

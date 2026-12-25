@@ -99,7 +99,7 @@ final class HelperEmitter {
             body.addStatement("case $L -> $L", c.name(), c.number());
         }
         if (model.unrecognized != null) {
-            body.addStatement("case $L -> throw new $T($S)",
+            body.addStatement("case $L -> throw $T.encodeError($S)",
                 model.unrecognized,
                 PROTO_EXCEPTION,
                 model.typeName + "." + model.unrecognized + " has no wire number");
@@ -179,7 +179,7 @@ final class HelperEmitter {
         boolean preAdaptedKey = isDeterministicAdaptedKey(field);
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
-        body.addStatement("throw new $T($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
+        body.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
         body.addStatement("int entrySlot = cache.reserve()");
         body.addStatement("int entrySize = 0");
@@ -201,7 +201,7 @@ final class HelperEmitter {
         boolean preAdaptedKey = isDeterministicAdaptedKey(field);
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
-        body.addStatement("throw new $T($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
+        body.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
         body.addStatement("int entrySize = writer.hasCachedSize() ? writer.takeSize() : $L(k, v, $T.NOOP)",
             mapEntrySizeOf(field), SIZE_CACHE);

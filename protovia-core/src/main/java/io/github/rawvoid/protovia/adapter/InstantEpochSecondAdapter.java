@@ -26,7 +26,7 @@ import java.time.Instant;
 
 /**
  * Opt-in {@link Instant} as proto3 {@code int64} epoch second. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-second (millisecond and nanosecond) precision.
  *
@@ -50,7 +50,7 @@ public final class InstantEpochSecondAdapter implements ProtoAdapter<Instant, Lo
         try {
             return Instant.ofEpochSecond(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("Instant epoch second out of range: " + wire, e);
+            throw ProtoException.wireFormat("Instant epoch second out of range: " + wire, e);
         }
     }
 }

@@ -80,22 +80,24 @@ User a = strict.unpack(any);          // equivalent to any.unpack(strict)
 User s = strict.readDelimited(in);
 ```
 
-- `withLimits` returns a lightweight non-nesting wrapper forwarding all metadata and optimization hooks (`type()`, `protoFullName()`, `computeSize`, `needsSizeCache()`, `writeTo`, `readFrom`, `mergeFrom`).
+- `withLimits` returns a lightweight non-nesting wrapper forwarding the core metadata and wire hooks (`type()`, `protoFullName()`, `computeSize`, `writeTo`, `readFrom`, `mergeFrom`). `ProtoCodec` is an `abstract class` with `final` limit and convenience methods so subclasses cannot bypass `withLimits(...)`.
 - Calling `withLimits` with the current limits returns `this`; resetting back to the codec's own `limits()` (`ProtoLimits.DEFAULT` for built-in and generated codecs) unwraps back to the original codec.
 - Nested messages decoded via `ProtoReader.readMessage(childCodec)` automatically inherit the outer reader's limits and depth.
-- For low-level direct reader construction, `ProtoReader.of(data, offset, length, maxMessageSize, maxDepth)` remains available.
+- For low-level direct reader construction, use `ProtoReader.of(data, limits)` or `ProtoReader.of(data, offset, length, limits)`.
 
 ## Stream Error Handling (`IOException` vs. `ProtoException`)
 
 - Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so underlying transport failures (e.g. socket reset, timeout, or stream I/O errors) propagate directly as `IOException`.
-- Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException`.
-- `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing only `ProtoException`).
+- Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException` with a non-null `kind()` (`WIRE_FORMAT`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
+- Programming argument errors (`ProtoReader` bad slices, `ProtoWriter.of(negative)`, `Utf8` bad slices, and pre-tag nulls on `ProtoWriter`) throw standard JDK exceptions (`NullPointerException`, `IndexOutOfBoundsException`, `IllegalArgumentException`).
+- `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing `ProtoException` or standard JDK argument exceptions, never `IOException`).
 
 ## `ProtoAny` Notes
 
 - `pack` builds `type_url` from `@ProtoMessage(packageName, name)`, not the Java FQCN. Blank `packageName` defaults to the Java package (`demo.User` → `type.googleapis.com/demo.User`).
 - Hand-written codecs that do not override `ProtoCodec.protoFullName()` default to `<javaPackage>.<simpleName>` (using `Class#getPackageName()`, or `<simpleName>` in the unnamed package).
 - `ProtoAny` packs messages (`Integer` stays scalar `int32`; use `wkt.Int32Value` when you need a wrapper message).
+- Use `any.asReadOnlyByteBuffer()` for a zero-copy read-only `ByteBuffer` view of the payload.
 - Check types with `any.is(UserProtoCodec.INSTANCE)`, `any.is(Protovia.codec(User.class))`, or `any.is("example.v1.User")`.
 - Unpack with limits via `codec.withLimits(maxSize, maxDepth).unpack(any)` or `any.unpack(codec.withLimits(maxSize, maxDepth))`.
 
@@ -129,7 +131,7 @@ Hand-written codecs that do not override `ProtoCodec.mergeFrom(ProtoReader, T)` 
 When a message declares `@ProtoUnknown UnknownFields`:
 
 - Call `unknownFields.toByteArray()` to obtain a defensive copy of the raw captured protobuf bytes (empty returns a shared empty array).
-- `serializedSizeExcluding` / `writeToExcluding` and `ProtoWriter`'s cache helpers (`hasCachedSize`, `takeSize`, `hasCachedObject`, `takeObject`) are generated-code SPI methods subject to change across matching `protovia-core` / `protovia-processor` versions.
+- `UnknownFields` exposes no generated-code SPI methods; filtered sizing/writing for overwritten unknown enums lives in `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`. `ProtoWriter`'s cache helpers (`hasCachedSize`, `takeSize`, `hasCachedObject`, `takeObject`) remain low-level generated-code SPI methods subject to change across matching `protovia-core` / `protovia-processor` versions.
 
 ## GraalVM Native Image
 
@@ -142,4 +144,4 @@ Protovia works out of the box with GraalVM Native Image (JDK 21+):
 
 - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`.
 - `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
-- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.collect.ProtoLists`, `io.github.rawvoid.protovia.wire.SizeCache`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.
+- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.codec.GeneratedProtoCodec`, `io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.runtime.ProtoLists`, `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`, `io.github.rawvoid.protovia.wire.SizeCache`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.

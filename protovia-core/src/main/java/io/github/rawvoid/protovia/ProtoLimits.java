@@ -16,11 +16,9 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.wire.ProtoReader;
-
 /**
  * Immutable safety limits applied by {@link io.github.rawvoid.protovia.codec.ProtoCodec}
- * high-level encoding and decoding operations.
+ * high-level encoding and decoding operations and {@link io.github.rawvoid.protovia.wire.ProtoReader}.
  *
  * <p>Instances are thread-safe and intended to be reused across codecs via
  * {@link io.github.rawvoid.protovia.codec.ProtoCodec#withLimits(ProtoLimits)}.
@@ -29,8 +27,8 @@ import io.github.rawvoid.protovia.wire.ProtoReader;
  */
 public final class ProtoLimits {
 
-    public static final int DEFAULT_MAX_MESSAGE_SIZE = ProtoReader.DEFAULT_MAX_MESSAGE_SIZE;
-    public static final int DEFAULT_MAX_DEPTH = ProtoReader.DEFAULT_MAX_DEPTH;
+    public static final int DEFAULT_MAX_MESSAGE_SIZE = 64 * 1024 * 1024;
+    public static final int DEFAULT_MAX_DEPTH = 100;
     public static final ProtoLimits DEFAULT = new ProtoLimits(DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH);
 
     private final int maxMessageSize;

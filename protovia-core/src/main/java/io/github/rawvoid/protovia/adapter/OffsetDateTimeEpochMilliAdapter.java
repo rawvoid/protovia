@@ -27,7 +27,7 @@ import java.time.ZoneOffset;
 
 /**
  * Opt-in {@link OffsetDateTime} as proto3 {@code int64} epoch millisecond.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: the original {@link ZoneOffset} is not preserved on the wire.
  * {@link #fromWire(Long)} restores the timestamp in {@link ZoneOffset#UTC}. Drops sub-millisecond precision.
@@ -48,7 +48,7 @@ public final class OffsetDateTimeEpochMilliAdapter implements ProtoAdapter<Offse
         try {
             return value.toInstant().toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("OffsetDateTime out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("OffsetDateTime out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

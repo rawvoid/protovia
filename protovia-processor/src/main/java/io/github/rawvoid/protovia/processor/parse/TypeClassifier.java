@@ -151,7 +151,7 @@ final class TypeClassifier {
             kind = "well-known type " + name;
         }
         return "@ProtoAdapted cannot be applied to " + kind
-            + "; override at the field or with @ProtoAdapters on the enclosing message";
+            + "; override at the field or with @ProtoUseAdapters on the enclosing message";
     }
 
     Set<ProtoType> familyOf(ProtoType protoType) {
