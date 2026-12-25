@@ -217,7 +217,7 @@ class AdapterRoundTripTest {
     private static <T> byte[] encode(io.github.rawvoid.protovia.codec.ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         io.github.rawvoid.protovia.wire.ProtoWriter writer =
-            new io.github.rawvoid.protovia.wire.ProtoWriter(size);
+            io.github.rawvoid.protovia.wire.ProtoWriter.of(size);
         codec.writeTo(writer, value);
         return writer.finish();
     }

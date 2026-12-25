@@ -36,8 +36,8 @@ import java.lang.annotation.Target;
 public @interface ProtoBuilder {
 
     /**
-     * Public static factory that returns the builder. Empty means construct
-     * {@code new NestedClass()} instead.
+     * Accessible (non-{@code private}) static factory that returns the builder. Empty means
+     * construct {@code new NestedClass()} instead.
      */
     String builderMethod() default "builder";
 

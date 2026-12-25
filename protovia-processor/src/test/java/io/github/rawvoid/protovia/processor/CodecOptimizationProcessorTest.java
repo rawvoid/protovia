@@ -1096,8 +1096,9 @@ class CodecOptimizationProcessorTest {
                     """));
         assertThat(compilation).succeededWithoutWarnings();
         String code = generated(compilation, "demo.HolderProtoCodec");
-        assertFalse(code.contains("new ProtoReader(new byte[0])"), code);
         assertFalse(code.contains("new ProtoReader("), code);
+        assertFalse(code.contains("ProtoReader.of("), code);
+        assertFalse(code.contains("subReader("), code);
 
         String m1 = methodBody(code, "readEntry_1(");
         assertTrue(m1.contains("Item v = null;"), m1);

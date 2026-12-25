@@ -48,7 +48,7 @@ class ImmutableRoundTripTest {
         ImmutableUser existing = new ImmutableUser("Ada", 1, new Address("Paris", null), List.of("a"));
         ImmutableUser incoming = new ImmutableUser("Ada", 1, new Address(null, "Rue"), List.of("b"));
         ImmutableUser merged = ImmutableUserProtoCodec.INSTANCE.mergeFrom(
-            new ProtoReader(Protovia.toBytes(incoming)), existing);
+            ProtoReader.of(Protovia.toBytes(incoming)), existing);
         assertEquals("Paris", merged.getAddress().city());
         assertEquals("Rue", merged.getAddress().street());
         assertEquals(List.of("a", "b"), merged.getTags());

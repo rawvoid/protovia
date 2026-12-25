@@ -156,12 +156,12 @@ class Utf8Test {
     void writeStringSizeMatchesUnpairedSurrogate() {
         String s = "x\uD800y";
         int size = CodedSize.string(1, s);
-        ProtoWriter w = new ProtoWriter(size);
+        ProtoWriter w = ProtoWriter.of(size);
         w.writeString(1, s);
         byte[] actual = w.finish();
         assertEquals(size, actual.length);
 
-        ProtoReader r = new ProtoReader(actual);
+        ProtoReader r = ProtoReader.of(actual);
         assertEquals(WireType.tag(1, WireType.LEN), r.readTag());
         assertEquals("x?y", r.readString());
     }

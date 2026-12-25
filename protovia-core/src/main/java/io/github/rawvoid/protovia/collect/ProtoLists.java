@@ -41,6 +41,10 @@ import java.util.function.Supplier;
 /**
  * Decode helpers that keep packed / repeated scalars on primitive arrays when possible.
  *
+ * @implNote
+ * <p>Generated-code runtime SPI; not a stable user API. Generated codecs and {@code protovia-core}
+ * must come from matching versions.
+ *
  * @author Rawvoid
  */
 public final class ProtoLists {

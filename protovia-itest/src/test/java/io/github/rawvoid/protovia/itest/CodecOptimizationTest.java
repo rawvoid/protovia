@@ -167,7 +167,7 @@ class CodecOptimizationTest {
 
         // Direct writeTo without SizeCache writes identical bytes.
         ProtoCodec<CountingDeterministicMap> codec = Protovia.codec(CountingDeterministicMap.class);
-        ProtoWriter direct = new ProtoWriter(codec.computeSize(msg));
+        ProtoWriter direct = ProtoWriter.of(codec.computeSize(msg));
         codec.writeTo(direct, msg);
         assertArrayEquals(bytes, direct.finish());
 
@@ -182,7 +182,7 @@ class CodecOptimizationTest {
         assertEquals(n, CountingKeyAdapter.toWireCalls(), "toWire must run exactly once per entry for message map");
         assertEquals(addrMsg.addresses, Protovia.fromBytes(addrBytes, CountingDeterministicMap.class).addresses);
 
-        ProtoWriter directAddr = new ProtoWriter(codec.computeSize(addrMsg));
+        ProtoWriter directAddr = ProtoWriter.of(codec.computeSize(addrMsg));
         codec.writeTo(directAddr, addrMsg);
         assertArrayEquals(addrBytes, directAddr.finish());
 
@@ -215,7 +215,7 @@ class CodecOptimizationTest {
         CountingKeyAdapter.reset();
         byte[] nestedBytes = Protovia.toBytes(nestedMsg);
         assertEquals(5, CountingKeyAdapter.toWireCalls());
-        ProtoWriter directNested = new ProtoWriter(codec.computeSize(nestedMsg));
+        ProtoWriter directNested = ProtoWriter.of(codec.computeSize(nestedMsg));
         codec.writeTo(directNested, nestedMsg);
         assertArrayEquals(nestedBytes, directNested.finish());
         CountingDeterministicMap decodedNested = Protovia.fromBytes(nestedBytes, CountingDeterministicMap.class);
@@ -490,7 +490,7 @@ class CodecOptimizationTest {
     }
 
     private static byte[] unknownBytes(UnknownFields unknown) {
-        ProtoWriter out = new ProtoWriter(unknown.serializedSize());
+        ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
         unknown.writeTo(out);
         return out.finish();
     }
@@ -510,7 +510,7 @@ class CodecOptimizationTest {
 
     private static List<String> readStringMapKeys(byte[] wire, int fieldNumber) {
         List<String> keys = new ArrayList<>();
-        ProtoReader r = new ProtoReader(wire);
+        ProtoReader r = ProtoReader.of(wire);
         int tag;
         while ((tag = r.readTag()) != 0) {
             if (WireType.fieldNumber(tag) == fieldNumber) {
@@ -535,7 +535,7 @@ class CodecOptimizationTest {
 
     private static List<Long> readUInt64MapKeys(byte[] wire, int fieldNumber) {
         List<Long> keys = new ArrayList<>();
-        ProtoReader r = new ProtoReader(wire);
+        ProtoReader r = ProtoReader.of(wire);
         int tag;
         while ((tag = r.readTag()) != 0) {
             if (WireType.fieldNumber(tag) == fieldNumber) {
@@ -560,7 +560,7 @@ class CodecOptimizationTest {
 
     private static List<Integer> readAllFieldNumbers(byte[] wire) {
         List<Integer> nums = new ArrayList<>();
-        ProtoReader r = new ProtoReader(wire);
+        ProtoReader r = ProtoReader.of(wire);
         int tag;
         while ((tag = r.readTag()) != 0) {
             nums.add(WireType.fieldNumber(tag));

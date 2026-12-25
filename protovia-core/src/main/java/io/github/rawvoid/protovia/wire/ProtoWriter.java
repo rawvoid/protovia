@@ -26,7 +26,7 @@ import java.nio.ByteOrder;
 
 /**
  * Size-preallocated proto3 encoder. Not thread-safe.
- * Prefer the exact-size constructors; {@link #growing()} is for tests and unknown-field capture.
+ * Prefer the exact-size factories; {@link #growing()} is for tests and unknown-field capture.
  *
  * @author Rawvoid
  */
@@ -45,22 +45,24 @@ public final class ProtoWriter {
     private int pos;
 
     /**
-     * Exact-size writer. {@link #finish()} requires that every allocated byte is written.
+     * Creates an exact-size writer. {@link #finish()} requires that every allocated byte is written.
      *
      * @param size result of {@link io.github.rawvoid.protovia.codec.ProtoCodec#computeSize}
+     * @return exact-size writer
      */
-    public ProtoWriter(int size) {
-        this(size, true, SizeCache.NOOP);
+    public static ProtoWriter of(int size) {
+        return new ProtoWriter(size, true, SizeCache.NOOP);
     }
 
     /**
-     * Exact-size writer that consumes nested lengths from {@code sizes} in pre-order.
+     * Creates an exact-size writer that consumes nested lengths from {@code sizes} in pre-order.
      *
      * @param size  computed encoded size
      * @param sizes cache filled by {@code computeSize(value, cache)}
+     * @return exact-size writer
      */
-    public ProtoWriter(int size, SizeCache sizes) {
-        this(size, true, sizes);
+    public static ProtoWriter of(int size, SizeCache sizes) {
+        return new ProtoWriter(size, true, sizes);
     }
 
     private ProtoWriter(int size, boolean exact, SizeCache sizes) {

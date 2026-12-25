@@ -27,7 +27,8 @@ import java.lang.annotation.Target;
  * {@link ProtoMessage} during decode. Parameters bind to proto properties by
  * name, or by unambiguous positional type sequence when names are unavailable.
  *
- * <p>At most one {@code @ProtoCreator} per type. The executable must be public;
+ * <p>At most one {@code @ProtoCreator} per type. The executable must be accessible
+ * from the generated codec (non-{@code private}; package-private is supported);
  * a factory must be {@code static} and return the message type.
  *
  * @author Rawvoid

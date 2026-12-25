@@ -69,7 +69,7 @@ class RoundTripTest {
         User existing = new User();
         existing.setTags(null);
         existing.setScores(null);
-        User merged = UserProtoCodec.INSTANCE.mergeFrom(new ProtoReader(new byte[0]), existing);
+        User merged = UserProtoCodec.INSTANCE.mergeFrom(ProtoReader.of(new byte[0]), existing);
         assertTrue(merged.getTags().isEmpty());
         assertTrue(merged.getScores().isEmpty());
 
@@ -156,7 +156,7 @@ class RoundTripTest {
         assertEquals(Status.UNRECOGNIZED, back.status);
         Envelope again = Protovia.fromBytes(Protovia.toBytes(back), Envelope.class);
         assertEquals(Status.UNRECOGNIZED, again.status);
-        ProtoReader r = new ProtoReader(Protovia.toBytes(back));
+        ProtoReader r = ProtoReader.of(Protovia.toBytes(back));
         int raw = -1;
         int tag;
         while ((tag = r.readTag()) != 0) {
@@ -216,7 +216,7 @@ class RoundTripTest {
         incoming.setRanks(List.of(3));
         incoming.setScores(Map.of("math", 99, "eng", 70));
 
-        UserProtoCodec.INSTANCE.mergeFrom(new ProtoReader(Protovia.toBytes(incoming)), existing);
+        UserProtoCodec.INSTANCE.mergeFrom(ProtoReader.of(Protovia.toBytes(incoming)), existing);
         assertEquals(List.of("a", "b"), existing.getTags());
         assertEquals(List.of(1, 2, 3), existing.getRanks());
         assertEquals(99, existing.getScores().get("math"));
@@ -459,7 +459,7 @@ class RoundTripTest {
         Envelope again = Protovia.fromBytes(Protovia.toBytes(back), Envelope.class);
         assertEquals("keep", again.name);
 
-        ProtoReader r = new ProtoReader(Protovia.toBytes(back));
+        ProtoReader r = ProtoReader.of(Protovia.toBytes(back));
         int extraInt = 0;
         String extraStr = null;
         int tag;
@@ -566,7 +566,7 @@ class RoundTripTest {
     }
 
     private static int readEnumAt(byte[] bytes, int fieldNumber) {
-        ProtoReader r = new ProtoReader(bytes);
+        ProtoReader r = ProtoReader.of(bytes);
         int tag;
         int expected = fieldNumber << 3;
         while ((tag = r.readTag()) != 0) {

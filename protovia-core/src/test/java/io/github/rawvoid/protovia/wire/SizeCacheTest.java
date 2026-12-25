@@ -97,7 +97,7 @@ class SizeCacheTest {
         }
         cache.pushObject(null);
 
-        ProtoWriter writer = new ProtoWriter(0, cache);
+        ProtoWriter writer = ProtoWriter.of(0, cache);
         for (int i = 0; i < 20; i++) {
             assertTrue(writer.hasCachedSize());
             assertEquals(i * 10, writer.takeSize());
@@ -112,11 +112,11 @@ class SizeCacheTest {
         assertThrows(IllegalStateException.class, writer::takeObject);
 
         // ProtoWriter with SizeCache.NOOP or null SizeCache
-        ProtoWriter noopWriter = new ProtoWriter(0);
+        ProtoWriter noopWriter = ProtoWriter.of(0);
         assertFalse(noopWriter.hasCachedObject());
         assertThrows(IllegalStateException.class, noopWriter::takeObject);
 
-        ProtoWriter nullCacheWriter = new ProtoWriter(0, null);
+        ProtoWriter nullCacheWriter = ProtoWriter.of(0, null);
         assertFalse(nullCacheWriter.hasCachedSize());
         assertFalse(nullCacheWriter.hasCachedObject());
         assertThrows(IllegalStateException.class, nullCacheWriter::takeSize);
@@ -133,7 +133,7 @@ class SizeCacheTest {
 
         SizeCache cache = new SizeCache();
         int size = parent.computeSize(root, cache);
-        ProtoWriter writer = new ProtoWriter(size, cache);
+        ProtoWriter writer = ProtoWriter.of(size, cache);
         parent.writeTo(writer, root);
         writer.finish();
 
@@ -153,7 +153,7 @@ class SizeCacheTest {
         cache.set(slot, handwritten.computeSize(mid));
         cache.push(99);
 
-        ProtoWriter writer = new ProtoWriter(64, cache);
+        ProtoWriter writer = ProtoWriter.of(64, cache);
         writer.writeMessage(1, handwritten, mid);
         assertEquals(handwritten.computeSize(mid), writer.takeSize());
         assertEquals(99, writer.takeSize());
@@ -168,13 +168,13 @@ class SizeCacheTest {
         cacheA.push(50);
         cacheA.pushObject("outer-map");
 
-        ProtoWriter writerA = new ProtoWriter(tsFieldSize, cacheA);
+        ProtoWriter writerA = ProtoWriter.of(tsFieldSize, cacheA);
         writerA.writeMessage(1, TimestampCodec.INSTANCE, ts);
         assertTrue(writerA.hasCachedSize());
         assertEquals(50, writerA.takeSize());
         assertTrue(writerA.hasCachedObject());
         assertEquals("outer-map", writerA.takeObject());
-        ProtoReader readerA = new ProtoReader(writerA.finish());
+        ProtoReader readerA = ProtoReader.of(writerA.finish());
         assertEquals(WireType.tag(1, WireType.LEN), readerA.readTag());
         assertEquals(ts, readerA.readMessage(TimestampCodec.INSTANCE));
         assertEquals(0, readerA.readTag());
@@ -190,7 +190,7 @@ class SizeCacheTest {
         cacheB.push(50);
         cacheB.pushObject("outer-sorted-entries");
 
-        ProtoWriter writerB = new ProtoWriter(structuredFieldSize, cacheB);
+        ProtoWriter writerB = ProtoWriter.of(structuredFieldSize, cacheB);
         writerB.writeMessage(1, structuredChild, mid);
         assertFalse(structuredChild.sawCachedSize);
         assertFalse(structuredChild.sawCachedObject);
@@ -199,7 +199,7 @@ class SizeCacheTest {
         assertTrue(writerB.hasCachedObject());
         assertEquals("outer-sorted-entries", writerB.takeObject());
 
-        ProtoReader readerB = new ProtoReader(writerB.finish());
+        ProtoReader readerB = ProtoReader.of(writerB.finish());
         assertEquals(WireType.tag(1, WireType.LEN), readerB.readTag());
         Nested decoded = readerB.readMessage(structuredChild);
         assertEquals(7, decoded.a);
@@ -210,7 +210,7 @@ class SizeCacheTest {
         // Restore outer SizeCache even if child writeTo throws.
         SizeCache cacheC = new SizeCache();
         cacheC.push(77);
-        ProtoWriter writerC = new ProtoWriter(16, cacheC);
+        ProtoWriter writerC = ProtoWriter.of(16, cacheC);
         ProtoCodec<Nested> throwingChild = new ProtoCodec<>() {
             @Override
             public Class<Nested> type() {
@@ -239,7 +239,7 @@ class SizeCacheTest {
         // Reject negative computed size before writing and preserve outer SizeCache.
         SizeCache cacheD = new SizeCache();
         cacheD.push(88);
-        ProtoWriter writerD = new ProtoWriter(16, cacheD);
+        ProtoWriter writerD = ProtoWriter.of(16, cacheD);
         ProtoCodec<Nested> negativeSizeChild = new ProtoCodec<>() {
             @Override
             public Class<Nested> type() {

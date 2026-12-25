@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.wire;
+package io.github.rawvoid.protovia.runtime;
 
 import io.github.rawvoid.protovia.ProtoException;
 
@@ -26,6 +26,10 @@ import java.util.function.Function;
 
 /**
  * Map write helpers used by generated codecs.
+ *
+ * @implNote
+ * <p>Generated-code runtime SPI; not a stable user API. Generated codecs and {@code protovia-core}
+ * must come from matching versions.
  *
  * @author Rawvoid
  */

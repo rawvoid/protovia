@@ -402,6 +402,8 @@ Protovia.fromBytes(bytes, offset, length, User.class);
 Protovia.toByteBuffer(message);
 Protovia.fromByteBuffer(byteBuffer, User.class);      // zero-copy for heap buffers; position/limit unchanged
 Protovia.mergeFrom(bytes, existingUser);              // proto3 merge (mutates POJO / returns new record)
+Protovia.mergeFrom(byteBuffer, existingUser);         // zero-copy for heap buffers; position/limit unchanged
+Protovia.mergeFrom(inputStream, existingUser);
 Protovia.write(outputStream, message);
 Protovia.read(inputStream, User.class);
 Protovia.writeDelimited(outputStream, message);       // varint32 length-prefixed framing
@@ -409,6 +411,7 @@ Protovia.readDelimited(inputStream, User.class);      // returns null on clean E
 Protovia.sizeOf(message);
 Protovia.codec(User.class);
 Protovia.register(User.class, handWrittenCodec);      // top-level lookup override
+Protovia.unregister(User.class);                      // remove override and restore default lookup
 
 // Zero-reflection direct codec overloads (available on all Protovia operations)
 Protovia.toBytes(user, UserProtoCodec.INSTANCE);
@@ -442,7 +445,7 @@ User boundedAny = packed.unpack(UserProtoCodec.INSTANCE, 1024 * 1024, 32);
 
 ### Safety limits
 
-Default limits are 64 MiB per message and nesting depth 100. Adjust them at startup via `Protovia.setMaxMessageSize(int)` and `Protovia.setMaxDepth(int)`. For isolated per-call limits without changing process-wide defaults, construct `new ProtoReader(data, offset, length, maxMessageSize, maxDepth)` directly with `ProtoCodec.readFrom` / `mergeFrom`, or use `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
+Default limits are 64 MiB per message and nesting depth 100. Adjust them at startup via `Protovia.setMaxMessageSize(int)` and `Protovia.setMaxDepth(int)`. For isolated per-call limits without changing process-wide defaults, construct `ProtoReader.of(data, offset, length, maxMessageSize, maxDepth)` directly with `ProtoCodec.readFrom` / `mergeFrom`, or use `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
 
 ### GraalVM Native Image
 

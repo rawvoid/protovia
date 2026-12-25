@@ -29,6 +29,10 @@ import java.util.Arrays;
  * <p>{@link #NOOP} discards reservations and cached objects; callers check {@link #hasNext()} and
  * {@link #hasNextObject()} before taking.
  *
+ * @implNote
+ * <p>Generated-code runtime SPI; not a stable user API. Generated codecs and {@code protovia-core}
+ * must come from matching versions.
+ *
  * @author Rawvoid
  */
 public final class SizeCache {

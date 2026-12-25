@@ -3915,7 +3915,15 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.mergeRange(reader, TAG_1, _entryStart, reader.position())");
+            .contains("byte[] _entryBytes = reader.readBytes();");
+        assertThat(compilation)
+            .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
+            .contentsAsUtf8String()
+            .contains("reader = reader.subReader(_entryBytes);");
+        assertThat(compilation)
+            .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
+            .contentsAsUtf8String()
+            .contains("_ub.mergeLengthDelimited(TAG_1, _entryBytes)");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
@@ -3927,7 +3935,11 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()
-            .doesNotContain("mergeRange");
+            .doesNotContain("mergeLengthDelimited");
+        assertThat(compilation)
+            .generatedSourceFile("demo.MapHolderBareProtoCodec")
+            .contentsAsUtf8String()
+            .doesNotContain("subReader");
     }
 
     @Test
