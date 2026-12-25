@@ -18,6 +18,8 @@ package io.github.rawvoid.protovia;
 
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
+import io.github.rawvoid.protovia.support.BrokenCodecTarget;
+import io.github.rawvoid.protovia.support.MissingInstanceTarget;
 import io.github.rawvoid.protovia.support.User;
 import io.github.rawvoid.protovia.support.UserProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
@@ -37,6 +39,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
@@ -63,7 +66,8 @@ class ProtoviaTest {
 
     @BeforeEach
     void register() {
-        Protovia.register(User.class, UserProtoCodec.INSTANCE);
+        CodecLookup.clear();
+        // UserProtoCodec is auto-discovered by CodecLookup; User.Address has no top-level *ProtoCodec class.
         Protovia.register(User.Address.class, UserProtoCodec.AddressProtoCodec.INSTANCE);
     }
 
@@ -112,7 +116,7 @@ class ProtoviaTest {
     }
 
     @Test
-    void streamRoundTrip() {
+    void streamRoundTrip() throws IOException {
         User user = sample();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Protovia.write(out, user);
@@ -121,34 +125,57 @@ class ProtoviaTest {
     }
 
     @Test
-    void readBoundedAtIntegerMaxValueReadsTheStream() throws Exception {
+    void readAtIntegerMaxMessageSizeReadsTheStream() throws IOException {
+        User user = new User();
+        user.setName("n");
+        user.setTags(null);
+        user.setScores(null);
         byte[] payload = {0x0A, 0x01, 'n'};
-        assertArrayEquals(payload,
-            Protovia.readBounded(new ByteArrayInputStream(payload), Integer.MAX_VALUE));
+        ProtoCodec<User> unbounded = UserProtoCodec.INSTANCE.withLimits(
+            Integer.MAX_VALUE, ProtoLimits.DEFAULT_MAX_DEPTH);
+        User back = unbounded.read(new ByteArrayInputStream(payload));
+        assertEquals("n", back.getName());
     }
 
     @Test
     void packUnpackUserAndInstant() {
         User user = sample();
         ProtoAny packed = Protovia.pack(user);
-        assertEquals("type.googleapis.com/User", packed.typeUrl());
-        assertTrue(Protovia.is(packed, User.class));
+        assertEquals("type.googleapis.com/io.github.rawvoid.protovia.support.User", packed.typeUrl());
+        assertTrue(packed.is(UserProtoCodec.INSTANCE));
+        assertTrue(packed.is(Protovia.codec(User.class)));
         assertEquals(user, Protovia.unpack(packed, User.class));
+        assertEquals(user, packed.unpack(UserProtoCodec.INSTANCE));
 
         Instant at = Instant.parse("2020-01-02T03:04:05.006Z");
         ProtoAny time = Protovia.pack(at);
         assertEquals("type.googleapis.com/google.protobuf.Timestamp", time.typeUrl());
         assertEquals(at, Protovia.unpack(time, Instant.class));
         assertThrows(ProtoException.class, () -> Protovia.unpack(time, Int32Value.class));
+
+        assertThrows(NullPointerException.class, () -> ProtoAny.typeUrl(null, "demo.User"));
+        assertThrows(NullPointerException.class, () -> ProtoAny.typeUrl("type.googleapis.com", null));
+        assertThrows(NullPointerException.class, () -> packed.unpack(null));
     }
 
     @Test
-    void nullMessageRejected() {
+    void nullAndMissingCodecChecks() {
         assertThrows(NullPointerException.class, () -> Protovia.toBytes(null));
-    }
-
-    @Test
-    void missingCodec() {
+        assertThrows(NullPointerException.class, () -> Protovia.fromBytes(null, String.class));
+        assertThrows(NullPointerException.class, () -> Protovia.fromBytes(new byte[0], null));
+        assertThrows(NullPointerException.class, () -> Protovia.fromByteBuffer(null, String.class));
+        assertThrows(NullPointerException.class, () -> Protovia.read(null, String.class));
+        assertThrows(NullPointerException.class, () -> Protovia.read(new ByteArrayInputStream(new byte[0]), null));
+        assertThrows(NullPointerException.class, () -> Protovia.write(null, "x"));
+        assertThrows(NullPointerException.class, () -> Protovia.write(new ByteArrayOutputStream(), null));
+        assertThrows(NullPointerException.class, () -> Protovia.readDelimited(null, String.class));
+        assertThrows(NullPointerException.class, () -> Protovia.readDelimited(new ByteArrayInputStream(new byte[0]), null));
+        assertThrows(NullPointerException.class, () -> Protovia.writeDelimited(null, "x"));
+        assertThrows(NullPointerException.class, () -> Protovia.writeDelimited(new ByteArrayOutputStream(), null));
+        assertThrows(NullPointerException.class, () -> Protovia.pack(null));
+        assertThrows(NullPointerException.class, () -> Protovia.pack("x", null));
+        assertThrows(NullPointerException.class, () -> Protovia.unpack(null, String.class));
+        assertThrows(NullPointerException.class, () -> Protovia.unpack(new ProtoAny("", new byte[0]), null));
         assertThrows(ProtoException.class, () -> Protovia.toBytes("not-a-message"));
     }
 
@@ -159,7 +186,6 @@ class ProtoviaTest {
         user.setTags(null);
         user.setScores(null);
         byte[] known = Protovia.toBytes(user);
-        // append unknown field 15 string "x"
         byte[] extra = new byte[known.length + 3];
         System.arraycopy(known, 0, extra, 0, known.length);
         extra[known.length] = 0x7A; // field 15, LEN
@@ -180,87 +206,252 @@ class ProtoviaTest {
     }
 
     @Test
-    void globalLimitValidationAndEnforcement() {
-        assertEquals(Protovia.DEFAULT_MAX_MESSAGE_SIZE, Protovia.maxMessageSize());
-        assertEquals(Protovia.DEFAULT_MAX_DEPTH, Protovia.maxDepth());
-        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxMessageSize(0));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxMessageSize(-1));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxDepth(0));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.setMaxDepth(-5));
+    void protoLimitsValidationWrappingUnwrappingAndForwarding() throws IOException {
+        assertEquals(ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE);
+        assertEquals(ProtoReader.DEFAULT_MAX_DEPTH, ProtoLimits.DEFAULT_MAX_DEPTH);
+        assertSame(ProtoLimits.DEFAULT,
+            ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(0, 10));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(-1, 10));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(10, 0));
+        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(10, -5));
+        assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(0, 10));
+        assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(10, 0));
+        assertThrows(NullPointerException.class, () -> UserProtoCodec.INSTANCE.withLimits(null));
 
-        Protovia.register(Node.class, NodeCodec.INSTANCE);
+        // Same limits returns this; changing back to default unwraps to original delegate
+        assertSame(UserProtoCodec.INSTANCE, UserProtoCodec.INSTANCE.withLimits(ProtoLimits.DEFAULT));
+        ProtoLimits small = new ProtoLimits(4, 100);
+        ProtoCodec<User> strictUser = UserProtoCodec.INSTANCE.withLimits(small);
+        assertNotSame(UserProtoCodec.INSTANCE, strictUser);
+        assertEquals(small, strictUser.limits());
+        assertSame(strictUser, strictUser.withLimits(small));
+        assertSame(strictUser, strictUser.withLimits(4, 100));
+        assertSame(UserProtoCodec.INSTANCE, strictUser.withLimits(ProtoLimits.DEFAULT));
+
+        // Re-wrapping produces a flat wrapper that forwards all metadata & optimization hooks
+        ProtoCodec<User> rebounded = strictUser.withLimits(1024, 2);
+        assertEquals(new ProtoLimits(1024, 2), rebounded.limits());
+        assertSame(User.class, rebounded.type());
+        assertEquals(UserProtoCodec.INSTANCE.protoFullName(), rebounded.protoFullName());
+        assertEquals(UserProtoCodec.INSTANCE.needsSizeCache(), rebounded.needsSizeCache());
+        assertSame(UserProtoCodec.INSTANCE, rebounded.withLimits(ProtoLimits.DEFAULT));
 
         // Size limit: 7-byte payload rejected when maxMessageSize=4, allowed at default
         User user = new User();
-        user.setName("hello"); // 1 tag + 1 len + 5 bytes = 7 bytes
-        byte[] userBytes = Protovia.toBytes(user);
+        user.setName("hello");
+        user.setTags(null);
+        user.setScores(null);
+        byte[] userBytes = UserProtoCodec.INSTANCE.toBytes(user);
         assertTrue(userBytes.length > 4);
 
-        withLimits(4, Protovia.DEFAULT_MAX_DEPTH, () -> {
-            assertEquals(4, Protovia.maxMessageSize());
-            assertThrows(ProtoException.class, () -> Protovia.toBytes(user));
-            assertThrows(ProtoException.class, () -> Protovia.fromBytes(userBytes, User.class));
-            assertThrows(ProtoException.class, () -> Protovia.pack(user));
-        });
-        assertEquals(user, Protovia.fromBytes(userBytes, User.class));
+        assertThrows(ProtoException.class, () -> strictUser.toBytes(user));
+        assertThrows(ProtoException.class, () -> strictUser.fromBytes(userBytes));
+        assertThrows(ProtoException.class, () -> strictUser.fromByteBuffer(ByteBuffer.wrap(userBytes)));
+        assertThrows(ProtoException.class, () -> strictUser.read(new ByteArrayInputStream(userBytes)));
+        assertThrows(ProtoException.class, () -> strictUser.pack(user));
+        assertEquals("hello", UserProtoCodec.INSTANCE.fromBytes(userBytes).getName());
 
         // Depth limit: 3 levels of nesting exceeds maxDepth=2
-        Node depth2 = new Node(new Node(null)); // 1 nested read
-        Node depth3 = new Node(new Node(new Node(null))); // 2 nested reads
-        Node depth4 = new Node(new Node(new Node(new Node(null)))); // 3 nested reads
+        Node depth2 = new Node(new Node(null));
+        Node depth3 = new Node(new Node(new Node(null)));
+        Node depth4 = new Node(new Node(new Node(new Node(null))));
+        byte[] depth2Bytes = NodeCodec.INSTANCE.toBytes(depth2);
+        byte[] depth3Bytes = NodeCodec.INSTANCE.toBytes(depth3);
+        byte[] depth4Bytes = NodeCodec.INSTANCE.toBytes(depth4);
 
-        byte[] depth2Bytes = Protovia.toBytes(depth2);
-        byte[] depth3Bytes = Protovia.toBytes(depth3);
-        byte[] depth4Bytes = Protovia.toBytes(depth4);
-        withLimits(Protovia.DEFAULT_MAX_MESSAGE_SIZE, 2, () -> {
-            assertEquals(2, Protovia.maxDepth());
-            assertEquals(depth2, Protovia.fromBytes(depth2Bytes, Node.class));
-            assertEquals(depth3, Protovia.fromBytes(depth3Bytes, Node.class));
-            assertThrows(ProtoException.class, () -> Protovia.fromBytes(depth4Bytes, Node.class));
-        });
-        assertEquals(depth4, Protovia.fromBytes(depth4Bytes, Node.class));
+        ProtoCodec<Node> shallowNode = NodeCodec.INSTANCE.withLimits(1024, 2);
+        assertEquals(depth2, shallowNode.fromBytes(depth2Bytes));
+        assertEquals(depth3, shallowNode.fromBytes(depth3Bytes));
+        assertThrows(ProtoException.class, () -> shallowNode.fromBytes(depth4Bytes));
+        assertEquals(depth4, NodeCodec.INSTANCE.fromBytes(depth4Bytes));
 
-        // Per-call custom limits via low-level ProtoReader without touching global limits
-        assertThrows(ProtoException.class, () ->
-            UserProtoCodec.INSTANCE.readFrom(ProtoReader.of(userBytes, 0, userBytes.length, 4, 100)));
-        assertThrows(ProtoException.class, () ->
-            NodeCodec.INSTANCE.readFrom(ProtoReader.of(depth4Bytes, 0, depth4Bytes.length, 1024, 2)));
-        assertEquals(depth3,
-            NodeCodec.INSTANCE.readFrom(ProtoReader.of(depth3Bytes, 0, depth3Bytes.length, 1024, 2)));
+        // BoundedProtoCodec respects delegate's custom withLimits() override
+        ProtoLimits cap = new ProtoLimits(8, 8);
+        ProtoCodec<Node> customOverride = new ProtoCodec<>() {
+            @Override
+            public Class<Node> type() {
+                return Node.class;
+            }
+
+            @Override
+            public int computeSize(Node value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Node value) {
+            }
+
+            @Override
+            public Node readFrom(ProtoReader reader) {
+                return new Node(null);
+            }
+
+            @Override
+            public ProtoCodec<Node> withLimits(ProtoLimits limits) {
+                if (limits.maxMessageSize() > 16) {
+                    return ProtoCodec.super.withLimits(new ProtoLimits(16, limits.maxDepth()));
+                }
+                return ProtoCodec.super.withLimits(limits);
+            }
+        };
+        ProtoCodec<Node> first = customOverride.withLimits(cap);
+        ProtoCodec<Node> second = first.withLimits(new ProtoLimits(999, 5));
+        assertEquals(new ProtoLimits(16, 5), second.limits());
+
+        // Null limits() from buggy custom codec fails fast with NPE
+        ProtoCodec<Node> nullLimitsCodec = new ProtoCodec<>() {
+            @Override
+            public Class<Node> type() {
+                return Node.class;
+            }
+
+            @Override
+            public ProtoLimits limits() {
+                return null;
+            }
+
+            @Override
+            public int computeSize(Node value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Node value) {
+            }
+
+            @Override
+            public Node readFrom(ProtoReader reader) {
+                return new Node(null);
+            }
+        };
+        assertThrows(NullPointerException.class, () -> nullLimitsCodec.toBytes(new Node(null)));
+        assertThrows(NullPointerException.class, () -> nullLimitsCodec.withLimits(small));
     }
 
     @Test
-    void protoAnyUnpackEnforcesGlobalAndExplicitLimits() {
-        Protovia.register(Node.class, NodeCodec.INSTANCE);
+    void boundedProtoCodecForwardsProtoFullNameSizeCacheAndUnpack() {
+        class CustomMeta {
+            final int v;
+
+            CustomMeta(int v) {
+                this.v = v;
+            }
+        }
+        AtomicReference<SizeCache> seenCache = new AtomicReference<>();
+        ProtoCodec<CustomMeta> base = new ProtoCodec<>() {
+            @Override
+            public Class<CustomMeta> type() {
+                return CustomMeta.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return "acme.v2.CustomMeta";
+            }
+
+            @Override
+            public boolean needsSizeCache() {
+                return false;
+            }
+
+            @Override
+            public int computeSize(CustomMeta value) {
+                return value.v == 0 ? 0 : CodedSize.int32(1, value.v);
+            }
+
+            @Override
+            public int computeSize(CustomMeta value, SizeCache cache) {
+                seenCache.set(cache);
+                return computeSize(value);
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, CustomMeta value) {
+                if (value.v != 0) {
+                    writer.writeInt32(1, value.v);
+                }
+            }
+
+            @Override
+            public CustomMeta readFrom(ProtoReader reader) {
+                int v = 0;
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        v = reader.readInt32();
+                    } else {
+                        reader.skipField();
+                    }
+                }
+                return new CustomMeta(v);
+            }
+        };
+
+        ProtoCodec<CustomMeta> bounded = base.withLimits(32, 8);
+        ProtoAny packed = bounded.pack(new CustomMeta(12));
+        assertSame(SizeCache.NOOP, seenCache.get());
+        assertEquals("type.googleapis.com/acme.v2.CustomMeta", packed.typeUrl());
+        assertTrue(packed.is(bounded));
+        assertEquals(packed.value().length, bounded.computeSize(new CustomMeta(12)));
+        assertEquals(12, bounded.unpack(packed).v);
+        assertEquals(12, packed.unpack(bounded).v);
+
+        // Successful mergeFrom through BoundedProtoCodec forwards to delegate.mergeFrom
+        MergeDoc baseDoc = new MergeDoc("a", 1, new ArrayList<>(), new MergeDoc.Meta("m", "n"));
+        byte[] patchDocBytes = MergeDocCodec.INSTANCE.toBytes(
+            new MergeDoc("b", 0, List.of("x"), new MergeDoc.Meta("", "p")));
+        ProtoCodec<MergeDoc> boundedDoc = MergeDocCodec.INSTANCE.withLimits(1024, 16);
+        MergeDoc mergedDoc = boundedDoc.mergeFrom(patchDocBytes, baseDoc);
+        assertSame(baseDoc, mergedDoc);
+        assertEquals("b", mergedDoc.title);
+        assertEquals(1, mergedDoc.count);
+        assertEquals(List.of("x"), mergedDoc.tags);
+        assertEquals("m", mergedDoc.meta.author);
+        assertEquals("p", mergedDoc.meta.status);
+
+        ProtoCodec<CustomMeta> tooSmall = base.withLimits(1, 8);
+        assertThrows(ProtoException.class, () -> tooSmall.unpack(packed));
+        assertThrows(ProtoException.class, () -> packed.unpack(tooSmall));
+    }
+
+    @Test
+    void protoAnyUnpackEnforcesLimits() {
         User user = sample();
-        ProtoAny packedUser = Protovia.pack(user);
+        ProtoAny packedUser = UserProtoCodec.INSTANCE.pack(user);
         assertTrue(packedUser.value().length > 4);
 
-        Node deep = new Node(new Node(new Node(new Node(null)))); // 3 nested levels
-        ProtoAny packedDeep = Protovia.pack(deep);
+        Node deep = new Node(new Node(new Node(new Node(null))));
+        ProtoAny packedDeep = NodeCodec.INSTANCE.pack(deep);
 
-        // Per-call explicit limits without mutating global
-        assertThrows(ProtoException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 4, 100));
-        assertThrows(ProtoException.class, () -> packedDeep.unpack(NodeCodec.INSTANCE, 1024, 2));
-        assertThrows(IllegalArgumentException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 0, 10));
-        assertThrows(IllegalArgumentException.class, () -> packedUser.unpack(UserProtoCodec.INSTANCE, 10, 0));
+        ProtoCodec<User> tinyUser = UserProtoCodec.INSTANCE.withLimits(4, 100);
+        ProtoCodec<Node> shallowNode = NodeCodec.INSTANCE.withLimits(1024, 2);
 
-        // Global limits still untouched
-        assertEquals(user, Protovia.unpack(packedUser, User.class));
-        assertEquals(deep, Protovia.unpack(packedDeep, Node.class));
+        assertThrows(ProtoException.class, () -> tinyUser.unpack(packedUser));
+        assertThrows(ProtoException.class, () -> packedUser.unpack(tinyUser));
+        assertThrows(ProtoException.class, () -> shallowNode.unpack(packedDeep));
+        assertThrows(ProtoException.class, () -> packedDeep.unpack(shallowNode));
 
-        // ProtoAny.is(ProtoCodec) rejects null codec
+        assertEquals(user, UserProtoCodec.INSTANCE.unpack(packedUser));
+        assertEquals(deep, NodeCodec.INSTANCE.unpack(packedDeep));
         assertThrows(NullPointerException.class, () -> packedUser.is((ProtoCodec<?>) null));
+    }
 
-        // Global setMaxMessageSize / setMaxDepth apply to both Protovia.unpack(any, codec) and Protovia.unpack(any, type)
-        withLimits(4, Protovia.DEFAULT_MAX_DEPTH, () -> {
-            assertThrows(ProtoException.class, () -> Protovia.unpack(packedUser, UserProtoCodec.INSTANCE));
-            assertThrows(ProtoException.class, () -> Protovia.unpack(packedUser, User.class));
-        });
-        withLimits(Protovia.DEFAULT_MAX_MESSAGE_SIZE, 2, () -> {
-            assertThrows(ProtoException.class, () -> Protovia.unpack(packedDeep, NodeCodec.INSTANCE));
-            assertThrows(ProtoException.class, () -> Protovia.unpack(packedDeep, Node.class));
-        });
+    @Test
+    void defaultMergeFromThrowsUnsupportedOperationException() {
+        ProtoCodec<Node> noMerge = NodeCodec.INSTANCE;
+        assertThrows(UnsupportedOperationException.class,
+            () -> noMerge.mergeFrom(ProtoReader.of(new byte[0]), new Node(null)));
+        assertThrows(UnsupportedOperationException.class,
+            () -> noMerge.mergeFrom(new byte[0], new Node(null)));
+    }
+
+    @Test
+    void defaultProtoFullNameUsesPackageName() {
+        ProtoCodec<Node> nodeCodec = NodeCodec.INSTANCE;
+        assertEquals("io.github.rawvoid.protovia.Node", nodeCodec.protoFullName());
+        assertEquals("io.github.rawvoid.protovia.support.User", UserProtoCodec.INSTANCE.protoFullName());
     }
 
     @Test
@@ -276,9 +467,9 @@ class ProtoviaTest {
 
         MergeDoc patch = new MergeDoc(
             "updated",
-            0, // omitted scalar: keeps existing 10
+            0,
             List.of("c"),
-            new MergeDoc.Meta("", "published")); // author omitted: keeps "alice", status overwritten
+            new MergeDoc.Meta("", "published"));
 
         byte[] patchBytes = Protovia.toBytes(patch);
         MergeDoc merged = Protovia.mergeFrom(patchBytes, base);
@@ -288,7 +479,6 @@ class ProtoviaTest {
         assertEquals("alice", merged.meta.author);
         assertEquals("published", merged.meta.status);
 
-        // Slice mergeFrom
         MergeDoc patch2 = new MergeDoc(
             "",
             42,
@@ -305,9 +495,8 @@ class ProtoviaTest {
         assertEquals("bob", merged2.meta.author);
         assertEquals("published", merged2.meta.status);
 
-        // Global limit enforced on mergeFrom
-        withLimits(2, 10, () ->
-            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(patchBytes, base)));
+        ProtoCodec<MergeDoc> tiny = MergeDocCodec.INSTANCE.withLimits(2, 10);
+        assertThrows(ProtoException.class, () -> tiny.mergeFrom(patchBytes, base));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(patchBytes, null));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((byte[]) null, base));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((ByteBuffer) null, base));
@@ -315,7 +504,7 @@ class ProtoviaTest {
     }
 
     @Test
-    void mergeFromByteBufferAndInputStream() {
+    void mergeFromByteBufferAndInputStream() throws IOException {
         Protovia.register(MergeDoc.class, MergeDocCodec.INSTANCE);
         Protovia.register(MergeDoc.Meta.class, MergeMetaCodec.INSTANCE);
         MergeDoc base = new MergeDoc(
@@ -344,13 +533,13 @@ class ProtoviaTest {
         assertEquals("alice", heapMerged.meta.author);
         assertEquals("published", heapMerged.meta.status);
 
-        // Direct ByteBuffer + direct codec overload
+        // Direct ByteBuffer via codec directly
         ByteBuffer direct = ByteBuffer.allocateDirect(patchBytes.length + 6);
         direct.position(2);
         direct.put(patchBytes);
         direct.flip().position(2);
         MergeDoc directBase = new MergeDoc("old", 9, new ArrayList<>(), new MergeDoc.Meta("a", "b"));
-        MergeDoc directMerged = Protovia.mergeFrom(direct, directBase, MergeDocCodec.INSTANCE);
+        MergeDoc directMerged = MergeDocCodec.INSTANCE.mergeFrom(direct, directBase);
         assertEquals(2, direct.position());
         assertEquals(2 + patchBytes.length, direct.limit());
         assertEquals("updated", directMerged.title);
@@ -367,27 +556,22 @@ class ProtoviaTest {
         ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
         assertEquals(3, Protovia.mergeFrom(emptyDirect, roBase).count);
 
-        withLimits(2, 10, () -> {
-            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(direct, roBase));
-            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(direct, roBase, MergeDocCodec.INSTANCE));
-        });
+        ProtoCodec<MergeDoc> tiny = MergeDocCodec.INSTANCE.withLimits(2, 10);
+        assertThrows(ProtoException.class, () -> tiny.mergeFrom(direct, roBase));
 
         // Null checks happen before buffer copy or stream consumption
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, null));
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, null, MergeDocCodec.INSTANCE));
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, roBase, null));
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((ByteBuffer) null, roBase, MergeDocCodec.INSTANCE));
+        assertThrows(NullPointerException.class, () -> MergeDocCodec.INSTANCE.mergeFrom(direct, null));
+        assertThrows(NullPointerException.class, () -> MergeDocCodec.INSTANCE.mergeFrom((ByteBuffer) null, roBase));
 
         ByteArrayInputStream unconsumed = new ByteArrayInputStream(patchBytes);
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, null));
         assertEquals(patchBytes.length, unconsumed.available());
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, null, MergeDocCodec.INSTANCE));
+        assertThrows(NullPointerException.class, () -> MergeDocCodec.INSTANCE.mergeFrom(unconsumed, null));
         assertEquals(patchBytes.length, unconsumed.available());
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, roBase, null));
-        assertEquals(patchBytes.length, unconsumed.available());
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((InputStream) null, roBase, MergeDocCodec.INSTANCE));
+        assertThrows(NullPointerException.class, () -> MergeDocCodec.INSTANCE.mergeFrom((InputStream) null, roBase));
 
-        // InputStream normal merge (Class and direct codec overloads), oversized, and IOException
+        // InputStream normal merge (Protovia and codec), oversized, and IOException propagation
         MergeDoc streamBase = new MergeDoc("s", 5, new ArrayList<>(List.of("x")), new MergeDoc.Meta("m", "n"));
         MergeDoc streamMerged = Protovia.mergeFrom(new ByteArrayInputStream(patchBytes), streamBase);
         assertEquals("updated", streamMerged.title);
@@ -397,32 +581,65 @@ class ProtoviaTest {
         assertEquals("published", streamMerged.meta.status);
 
         MergeDoc streamCodecBase = new MergeDoc("s", 7, new ArrayList<>(), new MergeDoc.Meta("m", "n"));
-        MergeDoc streamCodecMerged = Protovia.mergeFrom(
-            new ByteArrayInputStream(patchBytes), streamCodecBase, MergeDocCodec.INSTANCE);
+        MergeDoc streamCodecMerged = MergeDocCodec.INSTANCE.mergeFrom(
+            new ByteArrayInputStream(patchBytes), streamCodecBase);
         assertEquals("updated", streamCodecMerged.title);
         assertEquals(7, streamCodecMerged.count);
 
-        withLimits(2, 10, () ->
-            assertThrows(ProtoException.class,
-                () -> Protovia.mergeFrom(new ByteArrayInputStream(patchBytes), streamCodecBase)));
+        assertThrows(ProtoException.class,
+            () -> tiny.mergeFrom(new ByteArrayInputStream(patchBytes), streamCodecBase));
 
-        java.io.InputStream failing = new java.io.InputStream() {
+        InputStream failingIn = new InputStream() {
             @Override
             public int read() throws IOException {
-                throw new IOException("boom");
+                throw new IOException("read-boom");
             }
         };
-        ProtoException io = assertThrows(ProtoException.class, () -> Protovia.mergeFrom(failing, streamCodecBase));
-        assertInstanceOf(IOException.class, io.getCause());
+        IOException io = assertThrows(IOException.class, () -> Protovia.mergeFrom(failingIn, streamCodecBase));
+        assertEquals("read-boom", io.getMessage());
+    }
+
+    @Test
+    void streamOperationsPropagateIOExceptionDirectly() {
+        User user = sample();
+        InputStream failingIn = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("in-fail");
+            }
+        };
+        OutputStream failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("out-fail");
+            }
+        };
+        OutputStream failingEmptyOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("empty-out-fail");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                throw new IOException("empty-out-fail");
+            }
+        };
+
+        assertEquals("in-fail", assertThrows(IOException.class, () -> Protovia.read(failingIn, User.class)).getMessage());
+        assertEquals("in-fail", assertThrows(IOException.class, () -> Protovia.readDelimited(failingIn, User.class)).getMessage());
+        assertEquals("out-fail", assertThrows(IOException.class, () -> Protovia.write(failingOut, user)).getMessage());
+        assertEquals("out-fail", assertThrows(IOException.class, () -> Protovia.writeDelimited(failingOut, user)).getMessage());
+        // Empty message still invokes OutputStream.write(byte[])
+        assertEquals("empty-out-fail", assertThrows(IOException.class,
+            () -> UserProtoCodec.INSTANCE.write(failingEmptyOut, new User())).getMessage());
     }
 
     @Test
     void byteBufferRoundTripAndZeroMutation() {
         User user = sample();
-        ByteBuffer encoded = Protovia.toByteBuffer(user);
-        assertEquals(0, encoded.position());
         byte[] raw = Protovia.toBytes(user);
-        assertEquals(raw.length, encoded.remaining());
+        ByteBuffer encoded = ByteBuffer.wrap(raw);
 
         // 1. Plain heap ByteBuffer
         int heapPos = encoded.position();
@@ -459,28 +676,27 @@ class ProtoviaTest {
         assertEquals(5, readOnly.position());
         assertEquals(5 + raw.length, readOnly.limit());
 
-        // 5. Empty direct & heap buffers
+        // 5. Empty direct buffer
         ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
         User emptyBack = Protovia.fromByteBuffer(emptyDirect, User.class);
         assertNull(emptyBack.getName());
         assertEquals(0, emptyBack.getAge());
 
         // 6. Oversized direct buffer rejected before allocation, leaving position/limit untouched
-        withLimits(4, 10, () -> {
-            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(direct, User.class));
-            assertEquals(3, direct.position());
-            assertEquals(3 + raw.length, direct.limit());
-            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(slicedHeap, User.class));
-            assertEquals(2, slicedHeap.position());
-            assertEquals(2 + raw.length, slicedHeap.limit());
-        });
+        ProtoCodec<User> tiny = UserProtoCodec.INSTANCE.withLimits(4, 10);
+        assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(direct));
+        assertEquals(3, direct.position());
+        assertEquals(3 + raw.length, direct.limit());
+        assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(slicedHeap));
+        assertEquals(2, slicedHeap.position());
+        assertEquals(2 + raw.length, slicedHeap.limit());
     }
 
     @Test
-    void delimitedStreamRoundTripAndErrors() {
+    void delimitedStreamRoundTripAndErrors() throws IOException {
         User u1 = sample();
         User u2 = new User();
-        u2.setName("x".repeat(200)); // > 127 bytes to exercise multi-byte varint32 length prefix
+        u2.setName("x".repeat(200));
         u2.setAge(7);
         User empty = new User();
 
@@ -489,7 +705,6 @@ class ProtoviaTest {
         Protovia.writeDelimited(out, empty);
         Protovia.writeDelimited(out, u2);
 
-        // Read back through a 1-byte-at-a-time stream to exercise partial reads
         ByteArrayInputStream rawIn = new ByteArrayInputStream(out.toByteArray());
         FilterInputStream trickleIn = new FilterInputStream(rawIn) {
             @Override
@@ -503,7 +718,7 @@ class ProtoviaTest {
         assertNull(emptyRead.getName());
         assertEquals(0, emptyRead.getAge());
         assertEquals(u2, Protovia.readDelimited(trickleIn, User.class));
-        assertNull(Protovia.readDelimited(trickleIn, User.class)); // clean EOF
+        assertNull(Protovia.readDelimited(trickleIn, User.class));
 
         // Standalone empty message is a single 0x00 byte
         ByteArrayOutputStream emptyOut = new ByteArrayOutputStream();
@@ -513,17 +728,13 @@ class ProtoviaTest {
         assertNotNull(Protovia.readDelimited(emptyIn, User.class));
         assertNull(Protovia.readDelimited(emptyIn, User.class));
 
-        // Truncated varint header
+        // Truncated / malformed / negative / truncated-body headers throw ProtoException
         assertThrows(ProtoException.class, () ->
             Protovia.readDelimited(new ByteArrayInputStream(new byte[]{(byte) 0x80}), User.class));
-
-        // Malformed varint header (> 10 continuation bytes)
         byte[] tenCont = new byte[10];
         Arrays.fill(tenCont, (byte) 0x80);
         assertThrows(ProtoException.class, () ->
             Protovia.readDelimited(new ByteArrayInputStream(tenCont), User.class));
-
-        // Negative length header (-1 as 10-byte varint and Integer.MIN_VALUE as 5-byte varint)
         byte[] negOne = {
             (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
             (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0x01
@@ -533,26 +744,31 @@ class ProtoviaTest {
         byte[] minInt = {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x08};
         assertThrows(ProtoException.class, () ->
             Protovia.readDelimited(new ByteArrayInputStream(minInt), User.class));
-
-        // Truncated body (claims 10 bytes, only 3 follow)
         assertThrows(ProtoException.class, () ->
             Protovia.readDelimited(new ByteArrayInputStream(new byte[]{10, 0x0A, 0x01, 'a'}), User.class));
 
-        // Length > maxMessageSize rejected BEFORE allocating (claims ~1 GB, 0 body bytes)
-        byte[] hugeHeader = {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x04}; // 1 << 30
-        withLimits(16, 10, () -> {
-            assertThrows(ProtoException.class, () ->
-                Protovia.readDelimited(new ByteArrayInputStream(hugeHeader), User.class));
+        // Length > maxMessageSize rejected BEFORE allocating; writeDelimited writes nothing on overflow
+        byte[] hugeHeader = {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x04};
+        ProtoCodec<User> limited = UserProtoCodec.INSTANCE.withLimits(16, 10);
+        assertThrows(ProtoException.class, () ->
+            limited.readDelimited(new ByteArrayInputStream(hugeHeader)));
+        ByteArrayOutputStream blocked = new ByteArrayOutputStream();
+        assertThrows(ProtoException.class, () -> limited.writeDelimited(blocked, u2));
+        assertEquals(0, blocked.size());
 
-            // writeDelimited respects maxMessageSize without writing partial output
-            ByteArrayOutputStream blocked = new ByteArrayOutputStream();
-            assertThrows(ProtoException.class, () -> Protovia.writeDelimited(blocked, u2));
-            assertEquals(0, blocked.size());
-        });
+        // Exact maxMessageSize succeeds, maxMessageSize + 1 throws ProtoException
+        byte[] u1Bytes = UserProtoCodec.INSTANCE.toBytes(u1);
+        ByteArrayOutputStream u1Delimited = new ByteArrayOutputStream();
+        UserProtoCodec.INSTANCE.writeDelimited(u1Delimited, u1);
+        ProtoCodec<User> exactLimit = UserProtoCodec.INSTANCE.withLimits(u1Bytes.length, 16);
+        assertEquals(u1, exactLimit.readDelimited(new ByteArrayInputStream(u1Delimited.toByteArray())));
+        ProtoCodec<User> oneShort = UserProtoCodec.INSTANCE.withLimits(u1Bytes.length - 1, 16);
+        assertThrows(ProtoException.class,
+            () -> oneShort.readDelimited(new ByteArrayInputStream(u1Delimited.toByteArray())));
     }
 
     @Test
-    void codecLookupClearPreservesBuiltinsUnderConcurrency() throws Exception {
+    void codecLookupRejectsOverridesAndHandlesBrokenCodecsAndConcurrency() throws Exception {
         class TempType {}
         ProtoCodec<TempType> tempCodec = new ProtoCodec<>() {
             @Override
@@ -575,7 +791,7 @@ class ProtoviaTest {
             }
         };
 
-        // Failed lookup does not poison ClassValue; registering later succeeds
+        // Failed lookup caches NONE sentinel without preventing later fallback registration
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
         assertFalse(CodecLookup.unregister(TempType.class));
         CodecLookup.register(TempType.class, tempCodec);
@@ -589,59 +805,51 @@ class ProtoviaTest {
         @SuppressWarnings({"unchecked", "rawtypes"})
         ProtoCodec<User> mismatched = (ProtoCodec) UserProtoCodec.AddressProtoCodec.INSTANCE;
         assertThrows(IllegalArgumentException.class, () -> Protovia.register(User.class, mismatched));
-        ProtoCodec<User> nullTypeCodec = new ProtoCodec<>() {
+        ProtoCodec<TempType> nullTypeCodec = new ProtoCodec<>() {
             @Override
-            public Class<User> type() {
+            public Class<TempType> type() {
                 return null;
             }
 
             @Override
-            public int computeSize(User value) {
+            public int computeSize(TempType value) {
                 return 0;
             }
 
             @Override
-            public void writeTo(ProtoWriter writer, User value) {
+            public void writeTo(ProtoWriter writer, TempType value) {
             }
 
             @Override
-            public User readFrom(ProtoReader reader) {
-                return new User();
+            public TempType readFrom(ProtoReader reader) {
+                return new TempType();
             }
         };
-        assertThrows(NullPointerException.class, () -> Protovia.register(User.class, nullTypeCodec));
+        assertThrows(NullPointerException.class, () -> Protovia.register(TempType.class, nullTypeCodec));
+
+        // Overriding generated or built-in codecs is strictly rejected
+        assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(User.class, UserProtoCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Instant.class, TimestampCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Duration.class, DurationCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(ProtoAny.class, AnyCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Int32Value.class, WrapperCodecs.INT32));
+
+        // Broken *ProtoCodec class (non-ProtoCodec INSTANCE) throws ProtoException, never cached as NONE
+        ProtoException broken = assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
+        assertTrue(broken.getMessage().contains("INSTANCE is not a ProtoCodec"));
+        assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
+
+        // ReflectiveOperationException (missing public INSTANCE field) throws ProtoException, never cached as NONE
+        ProtoException missingInstance = assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
+        assertInstanceOf(NoSuchFieldException.class, missingInstance.getCause());
+        assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
 
         CodecLookup.register(TempType.class, tempCodec);
         assertSame(tempCodec, CodecLookup.get(TempType.class));
-
-        // Unregistering the last override restores default lookup cleanly
         CodecLookup.clear();
-        ProtoCodec<User> customUser = new ProtoCodec<>() {
-            @Override
-            public Class<User> type() {
-                return User.class;
-            }
-
-            @Override
-            public int computeSize(User value) {
-                return 0;
-            }
-
-            @Override
-            public void writeTo(ProtoWriter writer, User value) {
-            }
-
-            @Override
-            public User readFrom(ProtoReader reader) {
-                return new User();
-            }
-        };
-        Protovia.register(User.class, customUser);
-        assertSame(customUser, Protovia.codec(User.class));
-        assertTrue(Protovia.unregister(User.class));
-        assertFalse(Protovia.unregister(User.class));
-        assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
+        assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
         assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
         assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
@@ -657,6 +865,7 @@ class ProtoviaTest {
                 readers.add(pool.submit(() -> {
                     start.await();
                     while (running.get()) {
+                        assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
                         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
                         assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
                         assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
@@ -683,7 +892,6 @@ class ProtoviaTest {
             running.set(false);
             pool.shutdownNow();
             pool.awaitTermination(5, TimeUnit.SECONDS);
-            Protovia.register(User.class, UserProtoCodec.INSTANCE);
             Protovia.register(User.Address.class, UserProtoCodec.AddressProtoCodec.INSTANCE);
         }
     }
@@ -755,19 +963,16 @@ class ProtoviaTest {
 
         Protovia.register(FlatValue.class, spyCodec);
 
-        // size == 0 fast path: passes SizeCache.NOOP, skips writeTo, returns empty byte[]
         byte[] emptyBytes = Protovia.toBytes(new FlatValue(0));
         assertEquals(0, emptyBytes.length);
         assertSame(SizeCache.NOOP, seenCache.get());
         assertEquals(0, writeCalls.get());
 
-        // non-empty flat message: still passes SizeCache.NOOP and writes normally
         byte[] nonEmpty = Protovia.toBytes(new FlatValue(5));
         assertArrayEquals(new byte[]{0x08, 0x05}, nonEmpty);
         assertSame(SizeCache.NOOP, seenCache.get());
         assertEquals(1, writeCalls.get());
 
-        // pack uses the same fast path
         seenCache.set(null);
         ProtoAny packed = Protovia.pack(new FlatValue(5));
         assertSame(SizeCache.NOOP, seenCache.get());
@@ -776,9 +981,7 @@ class ProtoviaTest {
     }
 
     @Test
-    void directCodecOverloadsBypassCodecLookupAndEnforceLimits() {
-        // MergeDoc is intentionally NOT registered in CodecLookup before this test clears overrides;
-        // using a dedicated unregistered local type guarantees CodecLookup would fail if called.
+    void directProtoCodecOperationsBypassCodecLookupAndEnforceLimits() throws IOException {
         class DirectItem {
             String name;
             int count;
@@ -859,24 +1062,19 @@ class ProtoviaTest {
             }
         };
 
-        // Prove CodecLookup cannot resolve DirectItem
         assertThrows(ProtoException.class, () -> CodecLookup.get(DirectItem.class));
 
         DirectItem item = new DirectItem("alpha", 42);
-        byte[] bytes = Protovia.toBytes(item, codec);
-        assertEquals(bytes.length, Protovia.sizeOf(item, codec));
-        assertEquals(item, Protovia.fromBytes(bytes, codec));
+        byte[] bytes = codec.toBytes(item);
+        assertEquals(bytes.length, codec.computeSize(item));
+        assertEquals(item, codec.fromBytes(bytes));
 
-        // Slice fromBytes
         byte[] padded = new byte[bytes.length + 6];
         System.arraycopy(bytes, 0, padded, 2, bytes.length);
-        assertEquals(item, Protovia.fromBytes(padded, 2, bytes.length, codec));
+        assertEquals(item, codec.fromBytes(padded, 2, bytes.length));
 
-        // Heap & direct ByteBuffer without mutating position/limit
-        ByteBuffer heap = Protovia.toByteBuffer(item, codec);
-        assertEquals(0, heap.position());
-        assertEquals(bytes.length, heap.remaining());
-        assertEquals(item, Protovia.fromByteBuffer(heap, codec));
+        ByteBuffer heap = ByteBuffer.wrap(bytes);
+        assertEquals(item, codec.fromByteBuffer(heap));
         assertEquals(0, heap.position());
         assertEquals(bytes.length, heap.limit());
 
@@ -884,81 +1082,58 @@ class ProtoviaTest {
         direct.position(2);
         direct.put(bytes);
         direct.limit(2 + bytes.length).position(2);
-        assertEquals(item, Protovia.fromByteBuffer(direct, codec));
+        assertEquals(item, codec.fromByteBuffer(direct));
         assertEquals(2, direct.position());
         assertEquals(2 + bytes.length, direct.limit());
 
-        DirectItem emptyDirect = Protovia.fromByteBuffer(ByteBuffer.allocateDirect(0), codec);
-        assertEquals(new DirectItem("", 0), emptyDirect);
+        assertEquals(new DirectItem("", 0), codec.fromByteBuffer(ByteBuffer.allocateDirect(0)));
 
-        // mergeFrom full & slice
         DirectItem base = new DirectItem("alpha", 1);
-        byte[] countPatch = Protovia.toBytes(new DirectItem("", 99), codec);
-        DirectItem merged = Protovia.mergeFrom(countPatch, base, codec);
+        byte[] countPatch = codec.toBytes(new DirectItem("", 99));
+        DirectItem merged = codec.mergeFrom(countPatch, base);
         assertSame(base, merged);
         assertEquals(new DirectItem("alpha", 99), merged);
 
-        byte[] namePatch = Protovia.toBytes(new DirectItem("beta", 0), codec);
+        byte[] namePatch = codec.toBytes(new DirectItem("beta", 0));
         byte[] paddedPatch = new byte[namePatch.length + 4];
         System.arraycopy(namePatch, 0, paddedPatch, 1, namePatch.length);
-        DirectItem merged2 = Protovia.mergeFrom(paddedPatch, 1, namePatch.length, merged, codec);
-        assertEquals(new DirectItem("beta", 99), merged2);
+        assertEquals(new DirectItem("beta", 99), codec.mergeFrom(paddedPatch, 1, namePatch.length, merged));
 
-        // Stream write / read
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Protovia.write(out, item, codec);
-        assertEquals(item, Protovia.read(new ByteArrayInputStream(out.toByteArray()), codec));
+        codec.write(out, item);
+        assertEquals(item, codec.read(new ByteArrayInputStream(out.toByteArray())));
 
-        // Delimited stream write / read (including empty message and clean EOF)
         ByteArrayOutputStream delimited = new ByteArrayOutputStream();
-        Protovia.writeDelimited(delimited, item, codec);
-        Protovia.writeDelimited(delimited, new DirectItem("", 0), codec);
+        codec.writeDelimited(delimited, item);
+        codec.writeDelimited(delimited, new DirectItem("", 0));
         ByteArrayInputStream delimitedIn = new ByteArrayInputStream(delimited.toByteArray());
-        assertEquals(item, Protovia.readDelimited(delimitedIn, codec));
-        assertEquals(new DirectItem("", 0), Protovia.readDelimited(delimitedIn, codec));
-        assertNull(Protovia.readDelimited(delimitedIn, codec));
+        assertEquals(item, codec.readDelimited(delimitedIn));
+        assertEquals(new DirectItem("", 0), codec.readDelimited(delimitedIn));
+        assertNull(codec.readDelimited(delimitedIn));
 
-        // Any pack / unpack / is
-        ProtoAny packed = Protovia.pack(item, codec);
+        ProtoAny packed = codec.pack(item);
         assertEquals("type.googleapis.com/demo.DirectItem", packed.typeUrl());
-        assertTrue(Protovia.is(packed, codec));
-        assertFalse(Protovia.is(packed, UserProtoCodec.INSTANCE));
-        assertEquals(item, Protovia.unpack(packed, codec));
+        assertTrue(packed.is(codec));
+        assertFalse(packed.is(UserProtoCodec.INSTANCE));
+        assertEquals(item, codec.unpack(packed));
+        assertEquals(item, packed.unpack(codec));
 
-        ProtoAny customPacked = Protovia.pack(item, "type.example.com", codec);
+        ProtoAny customPacked = codec.pack(item, "type.example.com");
         assertEquals("type.example.com/demo.DirectItem", customPacked.typeUrl());
-        assertEquals(item, Protovia.unpack(customPacked, codec));
+        assertEquals(item, codec.unpack(customPacked));
 
-        // Direct overloads enforce global limits
         assertTrue(bytes.length > 4);
-        withLimits(4, 2, () -> {
-            assertThrows(ProtoException.class, () -> Protovia.toBytes(item, codec));
-            assertThrows(ProtoException.class, () -> Protovia.toByteBuffer(item, codec));
-            assertThrows(ProtoException.class, () -> Protovia.fromBytes(bytes, codec));
-            assertThrows(ProtoException.class, () -> Protovia.fromByteBuffer(direct, codec));
-            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(bytes, new DirectItem("", 0), codec));
-            assertThrows(ProtoException.class, () -> Protovia.write(new ByteArrayOutputStream(), item, codec));
-            assertThrows(ProtoException.class, () -> Protovia.read(new ByteArrayInputStream(bytes), codec));
-            assertThrows(ProtoException.class, () -> Protovia.writeDelimited(new ByteArrayOutputStream(), item, codec));
-            assertThrows(ProtoException.class, () -> Protovia.readDelimited(new ByteArrayInputStream(delimited.toByteArray()), codec));
-            assertThrows(ProtoException.class, () -> Protovia.pack(item, codec));
-            assertThrows(ProtoException.class, () -> Protovia.unpack(packed, codec));
-        });
-
-        // Null checks
-        assertThrows(NullPointerException.class, () -> Protovia.sizeOf(item, null));
-        assertThrows(NullPointerException.class, () -> Protovia.toBytes(item, null));
-        assertThrows(NullPointerException.class, () -> Protovia.fromBytes(bytes, (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.fromByteBuffer(heap, (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(bytes, base, null));
-        assertThrows(NullPointerException.class, () -> Protovia.write(out, item, null));
-        assertThrows(NullPointerException.class, () -> Protovia.read(new ByteArrayInputStream(bytes), (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.writeDelimited(out, item, null));
-        assertThrows(NullPointerException.class, () -> Protovia.readDelimited(new ByteArrayInputStream(bytes), (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.pack(item, (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.pack(item, "type.example.com", null));
-        assertThrows(NullPointerException.class, () -> Protovia.unpack(packed, (ProtoCodec<DirectItem>) null));
-        assertThrows(NullPointerException.class, () -> Protovia.is(packed, (ProtoCodec<?>) null));
+        ProtoCodec<DirectItem> tiny = codec.withLimits(4, 2);
+        assertThrows(ProtoException.class, () -> tiny.toBytes(item));
+        assertThrows(ProtoException.class, () -> tiny.fromBytes(bytes));
+        assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(direct));
+        assertThrows(ProtoException.class, () -> tiny.mergeFrom(bytes, new DirectItem("", 0)));
+        assertThrows(ProtoException.class, () -> tiny.write(new ByteArrayOutputStream(), item));
+        assertThrows(ProtoException.class, () -> tiny.read(new ByteArrayInputStream(bytes)));
+        assertThrows(ProtoException.class, () -> tiny.writeDelimited(new ByteArrayOutputStream(), item));
+        assertThrows(ProtoException.class, () -> tiny.readDelimited(new ByteArrayInputStream(delimited.toByteArray())));
+        assertThrows(ProtoException.class, () -> tiny.pack(item));
+        assertThrows(ProtoException.class, () -> tiny.unpack(packed));
     }
 
     private static final class Node {
@@ -1005,7 +1180,7 @@ class ProtoviaTest {
             int tag;
             while ((tag = reader.readTag()) != 0) {
                 if (tag == 10) {
-                    child = reader.readMessage(this, child);
+                    child = reader.readMessage(this);
                 } else {
                     reader.skipField();
                 }
@@ -1158,19 +1333,6 @@ class ProtoviaTest {
                 }
             }
             return target;
-        }
-    }
-
-    private static void withLimits(int maxMessageSize, int maxDepth, Runnable action) {
-        int prevSize = Protovia.maxMessageSize();
-        int prevDepth = Protovia.maxDepth();
-        try {
-            Protovia.setMaxMessageSize(maxMessageSize);
-            Protovia.setMaxDepth(maxDepth);
-            action.run();
-        } finally {
-            Protovia.setMaxMessageSize(prevSize);
-            Protovia.setMaxDepth(prevDepth);
         }
     }
 
