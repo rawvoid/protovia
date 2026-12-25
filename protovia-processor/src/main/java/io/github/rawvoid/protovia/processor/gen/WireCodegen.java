@@ -136,6 +136,20 @@ final class WireCodegen {
         return isDeterministicAdaptedKey(field) ? wireBoxedType(field.mapKey) : boxedType(field.mapKey);
     }
 
+    static TypeName mapReadLocalType(FieldModel part) {
+        if (part.adapterType != null) {
+            return wireLocalType(part);
+        }
+        if (part.kind == FieldKind.SCALAR && !part.byteArray && !part.byteBuffer) {
+            return wireLocalType(part);
+        }
+        return boxedType(part);
+    }
+
+    static boolean isLazyMapValue(FieldModel value) {
+        return value.kind == FieldKind.MESSAGE || value.protoType == ProtoType.BYTES;
+    }
+
     static String wireLocal(FieldModel field) {
         return "_wire_" + field.number;
     }
@@ -388,24 +402,10 @@ final class WireCodegen {
 
     static CodeBlock mapMissingDefault(FieldModel part) {
         if (part.kind == FieldKind.MESSAGE) {
-            return CodeBlock.of("$L.readFrom(new $T(new byte[0]))", codecInstance(part), PROTO_READER);
+            throw new IllegalStateException("message map default must decode from exhausted ProtoReader");
         }
         if (part.kind == FieldKind.ENUM) {
             return CodeBlock.of("$L(0)", enumFrom(part.enumModel));
-        }
-        if (part.adapterType != null) {
-            return switch (part.protoType) {
-                case BOOL -> CodeBlock.of("false");
-                case STRING -> CodeBlock.of("$S", "");
-                case BYTES -> CodeBlock.of("new byte[0]");
-                case FLOAT -> CodeBlock.of("0F");
-                case DOUBLE -> CodeBlock.of("0D");
-                case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> CodeBlock.of("0L");
-                default -> CodeBlock.of("0");
-            };
-        }
-        if (part.byteArray) {
-            return CodeBlock.of("new byte[0]");
         }
         if (part.byteBuffer) {
             return CodeBlock.of("$T.allocate(0)", BYTE_BUFFER);
@@ -413,6 +413,7 @@ final class WireCodegen {
         return switch (part.protoType) {
             case BOOL -> CodeBlock.of("false");
             case STRING -> CodeBlock.of("$S", "");
+            case BYTES -> CodeBlock.of("new byte[0]");
             case FLOAT -> CodeBlock.of("0F");
             case DOUBLE -> CodeBlock.of("0D");
             case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> CodeBlock.of("0L");

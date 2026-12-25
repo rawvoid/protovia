@@ -1048,6 +1048,230 @@ class CodecOptimizationProcessorTest {
         }
     }
 
+    @Test
+    void mapMessageMissingValueReusesExhaustedReaderBeforePopLimit() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.UuidString", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import java.util.UUID;
+                    @ProtoScalar(ProtoType.STRING)
+                    public final class UuidString implements ProtoAdapter<UUID, String> {
+                      public static final UuidString INSTANCE = new UuidString();
+                      @Override public String toWire(UUID value) { return value.toString(); }
+                      @Override public UUID fromWire(String wire) { return UUID.fromString(wire); }
+                    }
+                    """),
+                src("demo.Item", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class Item {
+                      @ProtoField(number = 1) public String name;
+                    }
+                    """),
+                src("demo.Holder", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.wkt.Int32Value;
+                    import java.time.Instant;
+                    import java.util.Map;
+                    import java.util.UUID;
+                    @ProtoMessage
+                    @ProtoAdapters(UuidString.class)
+                    public class Holder {
+                      @ProtoField(number = 1) public Map<String, Item> items;
+                      @ProtoField(number = 2) public Map<UUID, Item> adaptedItems;
+                      @ProtoField(number = 3) public Map<String, Instant> times;
+                      @ProtoField(number = 4) public Map<String, Int32Value> ints;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+        String code = generated(compilation, "demo.HolderProtoCodec");
+        assertFalse(code.contains("new ProtoReader(new byte[0])"), code);
+        assertFalse(code.contains("new ProtoReader("), code);
+
+        String m1 = methodBody(code, "readEntry_1(");
+        assertTrue(m1.contains("Item v = null;"), m1);
+        assertTrue(m1.indexOf("if (v == null)") >= 0
+            && m1.indexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);") > m1.indexOf("if (v == null)")
+            && m1.indexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);") < m1.indexOf("reader.popLimit(oldLimit)"),
+            m1);
+
+        String m2 = methodBody(code, "readEntry_2(");
+        assertTrue(m2.contains("String kWire = \"\";"), m2);
+        assertTrue(m2.contains("Item v = null;"), m2);
+        int m2Read = m2.indexOf("ItemProtoCodec.INSTANCE.readFrom(reader);");
+        int m2Pop = m2.indexOf("reader.popLimit(oldLimit)");
+        int m2From = m2.indexOf("UuidString.INSTANCE.fromWire(kWire)");
+        assertTrue(m2Read >= 0 && m2Read < m2Pop && m2Pop < m2From, m2);
+
+        String m3 = methodBody(code, "readEntry_3(");
+        int m3Read = m3.indexOf("TimestampCodec.INSTANCE.readFrom(reader);");
+        int m3Pop = m3.indexOf("reader.popLimit(oldLimit)");
+        assertTrue(m3Read >= 0 && m3Read < m3Pop, m3);
+
+        String m4 = methodBody(code, "readEntry_4(");
+        int m4Read = m4.indexOf("WrapperCodecs.INT32.readFrom(reader);");
+        int m4Pop = m4.indexOf("reader.popLimit(oldLimit)");
+        assertTrue(m4Read >= 0 && m4Read < m4Pop, m4);
+    }
+
+    @Test
+    void mapBytesAndByteBufferValuesInitializeLazilyAfterPopLimit() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.UuidString", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import java.util.UUID;
+                    @ProtoScalar(ProtoType.STRING)
+                    public final class UuidString implements ProtoAdapter<UUID, String> {
+                      public static final UuidString INSTANCE = new UuidString();
+                      @Override public String toWire(UUID value) { return value.toString(); }
+                      @Override public UUID fromWire(String wire) { return UUID.fromString(wire); }
+                    }
+                    """),
+                src("demo.Label", """
+                    package demo;
+                    public record Label(String value) {}
+                    """),
+                src("demo.LabelBytes", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import java.nio.charset.StandardCharsets;
+                    @ProtoScalar(ProtoType.BYTES)
+                    public final class LabelBytes implements ProtoAdapter<Label, byte[]> {
+                      public static final LabelBytes INSTANCE = new LabelBytes();
+                      @Override public byte[] toWire(Label value) {
+                        return value.value().getBytes(StandardCharsets.UTF_8);
+                      }
+                      @Override public Label fromWire(byte[] wire) {
+                        return new Label(new String(wire, StandardCharsets.UTF_8));
+                      }
+                    }
+                    """),
+                src("demo.Holder", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.nio.ByteBuffer;
+                    import java.util.Map;
+                    import java.util.UUID;
+                    @ProtoMessage
+                    @ProtoAdapters({UuidString.class, LabelBytes.class})
+                    public class Holder {
+                      @ProtoField(number = 1) public Map<String, byte[]> raw;
+                      @ProtoField(number = 2) public Map<String, ByteBuffer> buffers;
+                      @ProtoField(number = 3) public Map<UUID, Label> adapted;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+        String code = generated(compilation, "demo.HolderProtoCodec");
+
+        String m1 = methodBody(code, "readEntry_1(");
+        int m1Decl = m1.indexOf("byte[] v = null;");
+        assertTrue(m1Decl >= 0 && m1Decl < m1.indexOf("while ((tag = reader.readTag()) != 0)"), m1);
+        int m1Pop = m1.indexOf("reader.popLimit(oldLimit)");
+        int m1Lazy = m1.indexOf("if (v == null)");
+        int m1Put = m1.indexOf("target.put(k, v);");
+        assertTrue(m1Pop >= 0 && m1Pop < m1Lazy && m1Lazy < m1Put && m1.indexOf("v = new byte[0];") > m1Lazy, m1);
+
+        String m2 = methodBody(code, "readEntry_2(");
+        int m2Decl = m2.indexOf("ByteBuffer v = null;");
+        assertTrue(m2Decl >= 0 && m2Decl < m2.indexOf("while ((tag = reader.readTag()) != 0)"), m2);
+        int m2Pop = m2.indexOf("reader.popLimit(oldLimit)");
+        int m2Lazy = m2.indexOf("if (v == null)");
+        int m2Put = m2.indexOf("target.put(k, v);");
+        assertTrue(m2Pop >= 0 && m2Pop < m2Lazy && m2Lazy < m2Put && m2.indexOf("v = ByteBuffer.allocate(0);") > m2Lazy, m2);
+
+        String m3 = methodBody(code, "readEntry_3(");
+        assertTrue(m3.contains("byte[] vWire = null;"), m3);
+        int m3Pop = m3.indexOf("reader.popLimit(oldLimit)");
+        int m3KeyFrom = m3.indexOf("UuidString.INSTANCE.fromWire(kWire)");
+        int m3Lazy = m3.indexOf("if (vWire == null)");
+        int m3ValFrom = m3.indexOf("LabelBytes.INSTANCE.fromWire(vWire)");
+        assertTrue(m3Pop >= 0 && m3Pop < m3KeyFrom && m3KeyFrom < m3Lazy && m3Lazy < m3ValFrom, m3);
+    }
+
+    @Test
+    void mapScalarLocalsAreUnboxedPrimitives() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.Status", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                    @ProtoEnum
+                    public enum Status {
+                      @ProtoEnumValue(0) UNKNOWN,
+                      @ProtoEnumValue(1) ACTIVE
+                    }
+                    """),
+                src("demo.Holder", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.Map;
+                    import java.util.TreeMap;
+                    @ProtoMessage
+                    public class Holder {
+                      @ProtoField(number = 1) public Map<Integer, Float> intFloat;
+                      @ProtoField(number = 2) public Map<Long, Double> longDouble;
+                      @ProtoField(number = 3) public Map<Boolean, Long> boolLong;
+                      @ProtoField(number = 4) public TreeMap<Integer, Double> sortedIntDouble;
+                      @ProtoField(number = 5) public Map<Integer, Status> intStatus;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+        String code = generated(compilation, "demo.HolderProtoCodec");
+
+        String m1 = methodBody(code, "readEntry_1(");
+        assertTrue(m1.contains("int k = 0;"), m1);
+        assertTrue(m1.contains("float v = 0F;"), m1);
+
+        String m2 = methodBody(code, "readEntry_2(");
+        assertTrue(m2.contains("long k = 0L;"), m2);
+        assertTrue(m2.contains("double v = 0D;"), m2);
+
+        String m3 = methodBody(code, "readEntry_3(");
+        assertTrue(m3.contains("boolean k = false;"), m3);
+        assertTrue(m3.contains("long v = 0L;"), m3);
+
+        String m4 = methodBody(code, "readEntry_4(");
+        assertTrue(m4.contains("int k = 0;"), m4);
+        assertTrue(m4.contains("double v = 0D;"), m4);
+
+        String m5 = methodBody(code, "readEntry_5(");
+        assertTrue(m5.contains("int k = 0;"), m5);
+    }
+
+    private static String methodBody(String source, String signature) {
+        String header = "private static void " + signature;
+        int start = source.indexOf(header);
+        assertTrue(start >= 0, () -> "missing method " + header + " in:\n" + source);
+        int end = source.indexOf("\n    }", start);
+        assertTrue(end > start, () -> "unclosed method " + header);
+        return source.substring(start, end);
+    }
+
     private static void assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
         JavaFileObject classFile = compilation.generatedFile(StandardLocation.CLASS_OUTPUT, classPath)
             .orElseThrow(() -> new AssertionError("missing generated class file: " + classPath));
