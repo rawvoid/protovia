@@ -225,21 +225,16 @@ final class HelperEmitter {
         boolean keyAdapted = key.adapterType != null;
         boolean valueAdapted = value.adapterType != null;
         boolean valueEnum = value.kind == FieldKind.ENUM;
+        boolean valueLazy = isLazyMapValue(value);
         boolean captureEnumUnknown = valueEnum && captureUnknown;
         String kLoop = keyAdapted ? "kWire" : "k";
         String vLoop = valueAdapted ? "vWire" : "v";
         CodeBlock.Builder body = CodeBlock.builder();
-        if (keyAdapted) {
-            body.addStatement("$T kWire = $L", wireLocalType(key), mapMissingDefault(key));
+        body.addStatement("$T $L = $L", wireLocalType(key), kLoop, mapMissingDefault(key));
+        if (valueLazy) {
+            body.addStatement("$T $L = null", mapReadLocalType(value), vLoop);
         } else {
-            body.addStatement("$T k = $L", boxedType(key), mapMissingDefault(key));
-        }
-        if (value.kind == FieldKind.MESSAGE) {
-            body.addStatement("$T v = null", boxedType(value));
-        } else if (valueAdapted) {
-            body.addStatement("$T vWire = $L", wireLocalType(value), mapMissingDefault(value));
-        } else {
-            body.addStatement("$T v = $L", boxedType(value), mapMissingDefault(value));
+            body.addStatement("$T $L = $L", mapReadLocalType(value), vLoop, mapMissingDefault(value));
         }
         if (valueEnum) {
             body.addStatement("boolean _unknownEnum = false");
@@ -260,6 +255,11 @@ final class HelperEmitter {
         body.addStatement("default -> reader.skipField()");
         body.endControlFlow();
         body.endControlFlow();
+        if (value.kind == FieldKind.MESSAGE) {
+            body.beginControlFlow("if (v == null)");
+            body.addStatement("v = $L.readFrom(reader)", codecInstance(value));
+            body.endControlFlow();
+        }
         body.addStatement("reader.popLimit(oldLimit)");
         if (valueEnum) {
             body.beginControlFlow("if (_unknownEnum)");
@@ -270,13 +270,13 @@ final class HelperEmitter {
             body.addStatement("return");
             body.endControlFlow();
         }
-        if (value.kind == FieldKind.MESSAGE) {
-            body.beginControlFlow("if (v == null)");
-            body.addStatement("v = $L", mapMissingDefault(value));
-            body.endControlFlow();
-        }
         if (keyAdapted) {
             body.addStatement("$T k = $L", boxedType(key), fromWire(key, CodeBlock.of("kWire")));
+        }
+        if (valueLazy && value.kind != FieldKind.MESSAGE) {
+            body.beginControlFlow("if ($L == null)", vLoop);
+            body.addStatement("$L = $L", vLoop, mapMissingDefault(value));
+            body.endControlFlow();
         }
         if (valueAdapted && keyAdapted) {
             body.addStatement("$T v = $L", boxedType(value), fromWire(value, CodeBlock.of("vWire")));

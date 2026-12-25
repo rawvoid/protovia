@@ -2174,7 +2174,7 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void mapBytesValueAdapterSkipsOnLength() {
+    void mapBytesValueAdapterSkipsOnLength() throws Exception {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -2198,14 +2198,32 @@ class ProtoviaProcessorTest {
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("if (vWire != 0)");
+        String source = compilation.generatedSourceFile("demo.HolderProtoCodec")
+            .orElseThrow()
+            .getCharContent(false)
+            .toString();
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("byte[] vWire = new byte[0]");
+            .contains("byte[] vWire = null;");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("UuidBytes.INSTANCE.fromWire(vWire)");
+            .doesNotContain("byte[] vWire = new byte[0]");
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("if (vWire == null)");
+        assertThat(compilation)
+            .generatedSourceFile("demo.HolderProtoCodec")
+            .contentsAsUtf8String()
+            .contains("vWire = new byte[0];");
+        int popLimitIdx = source.indexOf("reader.popLimit(oldLimit)");
+        int lazyIdx = source.indexOf("if (vWire == null)");
+        int fromWireIdx = source.lastIndexOf("UuidBytes.INSTANCE.fromWire(vWire)");
+        if (!(popLimitIdx >= 0 && popLimitIdx < lazyIdx && lazyIdx < fromWireIdx)) {
+            throw new AssertionError("expected popLimit < lazy init < fromWire:\n" + source);
+        }
     }
 
     @Test
@@ -3480,7 +3498,7 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void mapOfByteBufferAndByteArrayArrayCompileOnPojoAndRecord() {
+    void mapOfByteBufferAndByteArrayArrayCompileOnPojoAndRecord() throws Exception {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -3508,18 +3526,34 @@ class ProtoviaProcessorTest {
                     "  @ProtoField(number = 1) Map<String, ByteBuffer> buffers,",
                     "  @ProtoField(number = 2) byte[][] chunks) {}"));
         assertThat(compilation).succeeded();
-        assertThat(compilation)
-            .generatedSourceFile("demo.BytesPojoProtoCodec")
-            .contentsAsUtf8String()
-            .contains("ByteBuffer.allocate(0)");
+        String pojoSrc = compilation.generatedSourceFile("demo.BytesPojoProtoCodec")
+            .orElseThrow()
+            .getCharContent(false)
+            .toString();
+        int pojoPop = pojoSrc.indexOf("reader.popLimit(oldLimit)");
+        int pojoAlloc = pojoSrc.indexOf("ByteBuffer.allocate(0)");
+        if (!pojoSrc.contains("ByteBuffer v = null;")
+            || !pojoSrc.contains("if (v == null)")
+            || !pojoSrc.contains("v = ByteBuffer.allocate(0);")
+            || !(pojoPop >= 0 && pojoPop < pojoAlloc)) {
+            throw new AssertionError("expected lazy ByteBuffer init after popLimit in BytesPojoProtoCodec:\n" + pojoSrc);
+        }
         assertThat(compilation)
             .generatedSourceFile("demo.BytesPojoProtoCodec")
             .contentsAsUtf8String()
             .contains("toArray(byte[][]::new)");
-        assertThat(compilation)
-            .generatedSourceFile("demo.BytesRecordProtoCodec")
-            .contentsAsUtf8String()
-            .contains("ByteBuffer.allocate(0)");
+        String recordSrc = compilation.generatedSourceFile("demo.BytesRecordProtoCodec")
+            .orElseThrow()
+            .getCharContent(false)
+            .toString();
+        int recordPop = recordSrc.indexOf("reader.popLimit(oldLimit)");
+        int recordAlloc = recordSrc.indexOf("ByteBuffer.allocate(0)");
+        if (!recordSrc.contains("ByteBuffer v = null;")
+            || !recordSrc.contains("if (v == null)")
+            || !recordSrc.contains("v = ByteBuffer.allocate(0);")
+            || !(recordPop >= 0 && recordPop < recordAlloc)) {
+            throw new AssertionError("expected lazy ByteBuffer init after popLimit in BytesRecordProtoCodec:\n" + recordSrc);
+        }
         assertThat(compilation)
             .generatedSourceFile("demo.BytesRecordProtoCodec")
             .contentsAsUtf8String()
