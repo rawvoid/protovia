@@ -313,14 +313,13 @@ final class WireCodegen {
             case FIXED64, SFIXED64, DOUBLE -> CodeBlock.of("$T.fixed64($L)", CODED_SIZE, number);
             case STRING -> CodeBlock.of("$T.string($L, $L)", CODED_SIZE, number, value);
             case BYTES -> CodeBlock.of("$T.bytes($L, $L)", CODED_SIZE, number, value);
-            case ENUM -> CodeBlock.of("$T.enumValue($L, $L)", CODED_SIZE, number, value);
             default -> CodeBlock.of("$T.int32($L, $L)", CODED_SIZE, number, value);
         };
     }
 
     static CodeBlock sizeNoTag(FieldModel field, String value) {
         return switch (field.protoType) {
-            case INT32, ENUM -> CodeBlock.of("$T.int32($L)", CODED_SIZE, value);
+            case INT32 -> CodeBlock.of("$T.int32($L)", CODED_SIZE, value);
             case UINT32 -> CodeBlock.of("$T.uint32($L)", CODED_SIZE, value);
             case SINT32 -> CodeBlock.of("$T.sint32($L)", CODED_SIZE, value);
             case INT64 -> CodeBlock.of("$T.int64($L)", CODED_SIZE, value);
@@ -338,7 +337,7 @@ final class WireCodegen {
             return CodeBlock.of("$L.writeBytesNoTag($L)", writer, value);
         }
         return switch (field.protoType) {
-            case INT32, ENUM -> CodeBlock.of("$L.writeInt32NoTag($L)", writer, value);
+            case INT32 -> CodeBlock.of("$L.writeInt32NoTag($L)", writer, value);
             case UINT32 -> CodeBlock.of("$L.writeUInt32NoTag($L)", writer, value);
             case SINT32 -> CodeBlock.of("$L.writeSInt32NoTag($L)", writer, value);
             case INT64, UINT64 -> CodeBlock.of("$L.writeUInt64NoTag($L)", writer, value);
@@ -374,7 +373,6 @@ final class WireCodegen {
             case DOUBLE -> CodeBlock.of("reader.readDouble()");
             case STRING -> CodeBlock.of("reader.readString()");
             case BYTES -> CodeBlock.of("reader.readBytes()");
-            case ENUM -> CodeBlock.of("reader.readEnum()");
             default -> CodeBlock.of("reader.readInt32()");
         };
     }

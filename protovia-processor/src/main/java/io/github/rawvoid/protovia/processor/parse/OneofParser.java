@@ -292,15 +292,13 @@ final class OneofParser {
             false,
             payloadType,
             fieldAdapter,
-            0,
-            AdapterSite.ONEOF));
+            0));
     }
 
     private OneofCaseModel selfMessage(TypeElement caseType) {
         CodecRef codec = CodecRef.instance(Names.codecFqcn(env.elements, caseType));
         FieldModel payload = FieldModel.builder()
             .kind(FieldKind.MESSAGE)
-            .protoType(ProtoType.MESSAGE)
             .codec(codec)
             .messageType(caseType)
             .javaType(caseType.asType())

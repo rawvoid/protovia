@@ -61,12 +61,12 @@ Maven:
 <dependency>
   <groupId>io.github.rawvoid</groupId>
   <artifactId>protovia-core</artifactId>
-  <version>1.3.0</version>
+  <version>2.0.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.rawvoid</groupId>
   <artifactId>protovia-processor</artifactId>
-  <version>1.3.0</version>
+  <version>2.0.0</version>
   <scope>provided</scope>
 </dependency>
 ```
@@ -76,8 +76,8 @@ The processor is discovered via `META-INF/services` once it is on the compiler c
 Gradle:
 
 ```kotlin
-implementation("io.github.rawvoid:protovia-core:1.3.0")
-annotationProcessor("io.github.rawvoid:protovia-processor:1.3.0")
+implementation("io.github.rawvoid:protovia-core:2.0.0")
+annotationProcessor("io.github.rawvoid:protovia-processor:2.0.0")
 ```
 
 To mirror generated `.proto` files into a directory for `buf` or other languages, pass `-Aprotovia.protoOut`:
@@ -142,7 +142,7 @@ Generated codecs:
 | `wkt.Int32Value` and the other 8 wrappers                 | wrapper messages                      |                                           |
 | adapted `J` via `@ProtoField(adapter)` / `@ProtoAdapters` | proto scalar of the adapter           |                                           |
 | `List` / `Set` / `Collection` / array (not `byte[]`)      | `repeated`                            | `packed` (default `true` for scalars)     |
-| `Map<K, V>`                                               | `map`                                 | `keyType` / `valueType`                   |
+| `Map<K, V>`                                               | `map`                                 | `keyType` / `valueType`, `keyAdapter` / `valueAdapter` |
 | `Optional<T>`                                             | proto3 `optional T`                   |                                           |
 
 Map keys must be integral, `bool`, or `string`. Field numbers are **required** and must stay stable. Concrete mutable collections/maps with an accessible no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …), sorted/concurrent interfaces (`SortedSet`, `NavigableSet`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`), `byte[][]` (`repeated bytes`), `Map<K, ByteBuffer>`, and `Optional<byte[]>` / `@ProtoField(optional = true) byte[]` are all supported.
@@ -174,7 +174,7 @@ Sort order is Java natural order for `string` / `bool` / signed integers and uns
 
 ## Custom adapters
 
-Map a Java reference type onto an existing proto3 scalar with a `ProtoAdapter`. Built-in opt-in adapters live in `io.github.rawvoid.protovia.adapter`. They are unused unless named in `@ProtoField(adapter)` / `@ProtoAdapters` — **not** well-known types, and they are not registered in `CodecLookup`.
+Map a Java reference type onto an existing proto3 scalar with a `ProtoAdapter`. Built-in opt-in adapters live in `io.github.rawvoid.protovia.adapter`. They are unused unless named in `@ProtoField(adapter / keyAdapter / valueAdapter)` / `@ProtoAdapters` — **not** well-known types, and they are not registered in `CodecLookup`.
 
 ### Built-in adapters
 
@@ -229,7 +229,9 @@ public final class MoneyCentsAdapter implements ProtoAdapter<Money, Long> {
 }
 ```
 
-Adapter discovery precedence (first match wins): field / oneof case → `@ProtoAdapters` on the `@ProtoMessage` → `@ProtoAdapters` on mixin superclasses (near to far) → `@ProtoAdapters` on the leaf type's `package-info` → `@ProtoAdapted(MoneyCentsAdapter.class)` on user-owned type `J` → built-in scalar / WKT mapping.
+Adapter discovery precedence (first match wins): field (`adapter`, or `keyAdapter` / `valueAdapter` for maps) / oneof case → `@ProtoAdapters` on the `@ProtoMessage` → `@ProtoAdapters` on mixin superclasses (near to far) → `@ProtoAdapters` on the leaf type's `package-info` → `@ProtoAdapted(MoneyCentsAdapter.class)` on user-owned type `J` → built-in scalar / WKT mapping.
+
+`Map` fields must use `keyAdapter` / `valueAdapter` rather than `adapter` (allowing independent adapters even for `Map<UUID, UUID>`).
 
 **Field-level override** — only this member becomes `int64`:
 
@@ -468,7 +470,7 @@ Java 21. Interop tests compare Protovia bytes with `protobuf-java` `DynamicMessa
 
 ## Benchmarks
 
-`protovia-bench` compares Protovia against `protobuf-java` **4.36.2 generated** messages (not `DynamicMessage`):
+`protovia-bench` compares Protovia against `protobuf-java` **4.37.1 generated** messages (not `DynamicMessage`):
 
 ```bash
 mvn -pl protovia-bench -am package

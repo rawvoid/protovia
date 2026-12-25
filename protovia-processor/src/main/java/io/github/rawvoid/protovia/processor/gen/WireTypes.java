@@ -47,6 +47,9 @@ final class WireTypes {
             return WireType.LEN;
         }
         FieldModel target = field.kind == FieldKind.REPEATED ? field.element : field;
+        if (target != null && target.kind == FieldKind.ENUM) {
+            return WireType.VARINT;
+        }
         if (target == null || target.kind == FieldKind.MESSAGE || target.protoType == null
             || target.protoType == ProtoType.STRING || target.protoType == ProtoType.BYTES) {
             return WireType.LEN;

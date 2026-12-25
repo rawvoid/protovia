@@ -22,8 +22,7 @@ import io.github.rawvoid.protovia.codec.ProtoAdapter;
 import java.lang.annotation.*;
 
 /**
- * Wire proto scalar produced by a {@link ProtoAdapter}. Must not be
- * {@link ProtoType#AUTO}, {@link ProtoType#ENUM}, or {@link ProtoType#MESSAGE}.
+ * Wire proto scalar produced by a {@link ProtoAdapter}. Must not be {@link ProtoType#AUTO}.
  *
  * @author Rawvoid
  */
@@ -33,8 +32,7 @@ import java.lang.annotation.*;
 public @interface ProtoScalar {
 
     /**
-     * Proto scalar this adapter produces. Must not be {@link ProtoType#AUTO},
-     * {@link ProtoType#ENUM}, or {@link ProtoType#MESSAGE}.
+     * Proto scalar this adapter produces. Must not be {@link ProtoType#AUTO}.
      */
     ProtoType value();
 }

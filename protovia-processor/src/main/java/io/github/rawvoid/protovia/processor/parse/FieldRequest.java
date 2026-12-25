@@ -44,7 +44,6 @@ final class FieldRequest {
     final TypeMirror declaredJavaType;
     final TypeElement fieldAdapter;
     final int number;
-    final AdapterSite site;
 
     FieldRequest(
         Element origin,
@@ -60,8 +59,7 @@ final class FieldRequest {
         boolean javaOptional,
         TypeMirror declaredJavaType,
         TypeElement fieldAdapter,
-        int number,
-        AdapterSite site) {
+        int number) {
         this.origin = origin;
         this.name = name;
         this.type = type;
@@ -76,6 +74,5 @@ final class FieldRequest {
         this.declaredJavaType = declaredJavaType;
         this.fieldAdapter = fieldAdapter;
         this.number = number;
-        this.site = site;
     }
 }
