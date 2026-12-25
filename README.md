@@ -195,7 +195,7 @@ ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
 User untrusted = strict.fromBytes(bytes);
 User untrustedAny = strict.unpack(packed);
 
-// Convenience Class<T> static facade (default ProtoLimits.DEFAULT)
+// Convenience Class<T> static facade (uses each codec's limits(); ProtoLimits.DEFAULT for built-in/generated)
 byte[] b = Protovia.toBytes(user);
 User u = Protovia.fromBytes(b, User.class);
 Protovia.register(ThirdParty.class, thirdPartyCodec);                // fallback for unannotated types only
