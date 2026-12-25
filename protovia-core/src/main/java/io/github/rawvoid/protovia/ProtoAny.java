@@ -17,16 +17,15 @@
 package io.github.rawvoid.protovia;
 
 import io.github.rawvoid.protovia.codec.ProtoCodec;
-import io.github.rawvoid.protovia.wire.ProtoReader;
 
 import java.util.Arrays;
 import java.util.Objects;
 
 /**
  * {@code google.protobuf.Any}: a type URL plus the serialized payload.
- * Global-limit {@code pack}/{@code unpack}/{@code is} live on {@code Protovia} so this
- * value object does not depend on codec lookup or global limits. Use
- * {@link #unpack(ProtoCodec, int, int)} when you need explicit per-call limits.
+ * Pack and unpack via {@link ProtoCodec#pack(Object)}, {@link ProtoCodec#unpack(ProtoAny)}, or
+ * {@link #unpack(ProtoCodec)} (applying per-trust-domain limits via
+ * {@link ProtoCodec#withLimits(ProtoLimits)}).
  *
  * <p>{@code type_url} is {@code type.googleapis.com/<protoFullName>}. The proto
  * full name comes from {@code @ProtoMessage(packageName, name)}, not the Java
@@ -83,18 +82,15 @@ public final class ProtoAny {
     }
 
     /**
-     * Unpacks the payload using {@code codec} and explicit message size and nesting depth limits.
+     * Unpacks the payload using {@code codec} and {@link ProtoCodec#limits()}.
      *
-     * @param codec          codec whose {@link ProtoCodec#protoFullName()} must match this Any
-     * @param maxMessageSize positive byte limit
-     * @param maxDepth       positive nesting limit
+     * @param codec codec whose {@link ProtoCodec#protoFullName()} must match this Any
      * @return decoded payload
+     * @throws ProtoException if this Any does not match {@code codec}
      */
-    public <T> T unpack(ProtoCodec<T> codec, int maxMessageSize, int maxDepth) {
-        if (!is(codec)) {
-            throw new ProtoException("Any type mismatch: " + typeUrl + " is not " + codec.protoFullName());
-        }
-        return codec.readFrom(ProtoReader.of(value, 0, value.length, maxMessageSize, maxDepth));
+    public <T> T unpack(ProtoCodec<T> codec) {
+        Objects.requireNonNull(codec, "codec");
+        return codec.unpack(this);
     }
 
     @Override
@@ -143,6 +139,8 @@ public final class ProtoAny {
      * @return {@code prefix/protoFullName}
      */
     public static String typeUrl(String prefix, String protoFullName) {
+        Objects.requireNonNull(prefix, "prefix");
+        Objects.requireNonNull(protoFullName, "protoFullName");
         return prefix.endsWith("/") ? prefix + protoFullName : prefix + "/" + protoFullName;
     }
 }

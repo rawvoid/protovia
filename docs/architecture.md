@@ -35,19 +35,21 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 
 ## 2. Runtime Entry Points & Codec Lookup
 
+- **`ProtoCodec<T>` & `ProtoLimits`**:
+  - `ProtoCodec<T>` is the primary zero-reflection API: all high-level operations (`toBytes`, `fromBytes`, `fromByteBuffer`, `mergeFrom`, `write`, `read`, `writeDelimited`, `readDelimited`, `pack`, `unpack`) live as default methods delegating to package-private `CodecOperations` (single source of truth). `ProtoCodec` does not reference `Protovia` or `CodecLookup`, ensuring pure static dispatch and complete GraalVM Native Image tree-shaking.
+  - Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) propagate `IOException` directly so transport faults are separated from unchecked wire/limit `ProtoException`s.
+  - Safety limits (default 64 MiB max message size, nesting depth 100) are immutable `ProtoLimits` values applied per trust domain via `codec.withLimits(...)` (backed by non-nesting package-private `BoundedProtoCodec`, which forwards all metadata and optimization hooks and unwraps back to the delegate when reset). There are no global mutable limit setters.
+  - `ProtoCodec.protoFullName()` defaults to `<javaPackage>.<simpleName>` via `Class#getPackageName()`, matching `@ProtoMessage` defaults; `ProtoCodec.mergeFrom(ProtoReader, T)` defaults to throwing `UnsupportedOperationException` (Fail-Fast).
 - **`Protovia`**:
-  - Holds process-wide safety limits (64 MiB max message size, nesting depth 100) in an `AtomicReference<Limits>`, preventing torn concurrent updates. Per-call custom limits are supported directly at the wire layer via `ProtoReader.of(data, offset, length, maxMessageSize, maxDepth)` and `ProtoAny.unpack(codec, maxMessageSize, maxDepth)`.
-  - Exposes the full API surface in both `Class<T>` form (via `CodecLookup`) and direct `ProtoCodec<T>` form (zero reflection, static dispatch, full Native Image tree-shaking): `toBytes`, `fromBytes`, `toByteBuffer`, `fromByteBuffer` (zero-copy for heap buffers, non-mutating position/limit), `mergeFrom` (`byte[]`, `ByteBuffer`, `InputStream`), `write`, `read`, `writeDelimited`, `readDelimited`, `sizeOf`, `pack`, `unpack`, `is`, `register`, and `unregister`.
+  - Compact `Class<T>` static facade delegating to `CodecLookup.get(...)` with `ProtoLimits.DEFAULT` (no duplicate `ProtoCodec` overloads, no `toByteBuffer`, no `Protovia.is`).
 - **`CodecLookup`**:
-  - Resolves `com.example.User` → `com.example.UserProtoCodec.INSTANCE` (nested types: `com.example.Outer$InnerProtoCodec`).
-  - Built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) live in an immutable `BUILTINS` map.
-  - Resolved codecs are cached in a `ClassValue<ProtoCodec<?>>` for lock-free hot reads while still allowing dynamically loaded `ClassLoader`s to be garbage-collected.
-  - Manual overrides registered via `Protovia.register(type, codec)` (symmetric removal via `Protovia.unregister(type)`) live in a separate `OVERRIDES` `ConcurrentHashMap` guarded by a `volatile boolean hasOverrides` fast path (zero map lookup when no override is registered).
+  - Resolves built-in well-known types (`Instant`, `Duration`, `ProtoAny`, and the 9 `wkt.*Value` wrappers) from an immutable `BUILTINS` map and compile-time generated codecs (`com.example.User` → `com.example.UserProtoCodec.INSTANCE`; nested types: `com.example.Outer$InnerProtoCodec`) via a `ClassValue<Object>` cache.
+  - Only `ClassNotFoundException` is cached as a private `NONE` sentinel; `ReflectiveOperationException` and malformed `INSTANCE` fields fail fast with `ProtoException` without poisoning the cache.
+  - Custom fallback codecs for unannotated third-party types registered via `Protovia.register(type, codec)` (removed via `unregister`) live in a separate `CUSTOM` `ConcurrentHashMap` consulted only when `ClassValue` returns `NONE`. Overriding built-in or generated codecs is rejected with `IllegalArgumentException`, eliminating top-level vs. nested dispatch divergence and keeping hot-path reads lock-free with zero volatile override flag.
 - **JPMS module names & generated-code SPI**:
   - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`; `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
-  - Generated-code runtime SPI classes (`runtime.ProtoMaps`, `collect.ProtoLists`, `wire.SizeCache`) require matching `protovia-core` and `protovia-processor` versions.
-- **Static dispatch & `Protovia.register` scope**:
-  - `Protovia.register` overrides top-level `Protovia.*` lookups (including `Protovia.unpack`).
+  - Generated-code runtime SPI classes/methods (`runtime.CodecLookup`, `runtime.ProtoMaps`, `collect.ProtoLists`, `wire.SizeCache`, `ProtoWriter` cache helpers, `UnknownFields.*Excluding`) require matching `protovia-core` and `protovia-processor` versions.
+- **Static dispatch**:
   - Generated parent codecs invoke child `XxxProtoCodec.INSTANCE` statically rather than going through `CodecLookup`.
   - No global aggregated registry class is generated, preserving Gradle Isolating incremental compilation.
 - **`ProtoCodec.protoFullName()`**:
@@ -59,7 +61,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 ## 3. Wire Engine & Hot-Path Design
 
 - **Exact two-pass encoding & `SizeCache`**:
-  - `Protovia.toBytes` runs `computeSize(msg, sizes)` first, allocates an exact-size `byte[]` (or returns a shared `EMPTY_BYTES` singleton when size is `0`), then runs `writeTo(writer, msg)`.
+  - `ProtoCodec.toBytes` (backed by `CodecOperations.toBytes`) runs `computeSize(msg, sizes)` first, allocates an exact-size `byte[]` (or returns a shared `EMPTY_BYTES` singleton when size is `0`), then runs `writeTo(writer, msg)`.
   - `SizeCache` records nested message lengths, packed repeated byte lengths, map entry lengths, and cached deterministic map snapshots in strict pre-order so `writeTo` never recomputes nested sizes.
   - Flat messages (no nested messages, maps, packed repeated fields, message repeated fields, or non-empty-message oneofs) override `ProtoCodec.needsSizeCache()` to return `false`, allowing `toBytes` to pass `SizeCache.NOOP` and avoid allocating a `SizeCache` completely.
   - All codecs are stateless and thread-safe; `ProtoReader`, `ProtoWriter`, and `SizeCache` are single-threaded per operation.

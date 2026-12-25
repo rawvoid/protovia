@@ -319,6 +319,13 @@ class UnknownFieldsTest {
         expected.writeBytes(4, entry1Bytes);
         expected.writeInt32(9, 123);
         assertArrayEquals(expected.toByteArray(), toBytes(captured));
+        byte[] exported = captured.toByteArray();
+        assertArrayEquals(expected.toByteArray(), exported);
+        // Mutating the exported copy must not affect UnknownFields
+        exported[0] ^= (byte) 0xFF;
+        assertArrayEquals(expected.toByteArray(), captured.toByteArray());
+        assertEquals(0, UnknownFields.EMPTY.toByteArray().length);
+        assertSame(UnknownFields.EMPTY.toByteArray(), UnknownFields.EMPTY.toByteArray());
         assertEquals("UnknownFields{" + toBytes(captured).length + " bytes}", captured.toString());
         assertEquals("UnknownFields{0 bytes}", UnknownFields.EMPTY.toString());
 
