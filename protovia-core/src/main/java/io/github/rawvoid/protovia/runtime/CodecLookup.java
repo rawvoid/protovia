@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.wkt.*;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -143,6 +144,9 @@ public final class CodecLookup {
         try {
             Class<?> codecClass = Class.forName(codecName, true, type.getClassLoader());
             Field instance = codecClass.getField("INSTANCE");
+            if (!Modifier.isStatic(instance.getModifiers())) {
+                throw new ProtoException(codecName + ".INSTANCE must be static");
+            }
             Object value = instance.get(null);
             if (!(value instanceof ProtoCodec<?> codec)) {
                 throw new ProtoException(codecName + ".INSTANCE is not a ProtoCodec");

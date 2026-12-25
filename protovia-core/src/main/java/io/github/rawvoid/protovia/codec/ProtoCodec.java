@@ -38,6 +38,13 @@ import java.util.Objects;
  * enables full tree-shaking under GraalVM Native Image. Use {@link #withLimits(ProtoLimits)}
  * or {@link #withLimits(int, int)} to apply isolated per-trust-domain safety limits.
  *
+ * <p>Custom implementations should only implement or override the low-level wire and metadata
+ * hooks ({@link #type()}, {@link #protoFullName()}, {@link #computeSize(Object)},
+ * {@link #computeSize(Object, SizeCache)}, {@link #needsSizeCache()},
+ * {@link #writeTo(ProtoWriter, Object)}, {@link #readFrom(ProtoReader)}, and
+ * {@link #mergeFrom(ProtoReader, Object)}). Do not override the high-level {@code default}
+ * convenience methods, which {@link #withLimits(ProtoLimits)} relies on to enforce limits.
+ *
  * @param <T> entity type this codec reads and writes
  * @author Rawvoid
  */

@@ -35,7 +35,7 @@ For `ByteBuffer` output, use `ByteBuffer.wrap(codec.toBytes(user))`.
 
 ## `Protovia` Static Facade (`Class<T>` Lookup)
 
-`Protovia` provides a compact `Class<T>` convenience facade backed by `CodecLookup` and `ProtoLimits.DEFAULT`.
+`Protovia` provides a compact `Class<T>` convenience facade backed by `CodecLookup`. Each operation uses the resolved codec's `limits()` (`ProtoLimits.DEFAULT` for all built-in and generated codecs, or custom limits if a fallback codec is registered via `Protovia.register(ThirdParty.class, codec.withLimits(...))`).
 
 ```java
 Protovia.sizeOf(user);
@@ -67,6 +67,9 @@ There are no global mutable limit setters. Apply isolated limits per trust domai
 
 ```java
 ProtoLimits gatewayLimits = ProtoLimits.of(1024 * 1024, 32);
+// Or tweak a single dimension from DEFAULT:
+ProtoLimits smallPayload = ProtoLimits.DEFAULT.withMaxMessageSize(1024 * 1024);
+ProtoLimits shallowDepth = smallPayload.withMaxDepth(32);
 
 ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(gatewayLimits);
 // Or inline:
@@ -84,7 +87,7 @@ User s = strict.readDelimited(in);
 
 ## Stream Error Handling (`IOException` vs. `ProtoException`)
 
-- Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so transport failures (EOF/reset/timeout) propagate directly as `IOException`.
+- Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so underlying transport failures (e.g. socket reset, timeout, or stream I/O errors) propagate directly as `IOException`.
 - Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException`.
 - `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing only `ProtoException`).
 

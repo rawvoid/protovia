@@ -93,4 +93,9 @@ final class BoundedProtoCodec<T> implements ProtoCodec<T> {
         }
         return delegate.withLimits(next);
     }
+
+    @Override
+    public String toString() {
+        return "BoundedProtoCodec{delegate=" + delegate + ", limits=" + limits + "}";
+    }
 }

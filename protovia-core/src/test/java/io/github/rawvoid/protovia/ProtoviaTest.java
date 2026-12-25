@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 import io.github.rawvoid.protovia.support.BrokenCodecTarget;
 import io.github.rawvoid.protovia.support.MissingInstanceTarget;
+import io.github.rawvoid.protovia.support.NonStaticInstanceTarget;
 import io.github.rawvoid.protovia.support.User;
 import io.github.rawvoid.protovia.support.UserProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
@@ -211,31 +212,80 @@ class ProtoviaTest {
         assertEquals(ProtoReader.DEFAULT_MAX_DEPTH, ProtoLimits.DEFAULT_MAX_DEPTH);
         assertSame(ProtoLimits.DEFAULT,
             ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(0, 10));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(-1, 10));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(10, 0));
-        assertThrows(IllegalArgumentException.class, () -> new ProtoLimits(10, -5));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(0, 10));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(-1, 10));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(10, 0));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(10, -5));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxMessageSize(0));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxDepth(0));
         assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(0, 10));
         assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(10, 0));
         assertThrows(NullPointerException.class, () -> UserProtoCodec.INSTANCE.withLimits(null));
 
+        // ProtoLimits withers, equality, hashCode, and toString
+        assertSame(ProtoLimits.DEFAULT, ProtoLimits.DEFAULT.withMaxMessageSize(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE));
+        assertSame(ProtoLimits.DEFAULT, ProtoLimits.DEFAULT.withMaxDepth(ProtoLimits.DEFAULT_MAX_DEPTH));
+        ProtoLimits customSize = ProtoLimits.DEFAULT.withMaxMessageSize(1024);
+        assertEquals(1024, customSize.maxMessageSize());
+        assertEquals(ProtoLimits.DEFAULT_MAX_DEPTH, customSize.maxDepth());
+        ProtoLimits customBoth = customSize.withMaxDepth(16);
+        assertEquals(ProtoLimits.of(1024, 16), customBoth);
+        assertEquals(ProtoLimits.of(1024, 16).hashCode(), customBoth.hashCode());
+        assertEquals("ProtoLimits{maxMessageSize=1024, maxDepth=16}", customBoth.toString());
+        assertSame(ProtoLimits.DEFAULT,
+            customBoth.withMaxMessageSize(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE).withMaxDepth(ProtoLimits.DEFAULT_MAX_DEPTH));
+
         // Same limits returns this; changing back to default unwraps to original delegate
         assertSame(UserProtoCodec.INSTANCE, UserProtoCodec.INSTANCE.withLimits(ProtoLimits.DEFAULT));
-        ProtoLimits small = new ProtoLimits(4, 100);
+        ProtoLimits small = ProtoLimits.of(4, 100);
         ProtoCodec<User> strictUser = UserProtoCodec.INSTANCE.withLimits(small);
         assertNotSame(UserProtoCodec.INSTANCE, strictUser);
         assertEquals(small, strictUser.limits());
+        assertTrue(strictUser.toString().startsWith("BoundedProtoCodec{delegate="));
+        assertTrue(strictUser.toString().contains(small.toString()));
         assertSame(strictUser, strictUser.withLimits(small));
         assertSame(strictUser, strictUser.withLimits(4, 100));
         assertSame(UserProtoCodec.INSTANCE, strictUser.withLimits(ProtoLimits.DEFAULT));
 
         // Re-wrapping produces a flat wrapper that forwards all metadata & optimization hooks
         ProtoCodec<User> rebounded = strictUser.withLimits(1024, 2);
-        assertEquals(new ProtoLimits(1024, 2), rebounded.limits());
+        assertEquals(ProtoLimits.of(1024, 2), rebounded.limits());
         assertSame(User.class, rebounded.type());
         assertEquals(UserProtoCodec.INSTANCE.protoFullName(), rebounded.protoFullName());
         assertEquals(UserProtoCodec.INSTANCE.needsSizeCache(), rebounded.needsSizeCache());
         assertSame(UserProtoCodec.INSTANCE, rebounded.withLimits(ProtoLimits.DEFAULT));
+
+        // Custom codec with non-default own limits unwraps back cleanly to itself
+        ProtoLimits customDefault = ProtoLimits.of(32, 8);
+        ProtoCodec<Node> nonDefaultBase = new ProtoCodec<>() {
+            @Override
+            public Class<Node> type() {
+                return Node.class;
+            }
+
+            @Override
+            public ProtoLimits limits() {
+                return customDefault;
+            }
+
+            @Override
+            public int computeSize(Node value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Node value) {
+            }
+
+            @Override
+            public Node readFrom(ProtoReader reader) {
+                return new Node(null);
+            }
+        };
+        assertSame(nonDefaultBase, nonDefaultBase.withLimits(customDefault));
+        ProtoCodec<Node> wrappedDefault = nonDefaultBase.withLimits(ProtoLimits.DEFAULT);
+        assertEquals(ProtoLimits.DEFAULT, wrappedDefault.limits());
+        assertSame(nonDefaultBase, wrappedDefault.withLimits(customDefault));
 
         // Size limit: 7-byte payload rejected when maxMessageSize=4, allowed at default
         User user = new User();
@@ -267,7 +317,7 @@ class ProtoviaTest {
         assertEquals(depth4, NodeCodec.INSTANCE.fromBytes(depth4Bytes));
 
         // BoundedProtoCodec respects delegate's custom withLimits() override
-        ProtoLimits cap = new ProtoLimits(8, 8);
+        ProtoLimits cap = ProtoLimits.of(8, 8);
         ProtoCodec<Node> customOverride = new ProtoCodec<>() {
             @Override
             public Class<Node> type() {
@@ -291,14 +341,14 @@ class ProtoviaTest {
             @Override
             public ProtoCodec<Node> withLimits(ProtoLimits limits) {
                 if (limits.maxMessageSize() > 16) {
-                    return ProtoCodec.super.withLimits(new ProtoLimits(16, limits.maxDepth()));
+                    return ProtoCodec.super.withLimits(ProtoLimits.of(16, limits.maxDepth()));
                 }
                 return ProtoCodec.super.withLimits(limits);
             }
         };
         ProtoCodec<Node> first = customOverride.withLimits(cap);
-        ProtoCodec<Node> second = first.withLimits(new ProtoLimits(999, 5));
-        assertEquals(new ProtoLimits(16, 5), second.limits());
+        ProtoCodec<Node> second = first.withLimits(ProtoLimits.of(999, 5));
+        assertEquals(ProtoLimits.of(16, 5), second.limits());
 
         // Null limits() from buggy custom codec fails fast with NPE
         ProtoCodec<Node> nullLimitsCodec = new ProtoCodec<>() {
@@ -845,6 +895,11 @@ class ProtoviaTest {
         assertInstanceOf(NoSuchFieldException.class, missingInstance.getCause());
         assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
 
+        // Non-static INSTANCE field throws ProtoException instead of raw NullPointerException, never cached as NONE
+        ProtoException nonStatic = assertThrows(ProtoException.class, () -> CodecLookup.get(NonStaticInstanceTarget.class));
+        assertTrue(nonStatic.getMessage().contains("INSTANCE must be static"));
+        assertThrows(ProtoException.class, () -> CodecLookup.get(NonStaticInstanceTarget.class));
+
         CodecLookup.register(TempType.class, tempCodec);
         assertSame(tempCodec, CodecLookup.get(TempType.class));
         CodecLookup.clear();
@@ -1121,6 +1176,66 @@ class ProtoviaTest {
         ProtoAny customPacked = codec.pack(item, "type.example.com");
         assertEquals("type.example.com/demo.DirectItem", customPacked.typeUrl());
         assertEquals(item, codec.unpack(customPacked));
+
+        ProtoAny trailingSlashPacked = codec.pack(item, "type.example.com/");
+        assertEquals("type.example.com/demo.DirectItem", trailingSlashPacked.typeUrl());
+        assertEquals(item, codec.unpack(trailingSlashPacked));
+
+        // Direct ProtoCodec null-argument checks
+        assertThrows(NullPointerException.class, () -> codec.toBytes(null));
+        assertThrows(NullPointerException.class, () -> codec.fromBytes(null));
+        assertThrows(NullPointerException.class, () -> codec.fromBytes(null, 0, 0));
+        assertThrows(NullPointerException.class, () -> codec.fromByteBuffer(null));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom((byte[]) null, base));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom(bytes, null));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom((byte[]) null, 0, 0, base));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom(bytes, 0, 0, null));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom((ByteBuffer) null, base));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom(heap, null));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom((InputStream) null, base));
+        assertThrows(NullPointerException.class, () -> codec.mergeFrom(new ByteArrayInputStream(bytes), null));
+        assertThrows(NullPointerException.class, () -> codec.write(null, item));
+        assertThrows(NullPointerException.class, () -> codec.write(out, null));
+        assertThrows(NullPointerException.class, () -> codec.read(null));
+        assertThrows(NullPointerException.class, () -> codec.writeDelimited(null, item));
+        assertThrows(NullPointerException.class, () -> codec.writeDelimited(out, null));
+        assertThrows(NullPointerException.class, () -> codec.readDelimited(null));
+        assertThrows(NullPointerException.class, () -> codec.pack(null));
+        assertThrows(NullPointerException.class, () -> codec.pack(item, null));
+        assertThrows(NullPointerException.class, () -> codec.unpack(null));
+
+        // Negative computed size fails fast with ProtoException
+        ProtoCodec<DirectItem> negativeSize = new ProtoCodec<>() {
+            @Override
+            public Class<DirectItem> type() {
+                return DirectItem.class;
+            }
+
+            @Override
+            public int computeSize(DirectItem value) {
+                return -1;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, DirectItem value) {
+            }
+
+            @Override
+            public DirectItem readFrom(ProtoReader reader) {
+                return new DirectItem("", 0);
+            }
+        };
+        ProtoException negEx = assertThrows(ProtoException.class, () -> negativeSize.toBytes(item));
+        assertTrue(negEx.getMessage().contains("negative computed size"));
+
+        // Protovia honors limits() configured on a registered fallback codec
+        Protovia.register(DirectItem.class, codec.withLimits(4, 16));
+        try {
+            assertThrows(ProtoException.class, () -> Protovia.toBytes(item));
+            assertThrows(ProtoException.class, () -> Protovia.fromBytes(bytes, DirectItem.class));
+        } finally {
+            Protovia.unregister(DirectItem.class);
+        }
 
         assertTrue(bytes.length > 4);
         ProtoCodec<DirectItem> tiny = codec.withLimits(4, 2);
