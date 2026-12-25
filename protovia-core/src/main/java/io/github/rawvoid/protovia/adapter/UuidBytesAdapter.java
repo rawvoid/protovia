@@ -26,7 +26,7 @@ import java.util.UUID;
 /**
  * Opt-in {@link UUID} as proto3 {@code bytes} (16 bytes in big-endian network byte order).
  * Pairs with {@link UuidStringAdapter} when compact binary representation is preferred.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

@@ -26,7 +26,7 @@ import java.time.Year;
 
 /**
  * Opt-in {@link Year} as proto3 {@code int32} integer value (e.g. 2026).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

@@ -25,7 +25,7 @@ import java.time.Duration;
 
 /**
  * Opt-in {@link Duration} as proto3 {@code int64} nanoseconds. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Supports durations up to ±292 years. Throws {@link ProtoException}
  * if the duration exceeds the 64-bit nanosecond range.

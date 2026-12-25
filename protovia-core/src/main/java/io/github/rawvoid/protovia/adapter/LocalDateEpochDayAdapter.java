@@ -25,7 +25,7 @@ import java.time.LocalDate;
 
 /**
  * Opt-in {@link LocalDate} as proto3 {@code int32} epoch day. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. Not a well-known type.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. Not a well-known type.
  *
  * @author Rawvoid
  */

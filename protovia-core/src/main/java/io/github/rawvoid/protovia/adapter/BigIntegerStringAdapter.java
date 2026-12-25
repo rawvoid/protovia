@@ -25,7 +25,7 @@ import java.math.BigInteger;
 
 /**
  * Opt-in {@link BigInteger} as proto3 {@code string} formatted in base 10.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

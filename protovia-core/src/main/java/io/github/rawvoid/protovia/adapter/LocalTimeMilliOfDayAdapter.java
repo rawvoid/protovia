@@ -27,7 +27,7 @@ import java.time.temporal.ChronoField;
 /**
  * Opt-in {@link LocalTime} as proto3 {@code int32} millisecond of day (0 to 86,399,999).
  * Fits comfortably within standard signed 32-bit integer range.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-millisecond (nanosecond) precision.
  *

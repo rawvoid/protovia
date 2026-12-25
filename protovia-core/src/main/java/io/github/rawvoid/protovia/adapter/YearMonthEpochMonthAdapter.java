@@ -26,7 +26,7 @@ import java.time.YearMonth;
 /**
  * Opt-in {@link YearMonth} as proto3 {@code int32} 0-based epoch month (1970-01 is 23640).
  * Calculates month count from year 0: {@code year * 12 + (month - 1)}.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

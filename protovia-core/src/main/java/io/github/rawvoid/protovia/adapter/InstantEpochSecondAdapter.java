@@ -26,7 +26,7 @@ import java.time.Instant;
 
 /**
  * Opt-in {@link Instant} as proto3 {@code int64} epoch second. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-second (millisecond and nanosecond) precision.
  *

@@ -26,7 +26,7 @@ import java.time.ZoneOffset;
 
 /**
  * Opt-in {@link ZoneOffset} as proto3 {@code int32} total seconds offset from UTC (e.g. +28800 for +08:00).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

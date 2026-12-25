@@ -25,7 +25,7 @@ import java.time.Instant;
 
 /**
  * Opt-in {@link Instant} as proto3 {@code int64} epoch milli. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. The default mapping
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. The default mapping
  * remains {@code google.protobuf.Timestamp}.
  *
  * @author Rawvoid

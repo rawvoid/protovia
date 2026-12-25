@@ -271,14 +271,14 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.DetMaps", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters(KeyAdapter.class)
+                    @ProtoUseAdapters(KeyAdapter.class)
                     public class DetMaps {
                       @ProtoField(number = 1) @ProtoDeterministic public Map<String, Integer> plain;
                       @ProtoField(number = 2) @ProtoDeterministic public Map<UUID, Integer> adapted;
@@ -1078,7 +1078,7 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.Holder", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import io.github.rawvoid.protovia.wkt.Int32Value;
@@ -1086,7 +1086,7 @@ class CodecOptimizationProcessorTest {
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters(UuidString.class)
+                    @ProtoUseAdapters(UuidString.class)
                     public class Holder {
                       @ProtoField(number = 1) public Map<String, Item> items;
                       @ProtoField(number = 2) public Map<UUID, Item> adaptedItems;
@@ -1168,14 +1168,14 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.Holder", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import java.nio.ByteBuffer;
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters({UuidString.class, LabelBytes.class})
+                    @ProtoUseAdapters({UuidString.class, LabelBytes.class})
                     public class Holder {
                       @ProtoField(number = 1) public Map<String, byte[]> raw;
                       @ProtoField(number = 2) public Map<String, ByteBuffer> buffers;

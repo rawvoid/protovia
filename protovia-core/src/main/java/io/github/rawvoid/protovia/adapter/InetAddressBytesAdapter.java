@@ -26,7 +26,7 @@ import java.net.UnknownHostException;
 
 /**
  * Opt-in {@link InetAddress} as proto3 {@code bytes} (4 bytes for IPv4, 16 bytes for IPv6 in network byte order).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

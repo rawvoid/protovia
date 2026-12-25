@@ -25,7 +25,7 @@ import java.util.UUID;
 
 /**
  * Opt-in {@link UUID} as proto3 {@code string} (canonical 36-char form). Unused
- * unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

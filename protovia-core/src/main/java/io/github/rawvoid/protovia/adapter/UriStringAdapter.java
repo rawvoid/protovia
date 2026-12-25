@@ -25,7 +25,7 @@ import java.net.URI;
 
 /**
  * Opt-in {@link URI} as proto3 {@code string} formatted according to RFC 3986.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

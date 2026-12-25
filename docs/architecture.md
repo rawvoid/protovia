@@ -105,7 +105,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
    - Flattens non-`@ProtoMessage` superclasses (MappedSuperclass) via `Types.asMemberOf` (specializing generic bases; rejecting raw/wildcard bases, `@ProtoMessage` superclasses, interface mixins, and any number / proto-name / Java-property collision).
    - Enforces explicit field numbers in `[1, 536870911]` excluding `[19000, 19999]`, plus `@ProtoReserved` number/range/name checks.
 3. **`FieldResolver` / `OneofParser` / `AdapterResolver` / `TypeEnv` / `ConstructionResolver`**:
-   - Resolves adapters in strict precedence (highest to lowest): field (`adapter`, or `keyAdapter` / `valueAdapter` for maps) / oneof case → leaf `@ProtoMessage` `@ProtoAdapters` → mixin superclasses (near to far) → leaf `package-info` `@ProtoAdapters` → `@ProtoAdapted` on `J` → built-in WKT/scalar mapping.
+   - Resolves adapters in strict precedence (highest to lowest): field (`adapter`, or `keyAdapter` / `valueAdapter` for maps) / oneof case → leaf `@ProtoMessage` `@ProtoUseAdapters` → mixin superclasses (near to far) → leaf `package-info` `@ProtoUseAdapters` → `@ProtoAdapted` on `J` → built-in WKT/scalar mapping.
    - Resolves `@ProtoOneof.Case` solely from member annotations (`sealed`/`permits` is optional syntax sugar only), enforcing non-overlapping case types and throwing `ProtoException` on unmatched runtime values.
    - Binds immutable construction paths in order: `@ProtoCreator` → `@ProtoBuilder` → `builder()`/`build()` → accessible all-args constructor/factory. Without `-parameters`, positional binding is allowed only when parameter-to-field type assignment is unambiguous (rejecting silent cross-position swaps).
 

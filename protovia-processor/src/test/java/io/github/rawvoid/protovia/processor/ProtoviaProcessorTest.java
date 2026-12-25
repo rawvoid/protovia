@@ -2302,12 +2302,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Person {",
                     "  @ProtoField(number = 1) public LocalDate birth;",
                     "  @ProtoField(number = 2) public LocalDate hired;",
@@ -2337,12 +2337,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Person {",
                     "  @ProtoField(number = 1) public LocalDate birth;",
                     "  @ProtoField(number = 2, adapter = LocalDateIso.class) public LocalDate hired;",
@@ -2367,12 +2367,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Person {",
                     "  @ProtoField(number = 1) public LocalDate birth;",
                     "}"));
@@ -2392,12 +2392,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Event",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.Instant;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(InstantEpochMilli.class)",
+                    "@ProtoUseAdapters(InstantEpochMilli.class)",
                     "public class Event {",
                     "  @ProtoField(number = 1) public Instant created;",
                     "  @ProtoField(number = 2) public Instant updated;",
@@ -2443,11 +2443,11 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Counter",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(AlwaysWriteInt.class)",
+                    "@ProtoUseAdapters(AlwaysWriteInt.class)",
                     "public class Counter {",
                     "  @ProtoField(number = 1) public Integer count;",
                     "}"));
@@ -2572,7 +2572,7 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void duplicateJavaTypeInProtoAdaptersIsE13() {
+    void duplicateJavaTypeInProtoUseAdaptersIsE13() {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -2581,12 +2581,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage",
-                    "@ProtoAdapters({LocalDateEpochDay.class, LocalDateIso.class})",
+                    "@ProtoUseAdapters({LocalDateEpochDay.class, LocalDateIso.class})",
                     "public class Person {",
                     "  @ProtoField(number = 1) public LocalDate birth;",
                     "}"));
@@ -2602,9 +2602,9 @@ class ProtoviaProcessorTest {
                 uuidAdapter(),
                 JavaFileObjects.forSourceLines(
                     "demo.package-info",
-                    "@ProtoAdapters({LocalDateEpochDay.class, UuidString.class})",
+                    "@ProtoUseAdapters({LocalDateEpochDay.class, UuidString.class})",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;"),
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;"),
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
@@ -2637,14 +2637,14 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Holder",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "import java.util.Map;",
                     "import java.util.UUID;",
                     "@ProtoMessage",
-                    "@ProtoAdapters({UuidString.class, LocalDateEpochDay.class})",
+                    "@ProtoUseAdapters({UuidString.class, LocalDateEpochDay.class})",
                     "public class Holder {",
                     "  @ProtoField(number = 1) public Map<UUID, LocalDate> ids;",
                     "}"));
@@ -2684,13 +2684,13 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Holder",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "import java.util.Map;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Holder {",
                     "  @ProtoField(number = 1, adapter = UuidString.class)",
                     "  public Map<String, LocalDate> dates;",
@@ -2709,12 +2709,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Person",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "@ProtoMessage",
-                    "@ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Person {",
                     "  @ProtoField(number = 1, adapter = UuidString.class) public LocalDate birthDate;",
                     "}"));
@@ -2783,7 +2783,7 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void mapSideAdapterOverridesWhileOtherSideInheritsProtoAdapters() {
+    void mapSideAdapterOverridesWhileOtherSideInheritsProtoUseAdapters() {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -2792,12 +2792,12 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Holder",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.util.Map;",
                     "import java.util.UUID;",
-                    "@ProtoMessage @ProtoAdapters(UuidString.class)",
+                    "@ProtoMessage @ProtoUseAdapters(UuidString.class)",
                     "public class Holder {",
                     "  @ProtoField(number = 1, valueAdapter = UuidBytes.class)",
                     "  public Map<UUID, UUID> links;",
@@ -2815,7 +2815,7 @@ class ProtoviaProcessorTest {
 
     @Test
     void mapKeyAndValueAdaptersValidateSideAndContainer() {
-        // Mismatched keyAdapter must not fall through to @ProtoAdapters
+        // Mismatched keyAdapter must not fall through to @ProtoUseAdapters
         Compilation badKey = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -2824,20 +2824,20 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Holder",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "import java.util.Map;",
                     "import java.util.UUID;",
-                    "@ProtoMessage @ProtoAdapters(UuidString.class)",
+                    "@ProtoMessage @ProtoUseAdapters(UuidString.class)",
                     "public class Holder {",
                     "  @ProtoField(number = 1, keyAdapter = LocalDateEpochDay.class)",
                     "  public Map<UUID, String> bad;",
                     "}"));
         assertThat(badKey).hadErrorContaining("handles LocalDate, not UUID");
 
-        // Mismatched valueAdapter must not fall through to @ProtoAdapters
+        // Mismatched valueAdapter must not fall through to @ProtoUseAdapters
         Compilation badVal = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
@@ -2846,13 +2846,13 @@ class ProtoviaProcessorTest {
                 JavaFileObjects.forSourceLines(
                     "demo.Holder",
                     "package demo;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
                     "import java.time.LocalDate;",
                     "import java.util.Map;",
                     "import java.util.UUID;",
-                    "@ProtoMessage @ProtoAdapters(LocalDateEpochDay.class)",
+                    "@ProtoMessage @ProtoUseAdapters(LocalDateEpochDay.class)",
                     "public class Holder {",
                     "  @ProtoField(number = 1, valueAdapter = UuidString.class)",
                     "  public Map<String, LocalDate> bad;",
@@ -3358,7 +3358,7 @@ class ProtoviaProcessorTest {
                     "demo.CollidingPublicPojo",
                     "package demo;",
                     "import io.github.rawvoid.protovia.UnknownFields;",
-                    "import io.github.rawvoid.protovia.annotation.ProtoAdapters;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;",
                     "import io.github.rawvoid.protovia.annotation.ProtoDeterministic;",
                     "import io.github.rawvoid.protovia.annotation.ProtoField;",
                     "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
@@ -3369,7 +3369,7 @@ class ProtoviaProcessorTest {
                     "import java.util.Map;",
                     "import java.util.UUID;",
                     "@ProtoMessage",
-                    "@ProtoAdapters({LocalDateEpochDay.class, UuidString.class})",
+                    "@ProtoUseAdapters({LocalDateEpochDay.class, UuidString.class})",
                     "public class CollidingPublicPojo {",
                     "  @ProtoField(number = 1) public String value;",
                     "  @ProtoField(number = 2) public int size;",

@@ -25,7 +25,7 @@ import java.time.LocalTime;
 
 /**
  * Opt-in {@link LocalTime} as proto3 {@code int32} second of day (0 to 86,399).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-second precision.
  *

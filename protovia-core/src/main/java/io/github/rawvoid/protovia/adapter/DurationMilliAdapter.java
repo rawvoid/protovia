@@ -25,7 +25,7 @@ import java.time.Duration;
 
 /**
  * Opt-in {@link Duration} as proto3 {@code int64} millis. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. The default mapping
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. The default mapping
  * remains {@code google.protobuf.Duration}.
  *
  * @author Rawvoid
