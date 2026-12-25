@@ -60,7 +60,7 @@ public final class UserProtoCodec extends ProtoCodec<User> {
         if (tags != null) {
             for (String tag : tags) {
                 if (tag == null) {
-                    throw new ProtoException("null element in field tags");
+                    throw ProtoException.encodeError("null element in field tags");
                 }
                 size += CodedSize.string(3, tag);
             }
@@ -96,7 +96,7 @@ public final class UserProtoCodec extends ProtoCodec<User> {
         if (tags != null) {
             for (String tag : tags) {
                 if (tag == null) {
-                    throw new ProtoException("null element in field tags");
+                    throw ProtoException.encodeError("null element in field tags");
                 }
                 writer.writeString(3, tag);
             }
@@ -147,7 +147,7 @@ public final class UserProtoCodec extends ProtoCodec<User> {
 
     private static int mapEntrySize(int fieldNumber, String key, Integer value) {
         if (key == null || value == null) {
-            throw new ProtoException("map entry cannot contain null");
+            throw ProtoException.encodeError("map entry cannot contain null");
         }
         int entry = 0;
         if (!key.isEmpty()) {
@@ -161,7 +161,7 @@ public final class UserProtoCodec extends ProtoCodec<User> {
 
     private static void writeMapEntry(ProtoWriter writer, int fieldNumber, String key, Integer value) {
         if (key == null || value == null) {
-            throw new ProtoException("map entry cannot contain null");
+            throw ProtoException.encodeError("map entry cannot contain null");
         }
         int entry = 0;
         if (!key.isEmpty()) {

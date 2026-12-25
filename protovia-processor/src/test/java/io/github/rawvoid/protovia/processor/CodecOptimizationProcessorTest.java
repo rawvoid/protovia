@@ -909,6 +909,8 @@ class CodecOptimizationProcessorTest {
         assertTrue(oneofSrc.contains("_writeTo_0("));
         assertTrue(oneofSrc.contains("_readChunk_0("));
         assertTrue(oneofSrc.contains("_collectExcludedEnums_0("));
+        assertFalse(oneofSrc.contains("needsSizeCache()"));
+        assertFalse(oneofSrc.contains("SizeCache"));
         assertAllMethodsUnderLimit(compilation, "demo/EnumOneof40PojoProtoCodec.class");
 
         String enumArrSrc = generated(compilation, "demo.EnumArray26AccessorPojoProtoCodec");

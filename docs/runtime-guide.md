@@ -90,7 +90,7 @@ User s = strict.readDelimited(in);
 - Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so underlying transport failures (e.g. socket reset, timeout, or stream I/O errors) propagate directly as `IOException`.
 - Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException` with a non-null `kind()` (`WIRE_FORMAT`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
 - Programming argument errors (`ProtoReader` bad slices, `ProtoWriter.of(negative)`, `Utf8` bad slices, and pre-tag nulls on `ProtoWriter`) throw standard JDK exceptions (`NullPointerException`, `IndexOutOfBoundsException`, `IllegalArgumentException`).
-- `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing only `ProtoException`).
+- `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing `ProtoException` or standard JDK argument exceptions, never `IOException`).
 
 ## `ProtoAny` Notes
 

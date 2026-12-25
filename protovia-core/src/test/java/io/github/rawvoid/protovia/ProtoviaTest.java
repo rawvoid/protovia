@@ -1245,29 +1245,43 @@ class ProtoviaTest {
             }
         };
         ProtoException negEx = assertThrows(ProtoException.class, () -> negativeSize.toBytes(item));
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, negEx.kind());
         assertTrue(negEx.getMessage().contains("negative computed size"));
 
         // Protovia honors limits() configured on a registered fallback codec
         Protovia.register(DirectItem.class, codec.withLimits(4, 16));
         try {
-            assertThrows(ProtoException.class, () -> Protovia.toBytes(item));
-            assertThrows(ProtoException.class, () -> Protovia.fromBytes(bytes, DirectItem.class));
+            assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+                assertThrows(ProtoException.class, () -> Protovia.toBytes(item)).kind());
+            assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+                assertThrows(ProtoException.class, () -> Protovia.fromBytes(bytes, DirectItem.class)).kind());
         } finally {
             Protovia.unregister(DirectItem.class);
         }
 
         assertTrue(bytes.length > 4);
         ProtoCodec<DirectItem> tiny = codec.withLimits(4, 2);
-        assertThrows(ProtoException.class, () -> tiny.toBytes(item));
-        assertThrows(ProtoException.class, () -> tiny.fromBytes(bytes));
-        assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(direct));
-        assertThrows(ProtoException.class, () -> tiny.mergeFrom(bytes, new DirectItem("", 0)));
-        assertThrows(ProtoException.class, () -> tiny.write(new ByteArrayOutputStream(), item));
-        assertThrows(ProtoException.class, () -> tiny.read(new ByteArrayInputStream(bytes)));
-        assertThrows(ProtoException.class, () -> tiny.writeDelimited(new ByteArrayOutputStream(), item));
-        assertThrows(ProtoException.class, () -> tiny.readDelimited(new ByteArrayInputStream(delimited.toByteArray())));
-        assertThrows(ProtoException.class, () -> tiny.pack(item));
-        assertThrows(ProtoException.class, () -> tiny.unpack(packed));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.toBytes(item)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromBytes(bytes)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(direct)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.mergeFrom(bytes, new DirectItem("", 0))).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.write(new ByteArrayOutputStream(), item)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.read(new ByteArrayInputStream(bytes))).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.writeDelimited(new ByteArrayOutputStream(), item)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class,
+                () -> tiny.readDelimited(new ByteArrayInputStream(delimited.toByteArray()))).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.pack(item)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.unpack(packed)).kind());
     }
 
     @Test

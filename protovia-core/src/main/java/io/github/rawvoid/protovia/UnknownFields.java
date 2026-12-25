@@ -112,7 +112,6 @@ public final class UnknownFields {
     }
 
     private void writeToExcluding(ProtoWriter writer, int[] excludedFieldNumbers, int count) {
-        Objects.requireNonNull(writer, "writer");
         validateExcluded(excludedFieldNumbers, count);
         if (bytes.length == 0) {
             return;
