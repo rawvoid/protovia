@@ -2628,7 +2628,7 @@ class ProtoviaProcessorTest {
     }
 
     @Test
-    void protoAdaptersAdaptMapKeyAndValueWithWireLocals() throws Exception {
+    void protoUseAdaptersAdaptMapKeyAndValueWithWireLocals() throws Exception {
         Compilation compilation = javac()
             .withProcessors(new ProtoviaProcessor())
             .compile(
