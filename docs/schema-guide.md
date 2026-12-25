@@ -22,7 +22,7 @@ This guide covers Protovia's type mapping, entity modeling rules, presence and c
 | `java.time.Duration` | `google.protobuf.Duration` | |
 | `ProtoAny` | `google.protobuf.Any` | |
 | `wkt.Int32Value` and the other 8 wrappers | wrapper messages | |
-| adapted `J` via `@ProtoField(adapter)` / `@ProtoAdapters` | proto scalar of the adapter | |
+| adapted `J` via `@ProtoField(adapter)` / `@ProtoUseAdapters` | proto scalar of the adapter | |
 | `List` / `Set` / `Collection` / array (not `byte[]`) | `repeated` | `packed` (default `true` for packable scalars & enums) |
 | `Map<K, V>` | `map` | `keyType` / `valueType`, `keyAdapter` / `valueAdapter` |
 | `Optional<T>` | proto3 `optional T` | |

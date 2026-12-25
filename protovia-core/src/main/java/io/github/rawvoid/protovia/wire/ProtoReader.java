@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 
 import java.lang.invoke.MethodHandles;
@@ -32,8 +33,6 @@ import java.util.Objects;
  */
 public final class ProtoReader {
 
-    public static final int DEFAULT_MAX_MESSAGE_SIZE = 64 * 1024 * 1024;
-    public static final int DEFAULT_MAX_DEPTH = 100;
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
@@ -41,6 +40,7 @@ public final class ProtoReader {
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final byte[] buffer;
+    private final ProtoLimits limits;
     private final int maxMessageSize;
     private final int maxDepth;
     private int pos;
@@ -48,60 +48,75 @@ public final class ProtoReader {
     private int lastTag;
     private int depth;
 
-    private ProtoReader(byte[] data, int offset, int length, int maxMessageSize, int maxDepth, int depth) {
+    private ProtoReader(byte[] data, int offset, int length, ProtoLimits limits, int depth) {
         Objects.requireNonNull(data, "data");
-        if (maxMessageSize <= 0) {
-            throw new IllegalArgumentException("maxMessageSize must be positive: " + maxMessageSize);
-        }
-        if (maxDepth <= 0) {
-            throw new IllegalArgumentException("maxDepth must be positive: " + maxDepth);
-        }
-        if (offset < 0 || length < 0 || offset > data.length || length > data.length - offset) {
-            throw new ProtoException("invalid slice offset=" + offset + " length=" + length);
-        }
+        Objects.requireNonNull(limits, "limits");
+        Objects.checkFromIndexSize(offset, length, data.length);
+        int maxMessageSize = limits.maxMessageSize();
         if (length > maxMessageSize) {
-            throw new ProtoException("message exceeds max size " + maxMessageSize);
+            throw ProtoException.limitExceeded("message exceeds max size " + maxMessageSize);
         }
         this.buffer = data;
         this.pos = offset;
         this.currentLimit = offset + length;
+        this.limits = limits;
         this.maxMessageSize = maxMessageSize;
-        this.maxDepth = maxDepth;
+        this.maxDepth = limits.maxDepth();
         this.depth = depth;
     }
 
     public static ProtoReader of(byte[] data) {
         Objects.requireNonNull(data, "data");
-        return new ProtoReader(data, 0, data.length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH, 0);
+        return new ProtoReader(data, 0, data.length, ProtoLimits.DEFAULT, 0);
+    }
+
+    /**
+     * Creates a reader over {@code data} with explicit safety limits.
+     *
+     * @param data   backing buffer
+     * @param limits safety limits for this reader and nested fields
+     * @return reader over {@code data}
+     */
+    public static ProtoReader of(byte[] data, ProtoLimits limits) {
+        Objects.requireNonNull(data, "data");
+        return new ProtoReader(data, 0, data.length, limits, 0);
     }
 
     public static ProtoReader of(byte[] data, int offset, int length) {
-        return new ProtoReader(data, offset, length, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH, 0);
+        return new ProtoReader(data, offset, length, ProtoLimits.DEFAULT, 0);
     }
 
     /**
      * Creates a reader over {@code data[offset..offset+length)} with explicit safety limits.
      *
-     * @param data           backing buffer
-     * @param offset         start index
-     * @param length         number of bytes that belong to this message
-     * @param maxMessageSize cap on this slice and on nested length-delimited fields
-     * @param maxDepth       cap on nested message / group depth
+     * @param data   backing buffer
+     * @param offset start index
+     * @param length number of bytes that belong to this message
+     * @param limits cap on this slice, nested length-delimited fields, and nesting depth
+     * @return reader over the slice
+     * @throws IndexOutOfBoundsException if {@code offset} or {@code length} is out of bounds
      */
-    public static ProtoReader of(byte[] data, int offset, int length, int maxMessageSize, int maxDepth) {
-        return new ProtoReader(data, offset, length, maxMessageSize, maxDepth, 0);
+    public static ProtoReader of(byte[] data, int offset, int length, ProtoLimits limits) {
+        return new ProtoReader(data, offset, length, limits, 0);
     }
 
     /**
-     * Creates a reader over {@code data} inheriting this reader's {@link #maxMessageSize()},
-     * {@link #maxDepth()}, and current nesting depth.
+     * Creates a reader over {@code data} inheriting this reader's {@link #limits()}
+     * and current nesting depth.
      *
      * @param data bytes to decode
      * @return sub-reader over {@code data}
      */
     public ProtoReader subReader(byte[] data) {
         Objects.requireNonNull(data, "data");
-        return new ProtoReader(data, 0, data.length, maxMessageSize, maxDepth, depth);
+        return new ProtoReader(data, 0, data.length, limits, depth);
+    }
+
+    /**
+     * @return safety limits enforced by this reader
+     */
+    public ProtoLimits limits() {
+        return limits;
     }
 
     public int maxMessageSize() {
@@ -157,9 +172,9 @@ public final class ProtoReader {
                 skipRaw(length);
             }
             case WireType.START_GROUP -> skipGroup(WireType.fieldNumber(tag));
-            case WireType.END_GROUP -> throw new ProtoException("unexpected end group");
+            case WireType.END_GROUP -> throw ProtoException.wireFormat("unexpected end group");
             case WireType.I32 -> skipRaw(4);
-            default -> throw new ProtoException("invalid wire type " + WireType.getWireType(tag));
+            default -> throw ProtoException.wireFormat("invalid wire type " + WireType.getWireType(tag));
         }
     }
 
@@ -299,7 +314,7 @@ public final class ProtoReader {
      */
     public void popLimit(int oldLimit) {
         if (pos != currentLimit) {
-            throw new ProtoException("nested message was not fully consumed");
+            throw ProtoException.wireFormat("nested message was not fully consumed");
         }
         currentLimit = oldLimit;
     }
@@ -332,7 +347,7 @@ public final class ProtoReader {
     public <T> T readMessage(ProtoCodec<T> codec, T existing) {
         int length = readRawVarint32();
         if (depth >= maxDepth) {
-            throw new ProtoException("message nesting exceeds max depth " + maxDepth);
+            throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
         }
         int old = pushLimit(length);
         depth++;
@@ -507,18 +522,18 @@ public final class ProtoReader {
 
     private void skipGroup(int fieldNumber) {
         if (depth >= maxDepth) {
-            throw new ProtoException("message nesting exceeds max depth " + maxDepth);
+            throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
         }
         depth++;
         try {
             while (true) {
                 int tag = readTag();
                 if (tag == 0) {
-                    throw new ProtoException("truncated group");
+                    throw ProtoException.wireFormat("truncated group");
                 }
                 if (WireType.getWireType(tag) == WireType.END_GROUP) {
                     if (WireType.fieldNumber(tag) != fieldNumber) {
-                        throw new ProtoException("end group field mismatch");
+                        throw ProtoException.wireFormat("end group field mismatch");
                     }
                     return;
                 }
@@ -545,7 +560,7 @@ public final class ProtoReader {
             throw ProtoException.negativeSize();
         }
         if (length > maxMessageSize) {
-            throw new ProtoException("length-delimited field exceeds max size " + maxMessageSize);
+            throw ProtoException.limitExceeded("length-delimited field exceeds max size " + maxMessageSize);
         }
     }
 }

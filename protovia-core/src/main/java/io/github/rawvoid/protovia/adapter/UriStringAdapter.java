@@ -25,7 +25,7 @@ import java.net.URI;
 
 /**
  * Opt-in {@link URI} as proto3 {@code string} formatted according to RFC 3986.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -47,7 +47,7 @@ public final class UriStringAdapter implements ProtoAdapter<URI, String> {
         try {
             return URI.create(wire);
         } catch (IllegalArgumentException e) {
-            throw new ProtoException("invalid URI string: " + wire, e);
+            throw ProtoException.wireFormat("invalid URI string: " + wire, e);
         }
     }
 }

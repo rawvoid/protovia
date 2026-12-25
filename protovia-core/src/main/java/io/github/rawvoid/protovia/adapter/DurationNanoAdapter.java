@@ -25,7 +25,7 @@ import java.time.Duration;
 
 /**
  * Opt-in {@link Duration} as proto3 {@code int64} nanoseconds. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Supports durations up to ±292 years. Throws {@link ProtoException}
  * if the duration exceeds the 64-bit nanosecond range.
@@ -45,7 +45,7 @@ public final class DurationNanoAdapter implements ProtoAdapter<Duration, Long> {
         try {
             return value.toNanos();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Duration out of int64 nanoseconds range: " + value, e);
+            throw ProtoException.encodeError("Duration out of int64 nanoseconds range: " + value, e);
         }
     }
 

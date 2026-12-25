@@ -30,7 +30,7 @@ import java.time.Duration;
  *
  * @author Rawvoid
  */
-public final class DurationCodec implements ProtoCodec<Duration> {
+public final class DurationCodec extends ProtoCodec<Duration> {
 
     public static final DurationCodec INSTANCE = new DurationCodec();
 
@@ -63,11 +63,6 @@ public final class DurationCodec implements ProtoCodec<Duration> {
             size += CodedSize.int32(2, nanos);
         }
         return size;
-    }
-
-    @Override
-    public boolean needsSizeCache() {
-        return false;
     }
 
     @Override
@@ -112,15 +107,15 @@ public final class DurationCodec implements ProtoCodec<Duration> {
             }
         }
         if (nanos <= -1_000_000_000 || nanos >= 1_000_000_000) {
-            throw new ProtoException("Duration nanos out of range: " + nanos);
+            throw ProtoException.wireFormat("Duration nanos out of range: " + nanos);
         }
         if (seconds > 0 && nanos < 0 || seconds < 0 && nanos > 0) {
-            throw new ProtoException("Duration seconds and nanos must have the same sign");
+            throw ProtoException.wireFormat("Duration seconds and nanos must have the same sign");
         }
         try {
             return Duration.ofSeconds(seconds, nanos);
         } catch (ArithmeticException | DateTimeException e) {
-            throw new ProtoException("Duration out of range: seconds=" + seconds + ", nanos=" + nanos, e);
+            throw ProtoException.wireFormat("Duration out of range: seconds=" + seconds + ", nanos=" + nanos, e);
         }
     }
 }

@@ -25,7 +25,7 @@ import java.util.Date;
 /**
  * Opt-in {@link Date} as proto3 {@code int64} epoch millisecond.
  * Useful for interoperability with legacy Java codebases.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */

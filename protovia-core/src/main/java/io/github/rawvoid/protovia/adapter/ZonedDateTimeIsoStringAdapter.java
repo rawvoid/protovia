@@ -28,7 +28,7 @@ import java.time.ZonedDateTime;
  * Opt-in {@link ZonedDateTime} as proto3 {@code string} formatted in ISO-8601 extended with a
  * bracketed time-zone identifier (RFC 9557 / Java {@link ZonedDateTime#toString()} format, e.g.
  * {@code "2026-08-18T15:47:05.123+08:00[Asia/Shanghai]"}).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -50,7 +50,7 @@ public final class ZonedDateTimeIsoStringAdapter implements ProtoAdapter<ZonedDa
         try {
             return ZonedDateTime.parse(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid ZonedDateTime string: " + wire, e);
+            throw ProtoException.wireFormat("invalid ZonedDateTime string: " + wire, e);
         }
     }
 }

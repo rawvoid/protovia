@@ -23,6 +23,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Size-preallocated proto3 encoder. Not thread-safe.
@@ -67,7 +69,7 @@ public final class ProtoWriter {
 
     private ProtoWriter(int size, boolean exact, SizeCache sizes) {
         if (size < 0) {
-            throw new ProtoException("negative computed size: " + size);
+            throw new IllegalArgumentException("negative size: " + size);
         }
         this.buffer = size == 0 ? EMPTY : new byte[size];
         this.exact = exact;
@@ -120,21 +122,19 @@ public final class ProtoWriter {
      */
     public byte[] finish() {
         if (!exact || pos != buffer.length) {
-            throw new ProtoException("size mismatch: computed " + buffer.length + " wrote " + pos);
+            throw ProtoException.encodeError("size mismatch: computed " + buffer.length + " wrote " + pos);
         }
         return buffer;
     }
 
+    /**
+     * Returns a copy of the written prefix {@code [0, position())}, or a shared empty array
+     * when {@link #position()} is {@code 0}.
+     *
+     * @return copied wire bytes
+     */
     public byte[] toByteArray() {
-        if (pos == 0) {
-            return EMPTY;
-        }
-        if (pos == buffer.length) {
-            return buffer;
-        }
-        byte[] copy = new byte[pos];
-        System.arraycopy(buffer, 0, copy, 0, pos);
-        return copy;
+        return pos == 0 ? EMPTY : Arrays.copyOf(buffer, pos);
     }
 
     public void writeTag(int fieldNumber, int wireType) {
@@ -207,6 +207,7 @@ public final class ProtoWriter {
     }
 
     public void writeString(int fieldNumber, String value) {
+        Objects.requireNonNull(value, "value");
         writeTag(fieldNumber, WireType.LEN);
         writeStringNoTag(value);
     }
@@ -231,7 +232,7 @@ public final class ProtoWriter {
                         } else {
                             int actual = Utf8.encodedLength(value);
                             if (actual > Integer.MAX_VALUE - maxLengthVarIntSize) {
-                                throw new ProtoException("string too large to encode: " + actual);
+                                throw ProtoException.encodeError("string too large to encode: " + actual);
                             }
                             needed = maxLengthVarIntSize + actual;
                         }
@@ -254,51 +255,65 @@ public final class ProtoWriter {
             int varIntSize = CodedSize.uint32(length);
             if (!exact) {
                 if (length > Integer.MAX_VALUE - varIntSize) {
-                    throw new ProtoException("string too large to encode: " + length);
+                    throw ProtoException.encodeError("string too large to encode: " + length);
                 }
                 require(varIntSize + length);
             }
             writeUInt32NoTag(length);
             pos = Utf8.encode(value, buffer, pos, buffer.length - pos);
         } catch (IndexOutOfBoundsException e) {
-            throw new ProtoException("write overflow encoding string at " + oldPos + " of " + buffer.length, e);
+            throw ProtoException.encodeError("write overflow encoding string at " + oldPos + " of " + buffer.length, e);
         }
     }
 
     public void writeBytes(int fieldNumber, byte[] value) {
-        writeBytes(fieldNumber, value, 0, value.length);
+        Objects.requireNonNull(value, "value");
+        writeTag(fieldNumber, WireType.LEN);
+        writeBytesNoTagUnchecked(value, 0, value.length);
     }
 
     public void writeBytes(int fieldNumber, byte[] value, int offset, int length) {
+        Objects.requireNonNull(value, "value");
+        Objects.checkFromIndexSize(offset, length, value.length);
         writeTag(fieldNumber, WireType.LEN);
-        writeBytesNoTag(value, offset, length);
+        writeBytesNoTagUnchecked(value, offset, length);
     }
 
     public void writeBytes(int fieldNumber, ByteBuffer value) {
+        Objects.requireNonNull(value, "value");
         writeTag(fieldNumber, WireType.LEN);
-        writeBytesNoTag(value);
+        writeBytesNoTagUnchecked(value);
     }
 
     public void writeBytesNoTag(byte[] value) {
-        writeBytesNoTag(value, 0, value.length);
+        Objects.requireNonNull(value, "value");
+        writeBytesNoTagUnchecked(value, 0, value.length);
     }
 
     public void writeBytesNoTag(byte[] value, int offset, int length) {
-        if (length < 0) {
-            throw new ProtoException("negative length: " + length);
-        }
-        writeUInt32NoTag(length);
-        writeRawBytes(value, offset, length);
+        Objects.requireNonNull(value, "value");
+        Objects.checkFromIndexSize(offset, length, value.length);
+        writeBytesNoTagUnchecked(value, offset, length);
     }
 
     public void writeBytesNoTag(ByteBuffer value) {
+        Objects.requireNonNull(value, "value");
+        writeBytesNoTagUnchecked(value);
+    }
+
+    private void writeBytesNoTagUnchecked(byte[] value, int offset, int length) {
+        writeUInt32NoTag(length);
+        writeRawBytesUnchecked(value, offset, length);
+    }
+
+    private void writeBytesNoTagUnchecked(ByteBuffer value) {
         int length = value.remaining();
         writeUInt32NoTag(length);
         if (length == 0) {
             return;
         }
         if (value.hasArray()) {
-            writeRawBytes(value.array(), value.arrayOffset() + value.position(), length);
+            writeRawBytesUnchecked(value.array(), value.arrayOffset() + value.position(), length);
         } else {
             if (length > buffer.length - pos) {
                 require(length);
@@ -309,14 +324,22 @@ public final class ProtoWriter {
     }
 
     public <T> void writeMessage(int fieldNumber, ProtoCodec<T> codec, T value) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(value, "value");
         writeTag(fieldNumber, WireType.LEN);
-        writeMessageNoTag(codec, value);
+        writeMessageNoTagUnchecked(codec, value);
     }
 
     public <T> void writeMessageNoTag(ProtoCodec<T> codec, T value) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(value, "value");
+        writeMessageNoTagUnchecked(codec, value);
+    }
+
+    private <T> void writeMessageNoTagUnchecked(ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         if (size < 0) {
-            throw new ProtoException("negative computed size: " + size);
+            throw ProtoException.encodeError("negative computed size: " + size);
         }
         writeUInt32NoTag(size);
         SizeCache saved = this.sizes;
@@ -356,7 +379,7 @@ public final class ProtoWriter {
                 value >>>= 7;
             }
         } catch (IndexOutOfBoundsException e) {
-            throw new ProtoException("write overflow: varint32 at " + pos + " of " + buffer.length, e);
+            throw ProtoException.encodeError("write overflow: varint32 at " + pos + " of " + buffer.length, e);
         }
         pos = position;
     }
@@ -377,7 +400,7 @@ public final class ProtoWriter {
                 value >>>= 7;
             }
         } catch (IndexOutOfBoundsException e) {
-            throw new ProtoException("write overflow: varint64 at " + pos + " of " + buffer.length, e);
+            throw ProtoException.encodeError("write overflow: varint64 at " + pos + " of " + buffer.length, e);
         }
         pos = position;
     }
@@ -430,9 +453,12 @@ public final class ProtoWriter {
     }
 
     public void writeRawBytes(byte[] value, int offset, int length) {
-        if (length < 0) {
-            throw new ProtoException("negative length: " + length);
-        }
+        Objects.requireNonNull(value, "value");
+        Objects.checkFromIndexSize(offset, length, value.length);
+        writeRawBytesUnchecked(value, offset, length);
+    }
+
+    private void writeRawBytesUnchecked(byte[] value, int offset, int length) {
         if (length == 0) {
             return;
         }
@@ -445,17 +471,17 @@ public final class ProtoWriter {
 
     private void require(int n) {
         if (n < 0) {
-            throw new ProtoException("negative write size: " + n);
+            throw ProtoException.encodeError("negative write size: " + n);
         }
         if (n <= buffer.length - pos) {
             return;
         }
         if (exact) {
-            throw new ProtoException(
+            throw ProtoException.encodeError(
                 "write overflow: need " + n + " bytes at " + pos + " of " + buffer.length);
         }
         if (n > Integer.MAX_VALUE - pos) {
-            throw new ProtoException(
+            throw ProtoException.encodeError(
                 "write buffer overflow: need " + n + " bytes at " + pos);
         }
         int minCapacity = pos + n;

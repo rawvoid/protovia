@@ -25,7 +25,7 @@ import java.util.UUID;
 
 /**
  * Opt-in {@link UUID} as proto3 {@code string} (canonical 36-char form). Unused
- * unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -47,7 +47,7 @@ public final class UuidStringAdapter implements ProtoAdapter<UUID, String> {
         try {
             return UUID.fromString(wire);
         } catch (IllegalArgumentException e) {
-            throw new ProtoException("invalid UUID: " + wire, e);
+            throw ProtoException.wireFormat("invalid UUID: " + wire, e);
         }
     }
 }

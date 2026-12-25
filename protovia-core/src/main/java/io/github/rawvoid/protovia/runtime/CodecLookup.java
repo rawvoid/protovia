@@ -88,7 +88,7 @@ public final class CodecLookup {
         if (custom != null) {
             return (ProtoCodec<T>) custom;
         }
-        throw new ProtoException(
+        throw ProtoException.codecNotFound(
             "No ProtoCodec for " + type.getName()
                 + ". Annotate the type with @ProtoMessage and enable protovia-processor,"
                 + " or register a custom codec via Protovia.register.");
@@ -145,15 +145,15 @@ public final class CodecLookup {
             Class<?> codecClass = Class.forName(codecName, true, type.getClassLoader());
             Field instance = codecClass.getField("INSTANCE");
             if (!Modifier.isStatic(instance.getModifiers())) {
-                throw new ProtoException(codecName + ".INSTANCE must be static");
+                throw ProtoException.codecNotFound(codecName + ".INSTANCE must be static");
             }
             Object value = instance.get(null);
             if (!(value instanceof ProtoCodec<?> codec)) {
-                throw new ProtoException(codecName + ".INSTANCE is not a ProtoCodec");
+                throw ProtoException.codecNotFound(codecName + ".INSTANCE is not a ProtoCodec");
             }
             Class<?> codecType = codec.type();
             if (!type.equals(codecType)) {
-                throw new ProtoException(
+                throw ProtoException.codecNotFound(
                     codecName + ".INSTANCE handles " + (codecType == null ? "null" : codecType.getName())
                         + ", expected " + type.getName());
             }
@@ -161,7 +161,7 @@ public final class CodecLookup {
         } catch (ClassNotFoundException e) {
             return NONE;
         } catch (ReflectiveOperationException e) {
-            throw new ProtoException("Failed to load " + codecName, e);
+            throw ProtoException.codecNotFound("Failed to load " + codecName, e);
         }
     }
 }

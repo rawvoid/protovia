@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.itest;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.itest.model.Address;
 import io.github.rawvoid.protovia.itest.model.MapDefaultsEnvelope;
@@ -163,7 +164,7 @@ class MapEntryDefaultsTest {
         rootWire.writeInt32(2, 42);
         byte[] bytes = rootWire.toByteArray();
 
-        ProtoReader reader = ProtoReader.of(bytes, 0, bytes.length, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, 1);
+        ProtoReader reader = ProtoReader.of(bytes, ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 1));
         SelfMapNode root = SelfMapNodeProtoCodec.INSTANCE.readFrom(reader);
         assertEquals(42, root.tail);
         SelfMapNode midNode = root.children.get("mid");
@@ -190,7 +191,7 @@ class MapEntryDefaultsTest {
         ProtoException ex = assertThrows(
             ProtoException.class,
             () -> SelfMapNodeProtoCodec.INSTANCE.readFrom(
-                ProtoReader.of(badBytes, 0, badBytes.length, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, 1)));
+                ProtoReader.of(badBytes, ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 1))));
         assertTrue(ex.getMessage().contains("exceeds max depth 1"), ex.getMessage());
     }
 

@@ -16,6 +16,7 @@
 
 package io.github.rawvoid.protovia.collect;
 
+import io.github.rawvoid.protovia.runtime.ProtoLists;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayDeque;

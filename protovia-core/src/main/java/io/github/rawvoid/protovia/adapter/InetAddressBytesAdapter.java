@@ -26,7 +26,7 @@ import java.net.UnknownHostException;
 
 /**
  * Opt-in {@link InetAddress} as proto3 {@code bytes} (4 bytes for IPv4, 16 bytes for IPv6 in network byte order).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -48,7 +48,7 @@ public final class InetAddressBytesAdapter implements ProtoAdapter<InetAddress, 
         try {
             return InetAddress.getByAddress(wire);
         } catch (UnknownHostException e) {
-            throw new ProtoException("invalid IP address bytes: " + (wire == null ? 0 : wire.length) + " bytes", e);
+            throw ProtoException.wireFormat("invalid IP address bytes: " + (wire == null ? 0 : wire.length) + " bytes", e);
         }
     }
 }

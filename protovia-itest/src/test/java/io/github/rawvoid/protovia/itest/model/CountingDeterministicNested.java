@@ -16,7 +16,7 @@
 
 package io.github.rawvoid.protovia.itest.model;
 
-import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
 import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
 import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
@@ -28,7 +28,7 @@ import java.util.Map;
  * @author Rawvoid
  */
 @ProtoMessage
-@ProtoAdapters(CountingKeyAdapter.class)
+@ProtoUseAdapters(CountingKeyAdapter.class)
 public class CountingDeterministicNested {
 
     @ProtoField(number = 1)

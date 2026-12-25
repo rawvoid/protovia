@@ -23,7 +23,7 @@ import io.github.rawvoid.protovia.wire.WireType;
 import javax.lang.model.element.Modifier;
 
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED_PROTO_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.WireTypes.oneofWire;
 import static io.github.rawvoid.protovia.processor.gen.WireTypes.unpackedWire;
@@ -42,7 +42,7 @@ public final class CodecGenerator {
         TypeSpec.Builder type = TypeSpec.classBuilder(model.codecSimpleName)
             .addAnnotation(GENERATED)
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
-            .addSuperinterface(ParameterizedTypeName.get(PROTO_CODEC, msgType));
+            .superclass(ParameterizedTypeName.get(GENERATED_PROTO_CODEC, msgType));
 
         type.addField(FieldSpec.builder(codecType, "INSTANCE")
             .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
@@ -66,12 +66,12 @@ public final class CodecGenerator {
             .returns(ClassName.get(String.class))
             .addStatement("return $S", model.protoFullName())
             .build());
-        if (!needsSizeCache(model)) {
+        if (needsSizeCache(model)) {
             type.addMethod(MethodSpec.methodBuilder("needsSizeCache")
                 .addAnnotation(Override.class)
-                .addModifiers(Modifier.PUBLIC)
+                .addModifiers(Modifier.PROTECTED)
                 .returns(TypeName.BOOLEAN)
-                .addStatement("return false")
+                .addStatement("return true")
                 .build());
         }
 

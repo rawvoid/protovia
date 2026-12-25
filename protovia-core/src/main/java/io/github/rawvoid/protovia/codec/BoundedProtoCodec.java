@@ -19,25 +19,27 @@ package io.github.rawvoid.protovia.codec;
 import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
-import io.github.rawvoid.protovia.wire.SizeCache;
 
 import java.util.Objects;
 
 /**
  * {@link ProtoCodec} wrapper that applies custom {@link ProtoLimits} on top-level operations
- * while forwarding all codec metadata, sizing, and wire hooks directly to {@code delegate}.
+ * while forwarding the core codec metadata, sizing, and wire hooks directly to {@code delegate}.
  *
  * @param <T> entity type handled by {@code delegate}
  * @author Rawvoid
  */
-final class BoundedProtoCodec<T> implements ProtoCodec<T> {
+final class BoundedProtoCodec<T> extends ProtoCodec<T> {
 
     private final ProtoCodec<T> delegate;
-    private final ProtoLimits limits;
 
     BoundedProtoCodec(ProtoCodec<T> delegate, ProtoLimits limits) {
+        super(limits);
         this.delegate = Objects.requireNonNull(delegate, "delegate");
-        this.limits = Objects.requireNonNull(limits, "limits");
+    }
+
+    ProtoCodec<T> delegate() {
+        return delegate;
     }
 
     @Override
@@ -56,16 +58,6 @@ final class BoundedProtoCodec<T> implements ProtoCodec<T> {
     }
 
     @Override
-    public int computeSize(T value, SizeCache cache) {
-        return delegate.computeSize(value, cache);
-    }
-
-    @Override
-    public boolean needsSizeCache() {
-        return delegate.needsSizeCache();
-    }
-
-    @Override
     public void writeTo(ProtoWriter writer, T value) {
         delegate.writeTo(writer, value);
     }
@@ -81,21 +73,7 @@ final class BoundedProtoCodec<T> implements ProtoCodec<T> {
     }
 
     @Override
-    public ProtoLimits limits() {
-        return limits;
-    }
-
-    @Override
-    public ProtoCodec<T> withLimits(ProtoLimits next) {
-        Objects.requireNonNull(next, "limits");
-        if (this.limits.equals(next)) {
-            return this;
-        }
-        return delegate.withLimits(next);
-    }
-
-    @Override
     public String toString() {
-        return "BoundedProtoCodec{delegate=" + delegate + ", limits=" + limits + "}";
+        return "BoundedProtoCodec{delegate=" + delegate + ", limits=" + limits() + "}";
     }
 }

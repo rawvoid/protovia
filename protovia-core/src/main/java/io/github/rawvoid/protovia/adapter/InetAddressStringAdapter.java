@@ -27,7 +27,7 @@ import java.net.UnknownHostException;
 /**
  * Opt-in {@link InetAddress} as proto3 {@code string} (e.g. {@code "192.168.1.1"} or {@code "2001:db8::1"}).
  * Parses strict IPv4 and IPv6 address literals in memory without performing DNS resolution.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -47,16 +47,16 @@ public final class InetAddressStringAdapter implements ProtoAdapter<InetAddress,
     @Override
     public InetAddress fromWire(String wire) {
         if (wire == null || wire.isEmpty()) {
-            throw new ProtoException("invalid IP address string: " + wire);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire);
         }
         byte[] addr = parseIpLiteral(wire);
         if (addr == null) {
-            throw new ProtoException("invalid IP address string: " + wire);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire);
         }
         try {
             return InetAddress.getByAddress(addr);
         } catch (UnknownHostException e) {
-            throw new ProtoException("invalid IP address string: " + wire, e);
+            throw ProtoException.wireFormat("invalid IP address string: " + wire, e);
         }
     }
 

@@ -17,7 +17,9 @@
 package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.UnknownFields;
+import io.github.rawvoid.protovia.runtime.UnknownFieldsSupport;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -498,12 +500,8 @@ class UnknownFieldsTest {
         assertExcludingPartial(UnknownFields.EMPTY, new byte[0], new int[]{1, 2}, 0);
         assertExcludingPartial(UnknownFields.EMPTY, new byte[0], new int[]{1, 2}, 2);
 
-        // count == 0 fast path (varargs empty, null, and partial array count == 0)
+        // count == 0 fast path (empty and partial array count == 0)
         assertExcluding(all, allBytes);
-        assertEquals(allBytes.length, all.serializedSizeExcluding((int[]) null));
-        ProtoWriter nullExcludedOut = ProtoWriter.of(allBytes.length);
-        all.writeToExcluding(nullExcludedOut, (int[]) null);
-        assertArrayEquals(allBytes, nullExcludedOut.finish());
         assertExcludingPartial(all, allBytes, new int[]{1, 2, 3}, 0);
         assertExcludingPartial(all, allBytes, null, 0);
 
@@ -582,12 +580,18 @@ class UnknownFieldsTest {
 
         // Invalid count checks
         ProtoWriter scratch = ProtoWriter.growing();
-        assertThrows(IllegalArgumentException.class, () -> all.serializedSizeExcluding(new int[]{1}, -1));
-        assertThrows(IllegalArgumentException.class, () -> all.serializedSizeExcluding(new int[]{1}, 2));
-        assertThrows(IllegalArgumentException.class, () -> all.serializedSizeExcluding(null, 1));
-        assertThrows(IllegalArgumentException.class, () -> all.writeToExcluding(scratch, new int[]{1}, -1));
-        assertThrows(IllegalArgumentException.class, () -> all.writeToExcluding(scratch, new int[]{1}, 2));
-        assertThrows(IllegalArgumentException.class, () -> all.writeToExcluding(scratch, null, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(all, new int[]{1}, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(all, new int[]{1}, 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(all, null, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(all, scratch, new int[]{1}, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(all, scratch, new int[]{1}, 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(all, scratch, null, 1));
     }
 
     @Test
@@ -636,7 +640,7 @@ class UnknownFieldsTest {
         assertThrows(ProtoException.class, () -> UnknownFields.newBuilder().merge(defaultDepthReader));
 
         // Capture with higher caller-configured maxDepth = 200
-        ProtoReader deepReader = ProtoReader.of(raw, 0, raw.length, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, 200);
+        ProtoReader deepReader = ProtoReader.of(raw, ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 200));
         UnknownFields.Builder builder = UnknownFields.newBuilder();
         while (deepReader.readTag() != 0) {
             builder.merge(deepReader);
@@ -759,7 +763,7 @@ class UnknownFieldsTest {
         ProtoWriter scratch = ProtoWriter.growing();
 
         // subReader validates null and maxMessageSize, and inherits current nesting depth
-        ProtoReader limited = ProtoReader.of(new byte[0], 0, 0, 4, 1);
+        ProtoReader limited = ProtoReader.of(new byte[0], ProtoLimits.of(4, 1));
         assertThrows(NullPointerException.class, () -> limited.subReader(null));
         assertThrows(ProtoException.class, () -> limited.subReader(new byte[5]));
         assertEquals(4, limited.subReader(new byte[4]).maxMessageSize());
@@ -771,7 +775,7 @@ class UnknownFieldsTest {
         byte[] groupBytes = groupW.toByteArray();
         ProtoWriter outerBytes = ProtoWriter.growing();
         outerBytes.writeBytes(1, new byte[0]);
-        ProtoReader depthReader = ProtoReader.of(outerBytes.toByteArray(), 0, outerBytes.position(), 1024, 1);
+        ProtoReader depthReader = ProtoReader.of(outerBytes.toByteArray(), 0, outerBytes.position(), ProtoLimits.of(1024, 1));
         assertEquals(WireType.tag(1, WireType.LEN), depthReader.readTag());
         depthReader.readMessage(new io.github.rawvoid.protovia.codec.ProtoCodec<Object>() {
             @Override
@@ -843,22 +847,44 @@ class UnknownFieldsTest {
     void filteringNullWriterInvalidCountOnEmptyAndDuplicateExcludedFields() {
         UnknownFields all = buildAllWireTypesUnknownFields();
 
-        // writeToExcluding(null, ...) throws NPE on both EMPTY and non-empty
-        assertThrows(NullPointerException.class, () -> UnknownFields.EMPTY.writeToExcluding(null));
-        assertThrows(NullPointerException.class, () -> UnknownFields.EMPTY.writeToExcluding(null, 1));
-        assertThrows(NullPointerException.class, () -> UnknownFields.EMPTY.writeToExcluding(null, new int[]{1}, 1));
-        assertThrows(NullPointerException.class, () -> all.writeToExcluding(null));
-        assertThrows(NullPointerException.class, () -> all.writeToExcluding(null, 1));
-        assertThrows(NullPointerException.class, () -> all.writeToExcluding(null, new int[]{1}, 1));
+        // UnknownFieldsSupport rejects null fields/writer and external re-registration
+        ProtoWriter scratch = ProtoWriter.growing();
+        assertThrows(NullPointerException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(null, new int[]{1}, 1));
+        assertThrows(NullPointerException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(null, scratch, new int[]{1}, 1));
+        assertThrows(NullPointerException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(UnknownFields.EMPTY, null, new int[]{1}, 1));
+        assertThrows(NullPointerException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(all, null, new int[]{1}, 1));
+        assertThrows(IllegalStateException.class,
+            () -> UnknownFieldsSupport.register(new UnknownFieldsSupport.Access() {
+                @Override
+                public int serializedSizeExcluding(UnknownFields fields, int[] excludedFieldNumbers, int count) {
+                    return -999;
+                }
+
+                @Override
+                public void writeToExcluding(
+                    UnknownFields fields, ProtoWriter writer, int[] excludedFieldNumbers, int count) {
+                    fail("fake accessor must never be registered");
+                }
+            }));
+        assertEquals(all.serializedSize(), UnknownFieldsSupport.serializedSizeExcluding(all, null, 0));
 
         // Invalid count on EMPTY throws IllegalArgumentException for both size and write
-        ProtoWriter scratch = ProtoWriter.growing();
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.serializedSizeExcluding(new int[]{1}, -1));
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.serializedSizeExcluding(new int[]{1}, 2));
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.serializedSizeExcluding(null, 1));
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.writeToExcluding(scratch, new int[]{1}, -1));
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.writeToExcluding(scratch, new int[]{1}, 2));
-        assertThrows(IllegalArgumentException.class, () -> UnknownFields.EMPTY.writeToExcluding(scratch, null, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(UnknownFields.EMPTY, new int[]{1}, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(UnknownFields.EMPTY, new int[]{1}, 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.serializedSizeExcluding(UnknownFields.EMPTY, null, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(UnknownFields.EMPTY, scratch, new int[]{1}, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(UnknownFields.EMPTY, scratch, new int[]{1}, 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> UnknownFieldsSupport.writeToExcluding(UnknownFields.EMPTY, scratch, null, 1));
 
         // Duplicate excluded field numbers in removeFields, serializedSizeExcluding, and writeToExcluding
         ProtoWriter expectedWithout2 = ProtoWriter.growing();
@@ -928,18 +954,19 @@ class UnknownFieldsTest {
     }
 
     private static void assertExcluding(UnknownFields u, byte[] expected, int... excluded) {
-        int size = u.serializedSizeExcluding(excluded);
+        int count = excluded == null ? 0 : excluded.length;
+        int size = UnknownFieldsSupport.serializedSizeExcluding(u, excluded, count);
         assertEquals(expected.length, size);
         ProtoWriter out = ProtoWriter.of(size);
-        u.writeToExcluding(out, excluded);
+        UnknownFieldsSupport.writeToExcluding(u, out, excluded, count);
         assertArrayEquals(expected, out.finish());
     }
 
     private static void assertExcludingPartial(UnknownFields u, byte[] expected, int[] excluded, int count) {
-        int size = u.serializedSizeExcluding(excluded, count);
+        int size = UnknownFieldsSupport.serializedSizeExcluding(u, excluded, count);
         assertEquals(expected.length, size);
         ProtoWriter out = ProtoWriter.of(size);
-        u.writeToExcluding(out, excluded, count);
+        UnknownFieldsSupport.writeToExcluding(u, out, excluded, count);
         assertArrayEquals(expected, out.finish());
     }
 

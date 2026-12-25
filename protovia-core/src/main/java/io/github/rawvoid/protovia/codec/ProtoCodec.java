@@ -20,7 +20,6 @@ import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
-import io.github.rawvoid.protovia.wire.SizeCache;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,24 +37,40 @@ import java.util.Objects;
  * enables full tree-shaking under GraalVM Native Image. Use {@link #withLimits(ProtoLimits)}
  * or {@link #withLimits(int, int)} to apply isolated per-trust-domain safety limits.
  *
- * <p>Custom implementations should only implement or override the low-level wire, metadata, and
- * limits hooks ({@link #type()}, {@link #protoFullName()}, {@link #computeSize(Object)},
- * {@link #computeSize(Object, SizeCache)}, {@link #needsSizeCache()},
- * {@link #writeTo(ProtoWriter, Object)}, {@link #readFrom(ProtoReader)},
- * {@link #mergeFrom(ProtoReader, Object)}, {@link #limits()}, and
- * {@link #withLimits(ProtoLimits)}). Do not override the high-level encode/decode/pack/unpack
- * {@code default} convenience methods, which {@link #withLimits(ProtoLimits)} relies on to
- * enforce limits.
+ * <p>All safety-limit and high-level encode/decode/stream/Any methods are {@code final} so
+ * {@link #withLimits(ProtoLimits)} cannot be bypassed by subclass overrides. Hand-written
+ * subclasses only implement the core wire and metadata hooks ({@link #type()},
+ * {@link #computeSize(Object)}, {@link #writeTo(ProtoWriter, Object)},
+ * {@link #readFrom(ProtoReader)}, and optionally {@link #protoFullName()} and
+ * {@link #mergeFrom(ProtoReader, Object)}).
  *
  * @param <T> entity type this codec reads and writes
  * @author Rawvoid
  */
-public interface ProtoCodec<T> {
+public abstract class ProtoCodec<T> {
+
+    private final ProtoLimits limits;
+
+    /**
+     * Constructs a codec enforcing {@link ProtoLimits#DEFAULT}.
+     */
+    protected ProtoCodec() {
+        this(ProtoLimits.DEFAULT);
+    }
+
+    /**
+     * Constructs a codec enforcing {@code limits}.
+     *
+     * @param limits non-null safety limits for top-level operations
+     */
+    protected ProtoCodec(ProtoLimits limits) {
+        this.limits = Objects.requireNonNull(limits, "limits");
+    }
 
     /**
      * @return the Java type this codec handles
      */
-    Class<T> type();
+    public abstract Class<T> type();
 
     /**
      * Protobuf full name ({@code package.Message}) used by Any {@code type_url}.
@@ -66,7 +81,7 @@ public interface ProtoCodec<T> {
      *
      * @return protobuf full name
      */
-    default String protoFullName() {
+    public String protoFullName() {
         Class<T> t = Objects.requireNonNull(type(), "type()");
         String pkg = t.getPackageName();
         return pkg.isEmpty() ? t.getSimpleName() : pkg + "." + t.getSimpleName();
@@ -76,32 +91,7 @@ public interface ProtoCodec<T> {
      * @param value message to measure; must not be {@code null}
      * @return encoded size in bytes, excluding any outer length prefix
      */
-    int computeSize(T value);
-
-    /**
-     * Computes the serialized size and records nested / packed / map-entry lengths in {@code cache}.
-     * Hand-written codecs may ignore the cache; generated codecs fill it so {@link #writeTo}
-     * does not walk the tree again.
-     *
-     * @param value message to measure
-     * @param cache pre-order size table filled by generated codecs
-     * @return encoded size in bytes
-     */
-    default int computeSize(T value, SizeCache cache) {
-        return computeSize(value);
-    }
-
-    /**
-     * Whether top-level serialization should allocate a {@link SizeCache} when encoding this type.
-     * Generated codecs for flat messages (no nested messages, maps, packed repeated fields, or
-     * non-empty-message oneofs) and flat well-known codecs return {@code false} so
-     * {@link #toBytes(Object)} skips allocating a {@link SizeCache} and passes {@link SizeCache#NOOP}.
-     *
-     * @return {@code true} if top-level encoding should allocate a {@link SizeCache}
-     */
-    default boolean needsSizeCache() {
-        return true;
-    }
+    public abstract int computeSize(T value);
 
     /**
      * Writes {@code value} at the current writer position (no outer length prefix).
@@ -109,7 +99,7 @@ public interface ProtoCodec<T> {
      * @param writer destination
      * @param value  message to encode
      */
-    void writeTo(ProtoWriter writer, T value);
+    public abstract void writeTo(ProtoWriter writer, T value);
 
     /**
      * Reads one message from {@code reader} up to the current limit.
@@ -117,7 +107,7 @@ public interface ProtoCodec<T> {
      * @param reader source positioned at the first field tag
      * @return a new instance
      */
-    T readFrom(ProtoReader reader);
+    public abstract T readFrom(ProtoReader reader);
 
     /**
      * Merges one wire message into {@code existing} (proto3: scalars overwrite, repeated append,
@@ -128,15 +118,15 @@ public interface ProtoCodec<T> {
      * @param existing value to merge into; may be {@code null}
      * @return the merged instance (may be {@code existing} or a new object)
      */
-    default T mergeFrom(ProtoReader reader, T existing) {
+    public T mergeFrom(ProtoReader reader, T existing) {
         throw new UnsupportedOperationException(getClass().getName() + " does not implement mergeFrom");
     }
 
     /**
-     * @return safety limits applied by high-level methods on this codec
+     * @return non-null safety limits applied by high-level methods on this codec
      */
-    default ProtoLimits limits() {
-        return ProtoLimits.DEFAULT;
+    public final ProtoLimits limits() {
+        return limits;
     }
 
     /**
@@ -148,24 +138,28 @@ public interface ProtoCodec<T> {
      * @param maxDepth       positive nesting depth cap
      * @return codec enforcing the given limits
      */
-    default ProtoCodec<T> withLimits(int maxMessageSize, int maxDepth) {
+    public final ProtoCodec<T> withLimits(int maxMessageSize, int maxDepth) {
         return withLimits(ProtoLimits.of(maxMessageSize, maxDepth));
     }
 
     /**
      * Returns a view of this codec applying {@code limits} on top-level operations.
-     * Returns {@code this} if {@code limits} equals {@link #limits()}.
+     * Returns {@code this} if {@code limits} equals {@link #limits()}, and unwraps back to the
+     * underlying codec without nesting when reset to its original limits.
      *
      * @param limits safety limits to enforce
      * @return codec enforcing {@code limits}
      */
-    default ProtoCodec<T> withLimits(ProtoLimits limits) {
+    public final ProtoCodec<T> withLimits(ProtoLimits limits) {
         Objects.requireNonNull(limits, "limits");
-        ProtoLimits current = Objects.requireNonNull(limits(), "limits()");
-        if (current.equals(limits)) {
+        if (this.limits.equals(limits)) {
             return this;
         }
-        return new BoundedProtoCodec<>(this, limits);
+        ProtoCodec<T> root = this instanceof BoundedProtoCodec<T> b ? b.delegate() : this;
+        if (root.limits.equals(limits)) {
+            return root;
+        }
+        return new BoundedProtoCodec<>(root, limits);
     }
 
     /**
@@ -175,7 +169,7 @@ public interface ProtoCodec<T> {
      * @param value entity to encode
      * @return wire bytes
      */
-    default byte[] toBytes(T value) {
+    public final byte[] toBytes(T value) {
         return CodecOperations.toBytes(this, value);
     }
 
@@ -185,7 +179,7 @@ public interface ProtoCodec<T> {
      * @param data complete message bytes
      * @return decoded instance
      */
-    default T fromBytes(byte[] data) {
+    public final T fromBytes(byte[] data) {
         return CodecOperations.fromBytes(this, data);
     }
 
@@ -197,7 +191,7 @@ public interface ProtoCodec<T> {
      * @param length number of bytes to parse
      * @return decoded instance
      */
-    default T fromBytes(byte[] data, int offset, int length) {
+    public final T fromBytes(byte[] data, int offset, int length) {
         return CodecOperations.fromBytes(this, data, offset, length);
     }
 
@@ -210,7 +204,7 @@ public interface ProtoCodec<T> {
      * @param buffer source byte buffer
      * @return decoded instance
      */
-    default T fromByteBuffer(ByteBuffer buffer) {
+    public final T fromByteBuffer(ByteBuffer buffer) {
         return CodecOperations.fromByteBuffer(this, buffer);
     }
 
@@ -224,7 +218,7 @@ public interface ProtoCodec<T> {
      * @param existing existing entity instance to merge into
      * @return merged instance (may be {@code existing} or a new object)
      */
-    default T mergeFrom(byte[] data, T existing) {
+    public final T mergeFrom(byte[] data, T existing) {
         return CodecOperations.mergeFrom(this, data, existing);
     }
 
@@ -237,7 +231,7 @@ public interface ProtoCodec<T> {
      * @param existing existing entity instance to merge into
      * @return merged instance (may be {@code existing} or a new object)
      */
-    default T mergeFrom(byte[] data, int offset, int length, T existing) {
+    public final T mergeFrom(byte[] data, int offset, int length, T existing) {
         return CodecOperations.mergeFrom(this, data, offset, length, existing);
     }
 
@@ -251,7 +245,7 @@ public interface ProtoCodec<T> {
      * @param existing existing entity instance to merge into
      * @return merged instance (may be {@code existing} or a new object)
      */
-    default T mergeFrom(ByteBuffer buffer, T existing) {
+    public final T mergeFrom(ByteBuffer buffer, T existing) {
         return CodecOperations.mergeFrom(this, buffer, existing);
     }
 
@@ -264,7 +258,7 @@ public interface ProtoCodec<T> {
      * @return merged instance (may be {@code existing} or a new object)
      * @throws IOException if reading from {@code in} fails
      */
-    default T mergeFrom(InputStream in, T existing) throws IOException {
+    public final T mergeFrom(InputStream in, T existing) throws IOException {
         return CodecOperations.mergeFrom(this, in, existing);
     }
 
@@ -275,7 +269,7 @@ public interface ProtoCodec<T> {
      * @param value entity to encode
      * @throws IOException if writing to {@code out} fails
      */
-    default void write(OutputStream out, T value) throws IOException {
+    public final void write(OutputStream out, T value) throws IOException {
         CodecOperations.write(this, out, value);
     }
 
@@ -287,7 +281,7 @@ public interface ProtoCodec<T> {
      * @return decoded instance
      * @throws IOException if reading from {@code in} fails
      */
-    default T read(InputStream in) throws IOException {
+    public final T read(InputStream in) throws IOException {
         return CodecOperations.read(this, in);
     }
 
@@ -299,7 +293,7 @@ public interface ProtoCodec<T> {
      * @param value entity to encode
      * @throws IOException if writing to {@code out} fails
      */
-    default void writeDelimited(OutputStream out, T value) throws IOException {
+    public final void writeDelimited(OutputStream out, T value) throws IOException {
         CodecOperations.writeDelimited(this, out, value);
     }
 
@@ -311,7 +305,7 @@ public interface ProtoCodec<T> {
      * @return decoded instance, or {@code null} on clean EOF
      * @throws IOException if reading from {@code in} fails
      */
-    default T readDelimited(InputStream in) throws IOException {
+    public final T readDelimited(InputStream in) throws IOException {
         return CodecOperations.readDelimited(this, in);
     }
 
@@ -322,7 +316,7 @@ public interface ProtoCodec<T> {
      * @param value entity to pack
      * @return Any envelope
      */
-    default ProtoAny pack(T value) {
+    public final ProtoAny pack(T value) {
         return CodecOperations.pack(this, value, ProtoAny.TYPE_URL_PREFIX);
     }
 
@@ -333,7 +327,7 @@ public interface ProtoCodec<T> {
      * @param typeUrlPrefix prefix such as {@code type.googleapis.com}; a trailing {@code /} is optional
      * @return Any envelope
      */
-    default ProtoAny pack(T value, String typeUrlPrefix) {
+    public final ProtoAny pack(T value, String typeUrlPrefix) {
         return CodecOperations.pack(this, value, typeUrlPrefix);
     }
 
@@ -344,7 +338,7 @@ public interface ProtoCodec<T> {
      * @return unpacked instance
      * @throws io.github.rawvoid.protovia.ProtoException if {@code any} does not match this codec
      */
-    default T unpack(ProtoAny any) {
+    public final T unpack(ProtoAny any) {
         return CodecOperations.unpack(this, any);
     }
 }

@@ -234,13 +234,20 @@ final class WireCodegen {
         return "_wire_" + c.number;
     }
 
+    static CodeBlock computeNestedSize(FieldModel field, String valueVar) {
+        if (field.wellKnownType != null) {
+            return CodeBlock.of("$L.computeSize($L)", codecInstance(field), valueVar);
+        }
+        return CodeBlock.of("$L.computeSize($L, cache)", codecInstance(field), valueVar);
+    }
+
     static String oneofScalarPayload(CodeBlock.Builder b, OneofCaseModel c, String value) {
         if (c.accessor == null || c.payload.primitive) {
             return value;
         }
         b.addStatement("$T _p = $L", javaType(c.payload), value);
         b.beginControlFlow("if (_p == null)");
-        b.addStatement("throw new $T($S)", PROTO_EXCEPTION,
+        b.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION,
             "oneof case " + c.exportName() + " payload cannot be null");
         b.endControlFlow();
         return "_p";
@@ -269,7 +276,7 @@ final class WireCodegen {
     static void nullElementCheck(CodeBlock.Builder b, FieldModel element, String var, String fieldName) {
         if (!element.primitive) {
             b.beginControlFlow("if ($L == null)", var);
-            b.addStatement("throw new $T($S)", PROTO_EXCEPTION, "null element in field " + fieldName);
+            b.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION, "null element in field " + fieldName);
             b.endControlFlow();
         }
     }
@@ -291,7 +298,7 @@ final class WireCodegen {
         }
         if (!first) {
             b.nextControlFlow("else");
-            b.addStatement("throw new $T($S + $L.getClass().getName())",
+            b.addStatement("throw $T.typeMismatch($S + $L.getClass().getName())",
                 PROTO_EXCEPTION,
                 "oneof '" + field.name + "' value has unexpected type ",
                 field.localName);
@@ -524,7 +531,7 @@ final class WireCodegen {
         CodeBlock.Builder b, FieldModel part, String var, int number, String sizeVar, boolean preAdapted) {
         if (part.kind == FieldKind.MESSAGE) {
             b.addStatement("int $LSlot = cache.reserve()", var);
-            b.addStatement("int $LSize = $L.computeSize($L, cache)", var, codecInstance(part), var);
+            b.addStatement("int $LSize = $L", var, computeNestedSize(part, var));
             b.addStatement("cache.set($LSlot, $LSize)", var, var);
             b.addStatement("$L += $T.message($L, $LSize)", sizeVar, CODED_SIZE, number, var);
             return;
@@ -623,9 +630,9 @@ final class WireCodegen {
         b.addStatement("int _exclN = 0");
         emitUnknownExclusionChecks(b, model.fields, false);
         if (computeSize) {
-            b.addStatement("size += $L.serializedSizeExcluding(_excl, _exclN)", uLocal);
+            b.addStatement("size += $T.serializedSizeExcluding($L, _excl, _exclN)", UNKNOWN_FIELDS_SUPPORT, uLocal);
         } else {
-            b.addStatement("$L.writeToExcluding(writer, _excl, _exclN)", uLocal);
+            b.addStatement("$T.writeToExcluding($L, writer, _excl, _exclN)", UNKNOWN_FIELDS_SUPPORT, uLocal);
         }
         b.endControlFlow();
     }

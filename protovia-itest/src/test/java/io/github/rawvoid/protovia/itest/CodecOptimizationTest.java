@@ -224,12 +224,12 @@ class CodecOptimizationTest {
     }
 
     @Test
-    void flatMessagesSkipSizeCacheAndRoundTripCleanly() {
-        assertFalse(Protovia.codec(Address.class).needsSizeCache());
+    void flatMessagesSkipSizeCacheAndRoundTripCleanly() throws Exception {
+        assertFalse(codecNeedsSizeCache(Address.class));
         Address addr = new Address("Tokyo", "Shibuya");
         assertEquals(addr, Protovia.fromBytes(Protovia.toBytes(addr), Address.class));
 
-        assertFalse(Protovia.codec(FlatAllFeatures.class).needsSizeCache());
+        assertFalse(codecNeedsSizeCache(FlatAllFeatures.class));
         FlatAllFeatures flat = new FlatAllFeatures();
         flat.id = 77;
         flat.name = "flat";
@@ -252,11 +252,19 @@ class CodecOptimizationTest {
             Protovia.fromBytes(Protovia.toBytes(flat), FlatAllFeatures.class).choice);
 
         // Structured messages must keep needsSizeCache() == true.
-        assertTrue(Protovia.codec(User.class).needsSizeCache());
-        assertTrue(Protovia.codec(Contact.class).needsSizeCache());
-        assertTrue(Protovia.codec(SortedByField.class).needsSizeCache());
-        assertTrue(Protovia.codec(PackedOptModel.class).needsSizeCache());
-        assertTrue(Protovia.codec(CountingDeterministicMap.class).needsSizeCache());
+        assertTrue(codecNeedsSizeCache(User.class));
+        assertTrue(codecNeedsSizeCache(Contact.class));
+        assertTrue(codecNeedsSizeCache(SortedByField.class));
+        assertTrue(codecNeedsSizeCache(PackedOptModel.class));
+        assertTrue(codecNeedsSizeCache(CountingDeterministicMap.class));
+    }
+
+    private static boolean codecNeedsSizeCache(Class<?> entityType) throws Exception {
+        Object codec = Protovia.codec(entityType);
+        java.lang.reflect.Method m = io.github.rawvoid.protovia.codec.GeneratedProtoCodec.class
+            .getDeclaredMethod("needsSizeCache");
+        m.setAccessible(true);
+        return (boolean) m.invoke(codec);
     }
 
     @Test

@@ -17,7 +17,7 @@
 package io.github.rawvoid.protovia.itest.model;
 
 import io.github.rawvoid.protovia.adapter.*;
-import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
 import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import lombok.AllArgsConstructor;
@@ -41,7 +41,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @ProtoMessage
-@ProtoAdapters({
+@ProtoUseAdapters({
     UuidBytesAdapter.class,
     BigDecimalStringAdapter.class,
     BigIntegerStringAdapter.class,

@@ -131,10 +131,24 @@ class Utf8Test {
     @Test
     void decodeRejectsInvalidSliceBounds() {
         byte[] buf = new byte[4];
-        assertThrows(ProtoException.class, () -> Utf8.decode(buf, -1, 1));
-        assertThrows(ProtoException.class, () -> Utf8.decode(buf, 0, -1));
-        assertThrows(ProtoException.class, () -> Utf8.decode(buf, 3, 2));
-        assertThrows(ProtoException.class, () -> Utf8.decode(buf, Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.decode(buf, -1, 1));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.decode(buf, 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.decode(buf, 3, 2));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.decode(buf, Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertThrows(NullPointerException.class, () -> Utf8.decode(null, 0, 0));
+
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.encode("a", buf, -1, 1));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.encode("", buf, 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> Utf8.encode("a", buf, 3, 2));
+        assertThrows(NullPointerException.class, () -> Utf8.encode(null, buf, 0, 1));
+        assertThrows(NullPointerException.class, () -> Utf8.encode("a", null, 0, 1));
+
+        ProtoException encodeErr = assertThrows(ProtoException.class, () -> Utf8.encode("hello", buf, 0, 2));
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, encodeErr.kind());
+
+        byte[] invalid = {(byte) 0xFF};
+        ProtoException wireErr = assertThrows(ProtoException.class, () -> Utf8.decode(invalid, 0, 1));
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, wireErr.kind());
     }
 
     @Test

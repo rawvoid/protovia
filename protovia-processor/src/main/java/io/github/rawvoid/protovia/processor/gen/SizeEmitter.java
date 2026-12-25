@@ -45,6 +45,50 @@ final class SizeEmitter {
 
     static List<MethodSpec> computeSizeMethods(MessageModel model, TypeName msgType) {
         List<MethodSpec> methods = new ArrayList<>();
+        boolean cached = CodecGenerator.needsSizeCache(model);
+        if (!cached) {
+            if (!shouldSplit(model)) {
+                CodeBlock.Builder body = CodeBlock.builder();
+                body.addStatement("int size = 0");
+                for (FieldModel field : model.fields) {
+                    computeField(body, field);
+                }
+                emitUnknown(body, model, true);
+                body.addStatement("return size");
+                methods.add(MethodSpec.methodBuilder("computeSize")
+                    .addAnnotation(Override.class)
+                    .addModifiers(Modifier.PUBLIC)
+                    .returns(TypeName.INT)
+                    .addParameter(msgType, "value")
+                    .addCode(body.build())
+                    .build());
+                return methods;
+            }
+            List<List<FieldModel>> chunks = chunkFields(model.fields);
+            CodeBlock.Builder body = CodeBlock.builder();
+            body.addStatement("int size = 0");
+            for (int i = 0; i < chunks.size(); i++) {
+                body.addStatement("size += _computeSize_$L(value)", i);
+            }
+            if (model.unknown != null) {
+                body.addStatement("size += _unknownSize(value)");
+            }
+            body.addStatement("return size");
+            methods.add(MethodSpec.methodBuilder("computeSize")
+                .addAnnotation(Override.class)
+                .addModifiers(Modifier.PUBLIC)
+                .returns(TypeName.INT)
+                .addParameter(msgType, "value")
+                .addCode(body.build())
+                .build());
+            for (int i = 0; i < chunks.size(); i++) {
+                methods.add(computeSizeChunk(i, chunks.get(i), msgType, false));
+            }
+            if (model.unknown != null) {
+                methods.add(unknownSizeMethod(model, msgType));
+            }
+            return methods;
+        }
         methods.add(MethodSpec.methodBuilder("computeSize")
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
@@ -75,7 +119,7 @@ final class SizeEmitter {
             .addCode(body.build())
             .build());
         for (int i = 0; i < chunks.size(); i++) {
-            methods.add(computeSizeChunk(i, chunks.get(i), msgType));
+            methods.add(computeSizeChunk(i, chunks.get(i), msgType, true));
         }
         if (model.unknown != null) {
             methods.add(unknownSizeMethod(model, msgType));
@@ -101,20 +145,21 @@ final class SizeEmitter {
             .build();
     }
 
-    private static MethodSpec computeSizeChunk(int index, List<FieldModel> fields, TypeName msgType) {
+    private static MethodSpec computeSizeChunk(int index, List<FieldModel> fields, TypeName msgType, boolean withCache) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("int size = 0");
         for (FieldModel field : fields) {
             computeField(body, field);
         }
         body.addStatement("return size");
-        return MethodSpec.methodBuilder("_computeSize_" + index)
+        MethodSpec.Builder method = MethodSpec.methodBuilder("_computeSize_" + index)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
-            .addParameter(msgType, "value")
-            .addParameter(SIZE_CACHE, "cache")
-            .addCode(body.build())
-            .build();
+            .addParameter(msgType, "value");
+        if (withCache) {
+            method.addParameter(SIZE_CACHE, "cache");
+        }
+        return method.addCode(body.build()).build();
     }
 
     private static MethodSpec unknownSizeMethod(MessageModel model, TypeName msgType) {
@@ -128,7 +173,7 @@ final class SizeEmitter {
             body.beginControlFlow("if ($L != null && !$L.isEmpty())", uLocal, uLocal);
             body.addStatement("int[] _excl = new int[$L]", maxExcluded);
             body.addStatement("int _exclN = _collectExcludedEnums(value, _excl)");
-            body.addStatement("return $L.serializedSizeExcluding(_excl, _exclN)", uLocal);
+            body.addStatement("return $T.serializedSizeExcluding($L, _excl, _exclN)", UNKNOWN_FIELDS_SUPPORT, uLocal);
             body.endControlFlow();
             body.addStatement("return 0");
         }
@@ -173,14 +218,14 @@ final class SizeEmitter {
             b.beginControlFlow("if ($L != null && $L.isPresent())", field.localName, field.localName);
             b.addStatement("$T $L = $L.get()", optionalValueType(field), msgVar, field.localName);
             b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L.computeSize($L, cache)", sz, codecInstance(field), msgVar);
+            b.addStatement("int $L = $L", sz, computeNestedSize(field, msgVar));
             b.addStatement("cache.set($L, $L)", slot, sz);
             b.addStatement("size += $T.message($L, $L)", CODED_SIZE, field.number, sz);
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", field.localName);
             b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L.computeSize($L, cache)", sz, codecInstance(field), field.localName);
+            b.addStatement("int $L = $L", sz, computeNestedSize(field, field.localName));
             b.addStatement("cache.set($L, $L)", slot, sz);
             b.addStatement("size += $T.message($L, $L)", CODED_SIZE, field.number, sz);
             b.endControlFlow();
@@ -233,7 +278,7 @@ final class SizeEmitter {
                     CODED_SIZE, field.number, enumNumberOf(field.element.enumModel));
             } else if (field.element.kind == FieldKind.MESSAGE) {
                 b.addStatement("int itemSlot = cache.reserve()");
-                b.addStatement("int itemSize = $L.computeSize(item, cache)", codecInstance(field.element));
+                b.addStatement("int itemSize = $L", computeNestedSize(field.element, "item"));
                 b.addStatement("cache.set(itemSlot, itemSize)");
                 b.addStatement("size += $T.message($L, itemSize)", CODED_SIZE, field.number);
             } else {
@@ -266,7 +311,7 @@ final class SizeEmitter {
             String slot = "_slot_" + c.number;
             String sz = "_sz_" + c.number;
             b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L.computeSize(_c, cache)", sz, codecInstance(c.payload));
+            b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_c"));
             b.addStatement("cache.set($L, $L)", slot, sz);
             b.addStatement("size += $T.message($L, $L)", CODED_SIZE, c.number, sz);
         } else if (c.payload.kind == FieldKind.MESSAGE) {
@@ -275,7 +320,7 @@ final class SizeEmitter {
             b.addStatement("$T _p = $L", javaType(c.payload), value);
             b.beginControlFlow("if (_p != null)");
             b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L.computeSize(_p, cache)", sz, codecInstance(c.payload));
+            b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_p"));
             b.addStatement("cache.set($L, $L)", slot, sz);
             b.addStatement("size += $T.message($L, $L)", CODED_SIZE, c.number, sz);
             b.endControlFlow();

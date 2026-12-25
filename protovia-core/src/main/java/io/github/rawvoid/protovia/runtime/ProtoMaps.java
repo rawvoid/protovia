@@ -66,7 +66,7 @@ public final class ProtoMaps {
         Map.Entry<K, V>[] entries = (Map.Entry<K, V>[]) map.entrySet().toArray(EMPTY_ENTRIES);
         for (Map.Entry<K, V> entry : entries) {
             if (entry == null || entry.getKey() == null) {
-                throw new ProtoException("map key cannot be null");
+                throw ProtoException.encodeError("map key cannot be null");
             }
         }
         if (entries.length >= 2) {
@@ -98,23 +98,23 @@ public final class ProtoMaps {
         int count = 0;
         for (Map.Entry<K, V> entry : map.entrySet()) {
             if (entry == null) {
-                throw new ProtoException("map entry cannot contain null");
+                throw ProtoException.encodeError("map entry cannot contain null");
             }
             K key = entry.getKey();
             V value = entry.getValue();
             if (key == null || value == null) {
-                throw new ProtoException("map entry cannot contain null");
+                throw ProtoException.encodeError("map entry cannot contain null");
             }
             W wireKey = toWire.apply(key);
             if (wireKey == null) {
-                throw new ProtoException("adapted map key cannot be null");
+                throw ProtoException.encodeError("adapted map key cannot be null");
             }
             if (count == entries.length) {
                 int nextLen = entries.length == 0
                     ? 4
                     : (entries.length > (MAX_ARRAY_SIZE >>> 1) ? MAX_ARRAY_SIZE : entries.length << 1);
                 if (count >= nextLen) {
-                    throw new ProtoException("map too large to sort");
+                    throw ProtoException.encodeError("map too large to sort");
                 }
                 entries = Arrays.copyOf(entries, nextLen);
             }

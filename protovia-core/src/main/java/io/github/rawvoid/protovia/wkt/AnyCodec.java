@@ -27,7 +27,7 @@ import io.github.rawvoid.protovia.wire.ProtoWriter;
  *
  * @author Rawvoid
  */
-public final class AnyCodec implements ProtoCodec<ProtoAny> {
+public final class AnyCodec extends ProtoCodec<ProtoAny> {
 
     public static final AnyCodec INSTANCE = new AnyCodec();
 
@@ -56,11 +56,6 @@ public final class AnyCodec implements ProtoCodec<ProtoAny> {
             size += CodedSize.bytes(2, value.value());
         }
         return size;
-    }
-
-    @Override
-    public boolean needsSizeCache() {
-        return false;
     }
 
     @Override

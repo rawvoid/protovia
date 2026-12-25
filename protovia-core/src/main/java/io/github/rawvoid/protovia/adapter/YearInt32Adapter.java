@@ -26,7 +26,7 @@ import java.time.Year;
 
 /**
  * Opt-in {@link Year} as proto3 {@code int32} integer value (e.g. 2026).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -48,7 +48,7 @@ public final class YearInt32Adapter implements ProtoAdapter<Year, Integer> {
         try {
             return Year.of(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid Year value: " + wire, e);
+            throw ProtoException.wireFormat("invalid Year value: " + wire, e);
         }
     }
 }

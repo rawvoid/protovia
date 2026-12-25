@@ -32,7 +32,7 @@ import java.util.*;
 
 /**
  * Discovers and validates {@code ProtoAdapter}s. Priority: field / oneof case
- * → leaf {@code @ProtoAdapters} → ancestor {@code @ProtoAdapters} (near to far)
+ * → leaf {@code @ProtoUseAdapters} → ancestor {@code @ProtoUseAdapters} (near to far)
  * → leaf package-info → {@code @ProtoAdapted} on {@code J}.
  *
  * @author Rawvoid
@@ -43,7 +43,7 @@ final class AdapterResolver {
     static final String PROTO_ADAPTER_UNSET = "io.github.rawvoid.protovia.codec.ProtoAdapter.Unset";
     static final String PROTO_FIELD_ANN = "io.github.rawvoid.protovia.annotation.ProtoField";
     static final String PROTO_ONEOF_ANN = "io.github.rawvoid.protovia.annotation.ProtoOneof";
-    static final String PROTO_ADAPTERS_ANN = "io.github.rawvoid.protovia.annotation.ProtoAdapters";
+    static final String PROTO_USE_ADAPTERS_ANN = "io.github.rawvoid.protovia.annotation.ProtoUseAdapters";
     static final String PROTO_ADAPTED_ANN = "io.github.rawvoid.protovia.annotation.ProtoAdapted";
 
     private final TypeEnv env;
@@ -323,7 +323,7 @@ final class AdapterResolver {
     }
 
     private List<TypeElement> adaptersFrom(Element typeOrPackage) {
-        AnnotationMirror mirror = findAnnotation(typeOrPackage, PROTO_ADAPTERS_ANN);
+        AnnotationMirror mirror = findAnnotation(typeOrPackage, PROTO_USE_ADAPTERS_ANN);
         if (mirror == null) {
             return List.of();
         }

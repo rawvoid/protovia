@@ -25,7 +25,7 @@ import java.time.LocalDate;
 
 /**
  * Opt-in {@link LocalDate} as proto3 {@code int32} epoch day. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. Not a well-known type.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. Not a well-known type.
  *
  * @author Rawvoid
  */
@@ -41,7 +41,7 @@ public final class LocalDateEpochDayAdapter implements ProtoAdapter<LocalDate, I
     public Integer toWire(LocalDate value) {
         long day = value.toEpochDay();
         if (day < Integer.MIN_VALUE || day > Integer.MAX_VALUE) {
-            throw new ProtoException("LocalDate out of int32 epoch-day range: " + value);
+            throw ProtoException.encodeError("LocalDate out of int32 epoch-day range: " + value);
         }
         return (int) day;
     }

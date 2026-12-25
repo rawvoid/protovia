@@ -210,10 +210,10 @@ class InheritanceProcessorTest {
                 """),
             src("demo.Person", """
                 package demo;
-                import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                 import io.github.rawvoid.protovia.annotation.ProtoMessage;
                 @ProtoMessage
-                @ProtoAdapters(LocalDateEpochDay.class)
+                @ProtoUseAdapters(LocalDateEpochDay.class)
                 public class Person extends Base {}
                 """));
         assertThat(compilation).succeeded();

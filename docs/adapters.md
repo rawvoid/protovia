@@ -2,7 +2,7 @@
 
 ← [Back to README](../README.md)
 
-Map a Java reference type onto an existing proto3 scalar with a `ProtoAdapter<J, W>`. Built-in opt-in adapters live in `io.github.rawvoid.protovia.adapter`. They are unused unless named in `@ProtoField(adapter / keyAdapter / valueAdapter)` / `@ProtoAdapters` — they are **not** well-known types, and they are not registered in `CodecLookup`.
+Map a Java reference type onto an existing proto3 scalar with a `ProtoAdapter<J, W>`. Built-in opt-in adapters live in `io.github.rawvoid.protovia.adapter`. They are unused unless named in `@ProtoField(adapter / keyAdapter / valueAdapter)` / `@ProtoUseAdapters` — they are **not** well-known types, and they are not registered in `CodecLookup`.
 
 `Instant` and `Duration` still default to `google.protobuf.Timestamp` / `google.protobuf.Duration`. An adapter only changes fields that reference it.
 
@@ -64,9 +64,9 @@ public final class MoneyCentsAdapter implements ProtoAdapter<Money, Long> {
 First match wins:
 
 1. Field (`adapter`, or `keyAdapter` / `valueAdapter` for maps) / oneof case
-2. `@ProtoAdapters` on the `@ProtoMessage`
-3. `@ProtoAdapters` on mixin superclasses (near to far)
-4. `@ProtoAdapters` on the leaf type's `package-info`
+2. `@ProtoUseAdapters` on the `@ProtoMessage`
+3. `@ProtoUseAdapters` on mixin superclasses (near to far)
+4. `@ProtoUseAdapters` on the leaf type's `package-info`
 5. `@ProtoAdapted(MoneyCentsAdapter.class)` on user-owned type `J`
 6. Built-in scalar / WKT mapping
 
@@ -94,7 +94,7 @@ Every matching field on that message uses the listed adapters:
 
 ```java
 @ProtoMessage
-@ProtoAdapters({InstantEpochMilliAdapter.class, DurationMilliAdapter.class})
+@ProtoUseAdapters({InstantEpochMilliAdapter.class, DurationMilliAdapter.class})
 public class Event {
   @ProtoField(number = 1)
   Instant created;     // int64
@@ -105,7 +105,7 @@ public class Event {
 }
 ```
 
-A sibling message with no `@ProtoAdapters` still encodes `Instant` as `Timestamp`.
+A sibling message with no `@ProtoUseAdapters` still encodes `Instant` as `Timestamp`.
 
 ### Map `keyAdapter` / `valueAdapter`
 

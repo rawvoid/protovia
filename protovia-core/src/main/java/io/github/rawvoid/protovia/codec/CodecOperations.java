@@ -31,7 +31,7 @@ import java.util.Objects;
 
 /**
  * Single implementation of high-level encoding, decoding, merging, streaming, delimited framing,
- * and {@link ProtoAny} operations shared by {@link ProtoCodec} default methods.
+ * and {@link ProtoAny} operations shared by {@link ProtoCodec} final methods.
  *
  * @author Rawvoid
  */
@@ -42,26 +42,35 @@ final class CodecOperations {
     private CodecOperations() {
     }
 
-    private static ProtoLimits limitsOf(ProtoCodec<?> codec) {
-        return Objects.requireNonNull(codec.limits(), "codec.limits()");
+    private static <T> ProtoCodec<T> unwrap(ProtoCodec<T> codec) {
+        return codec instanceof BoundedProtoCodec<T> b ? b.delegate() : codec;
     }
 
     static <T> byte[] toBytes(ProtoCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
-        ProtoLimits limits = limitsOf(codec);
-        SizeCache sizes = codec.needsSizeCache() ? new SizeCache() : SizeCache.NOOP;
-        int size = codec.computeSize(value, sizes);
+        ProtoLimits limits = codec.limits();
+        ProtoCodec<T> root = unwrap(codec);
+        SizeCache sizes;
+        int size;
+        if (root instanceof GeneratedProtoCodec<T> gen && gen.needsSizeCache()) {
+            sizes = new SizeCache();
+            size = gen.computeSize(value, sizes);
+        } else {
+            sizes = SizeCache.NOOP;
+            size = root.computeSize(value);
+        }
         if (size < 0) {
-            throw new ProtoException("negative computed size: " + size);
+            throw ProtoException.encodeError("negative computed size: " + size);
         }
         if (size > limits.maxMessageSize()) {
-            throw new ProtoException("serialized size " + size + " exceeds max " + limits.maxMessageSize());
+            throw ProtoException.limitExceeded(
+                "serialized size " + size + " exceeds max " + limits.maxMessageSize());
         }
         if (size == 0) {
             return EMPTY_BYTES;
         }
         ProtoWriter writer = ProtoWriter.of(size, sizes);
-        codec.writeTo(writer, value);
+        root.writeTo(writer, value);
         return writer.finish();
     }
 
@@ -72,12 +81,12 @@ final class CodecOperations {
 
     static <T> T fromBytes(ProtoCodec<T> codec, byte[] data, int offset, int length) {
         Objects.requireNonNull(data, "data");
-        return readFrom(codec, data, offset, length, limitsOf(codec));
+        return readFrom(codec, data, offset, length, codec.limits());
     }
 
     static <T> T fromByteBuffer(ProtoCodec<T> codec, ByteBuffer buffer) {
         Objects.requireNonNull(buffer, "buffer");
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         if (buffer.hasArray()) {
             return readFrom(
                 codec,
@@ -98,13 +107,13 @@ final class CodecOperations {
     static <T> T mergeFrom(ProtoCodec<T> codec, byte[] data, int offset, int length, T existing) {
         Objects.requireNonNull(data, "data");
         Objects.requireNonNull(existing, "existing");
-        return mergeFrom(codec, data, offset, length, existing, limitsOf(codec));
+        return mergeFrom(codec, data, offset, length, existing, codec.limits());
     }
 
     static <T> T mergeFrom(ProtoCodec<T> codec, ByteBuffer buffer, T existing) {
         Objects.requireNonNull(buffer, "buffer");
         Objects.requireNonNull(existing, "existing");
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         if (buffer.hasArray()) {
             return mergeFrom(
                 codec,
@@ -121,7 +130,7 @@ final class CodecOperations {
     static <T> T mergeFrom(ProtoCodec<T> codec, InputStream in, T existing) throws IOException {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(existing, "existing");
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         byte[] data = readBounded(in, limits.maxMessageSize());
         return mergeFrom(codec, data, 0, data.length, existing, limits);
     }
@@ -134,7 +143,7 @@ final class CodecOperations {
 
     static <T> T read(ProtoCodec<T> codec, InputStream in) throws IOException {
         Objects.requireNonNull(in, "in");
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         byte[] data = readBounded(in, limits.maxMessageSize());
         return readFrom(codec, data, 0, data.length, limits);
     }
@@ -151,7 +160,7 @@ final class CodecOperations {
 
     static <T> T readDelimited(ProtoCodec<T> codec, InputStream in) throws IOException {
         Objects.requireNonNull(in, "in");
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         int firstByte = in.read();
         if (firstByte == -1) {
             return null;
@@ -161,7 +170,7 @@ final class CodecOperations {
             throw ProtoException.negativeSize();
         }
         if (length > limits.maxMessageSize()) {
-            throw new ProtoException("message exceeds max size " + limits.maxMessageSize());
+            throw ProtoException.limitExceeded("message exceeds max size " + limits.maxMessageSize());
         }
         if (length == 0) {
             return readFrom(codec, EMPTY_BYTES, 0, 0, limits);
@@ -184,9 +193,10 @@ final class CodecOperations {
     static <T> T unpack(ProtoCodec<T> codec, ProtoAny any) {
         Objects.requireNonNull(any, "any");
         if (!any.is(codec)) {
-            throw new ProtoException("Any type mismatch: " + any.typeUrl() + " is not " + codec.protoFullName());
+            throw ProtoException.typeMismatch(
+                "Any type mismatch: " + any.typeUrl() + " is not " + codec.protoFullName());
         }
-        ProtoLimits limits = limitsOf(codec);
+        ProtoLimits limits = codec.limits();
         byte[] bytes = any.value();
         return readFrom(codec, bytes, 0, bytes.length, limits);
     }
@@ -197,7 +207,7 @@ final class CodecOperations {
         }
         byte[] buf = in.readNBytes(max + 1);
         if (buf.length > max) {
-            throw new ProtoException("input exceeds max message size " + max);
+            throw ProtoException.limitExceeded("input exceeds max message size " + max);
         }
         return buf;
     }
@@ -205,7 +215,7 @@ final class CodecOperations {
     private static byte[] readNonHeapBytes(ByteBuffer buffer, int maxMessageSize) {
         int remaining = buffer.remaining();
         if (remaining > maxMessageSize) {
-            throw new ProtoException("message exceeds max size " + maxMessageSize);
+            throw ProtoException.limitExceeded("message exceeds max size " + maxMessageSize);
         }
         if (remaining == 0) {
             return EMPTY_BYTES;
@@ -216,14 +226,14 @@ final class CodecOperations {
     }
 
     private static <T> T readFrom(ProtoCodec<T> codec, byte[] data, int offset, int length, ProtoLimits limits) {
-        ProtoReader reader = ProtoReader.of(data, offset, length, limits.maxMessageSize(), limits.maxDepth());
-        return codec.readFrom(reader);
+        ProtoReader reader = ProtoReader.of(data, offset, length, limits);
+        return unwrap(codec).readFrom(reader);
     }
 
     private static <T> T mergeFrom(
         ProtoCodec<T> codec, byte[] data, int offset, int length, T existing, ProtoLimits limits) {
-        ProtoReader reader = ProtoReader.of(data, offset, length, limits.maxMessageSize(), limits.maxDepth());
-        return codec.mergeFrom(reader, existing);
+        ProtoReader reader = ProtoReader.of(data, offset, length, limits);
+        return unwrap(codec).mergeFrom(reader, existing);
     }
 
     private static void writeRawVarint32(OutputStream out, int value) throws IOException {

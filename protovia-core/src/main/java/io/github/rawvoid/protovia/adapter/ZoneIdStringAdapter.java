@@ -26,7 +26,7 @@ import java.time.ZoneId;
 
 /**
  * Opt-in {@link ZoneId} as proto3 {@code string} (e.g. {@code "Asia/Shanghai"}, {@code "UTC"}).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -48,7 +48,7 @@ public final class ZoneIdStringAdapter implements ProtoAdapter<ZoneId, String> {
         try {
             return ZoneId.of(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid ZoneId: " + wire, e);
+            throw ProtoException.wireFormat("invalid ZoneId: " + wire, e);
         }
     }
 }

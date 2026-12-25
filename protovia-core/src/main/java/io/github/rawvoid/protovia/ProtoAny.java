@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia;
 
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -66,6 +67,15 @@ public final class ProtoAny {
      */
     public byte[] value() {
         return value;
+    }
+
+    /**
+     * Returns a zero-copy read-only {@link ByteBuffer} view over the serialized payload.
+     *
+     * @return read-only buffer positioned at {@code 0} with limit equal to payload length
+     */
+    public ByteBuffer asReadOnlyByteBuffer() {
+        return ByteBuffer.wrap(value).asReadOnlyBuffer();
     }
 
     /**
