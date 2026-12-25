@@ -32,8 +32,8 @@ import java.io.Writer;
  *
  * <p>Each entry registers only the generated codec class and its {@code INSTANCE} field, guarded by
  * {@code condition.typeReachable = io.github.rawvoid.protovia.runtime.CodecLookup}. Applications
- * using direct {@code ProtoCodec} overloads never reach {@code CodecLookup}, allowing Native Image
- * to tree-shake all generated reflection entries.
+ * using direct {@code ProtoCodec} methods (e.g. {@code UserProtoCodec.INSTANCE.toBytes(...)}) never
+ * reach {@code CodecLookup}, allowing Native Image to tree-shake all generated reflection entries.
  *
  * <p>Enabled by default; disable with {@code -Aprotovia.nativeMetadata=false}.
  *

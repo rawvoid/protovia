@@ -25,7 +25,7 @@ import java.time.LocalTime;
 
 /**
  * Opt-in {@link LocalTime} as proto3 {@code int32} second of day (0 to 86,399).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-second precision.
  *
@@ -47,7 +47,7 @@ public final class LocalTimeSecondOfDayAdapter implements ProtoAdapter<LocalTime
     @Override
     public LocalTime fromWire(Integer wire) {
         if (wire < 0 || wire > 86399) {
-            throw new ProtoException("LocalTime second-of-day out of range [0, 86399]: " + wire);
+            throw ProtoException.wireFormat("LocalTime second-of-day out of range [0, 86399]: " + wire);
         }
         return LocalTime.ofSecondOfDay(wire);
     }

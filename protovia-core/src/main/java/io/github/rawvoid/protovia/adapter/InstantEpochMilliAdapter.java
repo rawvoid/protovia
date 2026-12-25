@@ -25,7 +25,7 @@ import java.time.Instant;
 
 /**
  * Opt-in {@link Instant} as proto3 {@code int64} epoch milli. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. The default mapping
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. The default mapping
  * remains {@code google.protobuf.Timestamp}.
  *
  * @author Rawvoid
@@ -43,7 +43,7 @@ public final class InstantEpochMilliAdapter implements ProtoAdapter<Instant, Lon
         try {
             return value.toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Instant out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("Instant out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

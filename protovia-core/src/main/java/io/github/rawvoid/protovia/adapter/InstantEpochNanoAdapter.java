@@ -25,7 +25,7 @@ import java.time.Instant;
 
 /**
  * Opt-in {@link Instant} as proto3 {@code int64} epoch nanoseconds. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Supports timestamps between years ~1678 and ~2262. Throws {@link ProtoException}
  * if the instant exceeds the 64-bit nanosecond range.
@@ -46,7 +46,7 @@ public final class InstantEpochNanoAdapter implements ProtoAdapter<Instant, Long
         try {
             return Math.addExact(Math.multiplyExact(value.getEpochSecond(), NANOS_PER_SECOND), value.getNano());
         } catch (ArithmeticException e) {
-            throw new ProtoException("Instant out of int64 epoch nanoseconds range: " + value, e);
+            throw ProtoException.encodeError("Instant out of int64 epoch nanoseconds range: " + value, e);
         }
     }
 

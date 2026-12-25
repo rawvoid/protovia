@@ -94,7 +94,7 @@ public @interface ProtoOneof {
         /**
          * Case-level adapter for a naked scalar or a 1-component scalar record.
          * {@link ProtoAdapter.Unset} means resolve from
-         * {@link ProtoAdapters} / {@link ProtoAdapted}.
+         * {@link ProtoUseAdapters} / {@link ProtoAdapted}.
          */
         Class<? extends ProtoAdapter<?, ?>> adapter() default ProtoAdapter.Unset.class;
     }

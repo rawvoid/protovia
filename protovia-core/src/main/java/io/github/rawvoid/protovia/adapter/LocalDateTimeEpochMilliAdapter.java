@@ -27,7 +27,7 @@ import java.time.ZoneOffset;
 
 /**
  * Opt-in {@link LocalDateTime} as proto3 {@code int64} epoch millisecond.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote {@link LocalDateTime} has no timezone component. This adapter implicitly assumes
  * and binds to {@link ZoneOffset#UTC} during serialization and deserialization.
@@ -48,7 +48,7 @@ public final class LocalDateTimeEpochMilliAdapter implements ProtoAdapter<LocalD
         try {
             return value.toInstant(ZoneOffset.UTC).toEpochMilli();
         } catch (ArithmeticException e) {
-            throw new ProtoException("LocalDateTime out of int64 epoch milliseconds range: " + value, e);
+            throw ProtoException.encodeError("LocalDateTime out of int64 epoch milliseconds range: " + value, e);
         }
     }
 

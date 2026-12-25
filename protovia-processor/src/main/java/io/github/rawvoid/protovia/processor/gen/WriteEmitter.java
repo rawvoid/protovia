@@ -114,7 +114,7 @@ final class WriteEmitter {
             body.beginControlFlow("if ($L != null && !$L.isEmpty())", uLocal, uLocal);
             body.addStatement("int[] _excl = new int[$L]", maxExcluded);
             body.addStatement("int _exclN = _collectExcludedEnums(value, _excl)");
-            body.addStatement("$L.writeToExcluding(writer, _excl, _exclN)", uLocal);
+            body.addStatement("$T.writeToExcluding($L, writer, _excl, _exclN)", UNKNOWN_FIELDS_SUPPORT, uLocal);
             body.endControlFlow();
         }
         return MethodSpec.methodBuilder("_writeUnknown")

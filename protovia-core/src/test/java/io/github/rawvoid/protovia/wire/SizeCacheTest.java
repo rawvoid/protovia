@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.codec.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.wkt.TimestampCodec;
 import org.junit.jupiter.api.Test;
@@ -275,8 +276,13 @@ class SizeCacheTest {
         }
     }
 
-    static final class CountingCodec implements ProtoCodec<Nested> {
+    static final class CountingCodec extends GeneratedProtoCodec<Nested> {
         int sizeCalls;
+
+        @Override
+        protected boolean needsSizeCache() {
+            return true;
+        }
 
         @Override
         public Class<Nested> type() {
@@ -311,7 +317,7 @@ class SizeCacheTest {
         }
     }
 
-    static final class HandwrittenNested implements ProtoCodec<Nested> {
+    static final class HandwrittenNested extends ProtoCodec<Nested> {
         @Override
         public Class<Nested> type() {
             return Nested.class;
@@ -345,11 +351,16 @@ class SizeCacheTest {
         }
     }
 
-    static final class ParentCodec implements ProtoCodec<Nested> {
+    static final class ParentCodec extends GeneratedProtoCodec<Nested> {
         private final CountingCodec child;
 
         ParentCodec(CountingCodec child) {
             this.child = child;
+        }
+
+        @Override
+        protected boolean needsSizeCache() {
+            return true;
         }
 
         @Override
@@ -396,9 +407,14 @@ class SizeCacheTest {
         }
     }
 
-    static final class CacheReadingStructuredCodec implements ProtoCodec<Nested> {
+    static final class CacheReadingStructuredCodec extends GeneratedProtoCodec<Nested> {
         boolean sawCachedSize;
         boolean sawCachedObject;
+
+        @Override
+        protected boolean needsSizeCache() {
+            return true;
+        }
 
         @Override
         public Class<Nested> type() {

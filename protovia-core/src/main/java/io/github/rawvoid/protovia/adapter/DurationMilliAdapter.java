@@ -25,7 +25,7 @@ import java.time.Duration;
 
 /**
  * Opt-in {@link Duration} as proto3 {@code int64} millis. Unused unless named
- * in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}. The default mapping
+ * in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}. The default mapping
  * remains {@code google.protobuf.Duration}.
  *
  * @author Rawvoid
@@ -43,7 +43,7 @@ public final class DurationMilliAdapter implements ProtoAdapter<Duration, Long> 
         try {
             return value.toMillis();
         } catch (ArithmeticException e) {
-            throw new ProtoException("Duration out of int64 milliseconds range: " + value, e);
+            throw ProtoException.encodeError("Duration out of int64 milliseconds range: " + value, e);
         }
     }
 

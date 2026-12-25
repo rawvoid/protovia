@@ -26,7 +26,7 @@ import java.math.BigDecimal;
 /**
  * Opt-in {@link BigDecimal} as proto3 {@code string} using {@link BigDecimal#toPlainString()}
  * to prevent scientific notation. Provides cross-language lossless decimal encoding.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -48,7 +48,7 @@ public final class BigDecimalStringAdapter implements ProtoAdapter<BigDecimal, S
         try {
             return new BigDecimal(wire);
         } catch (NumberFormatException e) {
-            throw new ProtoException("invalid BigDecimal string: " + wire, e);
+            throw ProtoException.wireFormat("invalid BigDecimal string: " + wire, e);
         }
     }
 }

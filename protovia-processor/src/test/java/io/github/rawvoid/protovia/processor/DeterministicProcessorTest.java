@@ -260,14 +260,14 @@ class DeterministicProcessorTest {
             uuidAdapter(),
             src("demo.Holder", """
                 package demo;
-                import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                 import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
                 import io.github.rawvoid.protovia.annotation.ProtoField;
                 import io.github.rawvoid.protovia.annotation.ProtoMessage;
                 import java.util.Map;
                 import java.util.UUID;
                 @ProtoMessage
-                @ProtoAdapters(UuidString.class)
+                @ProtoUseAdapters(UuidString.class)
                 public class Holder {
                   @ProtoField(number = 1) @ProtoDeterministic public Map<UUID, Integer> ids;
                 }

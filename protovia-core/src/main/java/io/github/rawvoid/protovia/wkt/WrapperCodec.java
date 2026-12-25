@@ -31,7 +31,7 @@ import java.util.function.ToIntFunction;
  * @param <T> wrapper record type
  * @author Rawvoid
  */
-final class WrapperCodec<T> implements ProtoCodec<T> {
+final class WrapperCodec<T> extends ProtoCodec<T> {
 
     private final Class<T> type;
     private final String protoFullName;
@@ -74,11 +74,6 @@ final class WrapperCodec<T> implements ProtoCodec<T> {
     @Override
     public int computeSize(T value) {
         return unset.test(value) ? 0 : sizeOf.applyAsInt(value);
-    }
-
-    @Override
-    public boolean needsSizeCache() {
-        return false;
     }
 
     @Override

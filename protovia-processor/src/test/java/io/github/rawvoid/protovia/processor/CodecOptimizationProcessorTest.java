@@ -199,14 +199,14 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
 
         String flat = generated(compilation, "demo.FlatMsgProtoCodec");
-        assertTrue(flat.contains("public boolean needsSizeCache()"));
-        assertTrue(flat.contains("return false;"));
+        assertFalse(flat.contains("needsSizeCache()"));
+        assertFalse(flat.contains("SizeCache"));
         assertFalse(flat.contains("cachesNestedSizes"));
 
-        assertFalse(generated(compilation, "demo.HasNestedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasMapProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasPackedProtoCodec").contains("needsSizeCache()"));
-        assertFalse(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasNestedProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMapProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasPackedProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("protected boolean needsSizeCache()"));
     }
 
     @Test
@@ -271,14 +271,14 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.DetMaps", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters(KeyAdapter.class)
+                    @ProtoUseAdapters(KeyAdapter.class)
                     public class DetMaps {
                       @ProtoField(number = 1) @ProtoDeterministic public Map<String, Integer> plain;
                       @ProtoField(number = 2) @ProtoDeterministic public Map<UUID, Integer> adapted;
@@ -909,6 +909,8 @@ class CodecOptimizationProcessorTest {
         assertTrue(oneofSrc.contains("_writeTo_0("));
         assertTrue(oneofSrc.contains("_readChunk_0("));
         assertTrue(oneofSrc.contains("_collectExcludedEnums_0("));
+        assertFalse(oneofSrc.contains("needsSizeCache()"));
+        assertFalse(oneofSrc.contains("SizeCache"));
         assertAllMethodsUnderLimit(compilation, "demo/EnumOneof40PojoProtoCodec.class");
 
         String enumArrSrc = generated(compilation, "demo.EnumArray26AccessorPojoProtoCodec");
@@ -1078,7 +1080,7 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.Holder", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import io.github.rawvoid.protovia.wkt.Int32Value;
@@ -1086,7 +1088,7 @@ class CodecOptimizationProcessorTest {
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters(UuidString.class)
+                    @ProtoUseAdapters(UuidString.class)
                     public class Holder {
                       @ProtoField(number = 1) public Map<String, Item> items;
                       @ProtoField(number = 2) public Map<UUID, Item> adaptedItems;
@@ -1168,14 +1170,14 @@ class CodecOptimizationProcessorTest {
                     """),
                 src("demo.Holder", """
                     package demo;
-                    import io.github.rawvoid.protovia.annotation.ProtoAdapters;
+                    import io.github.rawvoid.protovia.annotation.ProtoUseAdapters;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
                     import io.github.rawvoid.protovia.annotation.ProtoMessage;
                     import java.nio.ByteBuffer;
                     import java.util.Map;
                     import java.util.UUID;
                     @ProtoMessage
-                    @ProtoAdapters({UuidString.class, LabelBytes.class})
+                    @ProtoUseAdapters({UuidString.class, LabelBytes.class})
                     public class Holder {
                       @ProtoField(number = 1) public Map<String, byte[]> raw;
                       @ProtoField(number = 2) public Map<String, ByteBuffer> buffers;

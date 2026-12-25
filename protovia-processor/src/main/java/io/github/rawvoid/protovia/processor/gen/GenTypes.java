@@ -35,7 +35,9 @@ final class GenTypes {
     static final ClassName UNKNOWN_FIELDS = ClassName.get("io.github.rawvoid.protovia", "UnknownFields");
     static final ClassName UNKNOWN_FIELDS_BUILDER = UNKNOWN_FIELDS.nestedClass("Builder");
     static final ClassName PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia.codec", "ProtoCodec");
+    static final ClassName GENERATED_PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia.codec", "GeneratedProtoCodec");
     static final ClassName GENERATED = ClassName.get("io.github.rawvoid.protovia.runtime", "Generated");
+    static final ClassName UNKNOWN_FIELDS_SUPPORT = ClassName.get("io.github.rawvoid.protovia.runtime", "UnknownFieldsSupport");
     static final ClassName CODED_SIZE = ClassName.get("io.github.rawvoid.protovia.wire", "CodedSize");
     static final ClassName PROTO_READER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoReader");
     static final ClassName PROTO_WRITER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoWriter");
@@ -44,7 +46,8 @@ final class GenTypes {
     static final ClassName SIZE_CACHE = ClassName.get("io.github.rawvoid.protovia.wire", "SizeCache");
     static final ClassName COMPARATOR = ClassName.get("java.util", "Comparator");
     static final ClassName WIRE_TYPE = ClassName.get("io.github.rawvoid.protovia.wire", "WireType");
-    static final ClassName PROTO_LISTS = ClassName.get("io.github.rawvoid.protovia.collect", "ProtoLists");
+    static final ClassName PROTO_LISTS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoLists");
+    private static final String COLLECT_PACKAGE = "io.github.rawvoid.protovia.collect";
     static final ClassName OPTIONAL = ClassName.get("java.util", "Optional");
     static final ClassName MAP = ClassName.get("java.util", "Map");
     static final ClassName MAP_ENTRY = MAP.nestedClass("Entry");
@@ -105,7 +108,7 @@ final class GenTypes {
     }
 
     static ClassName primitiveListType(PrimitiveListSpec spec) {
-        return ClassName.get(PROTO_LISTS.packageName(), spec.simpleName());
+        return ClassName.get(COLLECT_PACKAGE, spec.simpleName());
     }
 
     static CodeBlock implConstructorRef(FieldModel field) {

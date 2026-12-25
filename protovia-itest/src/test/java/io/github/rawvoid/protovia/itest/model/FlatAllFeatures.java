@@ -26,7 +26,7 @@ import java.util.List;
 
 /**
  * Flat message containing only scalars, strings, bytes, enums, unpacked repeated,
- * scalar/empty-only oneofs, and unknown fields — must report {@code needsSizeCache() == false}.
+ * scalar/empty-only oneofs, and unknown fields — must inherit {@code GeneratedProtoCodec.needsSizeCache() == false}.
  *
  * @author Rawvoid
  */

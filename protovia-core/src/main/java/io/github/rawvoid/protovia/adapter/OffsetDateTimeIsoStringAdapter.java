@@ -27,7 +27,7 @@ import java.time.OffsetDateTime;
 /**
  * Opt-in {@link OffsetDateTime} as proto3 {@code string} formatted in standard ISO-8601 / RFC 3339
  * (e.g. {@code "2026-08-18T15:47:05.123+08:00"}).
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @author Rawvoid
  */
@@ -49,7 +49,7 @@ public final class OffsetDateTimeIsoStringAdapter implements ProtoAdapter<Offset
         try {
             return OffsetDateTime.parse(wire);
         } catch (DateTimeException e) {
-            throw new ProtoException("invalid OffsetDateTime string: " + wire, e);
+            throw ProtoException.wireFormat("invalid OffsetDateTime string: " + wire, e);
         }
     }
 }

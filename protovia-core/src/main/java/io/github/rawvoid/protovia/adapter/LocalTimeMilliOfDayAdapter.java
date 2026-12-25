@@ -27,7 +27,7 @@ import java.time.temporal.ChronoField;
 /**
  * Opt-in {@link LocalTime} as proto3 {@code int32} millisecond of day (0 to 86,399,999).
  * Fits comfortably within standard signed 32-bit integer range.
- * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoAdapters}.
+ * Unused unless named in {@code @ProtoField(adapter)} / {@code @ProtoUseAdapters}.
  *
  * @implNote Lossy conversion: drops sub-millisecond (nanosecond) precision.
  *
@@ -50,7 +50,7 @@ public final class LocalTimeMilliOfDayAdapter implements ProtoAdapter<LocalTime,
     @Override
     public LocalTime fromWire(Integer wire) {
         if (wire < 0 || wire > MAX_MILLI_OF_DAY) {
-            throw new ProtoException("LocalTime milli-of-day out of range [0, 86399999]: " + wire);
+            throw ProtoException.wireFormat("LocalTime milli-of-day out of range [0, 86399999]: " + wire);
         }
         return LocalTime.ofNanoOfDay((long) wire * 1_000_000L);
     }
