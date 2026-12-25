@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia;
 import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 import io.github.rawvoid.protovia.support.BrokenCodecTarget;
+import io.github.rawvoid.protovia.support.MismatchedTypeTarget;
 import io.github.rawvoid.protovia.support.MissingInstanceTarget;
 import io.github.rawvoid.protovia.support.NonStaticInstanceTarget;
 import io.github.rawvoid.protovia.support.User;
@@ -217,20 +218,30 @@ class ProtoviaTest {
         assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(10, 0));
         assertThrows(IllegalArgumentException.class, () -> ProtoLimits.of(10, -5));
         assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxMessageSize(0));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxMessageSize(-1));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxMessageSize(Integer.MIN_VALUE));
         assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxDepth(0));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxDepth(-1));
+        assertThrows(IllegalArgumentException.class, () -> ProtoLimits.DEFAULT.withMaxDepth(Integer.MIN_VALUE));
         assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(0, 10));
         assertThrows(IllegalArgumentException.class, () -> UserProtoCodec.INSTANCE.withLimits(10, 0));
         assertThrows(NullPointerException.class, () -> UserProtoCodec.INSTANCE.withLimits(null));
 
-        // ProtoLimits withers, equality, hashCode, and toString
+        // ProtoLimits withers, identity fast paths, equality, hashCode, and toString
         assertSame(ProtoLimits.DEFAULT, ProtoLimits.DEFAULT.withMaxMessageSize(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE));
         assertSame(ProtoLimits.DEFAULT, ProtoLimits.DEFAULT.withMaxDepth(ProtoLimits.DEFAULT_MAX_DEPTH));
         ProtoLimits customSize = ProtoLimits.DEFAULT.withMaxMessageSize(1024);
         assertEquals(1024, customSize.maxMessageSize());
         assertEquals(ProtoLimits.DEFAULT_MAX_DEPTH, customSize.maxDepth());
         ProtoLimits customBoth = customSize.withMaxDepth(16);
+        assertSame(customBoth, customBoth.withMaxMessageSize(1024));
+        assertSame(customBoth, customBoth.withMaxDepth(16));
         assertEquals(ProtoLimits.of(1024, 16), customBoth);
         assertEquals(ProtoLimits.of(1024, 16).hashCode(), customBoth.hashCode());
+        assertNotEquals(ProtoLimits.of(1025, 16), customBoth);
+        assertNotEquals(ProtoLimits.of(1024, 17), customBoth);
+        assertNotEquals(null, customBoth);
+        assertNotEquals("not-limits", customBoth);
         assertEquals("ProtoLimits{maxMessageSize=1024, maxDepth=16}", customBoth.toString());
         assertSame(ProtoLimits.DEFAULT,
             customBoth.withMaxMessageSize(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE).withMaxDepth(ProtoLimits.DEFAULT_MAX_DEPTH));
@@ -888,17 +899,26 @@ class ProtoviaTest {
         // Broken *ProtoCodec class (non-ProtoCodec INSTANCE) throws ProtoException, never cached as NONE
         ProtoException broken = assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
         assertTrue(broken.getMessage().contains("INSTANCE is not a ProtoCodec"));
-        assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
+        ProtoException brokenAgain = assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
+        assertTrue(brokenAgain.getMessage().contains("INSTANCE is not a ProtoCodec"));
 
         // ReflectiveOperationException (missing public INSTANCE field) throws ProtoException, never cached as NONE
         ProtoException missingInstance = assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
         assertInstanceOf(NoSuchFieldException.class, missingInstance.getCause());
-        assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
+        ProtoException missingAgain = assertThrows(ProtoException.class, () -> CodecLookup.get(MissingInstanceTarget.class));
+        assertInstanceOf(NoSuchFieldException.class, missingAgain.getCause());
 
         // Non-static INSTANCE field throws ProtoException instead of raw NullPointerException, never cached as NONE
         ProtoException nonStatic = assertThrows(ProtoException.class, () -> CodecLookup.get(NonStaticInstanceTarget.class));
         assertTrue(nonStatic.getMessage().contains("INSTANCE must be static"));
-        assertThrows(ProtoException.class, () -> CodecLookup.get(NonStaticInstanceTarget.class));
+        ProtoException nonStaticAgain = assertThrows(ProtoException.class, () -> CodecLookup.get(NonStaticInstanceTarget.class));
+        assertTrue(nonStaticAgain.getMessage().contains("INSTANCE must be static"));
+
+        // Mismatched codec.type() on discovered *ProtoCodec throws ProtoException, never cached as NONE
+        ProtoException mismatchedType = assertThrows(ProtoException.class, () -> CodecLookup.get(MismatchedTypeTarget.class));
+        assertTrue(mismatchedType.getMessage().contains("expected " + MismatchedTypeTarget.class.getName()));
+        ProtoException mismatchedAgain = assertThrows(ProtoException.class, () -> CodecLookup.get(MismatchedTypeTarget.class));
+        assertTrue(mismatchedAgain.getMessage().contains("expected " + MismatchedTypeTarget.class.getName()));
 
         CodecLookup.register(TempType.class, tempCodec);
         assertSame(tempCodec, CodecLookup.get(TempType.class));

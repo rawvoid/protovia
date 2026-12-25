@@ -81,7 +81,7 @@ User s = strict.readDelimited(in);
 ```
 
 - `withLimits` returns a lightweight non-nesting wrapper forwarding all metadata and optimization hooks (`type()`, `protoFullName()`, `computeSize`, `needsSizeCache()`, `writeTo`, `readFrom`, `mergeFrom`).
-- Calling `withLimits` with the current limits returns `this`; resetting back to `ProtoLimits.DEFAULT` unwraps back to the original codec.
+- Calling `withLimits` with the current limits returns `this`; resetting back to the codec's own `limits()` (`ProtoLimits.DEFAULT` for built-in and generated codecs) unwraps back to the original codec.
 - Nested messages decoded via `ProtoReader.readMessage(childCodec)` automatically inherit the outer reader's limits and depth.
 - For low-level direct reader construction, `ProtoReader.of(data, offset, length, maxMessageSize, maxDepth)` remains available.
 

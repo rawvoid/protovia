@@ -151,6 +151,12 @@ public final class CodecLookup {
             if (!(value instanceof ProtoCodec<?> codec)) {
                 throw new ProtoException(codecName + ".INSTANCE is not a ProtoCodec");
             }
+            Class<?> codecType = codec.type();
+            if (!type.equals(codecType)) {
+                throw new ProtoException(
+                    codecName + ".INSTANCE handles " + (codecType == null ? "null" : codecType.getName())
+                        + ", expected " + type.getName());
+            }
             return codec;
         } catch (ClassNotFoundException e) {
             return NONE;
