@@ -72,10 +72,21 @@ public @interface ProtoField {
     boolean optional() default false;
 
     /**
-     * Field-level adapter. {@link ProtoAdapter.Unset} means resolve from
-     * {@link ProtoAdapters} / {@link ProtoAdapted}.
-     * On a {@code Map} this applies to the key or the value only when
-     * the adapter's {@code J} matches that side.
+     * Field-level adapter for a singular or repeated field. {@link ProtoAdapter.Unset} means
+     * resolve from {@link ProtoAdapters} / {@link ProtoAdapted}. Must not be set on a
+     * {@code Map} field; use {@link #keyAdapter()} and {@link #valueAdapter()} instead.
      */
     Class<? extends ProtoAdapter<?, ?>> adapter() default ProtoAdapter.Unset.class;
+
+    /**
+     * Adapter for a {@code Map} field's key type. {@link ProtoAdapter.Unset} means resolve from
+     * {@link ProtoAdapters} / {@link ProtoAdapted}. Only valid on {@code Map} fields.
+     */
+    Class<? extends ProtoAdapter<?, ?>> keyAdapter() default ProtoAdapter.Unset.class;
+
+    /**
+     * Adapter for a {@code Map} field's value type. {@link ProtoAdapter.Unset} means resolve from
+     * {@link ProtoAdapters} / {@link ProtoAdapted}. Only valid on {@code Map} fields.
+     */
+    Class<? extends ProtoAdapter<?, ?>> valueAdapter() default ProtoAdapter.Unset.class;
 }

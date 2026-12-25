@@ -75,18 +75,28 @@ final class FieldResolver {
             }
         }
         boolean optional = ann.optional() || javaOptional;
-        TypeElement fieldAdapter = adapters.adapterFrom(adapters.protoFieldHost(origin), AdapterResolver.PROTO_FIELD_ANN);
+        Element fieldHost = adapters.protoFieldHost(origin);
+        TypeElement fieldAdapter = adapters.adapterFrom(fieldHost, AdapterResolver.PROTO_FIELD_ANN, "adapter");
+        TypeElement keyAdapter = adapters.adapterFrom(fieldHost, AdapterResolver.PROTO_FIELD_ANN, "keyAdapter");
+        TypeElement valueAdapter = adapters.adapterFrom(fieldHost, AdapterResolver.PROTO_FIELD_ANN, "valueAdapter");
         FieldModel field;
         if (env.isMap(effective)) {
             if (optional) {
                 diag.error(origin, "map field '" + name + "' cannot be optional");
                 return null;
             }
+            if (fieldAdapter != null) {
+                diag.error(origin, "map field '" + name + "' cannot use adapter; use keyAdapter / valueAdapter");
+                return null;
+            }
             field = resolveMap(
-                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, fieldAdapter);
+                origin, name, effective, ann, accessKind, readExpr, setter, fieldName, pkg, keyAdapter, valueAdapter);
             if (field != null) {
                 field = field.toBuilder().deterministic(deterministic.resolve(origin)).build();
             }
+        } else if (keyAdapter != null || valueAdapter != null) {
+            diag.error(origin, "keyAdapter / valueAdapter can only be used on Map fields");
+            return null;
         } else if (env.isRepeatedContainer(effective) && !env.isByteArray(effective)) {
             if (optional) {
                 diag.error(origin, "repeated field '" + name + "' cannot be optional");
@@ -98,7 +108,7 @@ final class FieldResolver {
             field = resolveSingular(new FieldRequest(
                 origin, name, effective, ann.type(), optional, ann.packed(),
                 accessKind, readExpr, setter, fieldName, javaOptional, type,
-                fieldAdapter, ann.number(), AdapterSite.SINGULAR));
+                fieldAdapter, ann.number()));
         }
         if (field != null && field.kind != FieldKind.MAP) {
             deterministic.reject(origin);
@@ -177,7 +187,7 @@ final class FieldResolver {
         FieldModel element = resolveSingular(new FieldRequest(
             origin, name + "Element", elementType, TypeClassifier.protoOrAuto(ann.type(), ProtoType.AUTO),
             false, false, accessKind, null, null, null, false, elementType,
-            fieldAdapter, ann.number(), AdapterSite.REPEATED));
+            fieldAdapter, ann.number()));
         if (element == null) {
             return null;
         }
@@ -225,7 +235,8 @@ final class FieldResolver {
         String setter,
         String fieldName,
         String pkg,
-        TypeElement fieldAdapter) {
+        TypeElement keyAdapter,
+        TypeElement valueAdapter) {
         TypeMirror keyType = env.typeArgument(type, env.mapType, 0, origin, "Map", diag);
         TypeMirror valueType = env.typeArgument(type, env.mapType, 1, origin, "Map", diag);
         if (keyType == null || valueType == null) {
@@ -238,23 +249,13 @@ final class FieldResolver {
         FieldModel key = resolveSingular(new FieldRequest(
             origin, name + "Key", keyType, TypeClassifier.protoOrAuto(ann.keyType(), ProtoType.AUTO),
             false, false, accessKind, null, null, null, false, keyType,
-            fieldAdapter, ann.number(), AdapterSite.MAP));
+            keyAdapter, ann.number()));
         FieldModel value = resolveSingular(new FieldRequest(
             origin, name + "Value", valueType, TypeClassifier.protoOrAuto(ann.valueType(), ProtoType.AUTO),
             false, false, accessKind, null, null, null, false, valueType,
-            fieldAdapter, ann.number(), AdapterSite.MAP));
+            valueAdapter, ann.number()));
         if (key == null || value == null) {
             return null;
-        }
-        if (fieldAdapter != null) {
-            ResolvedAdapter adapter = adapters.validateAdapter(fieldAdapter, origin);
-            if (adapter != null
-                && !env.types.isSameType(adapter.j(), keyType)
-                && !env.types.isSameType(adapter.j(), valueType)) {
-                diag.error(origin, "adapter " + fieldAdapter.getSimpleName()
-                    + " handles " + env.simpleTypeName(adapter.j()) + ", not " + env.simpleTypeName(type));
-                return null;
-            }
         }
         if (!TypeClassifier.isValidMapKey(key.protoType)) {
             diag.error(origin, "map key of field '" + name + "' must be an integral type, bool, or string");
