@@ -34,7 +34,7 @@ class UnknownFieldsTest {
         in.writeInt32(15, 7);
         byte[] input = in.toByteArray();
 
-        ProtoReader r = new ProtoReader(input);
+        ProtoReader r = ProtoReader.of(input);
         String name = null;
         UnknownFields.Builder ub = UnknownFields.newBuilder();
         int tag;
@@ -49,11 +49,11 @@ class UnknownFieldsTest {
         assertEquals("a", name);
 
         int size = CodedSize.string(1, name) + unknown.serializedSize();
-        ProtoWriter out = new ProtoWriter(size);
+        ProtoWriter out = ProtoWriter.of(size);
         out.writeString(1, name);
         unknown.writeTo(out);
 
-        ProtoReader back = new ProtoReader(out.finish());
+        ProtoReader back = ProtoReader.of(out.finish());
         int extra = 0;
         while ((tag = back.readTag()) != 0) {
             if (tag == WireType.tag(1, WireType.LEN)) {
@@ -73,12 +73,12 @@ class UnknownFieldsTest {
         in.writeString(9, "xyz");
         byte[] input = in.toByteArray();
 
-        ProtoReader r = new ProtoReader(input);
+        ProtoReader r = ProtoReader.of(input);
         assertEquals(WireType.tag(9, WireType.LEN), r.readTag());
         UnknownFields unknown = UnknownFields.newBuilder().merge(r).build();
         assertEquals(input.length, unknown.serializedSize());
 
-        ProtoWriter out = new ProtoWriter(unknown.serializedSize());
+        ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
         unknown.writeTo(out);
         assertArrayEquals(input, out.finish());
     }
@@ -88,9 +88,9 @@ class UnknownFieldsTest {
         UnknownFields unknown = UnknownFields.newBuilder().mergeVarint(56, -1).build();
         assertEquals(CodedSize.uint32(56) + CodedSize.int32(-1), unknown.serializedSize());
         assertEquals(11, unknown.serializedSize());
-        ProtoWriter out = new ProtoWriter(unknown.serializedSize());
+        ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
         unknown.writeTo(out);
-        ProtoReader back = new ProtoReader(out.finish());
+        ProtoReader back = ProtoReader.of(out.finish());
         assertEquals(56, back.readTag());
         assertEquals(-1, back.readInt32());
     }
@@ -99,7 +99,7 @@ class UnknownFieldsTest {
     void emptyIsNoop() {
         assertTrue(UnknownFields.EMPTY.isEmpty());
         assertEquals(0, UnknownFields.EMPTY.serializedSize());
-        ProtoWriter w = new ProtoWriter(0);
+        ProtoWriter w = ProtoWriter.of(0);
         UnknownFields.EMPTY.writeTo(w);
         assertArrayEquals(new byte[0], w.finish());
     }
@@ -118,7 +118,7 @@ class UnknownFieldsTest {
         }
         byte[] input = in.toByteArray();
 
-        ProtoReader reader = new ProtoReader(input);
+        ProtoReader reader = ProtoReader.of(input);
         UnknownFields.Builder builder = UnknownFields.newBuilder();
         long startNanos = System.nanoTime();
         while (reader.readTag() != 0) {
@@ -132,13 +132,13 @@ class UnknownFieldsTest {
         assertFalse(unknown.isEmpty());
         assertEquals(input.length, unknown.serializedSize());
 
-        ProtoWriter out = new ProtoWriter(unknown.serializedSize());
+        ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
         unknown.writeTo(out);
         byte[] written = out.finish();
         assertArrayEquals(input, written);
 
         // Verify all 50,000 fields parse back identically
-        ProtoReader verify = new ProtoReader(written);
+        ProtoReader verify = ProtoReader.of(written);
         int seen = 0;
         int tag;
         while ((tag = verify.readTag()) != 0) {
@@ -238,7 +238,7 @@ class UnknownFieldsTest {
             + CodedSize.uint32(tag100) + CodedSize.int32(Integer.MAX_VALUE);
         assertEquals(expectedSize, u.serializedSize());
 
-        ProtoReader back = new ProtoReader(toBytes(u));
+        ProtoReader back = ProtoReader.of(toBytes(u));
         assertEquals(tag7, back.readTag());
         assertEquals(-1, back.readInt32());
         assertEquals(tag100, back.readTag());
@@ -257,7 +257,7 @@ class UnknownFieldsTest {
     }
 
     @Test
-    void builderMergeRangeCapturesMapEntryLosslesslyWithOffset() {
+    void builderMergeLengthDelimitedCapturesMapEntryLosslesslyAndValidates() {
         // Build two map entries on field 4:
         //   entry 1: key="unknown", value=999 (unrecognized enum), extra unknown inner field #7="keep"
         //   entry 2: key="known",   value=1   (recognized enum)
@@ -279,12 +279,12 @@ class UnknownFieldsTest {
         msg.writeInt32(9, 123);
         byte[] msgBytes = msg.toByteArray();
 
-        // Embed message at a non-zero offset to verify start/end bounds handling
+        // Embed message at a non-zero offset to verify subReader decoding
         int offset = 7;
         byte[] padded = new byte[offset + msgBytes.length + 5];
         System.arraycopy(msgBytes, 0, padded, offset, msgBytes.length);
 
-        ProtoReader reader = new ProtoReader(padded, offset, msgBytes.length);
+        ProtoReader reader = ProtoReader.of(padded, offset, msgBytes.length);
         assertEquals(offset, reader.position());
         UnknownFields.Builder unknownBuilder = UnknownFields.newBuilder();
         int mapTag = WireType.tag(4, WireType.LEN);
@@ -293,22 +293,21 @@ class UnknownFieldsTest {
             if (tag == WireType.tag(1, WireType.LEN)) {
                 assertEquals("header", reader.readString());
             } else if (tag == mapTag) {
-                int entryStart = reader.position();
-                int oldLimit = reader.pushLengthDelimited();
+                byte[] entryBytes = reader.readBytes();
+                ProtoReader entryReader = reader.subReader(entryBytes);
                 int enumVal = 0;
                 int innerTag;
-                while ((innerTag = reader.readTag()) != 0) {
+                while ((innerTag = entryReader.readTag()) != 0) {
                     if (innerTag == WireType.tag(1, WireType.LEN)) {
-                        reader.readString();
+                        entryReader.readString();
                     } else if (innerTag == WireType.tag(2, WireType.VARINT)) {
-                        enumVal = reader.readEnum();
+                        enumVal = entryReader.readEnum();
                     } else {
-                        reader.skipField(innerTag);
+                        entryReader.skipField(innerTag);
                     }
                 }
-                reader.popLimit(oldLimit);
                 if (enumVal == 999) {
-                    unknownBuilder.mergeRange(reader, tag, entryStart, reader.position());
+                    unknownBuilder.mergeLengthDelimited(tag, entryBytes);
                 }
             } else {
                 unknownBuilder.merge(reader);
@@ -320,18 +319,32 @@ class UnknownFieldsTest {
         expected.writeBytes(4, entry1Bytes);
         expected.writeInt32(9, 123);
         assertArrayEquals(expected.toByteArray(), toBytes(captured));
+        assertEquals("UnknownFields{" + toBytes(captured).length + " bytes}", captured.toString());
+        assertEquals("UnknownFields{0 bytes}", UnknownFields.EMPTY.toString());
 
-        // Verify range & tag validation on ProtoReader
-        ProtoWriter scratch = ProtoWriter.growing();
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(mapTag, offset - 1, offset, scratch));
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(mapTag, offset + 2, offset + 1, scratch));
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(mapTag, offset, offset + msgBytes.length + 1, scratch));
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(0, offset, offset, scratch));
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(WireType.tag(4, WireType.END_GROUP), offset, offset, scratch));
-        assertThrows(ProtoException.class, () -> reader.writeRangeTo(WireType.tag(4, 6), offset, offset, scratch));
+        // Empty payload is allowed
+        UnknownFields emptyEntry = UnknownFields.newBuilder()
+            .mergeLengthDelimited(mapTag, new byte[0])
+            .build();
+        ProtoWriter expectedEmpty = ProtoWriter.growing();
+        expectedEmpty.writeBytes(4, new byte[0]);
+        assertArrayEquals(expectedEmpty.toByteArray(), toBytes(emptyEntry));
+
+        // Invalid tags and null payload must reject without mutating Builder
+        UnknownFields.Builder untouched = UnknownFields.newBuilder();
+        assertThrows(NullPointerException.class, () -> untouched.mergeLengthDelimited(mapTag, null));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(0, entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(0, WireType.LEN), entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(4, WireType.VARINT), entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(4, WireType.END_GROUP), entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(4, WireType.I32), entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(4, 6), entry1Bytes));
+        assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(4, 7), entry1Bytes));
+        assertTrue(untouched.isEmpty());
 
         // captureFieldTo before readTag() (lastTag == 0) must reject invalid tag
-        ProtoReader fresh = new ProtoReader(msgBytes);
+        ProtoWriter scratch = ProtoWriter.growing();
+        ProtoReader fresh = ProtoReader.of(msgBytes);
         assertThrows(ProtoException.class, () -> fresh.captureFieldTo(scratch));
         assertThrows(ProtoException.class, () -> UnknownFields.newBuilder().merge(fresh));
     }
@@ -455,7 +468,7 @@ class UnknownFieldsTest {
         // Fast-path regression: repeated removeField(7) when builder holds large field #99 must be O(1)
         ProtoWriter large = ProtoWriter.growing();
         large.writeBytes(99, new byte[16 * 1024]);
-        ProtoReader reader = new ProtoReader(large.toByteArray());
+        ProtoReader reader = ProtoReader.of(large.toByteArray());
         assertNotEquals(0, reader.readTag());
         UnknownFields.Builder largeBuilder = UnknownFields.newBuilder().merge(reader);
         long startNanos = System.nanoTime();
@@ -481,7 +494,7 @@ class UnknownFieldsTest {
         // count == 0 fast path (varargs empty, null, and partial array count == 0)
         assertExcluding(all, allBytes);
         assertEquals(allBytes.length, all.serializedSizeExcluding((int[]) null));
-        ProtoWriter nullExcludedOut = new ProtoWriter(allBytes.length);
+        ProtoWriter nullExcludedOut = ProtoWriter.of(allBytes.length);
         all.writeToExcluding(nullExcludedOut, (int[]) null);
         assertArrayEquals(allBytes, nullExcludedOut.finish());
         assertExcludingPartial(all, allBytes, new int[]{1, 2, 3}, 0);
@@ -574,7 +587,7 @@ class UnknownFieldsTest {
     void builderSeededWithNullExistingStartsEmpty() {
         ProtoWriter in = ProtoWriter.growing();
         in.writeInt32(8, 55);
-        ProtoReader r = new ProtoReader(in.toByteArray());
+        ProtoReader r = ProtoReader.of(in.toByteArray());
         assertEquals(WireType.tag(8, WireType.VARINT), r.readTag());
 
         UnknownFields u1 = UnknownFields.newBuilder(null).merge(r).build();
@@ -611,12 +624,12 @@ class UnknownFieldsTest {
         byte[] raw = allWriter.toByteArray();
 
         // Sanity check: default maxDepth (100) rejects depth 120
-        ProtoReader defaultDepthReader = new ProtoReader(raw);
+        ProtoReader defaultDepthReader = ProtoReader.of(raw);
         assertEquals(WireType.tag(5, WireType.START_GROUP), defaultDepthReader.readTag());
         assertThrows(ProtoException.class, () -> UnknownFields.newBuilder().merge(defaultDepthReader));
 
         // Capture with higher caller-configured maxDepth = 200
-        ProtoReader deepReader = new ProtoReader(raw, 0, raw.length, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, 200);
+        ProtoReader deepReader = ProtoReader.of(raw, 0, raw.length, ProtoReader.DEFAULT_MAX_MESSAGE_SIZE, 200);
         UnknownFields.Builder builder = UnknownFields.newBuilder();
         while (deepReader.readTag() != 0) {
             builder.merge(deepReader);
@@ -683,7 +696,7 @@ class UnknownFieldsTest {
         raw.writeString(fMax, "max-field");
         byte[] allBytes = raw.toByteArray();
 
-        ProtoReader reader = new ProtoReader(allBytes);
+        ProtoReader reader = ProtoReader.of(allBytes);
         UnknownFields.Builder fromReader = UnknownFields.newBuilder();
         while (reader.readTag() != 0) {
             fromReader.merge(reader);
@@ -734,37 +747,56 @@ class UnknownFieldsTest {
     }
 
     @Test
-    void protoReaderCaptureAndWriteRangeEdgeCases() {
-        int tag1 = WireType.tag(1, WireType.VARINT);
-
-        // writeRangeTo with empty range (payloadStart == payloadEnd) at start and end, including non-zero offset
+    void protoReaderCaptureAndSubReaderEdgeCases() {
         byte[] padded = new byte[10];
-        ProtoReader sliced = new ProtoReader(padded, 3, 4); // start=3, end=7
-        ProtoWriter emptyAtStart = ProtoWriter.growing();
-        sliced.writeRangeTo(tag1, 3, 3, emptyAtStart);
-        ProtoWriter expectedTagOnly = ProtoWriter.growing();
-        expectedTagOnly.writeUInt32NoTag(tag1);
-        assertArrayEquals(expectedTagOnly.toByteArray(), emptyAtStart.toByteArray());
-
-        ProtoWriter emptyAtEnd = ProtoWriter.growing();
-        sliced.writeRangeTo(tag1, 7, 7, emptyAtEnd);
-        assertArrayEquals(expectedTagOnly.toByteArray(), emptyAtEnd.toByteArray());
-
-        // writeRangeTo with wire type 7 and out == null
         ProtoWriter scratch = ProtoWriter.growing();
-        assertThrows(ProtoException.class, () -> sliced.writeRangeTo(WireType.tag(1, 7), 3, 3, scratch));
-        assertThrows(NullPointerException.class, () -> sliced.writeRangeTo(tag1, 3, 3, null));
+
+        // subReader validates null and maxMessageSize, and inherits current nesting depth
+        ProtoReader limited = ProtoReader.of(new byte[0], 0, 0, 4, 1);
+        assertThrows(NullPointerException.class, () -> limited.subReader(null));
+        assertThrows(ProtoException.class, () -> limited.subReader(new byte[5]));
+        assertEquals(4, limited.subReader(new byte[4]).maxMessageSize());
+        assertEquals(1, limited.subReader(new byte[4]).maxDepth());
+
+        // Valid leaf message at depth == 1 can create a subReader; skipping a nested group inside subReader exceeds maxDepth 1
+        ProtoWriter groupW = ProtoWriter.growing();
+        writeGroupField(groupW);
+        byte[] groupBytes = groupW.toByteArray();
+        ProtoWriter outerBytes = ProtoWriter.growing();
+        outerBytes.writeBytes(1, new byte[0]);
+        ProtoReader depthReader = ProtoReader.of(outerBytes.toByteArray(), 0, outerBytes.position(), 1024, 1);
+        assertEquals(WireType.tag(1, WireType.LEN), depthReader.readTag());
+        depthReader.readMessage(new io.github.rawvoid.protovia.codec.ProtoCodec<Object>() {
+            @Override
+            public Class<Object> type() {
+                return Object.class;
+            }
+
+            @Override
+            public int computeSize(Object value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Object value) {
+            }
+
+            @Override
+            public Object readFrom(ProtoReader r) {
+                ProtoReader sub = r.subReader(groupBytes);
+                assertEquals(WireType.tag(5, WireType.START_GROUP), sub.readTag());
+                assertThrows(ProtoException.class, sub::skipField);
+                return null;
+            }
+        });
 
         // captureFieldTo() with lastTag == 0 and out == null
-        ProtoReader fresh = new ProtoReader(padded);
+        ProtoReader fresh = ProtoReader.of(padded);
         assertThrows(ProtoException.class, () -> fresh.captureFieldTo(scratch));
         assertThrows(NullPointerException.class, () -> fresh.captureFieldTo(null));
 
         // captureFieldTo() with START_GROUP captures exact group bytes
-        ProtoWriter groupW = ProtoWriter.growing();
-        writeGroupField(groupW);
-        byte[] groupBytes = groupW.toByteArray();
-        ProtoReader groupReader = new ProtoReader(groupBytes);
+        ProtoReader groupReader = ProtoReader.of(groupBytes);
         assertEquals(WireType.tag(5, WireType.START_GROUP), groupReader.readTag());
         ProtoWriter capturedGroup = ProtoWriter.growing();
         groupReader.captureFieldTo(capturedGroup);
@@ -785,13 +817,13 @@ class UnknownFieldsTest {
             badBuf.writeUInt32NoTag(badTag);
             byte[] badBytes = badBuf.toByteArray();
 
-            ProtoReader r2 = new ProtoReader(badBytes);
+            ProtoReader r2 = ProtoReader.of(badBytes);
             assertEquals(badTag, r2.readTag());
             ProtoWriter out = ProtoWriter.growing();
             assertThrows(ProtoException.class, () -> r2.captureFieldTo(out));
             assertEquals(0, out.position());
 
-            ProtoReader r3 = new ProtoReader(badBytes);
+            ProtoReader r3 = ProtoReader.of(badBytes);
             assertEquals(badTag, r3.readTag());
             UnknownFields.Builder seeded = existing.toBuilder();
             assertThrows(ProtoException.class, () -> seeded.merge(r3));
@@ -846,7 +878,7 @@ class UnknownFieldsTest {
         writeSecondVarintField(w);
         writeCollidingField65(w);
 
-        ProtoReader r = new ProtoReader(w.toByteArray());
+        ProtoReader r = ProtoReader.of(w.toByteArray());
         UnknownFields.Builder b = UnknownFields.newBuilder();
         while (r.readTag() != 0) {
             b.merge(r);
@@ -891,7 +923,7 @@ class UnknownFieldsTest {
     private static void assertExcluding(UnknownFields u, byte[] expected, int... excluded) {
         int size = u.serializedSizeExcluding(excluded);
         assertEquals(expected.length, size);
-        ProtoWriter out = new ProtoWriter(size);
+        ProtoWriter out = ProtoWriter.of(size);
         u.writeToExcluding(out, excluded);
         assertArrayEquals(expected, out.finish());
     }
@@ -899,13 +931,13 @@ class UnknownFieldsTest {
     private static void assertExcludingPartial(UnknownFields u, byte[] expected, int[] excluded, int count) {
         int size = u.serializedSizeExcluding(excluded, count);
         assertEquals(expected.length, size);
-        ProtoWriter out = new ProtoWriter(size);
+        ProtoWriter out = ProtoWriter.of(size);
         u.writeToExcluding(out, excluded, count);
         assertArrayEquals(expected, out.finish());
     }
 
     private static byte[] toBytes(UnknownFields u) {
-        ProtoWriter out = new ProtoWriter(u.serializedSize());
+        ProtoWriter out = ProtoWriter.of(u.serializedSize());
         u.writeTo(out);
         return out.finish();
     }

@@ -49,6 +49,9 @@ class WellKnownCodecTest {
         assertArrayEquals(new byte[]{0x0A, 0x02, 'h', 'i'}, encode(WrapperCodecs.STRING, new StringValue("hi")));
         assertEquals(0, encode(WrapperCodecs.BYTES, new BytesValue(new byte[0])).length);
         assertEquals(new BytesValue(new byte[]{1, 2}), decode(WrapperCodecs.BYTES, new byte[]{0x0A, 0x02, 1, 2}));
+        assertSame(new BytesValue(null).value(), new BytesValue(new byte[0]).value());
+        assertEquals("BytesValue{0 bytes}", new BytesValue(null).toString());
+        assertEquals("BytesValue{3 bytes}", new BytesValue(new byte[]{1, 2, 3}).toString());
     }
 
     @Test
@@ -71,7 +74,7 @@ class WellKnownCodecTest {
         Instant existing = Instant.ofEpochSecond(10, 250);
         byte[] onlySeconds = encode(TimestampCodec.INSTANCE, Instant.ofEpochSecond(20, 0));
         Instant merged = TimestampCodec.INSTANCE.mergeFrom(
-            new ProtoReader(onlySeconds), existing);
+            ProtoReader.of(onlySeconds), existing);
         assertEquals(Instant.ofEpochSecond(20, 250), merged);
     }
 
@@ -127,13 +130,13 @@ class WellKnownCodecTest {
 
     private static <T> byte[] encode(ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
-        ProtoWriter writer = new ProtoWriter(size);
+        ProtoWriter writer = ProtoWriter.of(size);
         codec.writeTo(writer, value);
         return writer.finish();
     }
 
     private static <T> T decode(ProtoCodec<T> codec, byte[] bytes) {
-        return codec.readFrom(new ProtoReader(bytes));
+        return codec.readFrom(ProtoReader.of(bytes));
     }
 
     private static byte[] encodeSecondsAndNanos(long seconds, int nanos) {
@@ -144,7 +147,7 @@ class WellKnownCodecTest {
         if (nanos != 0) {
             size += CodedSize.int32(2, nanos);
         }
-        ProtoWriter writer = new ProtoWriter(size);
+        ProtoWriter writer = ProtoWriter.of(size);
         if (seconds != 0L) {
             writer.writeInt64(1, seconds);
         }

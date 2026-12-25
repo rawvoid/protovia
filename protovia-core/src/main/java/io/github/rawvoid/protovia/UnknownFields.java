@@ -201,8 +201,13 @@ public final class UnknownFields {
         return o instanceof UnknownFields other && Arrays.equals(bytes, other.bytes);
     }
 
+    @Override
+    public String toString() {
+        return "UnknownFields{" + bytes.length + " bytes}";
+    }
+
     private static ProtoReader internalReader(byte[] data) {
-        return new ProtoReader(data, 0, data.length, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        return ProtoReader.of(data, 0, data.length, Integer.MAX_VALUE, Integer.MAX_VALUE);
     }
 
     private static void validateFieldTag(int tag) {
@@ -216,6 +221,12 @@ public final class UnknownFields {
 
     private static void validateVarintTag(int tag) {
         if (WireType.fieldNumber(tag) == 0 || WireType.getWireType(tag) != WireType.VARINT) {
+            throw ProtoException.invalidTag(tag);
+        }
+    }
+
+    private static void validateLengthDelimitedTag(int tag) {
+        if (WireType.fieldNumber(tag) == 0 || WireType.getWireType(tag) != WireType.LEN) {
             throw ProtoException.invalidTag(tag);
         }
     }
@@ -310,19 +321,19 @@ public final class UnknownFields {
         }
 
         /**
-         * Appends {@code tag} followed by the raw payload bytes {@code [payloadStart, payloadEnd)}
-         * from {@code reader} (for example, to preserve an entire map entry whose enum value was unknown).
+         * Appends a length-delimited field ({@code tag}, varint length, and raw {@code payload} bytes),
+         * for example to preserve an entire map entry whose enum value was unknown.
          *
-         * @param reader       reader whose backing buffer holds the payload range
-         * @param tag          wire tag
-         * @param payloadStart inclusive start index obtained from {@link ProtoReader#position()}
-         * @param payloadEnd   exclusive end index obtained from {@link ProtoReader#position()}
+         * @param tag     wire tag (must have non-zero field number and {@link WireType#LEN})
+         * @param payload raw field payload bytes
          * @return {@code this}
          */
-        public Builder mergeRange(ProtoReader reader, int tag, int payloadStart, int payloadEnd) {
-            Objects.requireNonNull(reader, "reader");
-            validateFieldTag(tag);
-            reader.writeRangeTo(tag, payloadStart, payloadEnd, ensureBuffer());
+        public Builder mergeLengthDelimited(int tag, byte[] payload) {
+            Objects.requireNonNull(payload, "payload");
+            validateLengthDelimitedTag(tag);
+            ProtoWriter out = ensureBuffer();
+            out.writeUInt32NoTag(tag);
+            out.writeBytesNoTag(payload);
             presentMask |= fieldBit(WireType.fieldNumber(tag));
             return this;
         }

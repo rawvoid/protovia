@@ -36,6 +36,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
@@ -221,11 +222,11 @@ class ProtoviaTest {
 
         // Per-call custom limits via low-level ProtoReader without touching global limits
         assertThrows(ProtoException.class, () ->
-            UserProtoCodec.INSTANCE.readFrom(new ProtoReader(userBytes, 0, userBytes.length, 4, 100)));
+            UserProtoCodec.INSTANCE.readFrom(ProtoReader.of(userBytes, 0, userBytes.length, 4, 100)));
         assertThrows(ProtoException.class, () ->
-            NodeCodec.INSTANCE.readFrom(new ProtoReader(depth4Bytes, 0, depth4Bytes.length, 1024, 2)));
+            NodeCodec.INSTANCE.readFrom(ProtoReader.of(depth4Bytes, 0, depth4Bytes.length, 1024, 2)));
         assertEquals(depth3,
-            NodeCodec.INSTANCE.readFrom(new ProtoReader(depth3Bytes, 0, depth3Bytes.length, 1024, 2)));
+            NodeCodec.INSTANCE.readFrom(ProtoReader.of(depth3Bytes, 0, depth3Bytes.length, 1024, 2)));
     }
 
     @Test
@@ -308,7 +309,111 @@ class ProtoviaTest {
         withLimits(2, 10, () ->
             assertThrows(ProtoException.class, () -> Protovia.mergeFrom(patchBytes, base)));
         assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(patchBytes, null));
-        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(null, base));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((byte[]) null, base));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((ByteBuffer) null, base));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((InputStream) null, base));
+    }
+
+    @Test
+    void mergeFromByteBufferAndInputStream() {
+        Protovia.register(MergeDoc.class, MergeDocCodec.INSTANCE);
+        Protovia.register(MergeDoc.Meta.class, MergeMetaCodec.INSTANCE);
+        MergeDoc base = new MergeDoc(
+            "initial",
+            1,
+            new ArrayList<>(List.of("a")),
+            new MergeDoc.Meta("alice", "draft"));
+        MergeDoc patch = new MergeDoc(
+            "updated",
+            0,
+            List.of("b"),
+            new MergeDoc.Meta("", "published"));
+        byte[] patchBytes = Protovia.toBytes(patch);
+
+        // Heap ByteBuffer with non-zero arrayOffset and position
+        byte[] padded = new byte[patchBytes.length + 12];
+        System.arraycopy(patchBytes, 0, padded, 5, patchBytes.length);
+        ByteBuffer slicedHeap = ByteBuffer.wrap(padded, 3, patchBytes.length + 5).slice();
+        slicedHeap.position(2).limit(2 + patchBytes.length);
+        MergeDoc heapMerged = Protovia.mergeFrom(slicedHeap, base);
+        assertEquals(2, slicedHeap.position());
+        assertEquals(2 + patchBytes.length, slicedHeap.limit());
+        assertEquals("updated", heapMerged.title);
+        assertEquals(1, heapMerged.count);
+        assertEquals(List.of("a", "b"), heapMerged.tags);
+        assertEquals("alice", heapMerged.meta.author);
+        assertEquals("published", heapMerged.meta.status);
+
+        // Direct ByteBuffer + direct codec overload
+        ByteBuffer direct = ByteBuffer.allocateDirect(patchBytes.length + 6);
+        direct.position(2);
+        direct.put(patchBytes);
+        direct.flip().position(2);
+        MergeDoc directBase = new MergeDoc("old", 9, new ArrayList<>(), new MergeDoc.Meta("a", "b"));
+        MergeDoc directMerged = Protovia.mergeFrom(direct, directBase, MergeDocCodec.INSTANCE);
+        assertEquals(2, direct.position());
+        assertEquals(2 + patchBytes.length, direct.limit());
+        assertEquals("updated", directMerged.title);
+        assertEquals(9, directMerged.count);
+        assertEquals(List.of("b"), directMerged.tags);
+
+        // Read-only ByteBuffer + empty ByteBuffer + oversized ByteBuffer
+        ByteBuffer readOnly = direct.asReadOnlyBuffer();
+        MergeDoc roBase = new MergeDoc("ro", 3, new ArrayList<>(), new MergeDoc.Meta("x", "y"));
+        MergeDoc roMerged = Protovia.mergeFrom(readOnly, roBase);
+        assertEquals(2, readOnly.position());
+        assertEquals("updated", roMerged.title);
+
+        ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
+        assertEquals(3, Protovia.mergeFrom(emptyDirect, roBase).count);
+
+        withLimits(2, 10, () -> {
+            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(direct, roBase));
+            assertThrows(ProtoException.class, () -> Protovia.mergeFrom(direct, roBase, MergeDocCodec.INSTANCE));
+        });
+
+        // Null checks happen before buffer copy or stream consumption
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, null));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, null, MergeDocCodec.INSTANCE));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(direct, roBase, null));
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((ByteBuffer) null, roBase, MergeDocCodec.INSTANCE));
+
+        ByteArrayInputStream unconsumed = new ByteArrayInputStream(patchBytes);
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, null));
+        assertEquals(patchBytes.length, unconsumed.available());
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, null, MergeDocCodec.INSTANCE));
+        assertEquals(patchBytes.length, unconsumed.available());
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom(unconsumed, roBase, null));
+        assertEquals(patchBytes.length, unconsumed.available());
+        assertThrows(NullPointerException.class, () -> Protovia.mergeFrom((InputStream) null, roBase, MergeDocCodec.INSTANCE));
+
+        // InputStream normal merge (Class and direct codec overloads), oversized, and IOException
+        MergeDoc streamBase = new MergeDoc("s", 5, new ArrayList<>(List.of("x")), new MergeDoc.Meta("m", "n"));
+        MergeDoc streamMerged = Protovia.mergeFrom(new ByteArrayInputStream(patchBytes), streamBase);
+        assertEquals("updated", streamMerged.title);
+        assertEquals(5, streamMerged.count);
+        assertEquals(List.of("x", "b"), streamMerged.tags);
+        assertEquals("m", streamMerged.meta.author);
+        assertEquals("published", streamMerged.meta.status);
+
+        MergeDoc streamCodecBase = new MergeDoc("s", 7, new ArrayList<>(), new MergeDoc.Meta("m", "n"));
+        MergeDoc streamCodecMerged = Protovia.mergeFrom(
+            new ByteArrayInputStream(patchBytes), streamCodecBase, MergeDocCodec.INSTANCE);
+        assertEquals("updated", streamCodecMerged.title);
+        assertEquals(7, streamCodecMerged.count);
+
+        withLimits(2, 10, () ->
+            assertThrows(ProtoException.class,
+                () -> Protovia.mergeFrom(new ByteArrayInputStream(patchBytes), streamCodecBase)));
+
+        java.io.InputStream failing = new java.io.InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("boom");
+            }
+        };
+        ProtoException io = assertThrows(ProtoException.class, () -> Protovia.mergeFrom(failing, streamCodecBase));
+        assertInstanceOf(IOException.class, io.getCause());
     }
 
     @Test
@@ -472,10 +577,69 @@ class ProtoviaTest {
 
         // Failed lookup does not poison ClassValue; registering later succeeds
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
+        assertFalse(CodecLookup.unregister(TempType.class));
+        CodecLookup.register(TempType.class, tempCodec);
+        assertSame(tempCodec, CodecLookup.get(TempType.class));
+        assertTrue(Protovia.unregister(TempType.class));
+        assertFalse(Protovia.unregister(TempType.class));
+        assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
+        assertThrows(NullPointerException.class, () -> Protovia.unregister(null));
+
+        // Mismatched or null codec.type() is rejected
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ProtoCodec<User> mismatched = (ProtoCodec) UserProtoCodec.AddressProtoCodec.INSTANCE;
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(User.class, mismatched));
+        ProtoCodec<User> nullTypeCodec = new ProtoCodec<>() {
+            @Override
+            public Class<User> type() {
+                return null;
+            }
+
+            @Override
+            public int computeSize(User value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, User value) {
+            }
+
+            @Override
+            public User readFrom(ProtoReader reader) {
+                return new User();
+            }
+        };
+        assertThrows(NullPointerException.class, () -> Protovia.register(User.class, nullTypeCodec));
+
         CodecLookup.register(TempType.class, tempCodec);
         assertSame(tempCodec, CodecLookup.get(TempType.class));
 
+        // Unregistering the last override restores default lookup cleanly
         CodecLookup.clear();
+        ProtoCodec<User> customUser = new ProtoCodec<>() {
+            @Override
+            public Class<User> type() {
+                return User.class;
+            }
+
+            @Override
+            public int computeSize(User value) {
+                return 0;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, User value) {
+            }
+
+            @Override
+            public User readFrom(ProtoReader reader) {
+                return new User();
+            }
+        };
+        Protovia.register(User.class, customUser);
+        assertSame(customUser, Protovia.codec(User.class));
+        assertTrue(Protovia.unregister(User.class));
+        assertFalse(Protovia.unregister(User.class));
         assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
         assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));

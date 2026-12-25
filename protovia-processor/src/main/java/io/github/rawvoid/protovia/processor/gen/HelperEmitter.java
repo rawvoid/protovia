@@ -240,9 +240,11 @@ final class HelperEmitter {
             body.addStatement("boolean _unknownEnum = false");
         }
         if (captureEnumUnknown) {
-            body.addStatement("int _entryStart = reader.position()");
+            body.addStatement("byte[] _entryBytes = reader.readBytes()");
+            body.addStatement("reader = reader.subReader(_entryBytes)");
+        } else {
+            body.addStatement("int oldLimit = reader.pushLengthDelimited()");
         }
-        body.addStatement("int oldLimit = reader.pushLengthDelimited()");
         body.addStatement("int tag");
         body.beginControlFlow("while ((tag = reader.readTag()) != 0)");
         body.beginControlFlow("switch (tag)");
@@ -260,11 +262,13 @@ final class HelperEmitter {
             body.addStatement("v = $L.readFrom(reader)", codecInstance(value));
             body.endControlFlow();
         }
-        body.addStatement("reader.popLimit(oldLimit)");
+        if (!captureEnumUnknown) {
+            body.addStatement("reader.popLimit(oldLimit)");
+        }
         if (valueEnum) {
             body.beginControlFlow("if (_unknownEnum)");
             if (captureEnumUnknown) {
-                body.addStatement("_ub.mergeRange(reader, $L, _entryStart, reader.position())",
+                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)",
                     Names.tagConstant(field.number));
             }
             body.addStatement("return");

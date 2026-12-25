@@ -834,7 +834,7 @@ class UnknownAndMergeSemanticsTest {
 
     private static Map<String, Integer> readRawStringEnumMap(byte[] bytes, int fieldNumber) {
         Map<String, Integer> result = new LinkedHashMap<>();
-        ProtoReader r = new ProtoReader(bytes);
+        ProtoReader r = ProtoReader.of(bytes);
         int expectedTag = WireType.tag(fieldNumber, WireType.LEN);
         int tag;
         while ((tag = r.readTag()) != 0) {
@@ -861,7 +861,7 @@ class UnknownAndMergeSemanticsTest {
 
     private static List<Integer> readAllEnumsAt(byte[] bytes, int fieldNumber) {
         List<Integer> values = new ArrayList<>();
-        ProtoReader r = new ProtoReader(bytes);
+        ProtoReader r = ProtoReader.of(bytes);
         int expectedTag = WireType.tag(fieldNumber, WireType.VARINT);
         int tag;
         while ((tag = r.readTag()) != 0) {
@@ -875,7 +875,7 @@ class UnknownAndMergeSemanticsTest {
     }
 
     private static int readIntAt(byte[] bytes, int fieldNumber) {
-        ProtoReader r = new ProtoReader(bytes);
+        ProtoReader r = ProtoReader.of(bytes);
         int expectedTag = WireType.tag(fieldNumber, WireType.VARINT);
         int tag;
         while ((tag = r.readTag()) != 0) {
@@ -888,7 +888,7 @@ class UnknownAndMergeSemanticsTest {
     }
 
     private static String readStringAt(byte[] bytes, int fieldNumber) {
-        ProtoReader r = new ProtoReader(bytes);
+        ProtoReader r = ProtoReader.of(bytes);
         int expectedTag = WireType.tag(fieldNumber, WireType.LEN);
         int tag;
         while ((tag = r.readTag()) != 0) {

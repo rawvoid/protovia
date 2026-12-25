@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Default safety limits are {@link #DEFAULT_MAX_MESSAGE_SIZE} (64 MiB) and
  * {@link #DEFAULT_MAX_DEPTH} (100) and can be adjusted process-wide via
  * {@link #setMaxMessageSize(int)} and {@link #setMaxDepth(int)}. For per-call custom limits,
- * construct {@link ProtoReader#ProtoReader(byte[], int, int, int, int)} directly or use
+ * construct {@link ProtoReader#of(byte[], int, int, int, int)} directly or use
  * {@link ProtoAny#unpack(ProtoCodec, int, int)}.
  *
  * @author Rawvoid
@@ -118,6 +118,17 @@ public final class Protovia {
     }
 
     /**
+     * Removes a manual override registered via {@link #register(Class, ProtoCodec)}, restoring
+     * default generated or well-known codec lookup for {@code type}.
+     *
+     * @param type entity class
+     * @return {@code true} if an override was present and removed
+     */
+    public static boolean unregister(Class<?> type) {
+        return CodecLookup.unregister(type);
+    }
+
+    /**
      * @param message entity to measure
      * @return encoded size in bytes
      */
@@ -173,7 +184,7 @@ public final class Protovia {
         if (size == 0) {
             return EMPTY_BYTES;
         }
-        ProtoWriter writer = new ProtoWriter(size, sizes);
+        ProtoWriter writer = ProtoWriter.of(size, sizes);
         codec.writeTo(writer, message);
         return writer.finish();
     }
@@ -282,16 +293,8 @@ public final class Protovia {
                 codec,
                 limits);
         }
-        int remaining = buffer.remaining();
-        if (remaining > limits.maxMessageSize) {
-            throw new ProtoException("message exceeds max size " + limits.maxMessageSize);
-        }
-        if (remaining == 0) {
-            return readFrom(EMPTY_BYTES, 0, 0, codec, limits);
-        }
-        byte[] copy = new byte[remaining];
-        buffer.get(buffer.position(), copy, 0, remaining);
-        return readFrom(copy, 0, remaining, codec, limits);
+        byte[] copy = readNonHeapBytes(buffer, limits.maxMessageSize);
+        return readFrom(copy, 0, copy.length, codec, limits);
     }
 
     /**
@@ -352,8 +355,108 @@ public final class Protovia {
         Objects.requireNonNull(existing, "existing");
         Objects.requireNonNull(codec, "codec");
         Objects.requireNonNull(data, "data");
+        return mergeFrom(data, offset, length, existing, codec, LIMITS.get());
+    }
+
+    /**
+     * Merges one message from {@code [buffer.position(), buffer.limit())} into {@code existing}
+     * without mutating {@code buffer}'s position or limit. Heap-backed buffers are decoded
+     * zero-copy; direct and read-only buffers are bounds-checked against {@link #maxMessageSize()}
+     * before copying.
+     *
+     * @param buffer   source byte buffer
+     * @param existing existing entity instance to merge into
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T mergeFrom(ByteBuffer buffer, T existing) {
+        Objects.requireNonNull(buffer, "buffer");
+        Objects.requireNonNull(existing, "existing");
+        return mergeFrom(buffer, existing, CodecLookup.get((Class<T>) existing.getClass()));
+    }
+
+    /**
+     * Merges one message from {@code [buffer.position(), buffer.limit())} into {@code existing}
+     * using {@code codec} directly without {@link CodecLookup} and without mutating
+     * {@code buffer}'s position or limit.
+     *
+     * @param buffer   source byte buffer
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public static <T> T mergeFrom(ByteBuffer buffer, T existing, ProtoCodec<T> codec) {
+        Objects.requireNonNull(buffer, "buffer");
+        Objects.requireNonNull(existing, "existing");
+        Objects.requireNonNull(codec, "codec");
         Limits limits = LIMITS.get();
-        ProtoReader reader = new ProtoReader(data, offset, length, limits.maxMessageSize, limits.maxDepth);
+        if (buffer.hasArray()) {
+            return mergeFrom(
+                buffer.array(),
+                buffer.arrayOffset() + buffer.position(),
+                buffer.remaining(),
+                existing,
+                codec,
+                limits);
+        }
+        byte[] copy = readNonHeapBytes(buffer, limits.maxMessageSize);
+        return mergeFrom(copy, 0, copy.length, existing, codec, limits);
+    }
+
+    private static byte[] readNonHeapBytes(ByteBuffer buffer, int maxMessageSize) {
+        int remaining = buffer.remaining();
+        if (remaining > maxMessageSize) {
+            throw new ProtoException("message exceeds max size " + maxMessageSize);
+        }
+        if (remaining == 0) {
+            return EMPTY_BYTES;
+        }
+        byte[] copy = new byte[remaining];
+        buffer.get(buffer.position(), copy, 0, remaining);
+        return copy;
+    }
+
+    /**
+     * Merges the remainder of {@code in} (capped at {@link #maxMessageSize()}) into
+     * {@code existing}. Validates arguments before reading from {@code in}.
+     *
+     * @param in       source
+     * @param existing existing entity instance to merge into
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T mergeFrom(InputStream in, T existing) {
+        Objects.requireNonNull(in, "in");
+        Objects.requireNonNull(existing, "existing");
+        return mergeFrom(in, existing, CodecLookup.get((Class<T>) existing.getClass()));
+    }
+
+    /**
+     * Merges the remainder of {@code in} (capped at {@link #maxMessageSize()}) into
+     * {@code existing} using {@code codec} directly without {@link CodecLookup}.
+     * Validates arguments before reading from {@code in}.
+     *
+     * @param in       source
+     * @param existing existing entity instance to merge into
+     * @param codec    codec to use
+     * @return merged instance (may be {@code existing} or a new object)
+     */
+    public static <T> T mergeFrom(InputStream in, T existing, ProtoCodec<T> codec) {
+        Objects.requireNonNull(in, "in");
+        Objects.requireNonNull(existing, "existing");
+        Objects.requireNonNull(codec, "codec");
+        Limits limits = LIMITS.get();
+        try {
+            byte[] data = readBounded(in, limits.maxMessageSize);
+            return mergeFrom(data, 0, data.length, existing, codec, limits);
+        } catch (IOException e) {
+            throw new ProtoException("failed to read protobuf message", e);
+        }
+    }
+
+    private static <T> T mergeFrom(
+        byte[] data, int offset, int length, T existing, ProtoCodec<T> codec, Limits limits) {
+        ProtoReader reader = ProtoReader.of(data, offset, length, limits.maxMessageSize, limits.maxDepth);
         return codec.mergeFrom(reader, existing);
     }
 
@@ -622,7 +725,7 @@ public final class Protovia {
     }
 
     private static <T> T readFrom(byte[] data, int offset, int length, ProtoCodec<T> codec, Limits limits) {
-        ProtoReader reader = new ProtoReader(data, offset, length, limits.maxMessageSize, limits.maxDepth);
+        ProtoReader reader = ProtoReader.of(data, offset, length, limits.maxMessageSize, limits.maxDepth);
         return codec.readFrom(reader);
     }
 
