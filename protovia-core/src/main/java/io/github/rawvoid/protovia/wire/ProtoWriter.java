@@ -74,18 +74,34 @@ public final class ProtoWriter {
         this.sizes = sizes != null ? sizes : SizeCache.NOOP;
     }
 
+    /**
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
     public boolean hasCachedSize() {
         return sizes.hasNext();
     }
 
+    /**
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
     public int takeSize() {
         return sizes.take();
     }
 
+    /**
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
     public boolean hasCachedObject() {
         return sizes.hasNextObject();
     }
 
+    /**
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
     @SuppressWarnings("unchecked")
     public <T> T takeObject() {
         return (T) sizes.takeObject();

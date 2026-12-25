@@ -393,7 +393,7 @@ class OfficialInteropTest {
                 .setNanos(at.getNano())
                 .build());
         ProtoAny back = Protovia.fromBytes(officialPack.toByteArray(), ProtoAny.class);
-        assertTrue(Protovia.is(back, Instant.class));
+        assertTrue(back.is(Protovia.codec(Instant.class)));
         assertEquals(at, Protovia.unpack(back, Instant.class));
     }
 
@@ -451,7 +451,7 @@ class OfficialInteropTest {
         assertEquals("box", back.name);
         assertEquals(new Int32Value(0), back.count);
         assertEquals(new Int32Value(7), Protovia.unpack(back.extra, Int32Value.class));
-        assertFalse(Protovia.is(back.extra, StringValue.class));
+        assertFalse(back.extra.is(WrapperCodecs.STRING));
     }
 
     @Test

@@ -17,7 +17,8 @@
 package io.github.rawvoid.protovia.itest;
 
 import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.Protovia;
+import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.itest.model.Address;
 import io.github.rawvoid.protovia.itest.model.AddressProtoCodec;
 import io.github.rawvoid.protovia.itest.model.Status;
@@ -39,11 +40,13 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end verification of generated GraalVM Native Image metadata on the compiled classpath
- * and zero-reflection direct {@code ProtoCodec} entry points.
+ * and zero-reflection direct {@code ProtoCodec} entry points (without touching {@code Protovia} or
+ * {@code CodecLookup}).
  *
  * @author Rawvoid
  */
@@ -61,7 +64,7 @@ class NativeImageSupportTest {
     }
 
     @Test
-    void directGeneratedCodecRoundTripAcrossAllOperations() {
+    void directGeneratedCodecRoundTripAcrossAllOperations() throws Exception {
         UserRecord original = new UserRecord(
             "Ada",
             36,
@@ -71,22 +74,27 @@ class NativeImageSupportTest {
             Status.ACTIVE,
             Optional.of(2));
 
-        byte[] bytes = Protovia.toBytes(original, UserRecordProtoCodec.INSTANCE);
-        assertEquals(bytes.length, Protovia.sizeOf(original, UserRecordProtoCodec.INSTANCE));
-        assertEquals(original, Protovia.fromBytes(bytes, UserRecordProtoCodec.INSTANCE));
+        byte[] bytes = UserRecordProtoCodec.INSTANCE.toBytes(original);
+        assertEquals(bytes.length, UserRecordProtoCodec.INSTANCE.computeSize(original));
+        assertEquals(original, UserRecordProtoCodec.INSTANCE.fromBytes(bytes));
 
-        ByteBuffer buf = Protovia.toByteBuffer(original, UserRecordProtoCodec.INSTANCE);
-        assertEquals(original, Protovia.fromByteBuffer(buf, UserRecordProtoCodec.INSTANCE));
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
+        assertEquals(original, UserRecordProtoCodec.INSTANCE.fromByteBuffer(buf));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Protovia.writeDelimited(out, original, UserRecordProtoCodec.INSTANCE);
+        UserRecordProtoCodec.INSTANCE.writeDelimited(out, original);
         ByteArrayInputStream in = new ByteArrayInputStream(out.toByteArray());
-        assertEquals(original, Protovia.readDelimited(in, UserRecordProtoCodec.INSTANCE));
-        assertNull(Protovia.readDelimited(in, UserRecordProtoCodec.INSTANCE));
+        assertEquals(original, UserRecordProtoCodec.INSTANCE.readDelimited(in));
+        assertNull(UserRecordProtoCodec.INSTANCE.readDelimited(in));
 
-        ProtoAny packed = Protovia.pack(original, UserRecordProtoCodec.INSTANCE);
-        assertTrue(Protovia.is(packed, UserRecordProtoCodec.INSTANCE));
-        assertEquals(original, Protovia.unpack(packed, UserRecordProtoCodec.INSTANCE));
+        ProtoAny packed = UserRecordProtoCodec.INSTANCE.pack(original);
+        assertTrue(packed.is(UserRecordProtoCodec.INSTANCE));
+        assertEquals(original, UserRecordProtoCodec.INSTANCE.unpack(packed));
+        assertEquals(original, packed.unpack(UserRecordProtoCodec.INSTANCE));
+
+        ProtoCodec<UserRecord> strict = UserRecordProtoCodec.INSTANCE.withLimits(4, 16);
+        assertThrows(ProtoException.class, () -> strict.fromBytes(bytes));
+        assertThrows(ProtoException.class, () -> strict.unpack(packed));
 
         // Mutable POJO merge via direct codec
         User pojo = new User();
@@ -94,16 +102,16 @@ class NativeImageSupportTest {
         pojo.setAge(36);
         User patch = new User();
         patch.setAge(37);
-        byte[] patchBytes = Protovia.toBytes(patch, UserProtoCodec.INSTANCE);
-        User merged = Protovia.mergeFrom(patchBytes, pojo, UserProtoCodec.INSTANCE);
+        byte[] patchBytes = UserProtoCodec.INSTANCE.toBytes(patch);
+        User merged = UserProtoCodec.INSTANCE.mergeFrom(patchBytes, pojo);
         assertEquals("Ada", merged.getName());
         assertEquals(37, merged.getAge());
 
         // Package-private nested entity via direct codec
         PackagePrivateRoundTripTest.LocalRecord local = new PackagePrivateRoundTripTest.LocalRecord(
             "local", new PackagePrivateRoundTripTest.LocalImmutable(5, "v"));
-        byte[] localBytes = Protovia.toBytes(local, PackagePrivateRoundTripTest$LocalRecordProtoCodec.INSTANCE);
-        assertEquals(local, Protovia.fromBytes(localBytes, PackagePrivateRoundTripTest$LocalRecordProtoCodec.INSTANCE));
+        byte[] localBytes = PackagePrivateRoundTripTest$LocalRecordProtoCodec.INSTANCE.toBytes(local);
+        assertEquals(local, PackagePrivateRoundTripTest$LocalRecordProtoCodec.INSTANCE.fromBytes(localBytes));
     }
 
     private void assertReflectConfig(String codecFqcn) throws Exception {

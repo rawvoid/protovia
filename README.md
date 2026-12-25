@@ -15,7 +15,7 @@ Lightweight compile-time Protobuf for Java 21. **The Java entity is the schema**
 - **Zero reflection & zero `Unsafe`**: Compile-time codegen (`XxxProtoCodec`) built on pure Java 21 (`VarHandle`); `protovia-core` has zero third-party runtime dependencies.
 - **Official proto3 wire compatibility**: Bidirectionally tested against `protobuf-java` — supports `oneof`, `Map` (with optional `@ProtoDeterministic`), `Optional<T>`, Well-Known Types (`Timestamp`, `Duration`, `Any`, wrappers), proto3 `mergeFrom`, and `@ProtoUnknown UnknownFields`.
 - **28 opt-in built-in adapters + custom `ProtoAdapter`**: Map `java.time.*`, `BigDecimal`, `UUID`, `InetAddress`, `URI`, or domain types to proto scalars, including independent `keyAdapter` / `valueAdapter` on `Map` fields.
-- **GraalVM Native Image & Isolating APT**: Per-type codecs and conditional `reflect-config.json` (no global registry), plus direct `ProtoCodec` overloads for 100% reflection-free tree-shaking.
+- **GraalVM Native Image & Isolating APT**: Per-type codecs and conditional `reflect-config.json` (no global registry), plus direct `ProtoCodec` methods (`UserProtoCodec.INSTANCE.toBytes(user)`) for 100% reflection-free tree-shaking.
 
 ## Installation
 
@@ -132,8 +132,13 @@ byte[] bytes = Protovia.toBytes(user);
 User back = Protovia.fromBytes(bytes, User.class);
 User merged = Protovia.mergeFrom(patchBytes, user);
 
-// Zero-reflection direct codec overload (ideal for GraalVM Native Image)
-byte[] direct = Protovia.toBytes(user, UserProtoCodec.INSTANCE);
+// Zero-reflection direct codec API (ideal for GraalVM Native Image)
+byte[] direct = UserProtoCodec.INSTANCE.toBytes(user);
+User parsed = UserProtoCodec.INSTANCE.fromBytes(direct);
+
+// Isolated per-trust-domain safety limits
+ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
+User untrusted = strict.fromBytes(direct);
 ```
 
 Compiling emits `target/generated-sources/annotations/proto/example/v1/user.proto` (not copied into the jar):
@@ -161,37 +166,43 @@ message User {
 
 1. Annotate types with `@ProtoMessage` / `@ProtoEnum` and members with `@ProtoField(number = N)`.
 2. At compile time, `protovia-processor` generates `<Type>ProtoCodec` in the same package (`Outer$InnerProtoCodec` for nested types), per-type GraalVM `reflect-config.json` under `CLASS_OUTPUT/META-INF/native-image/…`, and `.proto` files under `SOURCE_OUTPUT/proto/`.
-3. At runtime, `Protovia.*(…, User.class)` resolves `UserProtoCodec.INSTANCE` via `ClassValue` (no field reflection), or pass `UserProtoCodec.INSTANCE` directly for static zero-reflection dispatch. The `.proto` files are for other languages and docs; the runtime codec never reads them.
+3. At runtime, `Protovia.*(…, User.class)` resolves `UserProtoCodec.INSTANCE` via `ClassValue` (no entity-field reflection), or call methods directly on `UserProtoCodec.INSTANCE` (e.g. `UserProtoCodec.INSTANCE.toBytes(user)`) for static zero-reflection dispatch. The `.proto` files are for other languages and docs; the runtime codec never reads them.
 
 ## Core Capabilities at a Glance
 
 - **Schema modeling & entity rules** — `record`, POJO, immutable builders / Lombok, mixin superclasses, `oneof`, `@ProtoReserved`, `@ProtoDeterministic`, `@ProtoUnknown`, mutable decoded collections & unboxed primitive lists → [`docs/schema-guide.md`](docs/schema-guide.md)
 - **Type adapters** — 28 opt-in adapters, custom `ProtoAdapter<J, W>`, independent map `keyAdapter` / `valueAdapter`, discovery precedence → [`docs/adapters.md`](docs/adapters.md)
-- **Runtime API, merge & Native Image** — `byte[]`, zero-copy heap `ByteBuffer`, streams, delimited framing, proto3 `mergeFrom`, `ProtoAny`, safety limits, GraalVM Native Image → [`docs/runtime-guide.md`](docs/runtime-guide.md)
+- **Runtime API, merge & Native Image** — `ProtoCodec` first-class API, `ProtoLimits`, `Protovia` facade, zero-copy heap `ByteBuffer`, streams (`throws IOException`), delimited framing, proto3 `mergeFrom`, `ProtoAny`, GraalVM Native Image → [`docs/runtime-guide.md`](docs/runtime-guide.md)
 
 ## Common Runtime API
 
 ```java
-Protovia.toBytes(user);
-Protovia.fromBytes(bytes, User.class);
-Protovia.toByteBuffer(user);
-Protovia.fromByteBuffer(byteBuffer, User.class);       // zero-copy for heap buffers
-Protovia.mergeFrom(bytes, existingUser);               // also accepts ByteBuffer / InputStream
-Protovia.write(out, user);
-Protovia.read(in, User.class);
-Protovia.writeDelimited(out, user);                    // varint32 length-prefixed framing
-Protovia.readDelimited(in, User.class);                // null on clean EOF
-Protovia.pack(user);                                   // google.protobuf.Any
-Protovia.unpack(any, User.class);
-Protovia.is(any, User.class);
-Protovia.register(User.class, customCodec);            // top-level lookup override
-Protovia.unregister(User.class);
+// Zero-reflection direct codec API (recommended for Native Image and custom limits)
+byte[] bytes = UserProtoCodec.INSTANCE.toBytes(user);
+User back = UserProtoCodec.INSTANCE.fromBytes(bytes);
+User fromBuf = UserProtoCodec.INSTANCE.fromByteBuffer(byteBuffer);   // zero-copy for heap buffers
+User merged = UserProtoCodec.INSTANCE.mergeFrom(bytes, existing);    // also accepts ByteBuffer / InputStream
+UserProtoCodec.INSTANCE.write(out, user);                            // throws IOException
+User fromStream = UserProtoCodec.INSTANCE.read(in);                  // throws IOException
+UserProtoCodec.INSTANCE.writeDelimited(out, user);                   // varint32 length-prefixed framing
+User framed = UserProtoCodec.INSTANCE.readDelimited(in);             // null on clean EOF; throws IOException
+ProtoAny packed = UserProtoCodec.INSTANCE.pack(user);                // google.protobuf.Any
+boolean isUser = packed.is(UserProtoCodec.INSTANCE);
+User unpacked = UserProtoCodec.INSTANCE.unpack(packed);
 
-// Every operation also accepts a direct ProtoCodec<T> overload:
-Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE);
+// Isolated per-trust-domain safety limits
+ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
+User untrusted = strict.fromBytes(bytes);
+User untrustedAny = strict.unpack(packed);
+
+// Convenience Class<T> static facade (default ProtoLimits.DEFAULT)
+byte[] b = Protovia.toBytes(user);
+User u = Protovia.fromBytes(b, User.class);
+Protovia.register(ThirdParty.class, thirdPartyCodec);                // fallback for unannotated types only
+Protovia.unregister(ThirdParty.class);
 ```
 
-See [`docs/runtime-guide.md`](docs/runtime-guide.md) for the complete API list, `mergeFrom` rules, safety limits, `register` scope, and Native Image details.
+See [`docs/runtime-guide.md`](docs/runtime-guide.md) for the complete API list, `ProtoLimits`, `mergeFrom` rules, `IOException` separation, `register` contract, and Native Image details.
 
 ## Modules
 
@@ -210,7 +221,7 @@ See [`docs/runtime-guide.md`](docs/runtime-guide.md) for the complete API list, 
 |---|---|
 | [`docs/schema-guide.md`](docs/schema-guide.md) | Type mapping, POJO/immutable/record rules, presence, collection mutability, mixin inheritance, `oneof`, enums, `@ProtoUnknown`, `@ProtoDeterministic`, `.proto` export, `@ProtoReserved` |
 | [`docs/adapters.md`](docs/adapters.md) | 28 built-in adapters, custom `ProtoAdapter`, discovery precedence, map `keyAdapter`/`valueAdapter`, adapter presence semantics |
-| [`docs/runtime-guide.md`](docs/runtime-guide.md) | Full `Protovia` API, `ProtoAny`, proto3 `mergeFrom` rules, `register` scope, safety limits, GraalVM Native Image, JPMS & SPI compatibility |
+| [`docs/runtime-guide.md`](docs/runtime-guide.md) | `ProtoCodec` & `Protovia` API, `ProtoLimits`, `ProtoAny`, proto3 `mergeFrom` rules, `IOException` separation, fallback `register`, GraalVM Native Image, JPMS & SPI compatibility |
 | [`docs/architecture.md`](docs/architecture.md) | Wire engine hot paths, `SizeCache`, UTF-8, Isolating APT pipeline, wide-DTO splitting, design boundaries |
 | [`docs/roadmap.md`](docs/roadmap.md) | Planned features and locked architectural invariants |
 

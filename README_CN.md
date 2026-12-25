@@ -15,7 +15,7 @@
 - **零反射、零 `Unsafe`**：编译期生成 `XxxProtoCodec`，基于纯 Java 21（`VarHandle`）；`protovia-core` 运行时零第三方依赖。
 - **官方 proto3 二进制兼容**：与 `protobuf-java` 双向互通测试验证，支持 `oneof`、`Map`（可选 `@ProtoDeterministic`）、`Optional<T>`、Well-Known Types（`Timestamp`、`Duration`、`Any` 及包装类型）、proto3 `mergeFrom` 与 `@ProtoUnknown UnknownFields`。
 - **28 个按需启用的内置适配器 + 自定义 `ProtoAdapter`**：将 `java.time.*`、`BigDecimal`、`UUID`、`InetAddress`、`URI` 或业务领域类型映射到 proto 标量，并支持在 `Map` 字段上独立配置 `keyAdapter` / `valueAdapter`。
-- **GraalVM Native Image 与 Isolating APT**：按类型独立生成 codec 和带条件的 `reflect-config.json`（无全局注册表），并提供直传 `ProtoCodec` 的重载以实现 100% 零反射裁剪。
+- **GraalVM Native Image 与 Isolating APT**：按类型独立生成 codec 和带条件的 `reflect-config.json`（无全局注册表），并可直接调用 `ProtoCodec` 实例方法（`UserProtoCodec.INSTANCE.toBytes(user)`）实现 100% 零反射裁剪。
 
 ## 安装
 
@@ -132,8 +132,13 @@ byte[] bytes = Protovia.toBytes(user);
 User back = Protovia.fromBytes(bytes, User.class);
 User merged = Protovia.mergeFrom(patchBytes, user);
 
-// 零反射直传 codec 重载（推荐用于 GraalVM Native Image）
-byte[] direct = Protovia.toBytes(user, UserProtoCodec.INSTANCE);
+// 零反射直调 codec API（推荐用于 GraalVM Native Image）
+byte[] direct = UserProtoCodec.INSTANCE.toBytes(user);
+User parsed = UserProtoCodec.INSTANCE.fromBytes(direct);
+
+// 隔离的安全限额（按信任域配置）
+ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
+User untrusted = strict.fromBytes(direct);
 ```
 
 编译后会生成 `target/generated-sources/annotations/proto/example/v1/user.proto`（不会打入 jar 包）：
@@ -161,7 +166,7 @@ message User {
 
 1. 使用 `@ProtoMessage` / `@ProtoEnum` 标注类型，使用 `@ProtoField(number = N)` 标注成员。
 2. 编译期 `protovia-processor` 在同包生成 `<Type>ProtoCodec`（内部类为 `Outer$InnerProtoCodec`），在 `CLASS_OUTPUT/META-INF/native-image/…` 下生成按类型隔离的 GraalVM `reflect-config.json`，并在 `SOURCE_OUTPUT/proto/` 下导出 `.proto` 文件。
-3. 运行时 `Protovia.*(…, User.class)` 通过 `ClassValue` 定位并缓存 `UserProtoCodec.INSTANCE`（不反射实体字段）；也可直接传入 `UserProtoCodec.INSTANCE` 走纯静态零反射分发。`.proto` 仅用于跨语言协作与文档，运行时 codec 不会读取它。
+3. 运行时 `Protovia.*(…, User.class)` 通过 `ClassValue` 定位并缓存 `UserProtoCodec.INSTANCE`（不反射实体字段）；也可直接调用 `UserProtoCodec.INSTANCE` 上的方法（如 `UserProtoCodec.INSTANCE.toBytes(user)`）走纯静态零反射分发。`.proto` 仅用于跨语言协作与文档，运行时 codec 不会读取它。
 
 ## 核心能力概览
 
@@ -169,31 +174,37 @@ message User {
 
 - **Schema 建模与实体规则** — `record`、POJO、不可变类构建器 / Lombok、Mixin 父类继承、`oneof`、`@ProtoReserved`、`@ProtoDeterministic`、`@ProtoUnknown`、可变解码集合与无装箱原始类型列表 → [`docs/schema-guide.md`](docs/schema-guide.md)
 - **类型适配器** — 28 个按需启用的内置适配器、自定义 `ProtoAdapter<J, W>`、`Map` 的 `keyAdapter` / `valueAdapter`、发现优先级 → [`docs/adapters.md`](docs/adapters.md)
-- **运行时 API、合并与 Native Image** — `byte[]`、堆 `ByteBuffer` 零拷贝、流式与定界编解码、proto3 `mergeFrom`、`ProtoAny`、安全上限与 GraalVM Native Image → [`docs/runtime-guide.md`](docs/runtime-guide.md)
+- **运行时 API、合并与 Native Image** — `ProtoCodec` 一等公民 API、`ProtoLimits`、`Protovia` 门面、堆 `ByteBuffer` 零拷贝、流式（`throws IOException`）与定界编解码、proto3 `mergeFrom`、`ProtoAny` 与 GraalVM Native Image → [`docs/runtime-guide.md`](docs/runtime-guide.md)
 
 ## 常用运行时 API
 
 ```java
-Protovia.toBytes(user);
-Protovia.fromBytes(bytes, User.class);
-Protovia.toByteBuffer(user);
-Protovia.fromByteBuffer(byteBuffer, User.class);       // 堆 ByteBuffer 零拷贝
-Protovia.mergeFrom(bytes, existingUser);               // 也支持 ByteBuffer / InputStream
-Protovia.write(out, user);
-Protovia.read(in, User.class);
-Protovia.writeDelimited(out, user);                    // varint32 长度前缀分帧
-Protovia.readDelimited(in, User.class);                // 正常 EOF 返回 null
-Protovia.pack(user);                                   // google.protobuf.Any
-Protovia.unpack(any, User.class);
-Protovia.is(any, User.class);
-Protovia.register(User.class, customCodec);            // 顶层查找覆盖
-Protovia.unregister(User.class);
+// 零反射直调 ProtoCodec API（推荐用于 Native Image 与自定义限额）
+byte[] bytes = UserProtoCodec.INSTANCE.toBytes(user);
+User back = UserProtoCodec.INSTANCE.fromBytes(bytes);
+User fromBuf = UserProtoCodec.INSTANCE.fromByteBuffer(byteBuffer);   // 堆 ByteBuffer 零拷贝
+User merged = UserProtoCodec.INSTANCE.mergeFrom(bytes, existing);    // 也支持 ByteBuffer / InputStream
+UserProtoCodec.INSTANCE.write(out, user);                            // throws IOException
+User fromStream = UserProtoCodec.INSTANCE.read(in);                  // throws IOException
+UserProtoCodec.INSTANCE.writeDelimited(out, user);                   // varint32 长度前缀分帧
+User framed = UserProtoCodec.INSTANCE.readDelimited(in);             // 正常 EOF 返回 null；throws IOException
+ProtoAny packed = UserProtoCodec.INSTANCE.pack(user);                // google.protobuf.Any
+boolean isUser = packed.is(UserProtoCodec.INSTANCE);
+User unpacked = UserProtoCodec.INSTANCE.unpack(packed);
 
-// 所有操作均提供直传 ProtoCodec<T> 的零反射重载：
-Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE);
+// 按信任域隔离安全限额
+ProtoCodec<User> strict = UserProtoCodec.INSTANCE.withLimits(1024 * 1024, 32);
+User untrusted = strict.fromBytes(bytes);
+User untrustedAny = strict.unpack(packed);
+
+// Class<T> 静态快捷门面（使用默认 ProtoLimits.DEFAULT）
+byte[] b = Protovia.toBytes(user);
+User u = Protovia.fromBytes(b, User.class);
+Protovia.register(ThirdParty.class, thirdPartyCodec);                // 仅用于未注解第三方类型兜底
+Protovia.unregister(ThirdParty.class);
 ```
 
-完整 API 列表、`mergeFrom` 语义、安全上限、`register` 作用域与 Native Image 细节见 [`docs/runtime-guide.md`](docs/runtime-guide.md)。
+完整 API 列表、`ProtoLimits`、`mergeFrom` 语义、`IOException` 异常分离、`register` 契约与 Native Image 细节见 [`docs/runtime-guide.md`](docs/runtime-guide.md)。
 
 ## 模块说明
 
@@ -212,7 +223,7 @@ Protovia.fromBytes(bytes, UserProtoCodec.INSTANCE);
 |---|---|
 | [`docs/schema-guide.md`](docs/schema-guide.md) | 类型映射、POJO / 不可变类 / record 规则、存在性、集合可变性、Mixin 继承、`oneof`、枚举、`@ProtoUnknown`、`@ProtoDeterministic`、`.proto` 导出与 `@ProtoReserved` |
 | [`docs/adapters.md`](docs/adapters.md) | 28 个内置适配器、自定义 `ProtoAdapter`、发现优先级、`Map` 的 `keyAdapter`/`valueAdapter` 与适配器存在性语义 |
-| [`docs/runtime-guide.md`](docs/runtime-guide.md) | 完整 `Protovia` API、`ProtoAny`、proto3 `mergeFrom` 规则、`register` 作用域、安全上限、GraalVM Native Image、JPMS 与 SPI 兼容性 |
+| [`docs/runtime-guide.md`](docs/runtime-guide.md) | `ProtoCodec` 与 `Protovia` API、`ProtoLimits`、`ProtoAny`、proto3 `mergeFrom` 规则、`IOException` 分离、兜底 `register`、GraalVM Native Image、JPMS 与 SPI 兼容性 |
 | [`docs/architecture.md`](docs/architecture.md) | Wire 引擎热路径、`SizeCache`、UTF-8、Isolating APT 流水线、宽 DTO 拆分与设计边界 |
 | [`docs/roadmap.md`](docs/roadmap.md) | 后续规划与已锁定的架构不变量 |
 

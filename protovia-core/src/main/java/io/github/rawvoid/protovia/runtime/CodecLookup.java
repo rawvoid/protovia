@@ -29,15 +29,20 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Resolves a {@link ProtoCodec} by convention {@code <TypeName>ProtoCodec.INSTANCE} in the same
- * package as the entity, with an optional manual {@link #register(Class, ProtoCodec) override}.
- * Generated and well-known codecs are cached per-class via {@link ClassValue} so dynamically loaded
- * classes can be unloaded cleanly, while well-known builtins ({@code Instant}, {@code Duration},
- * {@link ProtoAny}, wrappers) live in an immutable table that is never cleared.
+ * Resolves a {@link ProtoCodec} from built-in well-known types, compile-time generated
+ * {@code <TypeName>ProtoCodec.INSTANCE} classes in the same package, or optional custom fallback
+ * codecs registered via {@link #register(Class, ProtoCodec)} for unannotated third-party types.
  *
+ * <p>Built-in and generated codecs are cached per-class via {@link ClassValue} so dynamically
+ * loaded classes can be unloaded cleanly, and cannot be overridden by {@link #register}.
+ *
+ * @implNote Runtime SPI supporting {@code Protovia}; prefer {@code Protovia.codec/register/unregister}
+ *     in application code.
  * @author Rawvoid
  */
 public final class CodecLookup {
+
+    private static final Object NONE = new Object();
 
     private static final Map<Class<?>, ProtoCodec<?>> BUILTINS = Map.ofEntries(
         Map.entry(Instant.class, TimestampCodec.INSTANCE),
@@ -54,44 +59,49 @@ public final class CodecLookup {
         Map.entry(BytesValue.class, WrapperCodecs.BYTES)
     );
 
-    private static final ClassValue<ProtoCodec<?>> GENERATED = new ClassValue<>() {
+    private static final ClassValue<Object> GENERATED = new ClassValue<>() {
         @Override
-        protected ProtoCodec<?> computeValue(Class<?> type) {
+        protected Object computeValue(Class<?> type) {
             ProtoCodec<?> builtin = BUILTINS.get(type);
             return builtin != null ? builtin : loadGenerated(type);
         }
     };
 
-    private static final ConcurrentHashMap<Class<?>, ProtoCodec<?>> OVERRIDES = new ConcurrentHashMap<>();
-    private static final Object OVERRIDE_LOCK = new Object();
-    private static volatile boolean hasOverrides;
+    private static final ConcurrentHashMap<Class<?>, ProtoCodec<?>> CUSTOM = new ConcurrentHashMap<>();
 
     private CodecLookup() {
     }
 
     /**
      * @param type entity class
-     * @return cached or newly loaded codec
+     * @return built-in, generated, or registered fallback codec
      */
     @SuppressWarnings("unchecked")
     public static <T> ProtoCodec<T> get(Class<T> type) {
         Objects.requireNonNull(type, "type");
-        if (hasOverrides) {
-            ProtoCodec<?> override = OVERRIDES.get(type);
-            if (override != null) {
-                return (ProtoCodec<T>) override;
-            }
+        Object resolved = GENERATED.get(type);
+        if (resolved != NONE) {
+            return (ProtoCodec<T>) resolved;
         }
-        return (ProtoCodec<T>) GENERATED.get(type);
+        ProtoCodec<?> custom = CUSTOM.get(type);
+        if (custom != null) {
+            return (ProtoCodec<T>) custom;
+        }
+        throw new ProtoException(
+            "No ProtoCodec for " + type.getName()
+                + ". Annotate the type with @ProtoMessage and enable protovia-processor,"
+                + " or register a custom codec via Protovia.register.");
     }
 
     /**
-     * Replaces any previous top-level lookup mapping for {@code type}. Affects {@link #get(Class)}
-     * (and callers such as {@code Protovia.*}, including {@code unpack}); generated codecs call
-     * child {@code XxxProtoCodec.INSTANCE} directly for static dispatch.
+     * Registers a fallback codec for an unannotated third-party {@code type}.
+     * Refuses to override any built-in well-known or compile-time generated codec so top-level
+     * lookup and statically dispatched nested codec calls stay consistent.
      *
      * @param type  entity class
-     * @param codec codec to use
+     * @param codec codec to register
+     * @throws IllegalArgumentException if {@code codec.type()} does not match {@code type}, or if
+     *                                  {@code type} already has a built-in or generated codec
      */
     public static <T> void register(Class<T> type, ProtoCodec<T> codec) {
         Objects.requireNonNull(type, "type");
@@ -101,42 +111,34 @@ public final class CodecLookup {
             throw new IllegalArgumentException(
                 "codec for " + codecType.getName() + " cannot be registered for " + type.getName());
         }
-        synchronized (OVERRIDE_LOCK) {
-            OVERRIDES.put(type, codec);
-            hasOverrides = true;
+        if (GENERATED.get(type) != NONE) {
+            throw new IllegalArgumentException(
+                "Cannot override built-in or generated codec for " + type.getName());
         }
+        CUSTOM.put(type, codec);
     }
 
     /**
-     * Removes a manual override registered for {@code type}, restoring default generated or
-     * well-known codec lookup.
+     * Removes a custom fallback codec registered for {@code type}.
      *
      * @param type entity class
-     * @return {@code true} if an override was present and removed
+     * @return {@code true} if a custom codec was present and removed
      */
     public static boolean unregister(Class<?> type) {
         Objects.requireNonNull(type, "type");
-        synchronized (OVERRIDE_LOCK) {
-            boolean removed = OVERRIDES.remove(type) != null;
-            if (removed && OVERRIDES.isEmpty()) {
-                hasOverrides = false;
-            }
-            return removed;
-        }
+        return CUSTOM.remove(type) != null;
     }
 
     /**
-     * Drops manual registrations while keeping immutable well-known builtins intact.
+     * Drops custom fallback registrations while keeping built-in and generated codecs intact.
+     *
+     * @implNote Intended for test cleanup and lifecycle teardown.
      */
     public static void clear() {
-        synchronized (OVERRIDE_LOCK) {
-            OVERRIDES.clear();
-            hasOverrides = false;
-        }
+        CUSTOM.clear();
     }
 
-    @SuppressWarnings("unchecked")
-    private static <T> ProtoCodec<T> loadGenerated(Class<T> type) {
+    private static Object loadGenerated(Class<?> type) {
         String codecName = type.getName() + "ProtoCodec";
         try {
             Class<?> codecClass = Class.forName(codecName, true, type.getClassLoader());
@@ -145,12 +147,9 @@ public final class CodecLookup {
             if (!(value instanceof ProtoCodec<?> codec)) {
                 throw new ProtoException(codecName + ".INSTANCE is not a ProtoCodec");
             }
-            return (ProtoCodec<T>) codec;
+            return codec;
         } catch (ClassNotFoundException e) {
-            throw new ProtoException(
-                "No ProtoCodec for " + type.getName()
-                    + ". Annotate the type with @ProtoMessage and enable protovia-processor.",
-                e);
+            return NONE;
         } catch (ReflectiveOperationException e) {
             throw new ProtoException("Failed to load " + codecName, e);
         }

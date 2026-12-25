@@ -32,7 +32,9 @@ import java.util.Objects;
  */
 public final class UnknownFields {
 
-    public static final UnknownFields EMPTY = new UnknownFields(new byte[0]);
+    private static final byte[] EMPTY_BYTES = new byte[0];
+
+    public static final UnknownFields EMPTY = new UnknownFields(EMPTY_BYTES);
 
     private final byte[] bytes;
 
@@ -48,6 +50,16 @@ public final class UnknownFields {
         return bytes.length;
     }
 
+    /**
+     * Returns a copy of the raw captured protobuf bytes (tag + payload), or a shared empty array
+     * when {@link #isEmpty()} is {@code true}.
+     *
+     * @return captured wire bytes
+     */
+    public byte[] toByteArray() {
+        return bytes.length == 0 ? EMPTY_BYTES : bytes.clone();
+    }
+
     public void writeTo(ProtoWriter writer) {
         if (bytes.length != 0) {
             writer.writeRawBytes(bytes, 0, bytes.length);
@@ -60,6 +72,8 @@ public final class UnknownFields {
      *
      * @param excludedFieldNumbers field numbers to exclude
      * @return filtered byte length
+     * @implNote Generated-code SPI used to drop overwritten singular/oneof unknown enum entries
+     *     during size calculation; subject to change between matching core/processor versions.
      */
     public int serializedSizeExcluding(int... excludedFieldNumbers) {
         if (excludedFieldNumbers == null || excludedFieldNumbers.length == 0) {
@@ -75,6 +89,8 @@ public final class UnknownFields {
      * @param excludedFieldNumbers array containing field numbers to exclude
      * @param count                number of active entries in {@code excludedFieldNumbers}
      * @return filtered byte length
+     * @implNote Generated-code SPI used to drop overwritten singular/oneof unknown enum entries
+     *     during size calculation; subject to change between matching core/processor versions.
      */
     public int serializedSizeExcluding(int[] excludedFieldNumbers, int count) {
         validateExcluded(excludedFieldNumbers, count);
@@ -110,6 +126,8 @@ public final class UnknownFields {
      *
      * @param writer               destination writer
      * @param excludedFieldNumbers field numbers to exclude
+     * @implNote Generated-code SPI used to drop overwritten singular/oneof unknown enum entries
+     *     during serialization; subject to change between matching core/processor versions.
      */
     public void writeToExcluding(ProtoWriter writer, int... excludedFieldNumbers) {
         Objects.requireNonNull(writer, "writer");
@@ -127,6 +145,8 @@ public final class UnknownFields {
      * @param writer               destination writer
      * @param excludedFieldNumbers array containing field numbers to exclude
      * @param count                number of active entries in {@code excludedFieldNumbers}
+     * @implNote Generated-code SPI used to drop overwritten singular/oneof unknown enum entries
+     *     during serialization; subject to change between matching core/processor versions.
      */
     public void writeToExcluding(ProtoWriter writer, int[] excludedFieldNumbers, int count) {
         Objects.requireNonNull(writer, "writer");
