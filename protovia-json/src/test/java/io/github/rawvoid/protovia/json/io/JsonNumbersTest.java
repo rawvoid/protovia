@@ -1,0 +1,495 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.json.io;
+
+import io.github.rawvoid.protovia.ProtoException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Tests for JSON numeric parsing/formatting, strict boolean handling, and
+ * typed map-key field name parsing in {@link JsonReader} and {@link JsonWriter}.
+ *
+ * @author Rawvoid
+ */
+class JsonNumbersTest {
+
+    // ---- Number grammar ----
+
+    @Test
+    void rejectsLeadingZerosAndMalformedNumbers() {
+        String[] bad = {
+            "01", "-01", "00", "-00", "-", "+1", ".5", "1.", "1.e2", "1e", "1e+", "1e-", "0.1.2", "1a"
+        };
+        for (String num : bad) {
+            assertWireFormat(() -> JsonReader.of(num).readInt32(), "int32: " + num);
+            assertWireFormat(() -> JsonReader.of(num).readDouble(), "double: " + num);
+            assertWireFormat(() -> JsonReader.of(num).skipValue(), "skipValue: " + num);
+        }
+    }
+
+    // ---- Integers ----
+
+    @Test
+    void int32ValidAndRejected() {
+        assertEquals(0, JsonReader.of("0").readInt32());
+        assertEquals(0, JsonReader.of("-0").readInt32());
+        assertEquals(Integer.MIN_VALUE, JsonReader.of("-2147483648").readInt32());
+        assertEquals(Integer.MAX_VALUE, JsonReader.of("2147483647").readInt32());
+        assertEquals(42, JsonReader.of("\"42\"").readInt32());
+        assertEquals(42, JsonReader.of("\"\\u0034\\u0032\"").readInt32());
+        assertEquals(1000, JsonReader.of("1e3").readInt32());
+        assertEquals(1000, JsonReader.of("\"1e3\"").readInt32());
+        assertEquals(1, JsonReader.of("1.0").readInt32());
+        assertEquals(1, JsonReader.of("\"1.0\"").readInt32());
+        assertEquals(15, JsonReader.of("1.5e1").readInt32());
+        assertEquals(15, JsonReader.of("\"1.5e1\"").readInt32());
+        assertEquals(0, JsonReader.of("0e999999999").readInt32());
+        assertEquals(0, JsonReader.of("\"0e999999999\"").readInt32());
+        assertEquals(0, JsonReader.of("\"-0.00e-999999999\"").readInt32());
+        assertEquals(1, JsonReader.of("100e-2").readInt32());
+
+        String[] rejected = {
+            "2147483648",
+            "\"2147483648\"",
+            "-2147483649",
+            "\"-2147483649\"",
+            "1.5",
+            "\"1.5\"",
+            "01",
+            "\"01\"",
+            "+1",
+            "\"+1\"",
+            "\" 1 \"",
+            "1e4294967296",
+            "\"1e4294967296\"",
+            "\"1e-4294967296\"",
+            "\"\"",
+            "\"-\"",
+            "true",
+            "null"
+        };
+        for (String json : rejected) {
+            assertWireFormat(() -> JsonReader.of(json).readInt32(), json);
+        }
+
+        int[] writeValues = {0, 1, -1, 9, 10, 99, 100, Integer.MAX_VALUE, Integer.MIN_VALUE};
+        for (int v : writeValues) {
+            JsonWriter w = JsonWriter.of();
+            w.writeInt32(v);
+            assertEquals(Integer.toString(v), w.toJsonString());
+            assertEquals(v, JsonReader.of(w.toUtf8Bytes()).readInt32());
+        }
+    }
+
+    @Test
+    void uint32ValidAndRejected() {
+        assertEquals(0, JsonReader.of("0").readUInt32());
+        assertEquals(0, JsonReader.of("-0").readUInt32());
+        assertEquals(0, JsonReader.of("\"-0\"").readUInt32());
+        assertEquals(0, JsonReader.of("-0.0").readUInt32());
+        assertEquals(0xFFFF_FFFF, JsonReader.of("4294967295").readUInt32());
+        assertEquals(0xFFFF_FFFF, JsonReader.of("\"4294967295\"").readUInt32());
+        assertEquals(0x8000_0000, JsonReader.of("2147483648").readUInt32());
+        assertEquals(1000, JsonReader.of("\"1e3\"").readUInt32());
+        assertEquals(15, JsonReader.of("1.5e1").readUInt32());
+        assertEquals(0, JsonReader.of("\"0e999999999\"").readUInt32());
+
+        String[] rejected = {
+            "-1", "\"-1\"", "-1.0", "4294967296", "\"4294967296\"",
+            "1.5", "\"1.5\"", "01", "\"01\"", "\"+1\"", "\" 1 \"", "\"1e4294967296\""
+        };
+        for (String json : rejected) {
+            assertWireFormat(() -> JsonReader.of(json).readUInt32(), json);
+        }
+
+        int[] writeValues = {0, 1, 9, 10, Integer.MAX_VALUE, 0x8000_0000, -1};
+        for (int v : writeValues) {
+            JsonWriter w = JsonWriter.of();
+            w.writeUInt32(v);
+            assertEquals(Integer.toUnsignedString(v), w.toJsonString());
+            assertEquals(v, JsonReader.of(w.toUtf8Bytes()).readUInt32());
+        }
+    }
+
+    @Test
+    void int64ValidAndRejected() {
+        assertEquals(0L, JsonReader.of("0").readInt64());
+        assertEquals(0L, JsonReader.of("-0").readInt64());
+        assertEquals(Long.MIN_VALUE, JsonReader.of("-9223372036854775808").readInt64());
+        assertEquals(Long.MIN_VALUE, JsonReader.of("\"-9223372036854775808\"").readInt64());
+        assertEquals(Long.MAX_VALUE, JsonReader.of("9223372036854775807").readInt64());
+        assertEquals(Long.MAX_VALUE, JsonReader.of("\"9223372036854775807\"").readInt64());
+        // Beyond IEEE 754 double 2^53 exact precision.
+        assertEquals(9007199254740993L, JsonReader.of("9007199254740993").readInt64());
+        assertEquals(9007199254740993L, JsonReader.of("\"9007199254740993\"").readInt64());
+        assertEquals(-9007199254740993L, JsonReader.of("-9007199254740993").readInt64());
+        assertEquals(1_000_000_000_000_000_000L, JsonReader.of("\"1e18\"").readInt64());
+        assertEquals(Long.MAX_VALUE, JsonReader.of("\"9223372036854775807.0\"").readInt64());
+        assertEquals(0L, JsonReader.of("\"0e999999999\"").readInt64());
+
+        String[] rejected = {
+            "9223372036854775808",
+            "\"9223372036854775808\"",
+            "-9223372036854775809",
+            "\"-9223372036854775809\"",
+            "\"18446744073709551615\"",
+            "\"1e19\"",
+            "\"1e4294967296\"",
+            "\"1.5\"",
+            "\"01\"",
+            "\"+1\"",
+            "\" 1 \""
+        };
+        for (String json : rejected) {
+            assertWireFormat(() -> JsonReader.of(json).readInt64(), json);
+        }
+
+        long[] writeValues = {
+            0L, 1L, -1L, 9007199254740993L, 1_000_000_000_000_000_000L,
+            Long.MAX_VALUE, Long.MIN_VALUE
+        };
+        for (long v : writeValues) {
+            JsonWriter w = JsonWriter.of();
+            w.writeInt64(v);
+            assertEquals("\"" + Long.toString(v) + "\"", w.toJsonString());
+            assertEquals(v, JsonReader.of(w.toUtf8Bytes()).readInt64());
+        }
+    }
+
+    @Test
+    void uint64ValidAndRejected() {
+        assertEquals(0L, JsonReader.of("0").readUInt64());
+        assertEquals(0L, JsonReader.of("-0").readUInt64());
+        assertEquals(0L, JsonReader.of("\"-0\"").readUInt64());
+        assertEquals(-1L, JsonReader.of("18446744073709551615").readUInt64());
+        assertEquals(-1L, JsonReader.of("\"18446744073709551615\"").readUInt64());
+        assertEquals(-1L, JsonReader.of("\"18446744073709551615.0\"").readUInt64());
+        assertEquals(Long.parseUnsignedLong("10000000000000000000"), JsonReader.of("\"1e19\"").readUInt64());
+        assertEquals(0L, JsonReader.of("\"0e999999999\"").readUInt64());
+
+        String[] rejected = {
+            "-1", "\"-1\"", "-1.0", "18446744073709551616", "\"18446744073709551616\"",
+            "184467440737095516150", "\"1e20\"", "\"1e4294967296\"",
+            "\"1.5\"", "\"01\"", "\"+1\"", "\" 1 \""
+        };
+        for (String json : rejected) {
+            assertWireFormat(() -> JsonReader.of(json).readUInt64(), json);
+        }
+
+        long[] writeValues = {
+            0L, 1L, Long.MAX_VALUE,
+            Long.parseUnsignedLong("9999999999999999999"),
+            Long.parseUnsignedLong("10000000000000000000"),
+            -1L
+        };
+        String[] expectedText = {
+            "\"0\"",
+            "\"1\"",
+            "\"9223372036854775807\"",
+            "\"9999999999999999999\"",
+            "\"10000000000000000000\"",
+            "\"18446744073709551615\""
+        };
+        for (int i = 0; i < writeValues.length; i++) {
+            JsonWriter w = JsonWriter.of();
+            w.writeUInt64(writeValues[i]);
+            assertEquals(expectedText[i], w.toJsonString());
+            assertEquals(writeValues[i], JsonReader.of(w.toUtf8Bytes()).readUInt64());
+        }
+    }
+
+    @Test
+    void exactIntegerExponentAndBoundaryCases() {
+        // Unsigned 64-bit max via negative and positive exponents.
+        assertEquals(-1L, JsonReader.of("184467440737095516150e-1").readUInt64());
+        assertEquals(-1L, JsonReader.of("\"184467440737095516150e-1\"").readUInt64());
+        assertEquals(-1L, JsonReader.of("1.8446744073709551615e19").readUInt64());
+        assertEquals(-1L, JsonReader.of("\"1.8446744073709551615e19\"").readUInt64());
+        assertWireFormat(() -> JsonReader.of("184467440737095516150e-1").readInt64());
+        assertWireFormat(() -> JsonReader.of("1.8446744073709551615e19").readInt64());
+
+        // Signed 64-bit min vs max+1 via scientific notation.
+        assertEquals(Long.MIN_VALUE, JsonReader.of("-9.223372036854775808e18").readInt64());
+        assertEquals(Long.MIN_VALUE, JsonReader.of("\"-9.223372036854775808e18\"").readInt64());
+        assertWireFormat(() -> JsonReader.of("9.223372036854775808e18").readInt64());
+        assertWireFormat(() -> JsonReader.of("\"9.223372036854775808e18\"").readInt64());
+        assertEquals(Long.MIN_VALUE, JsonReader.of("9.223372036854775808e18").readUInt64());
+
+        // Unsigned 64-bit trailing-zero multiplication boundary: (2^64-1)/10 * 10 vs +10 overflow.
+        assertEquals(
+            Long.parseUnsignedLong("18446744073709551610"),
+            JsonReader.of("1844674407370955161e1").readUInt64());
+        assertEquals(
+            Long.parseUnsignedLong("18446744073709551610"),
+            JsonReader.of("\"1844674407370955161e1\"").readUInt64());
+        assertWireFormat(() -> JsonReader.of("1844674407370955162e1").readUInt64());
+        assertWireFormat(() -> JsonReader.of("\"1844674407370955162e1\"").readUInt64());
+
+        // Fractional shift to exact integer vs remaining fractional digit.
+        assertEquals(1, JsonReader.of("0.001e3").readInt32());
+        assertEquals(1, JsonReader.of("\"0.001e3\"").readInt32());
+        assertEquals(1, JsonReader.of("0.001e3").readUInt32());
+        assertEquals(1L, JsonReader.of("0.001e3").readInt64());
+        assertEquals(1L, JsonReader.of("0.001e3").readUInt64());
+        assertWireFormat(() -> JsonReader.of("0.001e2").readInt32());
+        assertWireFormat(() -> JsonReader.of("\"0.001e2\"").readInt32());
+        assertWireFormat(() -> JsonReader.of("0.001e2").readUInt32());
+        assertWireFormat(() -> JsonReader.of("0.001e2").readInt64());
+        assertWireFormat(() -> JsonReader.of("0.001e2").readUInt64());
+
+        // RFC 8259 leading zero in exponent and signed zero exponents.
+        assertEquals(10, JsonReader.of("1e01").readInt32());
+        assertEquals(10, JsonReader.of("\"1e01\"").readInt32());
+        assertEquals(10L, JsonReader.of("1e01").readInt64());
+        assertEquals(1, JsonReader.of("1e+0").readInt32());
+        assertEquals(1, JsonReader.of("\"1e+0\"").readUInt32());
+        assertEquals(1L, JsonReader.of("1e-0").readInt64());
+        assertEquals(1L, JsonReader.of("\"1e-0\"").readUInt64());
+    }
+
+    // ---- Floating-point & Booleans ----
+
+    @Test
+    void floatAndDoubleSpecialValuesNegativeZeroAndRejections() {
+        // Negative zero sign preserved for float and double.
+        JsonWriter wf = JsonWriter.of();
+        wf.writeFloat(-0.0f);
+        assertEquals("-0.0", wf.toJsonString());
+        assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(JsonReader.of(wf.toUtf8Bytes()).readFloat()));
+        assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(JsonReader.of("-0").readFloat()));
+        assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(JsonReader.of("\"-0.0\"").readFloat()));
+
+        JsonWriter wd = JsonWriter.of();
+        wd.writeDouble(-0.0d);
+        assertEquals("-0.0", wd.toJsonString());
+        assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(JsonReader.of(wd.toUtf8Bytes()).readDouble()));
+        assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(JsonReader.of("-0").readDouble()));
+        assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(JsonReader.of("\"-0.0\"").readDouble()));
+
+        // Quoted NaN / Infinity / -Infinity output and input.
+        JsonWriter wNaN = JsonWriter.of();
+        wNaN.writeFloat(Float.NaN);
+        assertEquals("\"NaN\"", wNaN.toJsonString());
+        assertTrue(Float.isNaN(JsonReader.of("\"NaN\"").readFloat()));
+        assertTrue(Double.isNaN(JsonReader.of("\"NaN\"").readDouble()));
+
+        JsonWriter wInf = JsonWriter.of();
+        wInf.writeDouble(Double.POSITIVE_INFINITY);
+        assertEquals("\"Infinity\"", wInf.toJsonString());
+        assertEquals(Float.POSITIVE_INFINITY, JsonReader.of("\"Infinity\"").readFloat());
+        assertEquals(Double.POSITIVE_INFINITY, JsonReader.of("\"Infinity\"").readDouble());
+
+        JsonWriter wNegInf = JsonWriter.of();
+        wNegInf.writeFloat(Float.NEGATIVE_INFINITY);
+        assertEquals("\"-Infinity\"", wNegInf.toJsonString());
+        assertEquals(Float.NEGATIVE_INFINITY, JsonReader.of("\"-Infinity\"").readFloat());
+        assertEquals(Double.NEGATIVE_INFINITY, JsonReader.of("\"-Infinity\"").readDouble());
+
+        // Finite values round-trip.
+        assertEquals(3.25f, JsonReader.of("3.25").readFloat());
+        assertEquals(3.25d, JsonReader.of("\"3.25\"").readDouble());
+
+        // Exact IEEE 754 finite-max vs overflow boundaries.
+        assertEquals(Float.MAX_VALUE, JsonReader.of("3.4028235e38").readFloat());
+        assertEquals(Float.MAX_VALUE, JsonReader.of("\"3.4028235e38\"").readFloat());
+        assertEquals(-Float.MAX_VALUE, JsonReader.of("-3.4028235e38").readFloat());
+        assertWireFormat(() -> JsonReader.of("3.4028236e38").readFloat());
+        assertWireFormat(() -> JsonReader.of("\"3.4028236e38\"").readFloat());
+        assertWireFormat(() -> JsonReader.of("-3.4028236e38").readFloat());
+
+        assertEquals(Double.MAX_VALUE, JsonReader.of("1.7976931348623157e308").readDouble());
+        assertEquals(Double.MAX_VALUE, JsonReader.of("\"1.7976931348623157e308\"").readDouble());
+        assertEquals(-Double.MAX_VALUE, JsonReader.of("-1.7976931348623157e308").readDouble());
+        // IEEE 754 half-ULP above Double.MAX_VALUE is ~1.7976931348623158079e308:
+        // 1.7976931348623158e308 rounds to Double.MAX_VALUE; 1.797693134862315808e308 overflows.
+        assertEquals(Double.MAX_VALUE, JsonReader.of("1.7976931348623158e308").readDouble());
+        assertEquals(Double.MAX_VALUE, JsonReader.of("1.797693134862315807e308").readDouble());
+        assertWireFormat(() -> JsonReader.of("1.797693134862315808e308").readDouble());
+        assertWireFormat(() -> JsonReader.of("\"1.797693134862315808e308\"").readDouble());
+        assertWireFormat(() -> JsonReader.of("-1.797693134862315808e308").readDouble());
+        assertWireFormat(() -> JsonReader.of("1.7976931348623159e308").readDouble());
+        assertWireFormat(() -> JsonReader.of("\"1.7976931348623159e308\"").readDouble());
+
+        // Unquoted NaN / Infinity rejected.
+        for (String unquoted : new String[]{"NaN", "Infinity", "-Infinity"}) {
+            assertWireFormat(() -> JsonReader.of(unquoted).readFloat(), "float: " + unquoted);
+            assertWireFormat(() -> JsonReader.of(unquoted).readDouble(), "double: " + unquoted);
+        }
+
+        // Overflow rejected.
+        assertWireFormat(() -> JsonReader.of("1e40").readFloat());
+        assertWireFormat(() -> JsonReader.of("-1e40").readFloat());
+        assertWireFormat(() -> JsonReader.of("\"1e40\"").readFloat());
+        assertWireFormat(() -> JsonReader.of("1e309").readDouble());
+        assertWireFormat(() -> JsonReader.of("-1e309").readDouble());
+        assertWireFormat(() -> JsonReader.of("\"1e309\"").readDouble());
+
+        // Java-specific / non-RFC-8259 quoted strings rejected.
+        String[] badQuoted = {
+            "\"1.0f\"", "\"1.0F\"", "\"1.0d\"", "\"1.0D\"", "\"0x1p0\"",
+            "\"+1.0\"", "\" 1.0 \"", "\"\\u00001.0\"", "\"01\"", "\".5\"",
+            "\"1.\"", "\"+Infinity\"", "\"nan\"", "\"infinity\"", "\"\"", "\"-\""
+        };
+        for (String json : badQuoted) {
+            assertWireFormat(() -> JsonReader.of(json).readFloat(), "float: " + json);
+            assertWireFormat(() -> JsonReader.of(json).readDouble(), "double: " + json);
+        }
+    }
+
+    @Test
+    void boolStrict() {
+        JsonWriter w = JsonWriter.of();
+        w.beginArray();
+        w.writeBool(true);
+        w.writeBool(false);
+        w.endArray();
+        assertEquals("[true,false]", w.toJsonString());
+
+        JsonReader r = JsonReader.of(w.toUtf8Bytes());
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertTrue(r.readBool());
+        assertTrue(r.nextElement());
+        assertFalse(r.readBool());
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+
+        for (String bad : new String[]{"\"true\"", "\"false\"", "1", "0", "null", "True", "FALSE"}) {
+            assertWireFormat(() -> JsonReader.of(bad).readBool(), bad);
+        }
+    }
+
+    // ---- Typed map-key parsing ----
+
+    @Test
+    void fieldNameAsTypedMapKeys() {
+        JsonReader r = JsonReader.of(
+            "{\"-2147483648\":1,\"4294967295\":2,\"-9223372036854775808\":3,"
+                + "\"18446744073709551615\":4,\"true\":5,\"false\":6,\"0\":7}");
+        r.beginObject();
+
+        assertTrue(r.nextField());
+        assertEquals(Integer.MIN_VALUE, r.fieldNameAsInt32());
+        assertEquals(1, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(0xFFFF_FFFF, r.fieldNameAsUInt32());
+        assertEquals(2, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(Long.MIN_VALUE, r.fieldNameAsInt64());
+        assertEquals(3, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(-1L, r.fieldNameAsUInt64());
+        assertEquals(4, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertTrue(r.fieldNameAsBool());
+        assertEquals(5, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertFalse(r.fieldNameAsBool());
+        assertEquals(6, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(0, r.fieldNameAsInt32());
+        assertEquals(0, r.fieldNameAsUInt32());
+        assertEquals(0L, r.fieldNameAsInt64());
+        assertEquals(0L, r.fieldNameAsUInt64());
+        assertEquals(7, r.readInt32());
+
+        assertFalse(r.nextField());
+        r.endObject();
+        r.ensureEnd();
+
+        String[] badIntKeys = {"", "-", "-0", "00", "-00", "-01", "01", "+1", " 1", "1 ", "1.0", "1e2", "abc"};
+        for (String key : badIntKeys) {
+            String json = "{\"" + key + "\":1}";
+            assertWireFormat(() -> {
+                JsonReader jr = JsonReader.of(json);
+                jr.beginObject();
+                assertTrue(jr.nextField());
+                jr.fieldNameAsInt32();
+            }, "int32 key: " + key);
+            assertWireFormat(() -> {
+                JsonReader jr = JsonReader.of(json);
+                jr.beginObject();
+                assertTrue(jr.nextField());
+                jr.fieldNameAsUInt32();
+            }, "uint32 key: " + key);
+            assertWireFormat(() -> {
+                JsonReader jr = JsonReader.of(json);
+                jr.beginObject();
+                assertTrue(jr.nextField());
+                jr.fieldNameAsInt64();
+            }, "int64 key: " + key);
+            assertWireFormat(() -> {
+                JsonReader jr = JsonReader.of(json);
+                jr.beginObject();
+                assertTrue(jr.nextField());
+                jr.fieldNameAsUInt64();
+            }, "uint64 key: " + key);
+        }
+
+        // Range and sign rejections on map keys.
+        assertKeyError("2147483648", JsonReader::fieldNameAsInt32);
+        assertKeyError("-2147483649", JsonReader::fieldNameAsInt32);
+        assertKeyError("-1", JsonReader::fieldNameAsUInt32);
+        assertKeyError("-0", JsonReader::fieldNameAsUInt32);
+        assertKeyError("4294967296", JsonReader::fieldNameAsUInt32);
+        assertKeyError("9223372036854775808", JsonReader::fieldNameAsInt64);
+        assertKeyError("-9223372036854775809", JsonReader::fieldNameAsInt64);
+        assertKeyError("-1", JsonReader::fieldNameAsUInt64);
+        assertKeyError("-0", JsonReader::fieldNameAsUInt64);
+        assertKeyError("18446744073709551616", JsonReader::fieldNameAsUInt64);
+
+        for (String badBool : new String[]{"", "TRUE", "False", "1", "0", " true"}) {
+            assertKeyError(badBool, JsonReader::fieldNameAsBool);
+        }
+    }
+
+    // ---- Helpers ----
+
+    @FunctionalInterface
+    private interface KeyParser {
+        Object parse(JsonReader reader);
+    }
+
+    private static void assertKeyError(String key, KeyParser parser) {
+        assertWireFormat(() -> {
+            JsonReader r = JsonReader.of("{\"" + key + "\":1}");
+            r.beginObject();
+            assertTrue(r.nextField());
+            parser.parse(r);
+        }, "key: " + key);
+    }
+
+    private static void assertWireFormat(Executable action) {
+        ProtoException ex = assertThrows(ProtoException.class, action);
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), ex.getMessage());
+    }
+
+    private static void assertWireFormat(Executable action, String label) {
+        ProtoException ex = assertThrows(ProtoException.class, action, label);
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+    }
+}

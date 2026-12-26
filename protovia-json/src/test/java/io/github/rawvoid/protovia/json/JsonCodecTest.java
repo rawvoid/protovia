@@ -1,0 +1,632 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.json;
+
+import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonWriter;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Tests for {@link JsonCodec}, {@link ConfiguredJsonCodec}, and {@link JsonCodecOperations}.
+ *
+ * @author Rawvoid
+ */
+public class JsonCodecTest {
+
+    @Test
+    void customCodecMetadataForPackagedNestedUnnamedAndOverridden() {
+        SampleItemCodec packaged = SampleItemCodec.INSTANCE;
+        assertEquals(JsonCodecTest.class.getPackageName() + ".SampleItem", packaged.protoFullName());
+        assertFalse(packaged.hasSpecialJsonMapping());
+
+        JsonCodec<NestedHolder.Child> nested = new JsonCodec<>() {
+            @Override
+            public Class<NestedHolder.Child> type() {
+                return NestedHolder.Child.class;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, NestedHolder.Child value) {
+                writer.beginObject();
+                writer.endObject();
+            }
+
+            @Override
+            public NestedHolder.Child readFrom(JsonReader reader) {
+                reader.beginObject();
+                reader.endObject();
+                return new NestedHolder.Child();
+            }
+        };
+        assertEquals(JsonCodecTest.class.getPackageName() + ".Child", nested.protoFullName());
+        assertFalse(nested.hasSpecialJsonMapping());
+
+        Class<?> unnamedClass = loadUnnamedPackageClass("BareMessage");
+        assertTrue(unnamedClass.getPackageName().isEmpty());
+        @SuppressWarnings("unchecked")
+        Class<Object> bareType = (Class<Object>) unnamedClass;
+        JsonCodec<Object> unnamed = new JsonCodec<>() {
+            @Override
+            public Class<Object> type() {
+                return bareType;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, Object value) {
+                writer.beginObject();
+                writer.endObject();
+            }
+
+            @Override
+            public Object readFrom(JsonReader reader) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        assertEquals("BareMessage", unnamed.protoFullName());
+
+        JsonCodec<SampleItem> overridden = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return "acme.v1.CustomSample";
+            }
+
+            @Override
+            public boolean hasSpecialJsonMapping() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+        assertEquals("acme.v1.CustomSample", overridden.protoFullName());
+        assertTrue(overridden.hasSpecialJsonMapping());
+
+        JsonCodec<SampleItem> nullType = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return null;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return new SampleItem("", 0);
+            }
+        };
+        assertThrows(NullPointerException.class, nullType::protoFullName);
+        assertThrows(NullPointerException.class, () -> new JsonCodec<SampleItem>(null) {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return new SampleItem("", 0);
+            }
+        });
+    }
+
+    @Test
+    void withOptionsWrappingFlatUnwrappingAndForwarding() {
+        JsonCodec<SampleItem> root = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return "acme.v2.ForwardedSample";
+            }
+
+            @Override
+            public boolean hasSpecialJsonMapping() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+
+            @Override
+            public String toString() {
+                return "RootSampleCodec";
+            }
+        };
+
+        assertSame(root, root.withOptions(JsonOptions.DEFAULT));
+
+        JsonOptions pretty = JsonOptions.DEFAULT.withPrettyPrint(true);
+        JsonOptions snakeAndDefaults = JsonOptions.DEFAULT
+            .withPreservingProtoFieldNames(true)
+            .withIncludingDefaultValues(true);
+
+        JsonCodec<SampleItem> wrapped1 = root.withOptions(pretty);
+        assertNotSame(root, wrapped1);
+        assertInstanceOf(ConfiguredJsonCodec.class, wrapped1);
+        assertSame(root, ((ConfiguredJsonCodec<SampleItem>) wrapped1).delegate());
+        assertEquals(pretty, wrapped1.options());
+        assertSame(wrapped1, wrapped1.withOptions(pretty));
+
+        // Re-wrapping with different options stays flat (delegate is still root).
+        JsonCodec<SampleItem> wrapped2 = wrapped1.withOptions(snakeAndDefaults);
+        assertInstanceOf(ConfiguredJsonCodec.class, wrapped2);
+        assertSame(root, ((ConfiguredJsonCodec<SampleItem>) wrapped2).delegate());
+        assertEquals(snakeAndDefaults, wrapped2.options());
+
+        // Reverting to root's options returns the exact original root codec.
+        assertSame(root, wrapped1.withOptions(JsonOptions.DEFAULT));
+        assertSame(root, wrapped2.withOptions(JsonOptions.DEFAULT));
+
+        // Forwarding checks for metadata, writeTo, readFrom, and toString.
+        assertSame(SampleItem.class, wrapped1.type());
+        assertEquals("acme.v2.ForwardedSample", wrapped1.protoFullName());
+        assertTrue(wrapped1.hasSpecialJsonMapping());
+        assertEquals("ConfiguredJsonCodec{delegate=RootSampleCodec, options=" + pretty + "}", wrapped1.toString());
+
+        SampleItem item = new SampleItem("alpha", 7);
+        JsonWriter directWriter = JsonWriter.of(pretty);
+        wrapped1.writeTo(directWriter, item);
+        String expectedPretty = "{\n  \"itemName\": \"alpha\",\n  \"count\": 7\n}";
+        assertEquals(expectedPretty, directWriter.toJsonString());
+        assertEquals(item, wrapped1.readFrom(JsonReader.of(expectedPretty, pretty)));
+        assertEquals(expectedPretty, wrapped1.toJson(item));
+        assertEquals("{\"item_name\":\"alpha\",\"count\":7}", wrapped2.toJson(item));
+        assertEquals("{\"item_name\":\"\",\"count\":0}", wrapped2.toJson(new SampleItem("", 0)));
+
+        // Non-default base options round-trip through DEFAULT and back to base codec.
+        JsonOptions baseOpts = JsonOptions.DEFAULT.withPreservingProtoFieldNames(true).withIgnoringUnknownFields(true);
+        SampleItemCodec nonDefaultBase = new SampleItemCodec(baseOpts);
+        assertSame(nonDefaultBase, nonDefaultBase.withOptions(baseOpts));
+        JsonCodec<SampleItem> atDefault = nonDefaultBase.withOptions(JsonOptions.DEFAULT);
+        assertNotSame(nonDefaultBase, atDefault);
+        assertSame(JsonOptions.DEFAULT, atDefault.options());
+        assertEquals("{\"itemName\":\"x\",\"count\":1}", atDefault.toJson(new SampleItem("x", 1)));
+        assertEquals("{\"item_name\":\"x\",\"count\":1}", nonDefaultBase.toJson(new SampleItem("x", 1)));
+        assertSame(nonDefaultBase, atDefault.withOptions(baseOpts));
+
+        // Direct ConfiguredJsonCodec constructor rejects null delegate or options.
+        assertThrows(NullPointerException.class, () -> new ConfiguredJsonCodec<>(null, pretty));
+        assertThrows(NullPointerException.class, () -> new ConfiguredJsonCodec<>(root, null));
+    }
+
+    @Test
+    void highLevelEncodeWriteAndFromJsonChecks() throws IOException {
+        SampleItemCodec codec = SampleItemCodec.INSTANCE;
+        SampleItem item = new SampleItem("café-你好", 42);
+        String expectedJson = "{\"itemName\":\"café-你好\",\"count\":42}";
+        byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(expectedJson, codec.toJson(item));
+        assertArrayEquals(expectedUtf8, codec.toUtf8Bytes(item));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        codec.write(out, item);
+        assertArrayEquals(expectedUtf8, out.toByteArray());
+
+        // Null value must fail BEFORE invoking OutputStream.write.
+        AtomicBoolean wrote = new AtomicBoolean(false);
+        OutputStream guardOut = new OutputStream() {
+            @Override
+            public void write(int b) {
+                wrote.set(true);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                wrote.set(true);
+            }
+        };
+        assertThrows(NullPointerException.class, () -> codec.write(guardOut, null));
+        assertFalse(wrote.get());
+
+        // IOException from OutputStream propagates directly.
+        OutputStream failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("write-boom");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                throw new IOException("write-boom");
+            }
+        };
+        IOException writeIo = assertThrows(IOException.class, () -> codec.write(failingOut, item));
+        assertEquals("write-boom", writeIo.getMessage());
+
+        // fromJson normal round-trip with surrounding whitespace.
+        assertEquals(item, codec.fromJson("  " + expectedJson + "\n\t "));
+
+        // Reject lone high and low surrogates with WIRE_FORMAT.
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"\uD800\"}")).kind());
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"\uDC00\"}")).kind());
+
+        // Reject trailing token with WIRE_FORMAT.
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"a\"} 123")).kind());
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"a\"}{}")).kind());
+
+        // Reject oversize input (multi-byte UTF-8 length exceeds cap even when char length fits).
+        String multiByteJson = "{\"itemName\":\"你好\"}"; // 17 chars, 21 UTF-8 bytes
+        assertTrue(multiByteJson.length() < 20);
+        assertTrue(multiByteJson.getBytes(StandardCharsets.UTF_8).length > 20);
+        JsonCodec<SampleItem> capped20 = codec.withOptions(JsonOptions.DEFAULT.withLimits(20, 16));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> capped20.fromJson(multiByteJson)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> capped20.toJson(item)).kind());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> capped20.toUtf8Bytes(item)).kind());
+
+        // Exact limit succeeds on decode.
+        int exactLen = multiByteJson.getBytes(StandardCharsets.UTF_8).length;
+        JsonCodec<SampleItem> cappedExact = codec.withOptions(JsonOptions.DEFAULT.withLimits(exactLen, 16));
+        assertEquals(new SampleItem("你好", 0), cappedExact.fromJson(multiByteJson));
+    }
+
+    @Test
+    void fromUtf8BytesFullSliceAndBounds() {
+        SampleItemCodec codec = SampleItemCodec.INSTANCE;
+        SampleItem item = new SampleItem("slice", 9);
+        byte[] raw = codec.toUtf8Bytes(item);
+
+        assertEquals(item, codec.fromUtf8Bytes(raw));
+
+        // Slice surrounded by invalid bytes proves only [offset, offset + length) is parsed.
+        byte[] padded = new byte[raw.length + 10];
+        padded[0] = '{';
+        padded[1] = '!';
+        padded[2] = 'x';
+        System.arraycopy(raw, 0, padded, 4, raw.length);
+        padded[4 + raw.length] = '}';
+        padded[5 + raw.length] = '?';
+        assertEquals(item, codec.fromUtf8Bytes(padded, 4, raw.length));
+
+        // Trailing token inside slice is rejected.
+        byte[] trailing = "{\"itemName\":\"a\"} true".getBytes(StandardCharsets.UTF_8);
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromUtf8Bytes(trailing)).kind());
+
+        // Oversize slice is rejected.
+        JsonCodec<SampleItem> tiny = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length - 1, 16));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromUtf8Bytes(padded, 4, raw.length)).kind());
+
+        // Invalid offsets / lengths throw IndexOutOfBoundsException.
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, -1, 1));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, 2, raw.length));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, raw.length + 1, 0));
+    }
+
+    @Test
+    void fromByteBufferHeapDirectReadOnlyZeroMutationAndLimits() {
+        SampleItemCodec codec = SampleItemCodec.INSTANCE;
+        SampleItem item = new SampleItem("buf", 11);
+        byte[] raw = codec.toUtf8Bytes(item);
+
+        // 1. Plain heap buffer
+        ByteBuffer heap = ByteBuffer.wrap(raw);
+        assertTrue(heap.hasArray());
+        assertEquals(item, codec.fromByteBuffer(heap));
+        assertEquals(0, heap.position());
+        assertEquals(raw.length, heap.limit());
+
+        // 2. Sliced heap buffer with non-zero arrayOffset AND non-zero position/limit
+        byte[] padded = new byte[raw.length + 14];
+        System.arraycopy(raw, 0, padded, 5, raw.length);
+        ByteBuffer slicedHeap = ByteBuffer.wrap(padded, 3, raw.length + 6).slice();
+        assertTrue(slicedHeap.hasArray());
+        assertEquals(3, slicedHeap.arrayOffset());
+        slicedHeap.position(2).limit(2 + raw.length);
+        assertEquals(item, codec.fromByteBuffer(slicedHeap));
+        assertEquals(2, slicedHeap.position());
+        assertEquals(2 + raw.length, slicedHeap.limit());
+
+        // 3. Direct buffer with non-zero position/limit
+        ByteBuffer direct = ByteBuffer.allocateDirect(raw.length + 10);
+        direct.position(3);
+        direct.put(raw);
+        direct.limit(3 + raw.length).position(3);
+        assertFalse(direct.hasArray());
+        assertEquals(item, codec.fromByteBuffer(direct));
+        assertEquals(3, direct.position());
+        assertEquals(3 + raw.length, direct.limit());
+
+        // 4. Read-only buffer with non-zero position/limit
+        ByteBuffer readOnly = ByteBuffer.wrap(padded).asReadOnlyBuffer();
+        readOnly.position(5).limit(5 + raw.length);
+        assertFalse(readOnly.hasArray());
+        assertEquals(item, codec.fromByteBuffer(readOnly));
+        assertEquals(5, readOnly.position());
+        assertEquals(5 + raw.length, readOnly.limit());
+
+        // 5. Empty direct buffer yields WIRE_FORMAT for object codec
+        ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> codec.fromByteBuffer(emptyDirect)).kind());
+        assertEquals(0, emptyDirect.position());
+        assertEquals(0, emptyDirect.limit());
+
+        // 6. maxMessageSize enforced on direct, read-only, and sliced heap without mutating position/limit
+        JsonCodec<SampleItem> tiny = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length - 1, 16));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(direct)).kind());
+        assertEquals(3, direct.position());
+        assertEquals(3 + raw.length, direct.limit());
+
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(readOnly)).kind());
+        assertEquals(5, readOnly.position());
+        assertEquals(5 + raw.length, readOnly.limit());
+
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> tiny.fromByteBuffer(slicedHeap)).kind());
+        assertEquals(2, slicedHeap.position());
+        assertEquals(2 + raw.length, slicedHeap.limit());
+
+        // Exact maxMessageSize succeeds on non-heap buffer.
+        JsonCodec<SampleItem> exact = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length, 16));
+        assertEquals(item, exact.fromByteBuffer(direct));
+        assertEquals(3, direct.position());
+        assertEquals(3 + raw.length, direct.limit());
+    }
+
+    @Test
+    void readInputStreamTrickleIOExceptionAndMaxMessageSize() throws IOException {
+        SampleItemCodec codec = SampleItemCodec.INSTANCE;
+        SampleItem item = new SampleItem("stream-test", 55);
+        byte[] raw = codec.toUtf8Bytes(item);
+
+        // Normal read
+        assertEquals(item, codec.read(new ByteArrayInputStream(raw)));
+
+        // Trickle 1-byte-at-a-time stream
+        InputStream trickle = new FilterInputStream(new ByteArrayInputStream(raw)) {
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                return super.read(b, off, Math.min(1, len));
+            }
+        };
+        assertEquals(item, codec.read(trickle));
+
+        // Direct IOException propagation
+        InputStream failing = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("read-boom");
+            }
+        };
+        IOException io = assertThrows(IOException.class, () -> codec.read(failing));
+        assertEquals("read-boom", io.getMessage());
+
+        // Exact maxMessageSize succeeds; maxMessageSize - 1 fails with LIMIT_EXCEEDED
+        JsonCodec<SampleItem> exact = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length, 16));
+        assertEquals(item, exact.read(new ByteArrayInputStream(raw)));
+
+        JsonCodec<SampleItem> oneShort = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length - 1, 16));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> oneShort.read(new ByteArrayInputStream(raw))).kind());
+
+        // Integer.MAX_VALUE maxMessageSize avoids max + 1 overflow and reads cleanly.
+        JsonCodec<SampleItem> unbounded = codec.withOptions(
+            JsonOptions.DEFAULT.withLimits(Integer.MAX_VALUE, ProtoLimits.DEFAULT_MAX_DEPTH));
+        assertEquals(item, unbounded.read(new ByteArrayInputStream(raw)));
+    }
+
+    @Test
+    void topLevelNullRejectedOnCustomAndAllBuiltInWktCodecs() {
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> SampleItemCodec.INSTANCE.fromJson("null")).kind());
+        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+            assertThrows(ProtoException.class, () -> SampleItemCodec.INSTANCE.fromJson("  null  ")).kind());
+
+        for (Map.Entry<Class<?>, JsonCodec<?>> entry : ProtoviaJsonTest.EXPECTED_BUILTINS.entrySet()) {
+            JsonCodec<?> codec = entry.getValue();
+            ProtoException ex = assertThrows(
+                ProtoException.class,
+                () -> codec.fromJson("null"),
+                "expected WIRE_FORMAT for top-level null on " + entry.getKey().getSimpleName());
+            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), entry.getKey().getSimpleName());
+
+            ProtoException padded = assertThrows(
+                ProtoException.class,
+                () -> codec.fromJson(" \tnull\n "),
+                "expected WIRE_FORMAT for padded top-level null on " + entry.getKey().getSimpleName());
+            assertEquals(ProtoException.Kind.WIRE_FORMAT, padded.kind(), entry.getKey().getSimpleName());
+        }
+    }
+
+    @Test
+    void nullArgumentChecks() {
+        SampleItemCodec codec = SampleItemCodec.INSTANCE;
+        SampleItem item = new SampleItem("n", 1);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        assertThrows(NullPointerException.class, () -> codec.withOptions(null));
+        assertThrows(NullPointerException.class, () -> codec.toJson(null));
+        assertThrows(NullPointerException.class, () -> codec.toUtf8Bytes(null));
+        assertThrows(NullPointerException.class, () -> codec.write(null, item));
+        assertThrows(NullPointerException.class, () -> codec.write(out, null));
+        assertThrows(NullPointerException.class, () -> codec.fromJson(null));
+        assertThrows(NullPointerException.class, () -> codec.fromUtf8Bytes(null));
+        assertThrows(NullPointerException.class, () -> codec.fromUtf8Bytes(null, 0, 0));
+        assertThrows(NullPointerException.class, () -> codec.fromByteBuffer(null));
+        assertThrows(NullPointerException.class, () -> codec.read(null));
+    }
+
+    // ---- Test fixtures ----
+
+    private static Class<?> loadUnnamedPackageClass(String simpleName) {
+        byte[] bytecode = minimalUnnamedClassBytes(simpleName);
+        class UnnamedLoader extends ClassLoader {
+            UnnamedLoader() {
+                super(JsonCodecTest.class.getClassLoader());
+            }
+
+            Class<?> define() {
+                return defineClass(simpleName, bytecode, 0, bytecode.length);
+            }
+        }
+        return new UnnamedLoader().define();
+    }
+
+    private static byte[] minimalUnnamedClassBytes(String simpleName) {
+        byte[] nameUtf8 = simpleName.getBytes(StandardCharsets.UTF_8);
+        byte[] objUtf8 = "java/lang/Object".getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        DataOutputStream dos = new DataOutputStream(out);
+        try {
+            dos.writeInt(0xCAFEBABE);
+            dos.writeShort(0);  // minor version
+            dos.writeShort(52); // major version (Java 8)
+            dos.writeShort(5);  // constant_pool_count
+            dos.writeByte(1);   // #1 Utf8 <simpleName>
+            dos.writeShort(nameUtf8.length);
+            dos.write(nameUtf8);
+            dos.writeByte(7);   // #2 Class #1
+            dos.writeShort(1);
+            dos.writeByte(1);   // #3 Utf8 java/lang/Object
+            dos.writeShort(objUtf8.length);
+            dos.write(objUtf8);
+            dos.writeByte(7);   // #4 Class #3
+            dos.writeShort(3);
+            dos.writeShort(0x0021); // ACC_PUBLIC | ACC_SUPER
+            dos.writeShort(2);      // this_class
+            dos.writeShort(4);      // super_class
+            dos.writeShort(0);      // interfaces_count
+            dos.writeShort(0);      // fields_count
+            dos.writeShort(0);      // methods_count
+            dos.writeShort(0);      // attributes_count
+            dos.flush();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+
+    static final class NestedHolder {
+        static final class Child {}
+    }
+}
+
+record SampleItem(String name, int count) {}
+
+final class SampleItemCodec extends JsonCodec<SampleItem> {
+    static final SampleItemCodec INSTANCE = new SampleItemCodec();
+
+    SampleItemCodec() {
+        super();
+    }
+
+    SampleItemCodec(JsonOptions options) {
+        super(options);
+    }
+
+    @Override
+    public Class<SampleItem> type() {
+        return SampleItem.class;
+    }
+
+    @Override
+    public void writeTo(JsonWriter writer, SampleItem value) {
+        Objects.requireNonNull(value, "value");
+        writer.beginObject();
+        boolean includeDefaults = writer.options().includingDefaultValues();
+        boolean preserveNames = writer.options().preservingProtoFieldNames();
+        if (includeDefaults || (value.name() != null && !value.name().isEmpty())) {
+            writer.writeFieldName(preserveNames ? "item_name" : "itemName");
+            writer.writeString(value.name() == null ? "" : value.name());
+        }
+        if (includeDefaults || value.count() != 0) {
+            writer.writeFieldName("count");
+            writer.writeInt32(value.count());
+        }
+        writer.endObject();
+    }
+
+    @Override
+    public SampleItem readFrom(JsonReader reader) {
+        String name = "";
+        int count = 0;
+        reader.beginObject();
+        while (reader.nextField()) {
+            String field = reader.fieldName();
+            switch (field) {
+                case "itemName", "item_name" -> name = reader.readString();
+                case "count" -> count = reader.readInt32();
+                default -> {
+                    if (reader.options().ignoringUnknownFields()) {
+                        reader.skipValue();
+                    } else {
+                        throw ProtoException.wireFormat("unknown field: " + field);
+                    }
+                }
+            }
+        }
+        reader.endObject();
+        return new SampleItem(name, count);
+    }
+}

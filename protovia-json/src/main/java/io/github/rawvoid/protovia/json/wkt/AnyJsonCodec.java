@@ -1,0 +1,213 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.json.wkt;
+
+import io.github.rawvoid.protovia.ProtoAny;
+import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.json.JsonCodec;
+import io.github.rawvoid.protovia.json.JsonTypeRegistry;
+import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonWriter;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+
+/**
+ * Proto3 JSON codec for {@code google.protobuf.Any} ({@link ProtoAny}).
+ *
+ * <p>Resolves packed message types through {@link JsonTypeRegistry} configured on the active
+ * {@link io.github.rawvoid.protovia.json.JsonOptions}: regular messages are inlined alongside
+ * {@code "@type"}, while types with {@link JsonCodec#hasSpecialJsonMapping()} are wrapped in a
+ * {@code "value"} property.
+ *
+ * @author Rawvoid
+ */
+public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
+
+    public static final AnyJsonCodec INSTANCE = new AnyJsonCodec();
+
+    private static final byte[] KEY_AT_TYPE = "\"@type\":".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] KEY_VALUE = "\"value\":".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] NAME_AT_TYPE = "@type".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] NAME_VALUE = "value".getBytes(StandardCharsets.UTF_8);
+    private static final int HASH_AT_TYPE = JsonReader.hashFieldName(NAME_AT_TYPE);
+    private static final int HASH_VALUE = JsonReader.hashFieldName(NAME_VALUE);
+    private static final byte[] EMPTY = new byte[0];
+
+    private AnyJsonCodec() {
+    }
+
+    @Override
+    public Class<ProtoAny> type() {
+        return ProtoAny.class;
+    }
+
+    @Override
+    public String protoFullName() {
+        return "google.protobuf.Any";
+    }
+
+    @Override
+    public boolean hasSpecialJsonMapping() {
+        return true;
+    }
+
+    @Override
+    public void writeTo(JsonWriter writer, ProtoAny value) {
+        Objects.requireNonNull(value, "value");
+        String typeUrl = value.typeUrl();
+        if (typeUrl.isEmpty()) {
+            if (value.value().length == 0) {
+                writer.beginObject();
+                writer.endObject();
+                return;
+            }
+            throw ProtoException.encodeError("Any with empty type_url cannot have non-empty value");
+        }
+
+        String typeName = ProtoAny.typeName(typeUrl);
+        if (typeName.isEmpty()) {
+            throw ProtoException.encodeError("Invalid Any type_url: " + typeUrl);
+        }
+
+        JsonTypeRegistry.Entry<?> entry = writer.options().typeRegistry().find(typeName);
+        if (entry == null) {
+            throw ProtoException.typeMismatch("Unregistered Any type: " + typeUrl);
+        }
+
+        int maxDepth = writer.options().limits().maxDepth();
+        if (writer.depth() >= maxDepth) {
+            throw ProtoException.limitExceeded("max nesting depth exceeded: " + maxDepth);
+        }
+        ProtoLimits remaining = ProtoLimits.of(
+            writer.options().limits().maxMessageSize(),
+            maxDepth - writer.depth());
+        writeEntry(writer, typeUrl, value.value(), remaining, entry);
+    }
+
+    private static <T> void writeEntry(
+        JsonWriter writer,
+        String typeUrl,
+        byte[] payload,
+        ProtoLimits remaining,
+        JsonTypeRegistry.Entry<T> entry) {
+        T decoded = entry.protoCodec().withLimits(remaining).fromBytes(payload);
+        JsonCodec<T> jsonCodec = entry.jsonCodec();
+        if (jsonCodec.hasSpecialJsonMapping()) {
+            writer.beginObject();
+            writer.writeRawFieldName(KEY_AT_TYPE);
+            writer.writeString(typeUrl);
+            writer.writeRawFieldName(KEY_VALUE);
+            jsonCodec.writeTo(writer, decoded);
+            writer.endObject();
+        } else {
+            writer.beginAnyObject(typeUrl);
+            jsonCodec.writeTo(writer, decoded);
+            writer.endAnyObject();
+        }
+    }
+
+    @Override
+    public ProtoAny readFrom(JsonReader reader) {
+        JsonReader.Mark mark = reader.mark();
+        reader.beginObject();
+        boolean anyField = false;
+        String typeUrl = null;
+        while (reader.nextField()) {
+            anyField = true;
+            if (reader.fieldNameHash() == HASH_AT_TYPE && reader.fieldNameEquals(NAME_AT_TYPE)) {
+                typeUrl = reader.readString();
+                break;
+            }
+            reader.skipValue();
+        }
+        if (!anyField) {
+            reader.endObject();
+            return new ProtoAny("", EMPTY);
+        }
+        if (typeUrl == null) {
+            throw ProtoException.wireFormat("missing @type field in Any");
+        }
+
+        String typeName = ProtoAny.typeName(typeUrl);
+        if (typeName.isEmpty()) {
+            throw ProtoException.wireFormat("invalid @type in Any: " + typeUrl);
+        }
+
+        JsonTypeRegistry.Entry<?> entry = reader.options().typeRegistry().find(typeName);
+        if (entry == null) {
+            throw ProtoException.typeMismatch("Unregistered Any type: " + typeUrl);
+        }
+
+        return readEntry(reader, mark, typeUrl, entry);
+    }
+
+    private static <T> ProtoAny readEntry(
+        JsonReader reader,
+        JsonReader.Mark mark,
+        String typeUrl,
+        JsonTypeRegistry.Entry<T> entry) {
+        JsonCodec<T> jsonCodec = entry.jsonCodec();
+        if (jsonCodec.hasSpecialJsonMapping()) {
+            reader.rewindTo(mark);
+            reader.beginObject();
+            boolean seenType = false;
+            boolean seenValue = false;
+            T decoded = null;
+            while (reader.nextField()) {
+                int hash = reader.fieldNameHash();
+                if (hash == HASH_AT_TYPE && reader.fieldNameEquals(NAME_AT_TYPE)) {
+                    if (seenType) {
+                        throw ProtoException.wireFormat("duplicate @type field in Any");
+                    }
+                    reader.readString();
+                    seenType = true;
+                } else if (hash == HASH_VALUE && reader.fieldNameEquals(NAME_VALUE)) {
+                    if (seenValue) {
+                        throw ProtoException.wireFormat("duplicate value field in Any");
+                    }
+                    decoded = jsonCodec.readFrom(reader);
+                    seenValue = true;
+                } else if (reader.options().ignoringUnknownFields()) {
+                    reader.skipValue();
+                } else {
+                    throw ProtoException.wireFormat("unknown field in Any: " + reader.fieldName());
+                }
+            }
+            reader.endObject();
+            if (!seenValue) {
+                return new ProtoAny(typeUrl, EMPTY);
+            }
+            return new ProtoAny(
+                typeUrl,
+                entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
+        }
+
+        reader.rewindTo(mark);
+        int token = reader.pushIgnoreAtTypeForNextObject();
+        T decoded;
+        try {
+            decoded = jsonCodec.readFrom(reader);
+        } finally {
+            reader.popIgnoreAtType(token);
+        }
+        return new ProtoAny(
+            typeUrl,
+            entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
+    }
+}
