@@ -262,7 +262,9 @@ class SizeCacheTest {
                 throw new UnsupportedOperationException();
             }
         };
-        assertThrows(ProtoException.class, () -> writerD.writeMessage(1, negativeSizeChild, inner));
+        ProtoException negEx = assertThrows(ProtoException.class, () -> writerD.writeMessage(1, negativeSizeChild, inner));
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, negEx.kind());
+        assertTrue(negEx.getMessage().contains("negative computed size (possible overflow)"));
         assertTrue(writerD.hasCachedSize());
         assertEquals(88, writerD.takeSize());
     }

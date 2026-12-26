@@ -107,7 +107,7 @@ final class HelperEmitter {
         body.unindent();
         body.add("};\n");
         return MethodSpec.methodBuilder(enumNumberOf(model))
-            .addModifiers(Modifier.STATIC)
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
             .addParameter(enumType(model), "value")
             .addCode(body.build())
@@ -129,7 +129,7 @@ final class HelperEmitter {
         body.unindent();
         body.add("};\n");
         return MethodSpec.methodBuilder(enumFrom(model))
-            .addModifiers(Modifier.STATIC)
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(enumType(model))
             .addParameter(TypeName.INT, "number")
             .addCode(body.build())

@@ -88,6 +88,12 @@ public abstract class ProtoCodec<T> {
     }
 
     /**
+     * Computes the encoded size of {@code value} in bytes, excluding any outer length prefix.
+     *
+     * <p>Serialized messages exceeding {@link Integer#MAX_VALUE} bytes (~2 GiB) are not supported
+     * and may overflow {@code int}; negative results are rejected during encoding with
+     * {@link io.github.rawvoid.protovia.ProtoException.Kind#ENCODE_ERROR}.
+     *
      * @param value message to measure; must not be {@code null}
      * @return encoded size in bytes, excluding any outer length prefix
      */

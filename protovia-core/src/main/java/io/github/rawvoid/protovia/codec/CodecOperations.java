@@ -60,7 +60,7 @@ final class CodecOperations {
             size = root.computeSize(value);
         }
         if (size < 0) {
-            throw ProtoException.encodeError("negative computed size: " + size);
+            throw ProtoException.encodeError("negative computed size (possible overflow): " + size);
         }
         if (size > limits.maxMessageSize()) {
             throw ProtoException.limitExceeded(

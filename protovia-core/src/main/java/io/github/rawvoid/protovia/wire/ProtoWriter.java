@@ -339,7 +339,7 @@ public final class ProtoWriter {
     private <T> void writeMessageNoTagUnchecked(ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         if (size < 0) {
-            throw ProtoException.encodeError("negative computed size: " + size);
+            throw ProtoException.encodeError("negative computed size (possible overflow): " + size);
         }
         writeUInt32NoTag(size);
         SizeCache saved = this.sizes;
