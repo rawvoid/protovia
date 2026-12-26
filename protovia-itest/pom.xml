@@ -79,6 +79,10 @@
         </dependency>
         <dependency>
             <groupId>io.github.rawvoid</groupId>
+            <artifactId>protovia-json</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rawvoid</groupId>
             <artifactId>protovia-processor</artifactId>
         </dependency>
         <dependency>
@@ -89,6 +93,11 @@
         <dependency>
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java-util</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
