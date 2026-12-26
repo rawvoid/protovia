@@ -16,6 +16,7 @@
 
 package io.github.rawvoid.protovia.processor.gen.json;
 
+import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
@@ -57,9 +58,11 @@ final class JsonWriteEmitter {
     private JsonWriteEmitter() {
     }
 
-    static void emit(TypeSpec.Builder type, MessageModel model, JsonSlots slots, TypeName msgType) {
+    static void emit(TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         Map<Integer, JsonSlots.Slot> slotByNumber = indexSlots(slots);
-        WriteFlags allFlags = flagsFor(model.fields, slotByNumber);
+        WriteFlags allFlags = flagsFor(model.fields, plan, slotByNumber);
 
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("$T.requireNonNull(writer, $S)", OBJECTS, "writer");
@@ -75,9 +78,9 @@ final class JsonWriteEmitter {
         }
         body.addStatement("writer.beginObject()");
 
-        if (!JsonSlots.shouldSplitWrite(model)) {
+        if (!slots.shouldSplitWrite(model)) {
             for (FieldModel field : model.fields) {
-                writeField(body, field, slotByNumber);
+                writeField(body, field, plan, slotByNumber);
             }
             body.addStatement("writer.endObject()");
             type.addMethod(MethodSpec.methodBuilder("writeTo")
@@ -91,9 +94,9 @@ final class JsonWriteEmitter {
             return;
         }
 
-        List<List<FieldModel>> chunks = JsonSlots.chunkFields(model.fields);
+        List<List<FieldModel>> chunks = slots.chunkFields(model.fields);
         for (int i = 0; i < chunks.size(); i++) {
-            WriteFlags cf = flagsFor(chunks.get(i), slotByNumber);
+            WriteFlags cf = flagsFor(chunks.get(i), plan, slotByNumber);
             body.addStatement("$L", chunkCall(i, cf));
         }
         body.addStatement("writer.endObject()");
@@ -108,7 +111,7 @@ final class JsonWriteEmitter {
 
         for (int i = 0; i < chunks.size(); i++) {
             List<FieldModel> chunk = chunks.get(i);
-            type.addMethod(writeToChunk(i, chunk, flagsFor(chunk, slotByNumber), msgType, slotByNumber));
+            type.addMethod(writeToChunk(i, chunk, flagsFor(chunk, plan, slotByNumber), msgType, plan, slotByNumber));
         }
     }
 
@@ -117,10 +120,11 @@ final class JsonWriteEmitter {
         List<FieldModel> fields,
         WriteFlags flags,
         TypeName msgType,
+        JsonMessagePlan plan,
         Map<Integer, JsonSlots.Slot> slotByNumber) {
         CodeBlock.Builder body = CodeBlock.builder();
         for (FieldModel field : fields) {
-            writeField(body, field, slotByNumber);
+            writeField(body, field, plan, slotByNumber);
         }
         MethodSpec.Builder method = MethodSpec.methodBuilder("_writeTo_" + index)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -155,7 +159,8 @@ final class JsonWriteEmitter {
         return map;
     }
 
-    private static WriteFlags flagsFor(List<FieldModel> fields, Map<Integer, JsonSlots.Slot> slotByNumber) {
+    private static WriteFlags flagsFor(
+        List<FieldModel> fields, JsonMessagePlan plan, Map<Integer, JsonSlots.Slot> slotByNumber) {
         boolean needIncDef = false;
         boolean needPresNames = false;
         for (FieldModel field : fields) {
@@ -173,7 +178,7 @@ final class JsonWriteEmitter {
             switch (field.kind) {
                 case REPEATED, MAP -> needIncDef = true;
                 case SCALAR, ENUM -> {
-                    if (!field.optional && !field.javaOptional) {
+                    if (!field.optional && !field.javaOptional && plan.fieldAdapter(field) == null) {
                         needIncDef = true;
                     }
                 }
@@ -185,22 +190,49 @@ final class JsonWriteEmitter {
     }
 
     private static void writeField(
-        CodeBlock.Builder b, FieldModel field, Map<Integer, JsonSlots.Slot> slotByNumber) {
+        CodeBlock.Builder b,
+        FieldModel field,
+        JsonMessagePlan plan,
+        Map<Integer, JsonSlots.Slot> slotByNumber) {
         b.addStatement("$T $L = $L", javaType(field), field.localName, field.readExpr);
         switch (field.kind) {
-            case SCALAR -> {
+            case SCALAR, ENUM, MESSAGE -> {
                 JsonSlots.Slot slot = slotByNumber.get(field.number);
-                if (field.adapterType != null) {
-                    emitAdaptedScalar(b, field, slot);
+                JsonAdapterRef jsonAdapter = plan.fieldAdapter(field);
+                if (jsonAdapter != null) {
+                    emitJsonAdaptedField(b, field, slot, jsonAdapter);
+                } else if (field.kind == FieldKind.SCALAR) {
+                    if (field.adapterType != null) {
+                        emitAdaptedScalar(b, field, slot);
+                    } else {
+                        emitScalar(b, field, slot);
+                    }
+                } else if (field.kind == FieldKind.ENUM) {
+                    emitEnum(b, field, slot);
                 } else {
-                    emitScalar(b, field, slot);
+                    emitMessage(b, field, slot);
                 }
             }
-            case ENUM -> emitEnum(b, field, slotByNumber.get(field.number));
-            case MESSAGE -> emitMessage(b, field, slotByNumber.get(field.number));
-            case REPEATED -> emitRepeated(b, field, slotByNumber.get(field.number));
+            case REPEATED -> emitRepeated(b, field, plan, slotByNumber.get(field.number));
             case MAP -> emitMap(b, field, slotByNumber.get(field.number));
-            case ONEOF -> emitOneof(b, field, slotByNumber);
+            case ONEOF -> emitOneof(b, field, plan, slotByNumber);
+        }
+    }
+
+    private static void emitJsonAdaptedField(
+        CodeBlock.Builder b, FieldModel field, JsonSlots.Slot slot, JsonAdapterRef jsonAdapter) {
+        ClassName adapterClass = ClassName.get(jsonAdapter.adapterType());
+        String f = field.localName;
+        if (field.javaOptional) {
+            b.beginControlFlow("if ($L != null && $L.isPresent())", f, f);
+            writeKey(b, slot);
+            b.addStatement("$T.INSTANCE.writeTo(writer, $L.get())", adapterClass, f);
+            b.endControlFlow();
+        } else {
+            b.beginControlFlow("if ($L != null)", f);
+            writeKey(b, slot);
+            b.addStatement("$T.INSTANCE.writeTo(writer, $L)", adapterClass, f);
+            b.endControlFlow();
         }
     }
 
@@ -317,7 +349,8 @@ final class JsonWriteEmitter {
         }
     }
 
-    private static void emitRepeated(CodeBlock.Builder b, FieldModel field, JsonSlots.Slot slot) {
+    private static void emitRepeated(
+        CodeBlock.Builder b, FieldModel field, JsonMessagePlan plan, JsonSlots.Slot slot) {
         String f = field.localName;
         String present = field.array
             ? f + " != null && " + f + ".length != 0"
@@ -327,30 +360,42 @@ final class JsonWriteEmitter {
         writeKey(b, slot);
         b.addStatement("writer.beginArray()");
 
-        PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
-        if (field.array) {
+        JsonAdapterRef elemAdapter = plan.elementAdapter(field);
+        if (elemAdapter != null) {
+            ClassName adapterClass = ClassName.get(elemAdapter.adapterType());
             b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-            emitRepeatedElement(b, field, "_item");
+            b.beginControlFlow("if (_item == null)");
+            b.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION,
+                "null element in field " + field.name);
             b.endControlFlow();
-        } else if (spec != null && javaType(field).equals(primitiveListType(spec))) {
-            // Direct indexed loop avoids JEP 441 subtype pattern compile error on concrete *ArrayList fields.
-            b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", f);
-            b.addStatement("$L", writeScalar(field.element.protoType, f + "." + spec.get() + "(_i)"));
-            b.endControlFlow();
-        } else if (spec != null) {
-            b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(spec));
-            b.beginControlFlow("for (int _i = 0, _n = _prim.size(); _i < _n; _i++)");
-            b.addStatement("$L", writeScalar(field.element.protoType, "_prim." + spec.get() + "(_i)"));
-            b.endControlFlow();
-            b.nextControlFlow("else");
-            b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-            emitRepeatedElement(b, field, "_item");
-            b.endControlFlow();
+            b.addStatement("$T.INSTANCE.writeTo(writer, _item)", adapterClass);
             b.endControlFlow();
         } else {
-            b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-            emitRepeatedElement(b, field, "_item");
-            b.endControlFlow();
+            PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
+            if (field.array) {
+                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
+                emitRepeatedElement(b, field, "_item");
+                b.endControlFlow();
+            } else if (spec != null && javaType(field).equals(primitiveListType(spec))) {
+                // Direct indexed loop avoids JEP 441 subtype pattern compile error on concrete *ArrayList fields.
+                b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", f);
+                b.addStatement("$L", writeScalar(field.element.protoType, f + "." + spec.get() + "(_i)"));
+                b.endControlFlow();
+            } else if (spec != null) {
+                b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(spec));
+                b.beginControlFlow("for (int _i = 0, _n = _prim.size(); _i < _n; _i++)");
+                b.addStatement("$L", writeScalar(field.element.protoType, "_prim." + spec.get() + "(_i)"));
+                b.endControlFlow();
+                b.nextControlFlow("else");
+                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
+                emitRepeatedElement(b, field, "_item");
+                b.endControlFlow();
+                b.endControlFlow();
+            } else {
+                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
+                emitRepeatedElement(b, field, "_item");
+                b.endControlFlow();
+            }
         }
 
         b.addStatement("writer.endArray()");
@@ -398,7 +443,10 @@ final class JsonWriteEmitter {
     }
 
     private static void emitOneof(
-        CodeBlock.Builder b, FieldModel field, Map<Integer, JsonSlots.Slot> slotByNumber) {
+        CodeBlock.Builder b,
+        FieldModel field,
+        JsonMessagePlan plan,
+        Map<Integer, JsonSlots.Slot> slotByNumber) {
         String f = field.localName;
         b.beginControlFlow("if ($L != null)", f);
         boolean first = true;
@@ -409,7 +457,7 @@ final class JsonWriteEmitter {
                 b.nextControlFlow("else if ($L instanceof $T _c)", f, oneofCaseType(c));
             }
             first = false;
-            emitOneofCase(b, c, slotByNumber.get(c.number));
+            emitOneofCase(b, c, plan, slotByNumber.get(c.number));
         }
         if (!first) {
             b.nextControlFlow("else");
@@ -422,11 +470,36 @@ final class JsonWriteEmitter {
         b.endControlFlow();
     }
 
-    private static void emitOneofCase(CodeBlock.Builder b, OneofCaseModel c, JsonSlots.Slot slot) {
+    private static void emitOneofCase(
+        CodeBlock.Builder b, OneofCaseModel c, JsonMessagePlan plan, JsonSlots.Slot slot) {
         if (c.empty()) {
             writeKey(b, slot);
             b.addStatement("writer.beginObject()");
             b.addStatement("writer.endObject()");
+            return;
+        }
+        JsonAdapterRef caseAdapter = plan.oneofCaseAdapter(c);
+        if (caseAdapter != null) {
+            ClassName adapterClass = ClassName.get(caseAdapter.adapterType());
+            if (c.accessor == null) {
+                writeKey(b, slot);
+                b.addStatement("$T.INSTANCE.writeTo(writer, _c)", adapterClass);
+            } else {
+                b.addStatement("$T _p = _c.$L", javaType(c.payload), c.accessor);
+                if (c.payload.kind == FieldKind.MESSAGE || c.payload.kind == FieldKind.ENUM) {
+                    b.beginControlFlow("if (_p != null)");
+                    writeKey(b, slot);
+                    b.addStatement("$T.INSTANCE.writeTo(writer, _p)", adapterClass);
+                    b.endControlFlow();
+                } else {
+                    b.beginControlFlow("if (_p == null)");
+                    b.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION,
+                        "oneof case " + c.exportName() + " payload cannot be null");
+                    b.endControlFlow();
+                    writeKey(b, slot);
+                    b.addStatement("$T.INSTANCE.writeTo(writer, _p)", adapterClass);
+                }
+            }
             return;
         }
         if (c.selfMessage) {

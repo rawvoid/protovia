@@ -35,20 +35,21 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CO
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.messageType;
 
 /**
- * Emits a {@code XxxJsonCodec} source file from a {@link MessageModel}.
+ * Emits a {@code XxxJsonCodec} source file from a {@link JsonMessagePlan}.
  *
  * @author Rawvoid
  */
 public final class JsonCodecGenerator {
 
     /**
-     * Generates the Java source for {@code model}'s {@code XxxJsonCodec}.
+     * Generates the Java source for {@code plan}'s {@code XxxJsonCodec}.
      *
-     * @param model parsed message model
+     * @param plan validated JSON codegen plan
      * @return formatted Java source text
      */
-    public String generate(MessageModel model) {
-        JsonSlots slots = JsonSlots.of(model);
+    public String generate(JsonMessagePlan plan) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         TypeName msgType = messageType(model);
         ClassName codecType = ClassName.get(model.packageName, model.jsonCodecSimpleName);
 
@@ -80,9 +81,9 @@ public final class JsonCodecGenerator {
             .addStatement("return $S", model.protoFullName())
             .build());
 
-        JsonWriteEmitter.emit(type, model, slots, msgType);
-        JsonReadEmitter.emit(type, codecType, model, slots, msgType);
-        JsonHelperEmitter.emit(type, codecType, slots);
+        JsonWriteEmitter.emit(type, plan, msgType);
+        JsonReadEmitter.emit(type, codecType, plan, msgType);
+        JsonHelperEmitter.emit(type, codecType, plan);
 
         JavaFile file = JavaFile.builder(model.packageName, type.build())
             .skipJavaLangImports(true)
@@ -93,13 +94,13 @@ public final class JsonCodecGenerator {
 
     private static void emitByteConstants(TypeSpec.Builder type, JsonSlots slots) {
         for (JsonSlots.Slot slot : slots.slots()) {
-            type.addField(asciiField(slot.keyJsonConst(), slot.keyJsonLiteral()));
+            type.addField(byteConstantField(slot.keyJsonConst(), slot.keyJsonLiteral()));
             if (slot.hasDistinctProtoName()) {
-                type.addField(asciiField(slot.keyProtoConst(), slot.keyProtoLiteral()));
+                type.addField(byteConstantField(slot.keyProtoConst(), slot.keyProtoLiteral()));
             }
-            type.addField(asciiField(slot.nameJsonConst(), slot.jsonName()));
+            type.addField(byteConstantField(slot.nameJsonConst(), slot.jsonName()));
             if (slot.hasDistinctProtoName()) {
-                type.addField(asciiField(slot.nameProtoConst(), slot.protoName()));
+                type.addField(byteConstantField(slot.nameProtoConst(), slot.protoName()));
             }
         }
         for (EnumModel enumModel : slots.uniqueEnums()) {
@@ -111,6 +112,14 @@ public final class JsonCodecGenerator {
         }
     }
 
+    private static FieldSpec byteConstantField(String name, String literal) {
+        String fn = JsonSlots.isAscii(literal) ? "_ascii" : "_utf8";
+        return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
+            .initializer("$L($S)", fn, literal)
+            .build();
+    }
+
     private static FieldSpec asciiField(String name, String literal) {
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
@@ -119,12 +128,12 @@ public final class JsonCodecGenerator {
     }
 
     /**
-     * JavaPoet inserts a blank line after every field. Pre-encoded ASCII byte constants are
+     * JavaPoet inserts a blank line after every field. Pre-encoded ASCII/UTF-8 byte constants are
      * denser without it.
      */
     private static String compactByteConstants(String source) {
         return source.replaceAll(
-            "(private static final byte\\[\\] \\w+ = _ascii\\([^\\n]+;)\n\n(?=    private static final byte\\[\\] )",
+            "(private static final byte\\[\\] \\w+ = _(?:ascii|utf8)\\([^\\n]+;)\n\n(?=    private static final byte\\[\\] )",
             "$1\n");
     }
 }

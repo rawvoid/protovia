@@ -20,8 +20,9 @@ import io.github.rawvoid.protovia.annotation.ProtoEnum;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.gen.CodecGenerator;
 import io.github.rawvoid.protovia.processor.gen.NativeMetadataWriter;
+import io.github.rawvoid.protovia.processor.gen.json.JsonBindingResolver;
 import io.github.rawvoid.protovia.processor.gen.json.JsonCodecGenerator;
-import io.github.rawvoid.protovia.processor.gen.json.JsonValidator;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
@@ -158,20 +159,23 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         writeCodec(type, model, codecFqcn);
         nativeMetadata.write(type, codecFqcn);
         protoFiles.write(type, model.protoFullName(), ProtoPrinter.print(model));
-        if (jsonEnabled && JsonValidator.validate(
-            model, processingEnv.getElementUtils(), processingEnv.getMessager(), allAnnotatedMessages)) {
-            String jsonCodecFqcn = Names.jsonCodecFqcn(processingEnv.getElementUtils(), type);
-            writeJsonCodec(type, model, jsonCodecFqcn);
-            nativeMetadata.writeJson(type, jsonCodecFqcn);
+        if (jsonEnabled) {
+            JsonMessagePlan jsonPlan = JsonBindingResolver.resolve(
+                model,
+                processingEnv.getTypeUtils(),
+                processingEnv.getElementUtils(),
+                processingEnv.getMessager(),
+                allAnnotatedMessages);
+            if (jsonPlan != null) {
+                String jsonCodecFqcn = Names.jsonCodecFqcn(processingEnv.getElementUtils(), type);
+                writeSource(type, jsonCodecFqcn, jsonGenerator.generate(jsonPlan));
+                nativeMetadata.writeJson(type, jsonCodecFqcn);
+            }
         }
     }
 
     private void writeCodec(TypeElement type, MessageModel model, String fqcn) {
         writeSource(type, fqcn, generator.generate(model));
-    }
-
-    private void writeJsonCodec(TypeElement type, MessageModel model, String fqcn) {
-        writeSource(type, fqcn, jsonGenerator.generate(model));
     }
 
     private void writeSource(TypeElement type, String fqcn, String source) {
