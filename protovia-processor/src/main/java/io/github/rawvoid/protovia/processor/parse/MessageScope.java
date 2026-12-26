@@ -190,6 +190,7 @@ final class MessageScope {
         String protoPackage,
         String protoMessageName,
         String codecSimpleName,
+        String jsonCodecSimpleName,
         boolean record,
         Instantiation instantiation) {
         List<FieldModel> fields = new ArrayList<>(byNumber.values());
@@ -201,6 +202,7 @@ final class MessageScope {
             protoPackage,
             protoMessageName,
             codecSimpleName,
+            jsonCodecSimpleName,
             record,
             fields,
             recordComponents,

@@ -297,9 +297,11 @@ final class OneofParser {
 
     private OneofCaseModel selfMessage(TypeElement caseType) {
         CodecRef codec = CodecRef.instance(Names.codecFqcn(env.elements, caseType));
+        CodecRef jsonCodec = CodecRef.instance(Names.jsonCodecFqcn(env.elements, caseType));
         FieldModel payload = FieldModel.builder()
             .kind(FieldKind.MESSAGE)
             .codec(codec)
+            .jsonCodec(jsonCodec)
             .messageType(caseType)
             .javaType(caseType.asType())
             .build();

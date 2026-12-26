@@ -175,6 +175,7 @@ public final class SchemaParser {
                 protoPackage,
                 protoMessageName,
                 Names.codecSimpleName(env.elements, type),
+                Names.jsonCodecSimpleName(env.elements, type),
                 record,
                 instantiation);
         } finally {

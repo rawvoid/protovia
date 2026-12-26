@@ -20,6 +20,8 @@ import io.github.rawvoid.protovia.annotation.ProtoEnum;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.gen.CodecGenerator;
 import io.github.rawvoid.protovia.processor.gen.NativeMetadataWriter;
+import io.github.rawvoid.protovia.processor.gen.json.JsonCodecGenerator;
+import io.github.rawvoid.protovia.processor.gen.json.JsonValidator;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
@@ -39,14 +41,16 @@ import javax.tools.JavaFileObject;
 import java.io.IOException;
 import java.io.Writer;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Isolating annotation processor that writes {@code XxxProtoCodec}, a per-type GraalVM
- * {@code reflect-config.json} under {@code CLASS_OUTPUT/META-INF/native-image/}, and a
- * {@code .proto} file under {@code SOURCE_OUTPUT/proto/} for each
- * {@code @ProtoMessage} / {@code @ProtoEnum}.
+ * Isolating annotation processor that writes {@code XxxProtoCodec}, optional {@code XxxJsonCodec}
+ * (when {@code protovia-json} is on the compile classpath or controlled via {@code -Aprotovia.json}),
+ * per-type GraalVM {@code reflect-config.json} files under {@code CLASS_OUTPUT/META-INF/native-image/}
+ * (including conditional JSON entries when JSON codecs are generated), and a {@code .proto} file
+ * under {@code SOURCE_OUTPUT/proto/} for each {@code @ProtoMessage} / {@code @ProtoEnum}.
  *
  * @author Rawvoid
  */
@@ -56,12 +60,19 @@ import java.util.Set;
 })
 @SupportedOptions({
     ProtoFileWriter.PROTO_OUT_OPTION,
-    NativeMetadataWriter.NATIVE_METADATA_OPTION
+    NativeMetadataWriter.NATIVE_METADATA_OPTION,
+    ProtoviaProcessor.JSON_OPTION
 })
 public final class ProtoviaProcessor extends AbstractProcessor {
 
+    public static final String JSON_OPTION = "protovia.json";
+    private static final String JSON_CODEC_CLASS = "io.github.rawvoid.protovia.json.JsonCodec";
+
     private final CodecGenerator generator = new CodecGenerator();
-    private final Map<String, TypeElement> deferredMessages = new LinkedHashMap<>();
+    private final JsonCodecGenerator jsonGenerator = new JsonCodecGenerator();
+    private final Set<String> deferredMessages = new LinkedHashSet<>();
+    private final Set<String> allAnnotatedMessages = new LinkedHashSet<>();
+    private Boolean jsonEnabled;
     private ProtoFileWriter protoFiles;
     private NativeMetadataWriter nativeMetadata;
 
@@ -78,8 +89,11 @@ public final class ProtoviaProcessor extends AbstractProcessor {
                     processingEnv.getTypeUtils(),
                     processingEnv.getElementUtils(),
                     processingEnv.getMessager());
-                for (TypeElement type : deferredMessages.values()) {
-                    parser.parseMessage(type, false);
+                for (String fqcn : deferredMessages) {
+                    TypeElement type = processingEnv.getElementUtils().getTypeElement(fqcn);
+                    if (type != null) {
+                        parser.parseMessage(type, false);
+                    }
                 }
             }
             return false;
@@ -95,6 +109,9 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         if (nativeMetadata == null) {
             nativeMetadata = new NativeMetadataWriter(processingEnv);
         }
+        if (jsonEnabled == null) {
+            jsonEnabled = parseJsonEnabled();
+        }
 
         for (Element element : roundEnv.getElementsAnnotatedWith(ProtoEnum.class)) {
             if (element instanceof TypeElement type) {
@@ -105,10 +122,18 @@ public final class ProtoviaProcessor extends AbstractProcessor {
             }
         }
 
-        Map<String, TypeElement> messages = new LinkedHashMap<>(deferredMessages);
+        Map<String, TypeElement> messages = new LinkedHashMap<>();
+        for (String fqcn : deferredMessages) {
+            TypeElement type = processingEnv.getElementUtils().getTypeElement(fqcn);
+            if (type != null) {
+                messages.put(fqcn, type);
+            }
+        }
         for (Element element : roundEnv.getElementsAnnotatedWith(ProtoMessage.class)) {
             if (element instanceof TypeElement type) {
-                messages.put(type.getQualifiedName().toString(), type);
+                String fqcn = type.getQualifiedName().toString();
+                allAnnotatedMessages.add(fqcn);
+                messages.put(fqcn, type);
             }
         }
         for (TypeElement type : messages.values()) {
@@ -119,10 +144,10 @@ public final class ProtoviaProcessor extends AbstractProcessor {
 
     private void handleMessage(SchemaParser parser, TypeElement type) {
         String fqcn = type.getQualifiedName().toString();
-        boolean retry = deferredMessages.containsKey(fqcn);
+        boolean retry = deferredMessages.contains(fqcn);
         MessageModel model = parser.parseMessage(type, !retry);
         if (parser.wasDeferred()) {
-            deferredMessages.put(fqcn, type);
+            deferredMessages.add(fqcn);
             return;
         }
         deferredMessages.remove(fqcn);
@@ -133,13 +158,27 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         writeCodec(type, model, codecFqcn);
         nativeMetadata.write(type, codecFqcn);
         protoFiles.write(type, model.protoFullName(), ProtoPrinter.print(model));
+        if (jsonEnabled && JsonValidator.validate(
+            model, processingEnv.getElementUtils(), processingEnv.getMessager(), allAnnotatedMessages)) {
+            String jsonCodecFqcn = Names.jsonCodecFqcn(processingEnv.getElementUtils(), type);
+            writeJsonCodec(type, model, jsonCodecFqcn);
+            nativeMetadata.writeJson(type, jsonCodecFqcn);
+        }
     }
 
     private void writeCodec(TypeElement type, MessageModel model, String fqcn) {
+        writeSource(type, fqcn, generator.generate(model));
+    }
+
+    private void writeJsonCodec(TypeElement type, MessageModel model, String fqcn) {
+        writeSource(type, fqcn, jsonGenerator.generate(model));
+    }
+
+    private void writeSource(TypeElement type, String fqcn, String source) {
         try {
             JavaFileObject file = processingEnv.getFiler().createSourceFile(fqcn, type);
             try (Writer writer = file.openWriter()) {
-                writer.write(generator.generate(model));
+                writer.write(source);
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(
@@ -147,5 +186,34 @@ public final class ProtoviaProcessor extends AbstractProcessor {
                 "failed to write " + fqcn + ": " + e.getMessage(),
                 type);
         }
+    }
+
+    private boolean parseJsonEnabled() {
+        String raw = processingEnv.getOptions().get(JSON_OPTION);
+        boolean available = processingEnv.getElementUtils().getTypeElement(JSON_CODEC_CLASS) != null;
+        if (raw == null || raw.isBlank()) {
+            return available;
+        }
+        String normalized = raw.trim();
+        if ("auto".equalsIgnoreCase(normalized)) {
+            return available;
+        }
+        if ("true".equalsIgnoreCase(normalized)) {
+            if (!available) {
+                processingEnv.getMessager().printMessage(
+                    Diagnostic.Kind.ERROR,
+                    "-A" + JSON_OPTION + "=true requires " + JSON_CODEC_CLASS
+                        + " on the compile classpath (add protovia-json dependency)");
+                return false;
+            }
+            return true;
+        }
+        if ("false".equalsIgnoreCase(normalized)) {
+            return false;
+        }
+        processingEnv.getMessager().printMessage(
+            Diagnostic.Kind.ERROR,
+            "invalid value for -A" + JSON_OPTION + ": '" + raw + "' (expected auto, true, or false)");
+        return false;
     }
 }

@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.processor.model;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * @author Rawvoid
@@ -49,5 +50,22 @@ class ProtoIdentTest {
         assertEquals("STATUS_ACTIVE_USER", ProtoIdent.enumConstantName("Status", "ActiveUser"));
         assertEquals("STATUS_HTTP_OK", ProtoIdent.enumConstantName("Status", "HTTP_OK"));
         assertEquals("FOO_BAR_UNKNOWN", ProtoIdent.enumConstantName("FooBar", "UNKNOWN"));
+    }
+
+    @Test
+    void toJsonNameMatchesProtocEdgeCases() {
+        assertNull(ProtoIdent.toJsonName(null));
+        assertEquals("", ProtoIdent.toJsonName(""));
+        assertEquals("foo", ProtoIdent.toJsonName("foo"));
+        assertEquals("fooBar", ProtoIdent.toJsonName("foo_bar"));
+        assertEquals("FooBar", ProtoIdent.toJsonName("_foo_bar"));
+        assertEquals("fooBar", ProtoIdent.toJsonName("foo__bar"));
+        assertEquals("fooBar", ProtoIdent.toJsonName("foo_bar_"));
+        assertEquals("foo1bar", ProtoIdent.toJsonName("foo_1bar"));
+        assertEquals("FOOBAR", ProtoIdent.toJsonName("FOO_BAR"));
+        assertEquals("", ProtoIdent.toJsonName("__"));
+        assertEquals("", ProtoIdent.toJsonName("_"));
+        assertEquals("aBC", ProtoIdent.toJsonName("a_b_c"));
+        assertEquals("fooBar", ProtoIdent.toJsonName("fooBar"));
     }
 }

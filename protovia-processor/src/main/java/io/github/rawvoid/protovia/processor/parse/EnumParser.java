@@ -114,6 +114,10 @@ final class EnumParser {
             }
             String constantName = constant.getSimpleName().toString();
             String protoConstantName = ProtoIdent.enumConstantName(protoEnumName, constantName);
+            if (!ProtoIdent.isIdentifier(protoConstantName)) {
+                diag.error(constant,
+                    "proto enum constant name '" + protoConstantName + "' is not a valid proto identifier");
+            }
             String previous = protoNames.putIfAbsent(protoConstantName, constantName);
             if (previous != null) {
                 diag.error(constant, "proto name '" + protoConstantName + "' collides with " + previous);
