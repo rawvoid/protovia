@@ -345,6 +345,7 @@ public final class ProtoReader {
      * @return decoded or merged instance
      */
     public <T> T readMessage(ProtoCodec<T> codec, T existing) {
+        Objects.requireNonNull(codec, "codec");
         int length = readRawVarint32();
         if (depth >= maxDepth) {
             throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
