@@ -14,6 +14,7 @@ Lightweight compile-time Protobuf for Java 21. **The Java entity is the schema**
 - **Java-first schema**: Annotate existing Java models (`record`, POJO, Lombok `@Builder`, mixin superclasses); `.proto` files are emitted automatically for Go, Python, `buf`, or `protoc`.
 - **Zero reflection & zero `Unsafe`**: Compile-time codegen (`XxxProtoCodec`) built on pure Java 21 (`VarHandle`); `protovia-core` has zero third-party runtime dependencies.
 - **Official proto3 wire compatibility**: Bidirectionally tested against `protobuf-java` — supports `oneof`, `Map` (with optional `@ProtoDeterministic`), `Optional<T>`, Well-Known Types (`Timestamp`, `Duration`, `Any`, wrappers), proto3 `mergeFrom`, and `@ProtoUnknown UnknownFields`.
+- **Optional Proto3 JSON (`protovia-json`)**: Compile-time `XxxJsonCodec` generation bidirectionally verified against `protobuf-java-util` `JsonFormat`, with `JsonOptions`, `JsonTypeRegistry`, and optional `JsonAdapter` / `JsonStringAdapter` / `@JsonField` / `@JsonUseAdapters`; zero third-party runtime dependencies beyond `protovia-core`.
 - **28 opt-in built-in adapters + custom `ProtoAdapter`**: Map `java.time.*`, `BigDecimal`, `UUID`, `InetAddress`, `URI`, or domain types to proto scalars, including independent `keyAdapter` / `valueAdapter` on `Map` fields.
 - **GraalVM Native Image & Isolating APT**: Per-type codecs and conditional `reflect-config.json` (no global registry), plus direct `ProtoCodec` methods (`UserProtoCodec.INSTANCE.toBytes(user)`) for 100% reflection-free tree-shaking.
 
@@ -50,8 +51,28 @@ dependencies {
 
 `protovia-processor` is auto-discovered via `META-INF/services` once it is on the compiler classpath (`provided` in Maven is enough).
 
+To also enable compile-time Proto3 JSON codecs, add the optional `protovia-json` artifact on the **same version** (`protovia-processor` automatically generates `XxxJsonCodec` whenever `protovia-json` is on the compile classpath):
+
+**Maven**
+
+```xml
+<dependency>
+  <groupId>io.github.rawvoid</groupId>
+  <artifactId>protovia-json</artifactId>
+  <version>${protovia.version}</version>
+</dependency>
+```
+
+**Gradle (Kotlin DSL)**
+
+```kotlin
+dependencies {
+    implementation("io.github.rawvoid:protovia-json:$protoviaVersion")
+}
+```
+
 <details>
-<summary>Compiler options (<code>-Aprotovia.protoOut</code>, <code>-Aprotovia.nativeMetadata</code>)</summary>
+<summary>Compiler options (<code>-Aprotovia.protoOut</code>, <code>-Aprotovia.nativeMetadata</code>, <code>-Aprotovia.json</code>)</summary>
 
 By default, `.proto` files are written to `SOURCE_OUTPUT/proto/` (Maven: `target/generated-sources/annotations/proto/…`) and are not packaged into the jar. Pass `-Aprotovia.protoOut` to mirror them into a directory for `buf` or other languages:
 
@@ -77,6 +98,8 @@ tasks.compileJava {
 ```
 
 To disable emitting per-type GraalVM `reflect-config.json` files under `CLASS_OUTPUT/META-INF/native-image/…`, pass `-Aprotovia.nativeMetadata=false`.
+
+To control Proto3 JSON codegen explicitly, pass `-Aprotovia.json=auto|true|false`: `auto` (the default when omitted) enables JSON codec generation whenever `protovia-json` is on the compile classpath; `true` fails compilation if `protovia-json` is missing; `false` disables JSON codegen even when `protovia-json` is present.
 
 </details>
 
@@ -165,7 +188,7 @@ message User {
 ## How It Works
 
 1. Annotate types with `@ProtoMessage` / `@ProtoEnum` and members with `@ProtoField(number = N)`.
-2. At compile time, `protovia-processor` generates `<Type>ProtoCodec` in the same package (`Outer$InnerProtoCodec` for nested types), per-type GraalVM `reflect-config.json` under `CLASS_OUTPUT/META-INF/native-image/…`, and `.proto` files under `SOURCE_OUTPUT/proto/`.
+2. At compile time, `protovia-processor` generates `<Type>ProtoCodec` in the same package (`Outer$InnerProtoCodec` for nested types), per-type GraalVM `reflect-config.json` under `CLASS_OUTPUT/META-INF/native-image/…`, and `.proto` files under `SOURCE_OUTPUT/proto/`. When `protovia-json` is on the compile classpath (unless `-Aprotovia.json=false`), it also generates `<Type>JsonCodec` and conditional JSON `reflect-config.json` under `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia.json/…`.
 3. At runtime, `Protovia.*(…, User.class)` resolves `UserProtoCodec.INSTANCE` via `ClassValue` (no entity-field reflection), or call methods directly on `UserProtoCodec.INSTANCE` (e.g. `UserProtoCodec.INSTANCE.toBytes(user)`) for static zero-reflection dispatch. The `.proto` files are for other languages and docs; the runtime codec never reads them.
 
 ## Core Capabilities at a Glance
@@ -173,6 +196,7 @@ message User {
 - **Schema modeling & entity rules** — `record`, POJO, immutable builders / Lombok, mixin superclasses, `oneof`, `@ProtoReserved`, `@ProtoDeterministic`, `@ProtoUnknown`, mutable decoded collections & unboxed primitive lists → [`docs/schema-guide.md`](docs/schema-guide.md)
 - **Type adapters** — 28 opt-in adapters, custom `ProtoAdapter<J, W>`, independent map `keyAdapter` / `valueAdapter`, discovery precedence → [`docs/adapters.md`](docs/adapters.md)
 - **Runtime API, merge & Native Image** — `ProtoCodec` first-class API, `ProtoLimits`, `Protovia` facade, zero-copy heap `ByteBuffer`, streams (`throws IOException`), delimited framing, proto3 `mergeFrom`, `ProtoAny`, GraalVM Native Image → [`docs/runtime-guide.md`](docs/runtime-guide.md)
+- **Proto3 JSON & custom JSON adapters** — `protovia-json`, `JsonCodec`, `ProtoviaJson` facade, `JsonOptions`, `JsonTypeRegistry`, WKT JSON codecs, `JsonAdapter` / `JsonStringAdapter`, `@JsonField`, `@JsonUseAdapters` → [`docs/json-guide.md`](docs/json-guide.md)
 
 ## Common Runtime API
 
@@ -209,11 +233,12 @@ See [`docs/runtime-guide.md`](docs/runtime-guide.md) for the complete API list, 
 | Artifact | Role |
 |---|---|
 | `protovia-core` | Annotations, wire engine, codecs, built-in adapters, `Protovia` facade |
-| `protovia-processor` | Isolating annotation processor generating `XxxProtoCodec` and `.proto` files |
-| `protovia-itest` | End-to-end + official `protobuf-java` interop tests |
-| `protovia-bench` | JMH benchmarks against official `protobuf-java` |
+| `protovia-json` | Optional Proto3 JSON runtime, options, WKT JSON codecs, `JsonAdapter`, and `ProtoviaJson` facade |
+| `protovia-processor` | Isolating annotation processor generating `XxxProtoCodec`, optional `XxxJsonCodec`, and `.proto` files |
+| `protovia-itest` | End-to-end tests + official `protobuf-java` and `JsonFormat` bidirectional interop tests |
+| `protovia-bench` | JMH benchmarks for wire and Proto3 JSON against `protobuf-java(-util)`, Jackson, Blackbird, and Fastjson2 |
 
-`protovia-core` has **zero third-party runtime dependencies** and uses **no `sun.misc.Unsafe`**. JPMS `Automatic-Module-Name` headers are `io.github.rawvoid.protovia` and `io.github.rawvoid.protovia.processor`.
+`protovia-core` has **zero third-party runtime dependencies** and uses **no `sun.misc.Unsafe`** (`protovia-json` depends only on `protovia-core`). JPMS `Automatic-Module-Name` headers are `io.github.rawvoid.protovia`, `io.github.rawvoid.protovia.json`, and `io.github.rawvoid.protovia.processor`.
 
 ## Documentation
 
@@ -222,12 +247,13 @@ See [`docs/runtime-guide.md`](docs/runtime-guide.md) for the complete API list, 
 | [`docs/schema-guide.md`](docs/schema-guide.md) | Type mapping, POJO/immutable/record rules, presence, collection mutability, mixin inheritance, `oneof`, enums, `@ProtoUnknown`, `@ProtoDeterministic`, `.proto` export, `@ProtoReserved` |
 | [`docs/adapters.md`](docs/adapters.md) | 28 built-in adapters, custom `ProtoAdapter`, discovery precedence, map `keyAdapter`/`valueAdapter`, adapter presence semantics |
 | [`docs/runtime-guide.md`](docs/runtime-guide.md) | `ProtoCodec` & `Protovia` API, `ProtoLimits`, `ProtoAny`, proto3 `mergeFrom` rules, `IOException` separation, fallback `register`, GraalVM Native Image, JPMS & SPI compatibility |
-| [`docs/architecture.md`](docs/architecture.md) | Wire engine hot paths, `SizeCache`, UTF-8, Isolating APT pipeline, wide-DTO splitting, design boundaries |
+| [`docs/json-guide.md`](docs/json-guide.md) | Optional `protovia-json` runtime, `JsonCodec` & `ProtoviaJson` API, `JsonOptions`, `JsonTypeRegistry`, canonical Proto3 JSON & WKT rules, `JsonAdapter` / `JsonStringAdapter`, `@JsonField`, `@JsonUseAdapters`, GraalVM Native Image |
+| [`docs/architecture.md`](docs/architecture.md) | Wire engine hot paths, `SizeCache`, UTF-8, Isolating APT pipeline, optional Proto3 JSON pipeline, wide-DTO splitting, design boundaries |
 | [`docs/roadmap.md`](docs/roadmap.md) | Planned features and locked architectural invariants |
 
 ## Current Scope & Non-Goals
 
-On the [roadmap](docs/roadmap.md): `google.protobuf.Struct` / `Value` / `ListValue`, proto3 JSON mapping (`protovia-json` module), and streaming `InputStream` refill.
+On the [roadmap](docs/roadmap.md): `google.protobuf.Struct` / `Value` / `ListValue`, streaming `InputStream` refill, and Kotlin `data class` interop.
 
 Intentional non-goals: `.proto`-to-Java import (Java stays the schema) and proto2 `required` / custom defaults.
 
@@ -237,13 +263,14 @@ Intentional non-goals: `.proto`-to-Java import (Java stays the schema) and proto
 mvn test
 ```
 
-Requires Java 21. Interop tests verify Protovia bytes against `protobuf-java` `DynamicMessage` in both directions.
+Requires Java 21. Interop tests verify Protovia output bidirectionally against both `protobuf-java` `DynamicMessage` and `protobuf-java-util` `JsonFormat`.
 
-`protovia-bench` compares Protovia against `protobuf-java` **4.37.1 generated** messages (not `DynamicMessage`):
+`protovia-bench` includes `WireBench`, `JsonBench` (UTF-8 `byte[]`), and `JsonStringBench` (`String`), comparing Protovia against `protobuf-java` / `protobuf-java-util` **4.37.1** generated messages (not `DynamicMessage`), Jackson Databind **2.23.1**, Jackson + Blackbird **2.23.1**, and Fastjson2 **2.0.67**:
 
 ```bash
 mvn -pl protovia-bench -am package
 java -jar protovia-bench/target/benchmarks.jar
+java -jar protovia-bench/target/benchmarks.jar "JsonBench|JsonStringBench"
 ```
 
 ## License

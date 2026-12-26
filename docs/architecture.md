@@ -7,7 +7,13 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
         │
         │  javac + APT (protovia-processor, Isolating)
         ├───────────────────────────────────────►  SOURCE_OUTPUT/proto/<path>.proto (+ optional -Aprotovia.protoOut)
-        ├───────────────────────────────────────►  CLASS_OUTPUT/META-INF/native-image/.../reflect-config.json (opt-out: -Aprotovia.nativeMetadata=false)
+        ├───────────────────────────────────────►  CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/.../reflect-config.json (opt-out: -Aprotovia.nativeMetadata=false)
+        ├───────────────────────────────────────►  CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia.json/.../reflect-config.json (when JSON enabled, opt-out: -Aprotovia.nativeMetadata=false)
+        │
+        ├───────────────────────────────────────►  <pkg>.<Type>JsonCodec.INSTANCE  (optional, when protovia-json is on compile classpath)
+        │                                                 │
+        │                                                 ▼
+        │                                          JsonWriter / JsonReader  (pure Java 21 Proto3 JSON engine)
         ▼
   <pkg>.<Type>ProtoCodec.INSTANCE  (zero entity reflection, zero Unsafe)
         │
@@ -25,9 +31,10 @@ Protovia is a compile-time Protobuf library for Java 21 built around one core th
 | Module | Responsibility | Runtime Dependencies |
 |---|---|---|
 | `protovia-core` | Annotations, `ProtoType`, `ProtoCodec`, `ProtoAdapter`, wire engine (`ProtoReader`/`ProtoWriter`/`CodedSize`/`Utf8`/`SizeCache`), runtime SPI (`CodecLookup`/`ProtoMaps`), unboxed primitive lists, well-known types, 28 opt-in built-in adapters, `UnknownFields`, `Protovia` | None (zero third-party deps) |
-| `protovia-processor` | Isolating APT (`ProtoviaProcessor`): parses Java models, validates proto3 schema rules, emits `*ProtoCodec` sources (via JavaPoet) and per-type `.proto` files | `protovia-core`, `javapoet` (compile-time only for users) |
-| `protovia-itest` | End-to-end tests + bidirectional interoperability against official `protobuf-java` `DynamicMessage` and WKT classes | Test-only (`protobuf-java`, JUnit, Lombok) |
-| `protovia-bench` | JMH benchmarks comparing Protovia against `protoc`-generated `protobuf-java` classes | Benchmark only (not published) |
+| `protovia-json` | Optional Proto3 JSON runtime: `JsonCodec`, `JsonOptions`, `JsonTypeRegistry`, `JsonAdapter`/`JsonStringAdapter`, `@JsonField`/`@JsonUseAdapters`, WKT JSON codecs (`TimestampJsonCodec`, `DurationJsonCodec`, `AnyJsonCodec`, `WrapperJsonCodec`/`WrapperJsonCodecs`), `JsonWriter`/`JsonReader`/`JsonNumbers`/`JsonStrings`/`JsonBase64`, `JsonCodecLookup`, `ProtoviaJson` | `protovia-core` (zero third-party deps) |
+| `protovia-processor` | Isolating APT (`ProtoviaProcessor`): parses Java models, validates proto3 schema rules, emits `*ProtoCodec` sources (via JavaPoet), per-type `.proto` files, conditional GraalVM `reflect-config.json`, and optional `*JsonCodec` sources when `protovia-json` is on the compile classpath | `protovia-core`, `javapoet` (compile-time only for users) |
+| `protovia-itest` | End-to-end tests + bidirectional wire and Proto3 JSON interoperability against official `protobuf-java`, `protobuf-java-util`, `DynamicMessage`, and WKT classes | Test-only (`protobuf-java`, `protobuf-java-util`, JUnit, Lombok) |
+| `protovia-bench` | JMH benchmarks comparing Protovia wire and Proto3 JSON codecs against `protobuf-java`, `protobuf-java-util`, Jackson, Blackbird, and Fastjson2 | Benchmark only (not published) |
 
 User projects depend on `protovia-core` at runtime and `protovia-processor` as an annotation processor (`provided` / `annotationProcessor`).
 
@@ -49,7 +56,7 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - Only `ClassNotFoundException` is cached as a private `NONE` sentinel; `ReflectiveOperationException` and malformed `INSTANCE` fields fail fast with `ProtoException` without poisoning the cache.
   - Custom fallback codecs for unannotated third-party types registered via `Protovia.register(type, codec)` (removed via `unregister`) live in a separate `CUSTOM` `ConcurrentHashMap` consulted only when `ClassValue` returns `NONE`. Overriding built-in or generated codecs is rejected with `IllegalArgumentException`, eliminating top-level vs. nested dispatch divergence and keeping hot-path reads lock-free with zero volatile override flag.
 - **JPMS module names & generated-code SPI**:
-  - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`; `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
+  - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`; `protovia-json` declares `Automatic-Module-Name: io.github.rawvoid.protovia.json`; `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
   - Generated-code runtime SPI classes/methods (`codec.GeneratedProtoCodec`, `runtime.CodecLookup`, `runtime.ProtoMaps`, `runtime.ProtoLists`, `runtime.UnknownFieldsSupport`, `wire.SizeCache`, `ProtoWriter` cache helpers) require matching `protovia-core` and `protovia-processor` versions.
 - **Static dispatch**:
   - Generated parent codecs invoke child `XxxProtoCodec.INSTANCE` statically rather than going through `CodecLookup`.
@@ -136,7 +143,28 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 
 ---
 
-## 5. Design Boundaries & Intentional Non-Goals
+## 5. Optional Proto3 JSON Pipeline
+
+- **Zero compile dependency from `protovia-processor` on `protovia-json`**:
+  - `protovia-processor` has no compile/runtime dependency on `protovia-json` (`test`-scoped only for processor unit tests).
+  - `ProtoviaProcessor` auto-detects `io.github.rawvoid.protovia.json.JsonCodec` via `Elements.getTypeElement(...)`. Controlled by `-Aprotovia.json=auto|true|false` (defaults to `auto`; `true` fails the compile if `protovia-json` is absent).
+- **Isolated `gen.json` codegen pipeline**:
+  - Leaves the binary pipeline (`SchemaParser`, `MessageModel`, `CodecGenerator`, `ProtoPrinter`) untouched.
+  - Under `protovia-processor/.../gen/json/`: `JsonBindingResolver` validates `@JsonField` / `@JsonUseAdapters` and resolves `JsonAdapter` / `JsonStringAdapter` bindings (`JsonAdapterRef`) into an immutable `JsonMessagePlan` paired with precomputed `JsonSlots`.
+  - `JsonCodecGenerator` (using shared `JsonGenTypes`) orchestrates `JsonWriteEmitter`, `JsonReadEmitter`, and `JsonHelperEmitter` to emit `<pkg>.<Type>JsonCodec`.
+- **Pure Java 21 runtime engine**:
+  - `JsonWriter`, `JsonReader`, `JsonToken`, `JsonNumbers`, `JsonStrings`, and `JsonBase64` in `protovia-json` use pure Java 21 APIs with zero third-party dependencies and zero `Unsafe`.
+- **Codegen optimizations & Native Image support**:
+  - Pre-encodes field key and name literals as static `_ascii` / `_utf8` byte arrays (plus ASCII enum constant name literals) for direct buffer writes and comparison.
+  - Dispatches incoming JSON keys with an FNV-1a 32-bit `switch` (`FNV1A_OFFSET_BASIS = 0x811c9dc5`, `FNV1A_PRIME = 0x01000193`) computed over UTF-8 bytes in `JsonSlots`.
+  - Splits wide-DTO JSON codecs using `JsonSlots.SPLIT_THRESHOLD = 80`, `JsonSlots.CHUNK_SIZE = 40`, and `JsonSlots.MATCH_SPLIT_THRESHOLD = 60` to keep generated methods C2-JIT-friendly.
+  - Resolves dynamic `ProtoAny` payloads through `JsonTypeRegistry`.
+  - Emits Isolating-safe per-type `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia.json/<pkg>/<JsonCodec>/reflect-config.json` via `NativeMetadataWriter.writeJson(...)`, guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup" }`.
+- For user-facing configuration, options, and adapter usage, see [`docs/json-guide.md`](json-guide.md).
+
+---
+
+## 6. Design Boundaries & Intentional Non-Goals
 
 These constraints are locked architectural decisions:
 

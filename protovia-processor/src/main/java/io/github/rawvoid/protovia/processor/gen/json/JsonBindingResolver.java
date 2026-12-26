@@ -546,8 +546,11 @@ public final class JsonBindingResolver {
                     return true;
                 }
             }
-            // Reverse propagation check: an implicit accessor never carries @Override or any
-            // RECORD_COMPONENT / FIELD annotation absent from the component / backing field.
+            // Reverse propagation check: an implicit accessor never carries any RECORD_COMPONENT /
+            // FIELD annotation absent from the component / backing field. Treating @Override as
+            // explicit is a pragmatic JDK-8267996 heuristic: pure javax.lang.model cannot
+            // distinguish an @Override placed directly on a record component header implementing
+            // an interface.
             for (AnnotationMirror accMirror : accessor.getAnnotationMirrors()) {
                 Element annEl = accMirror.getAnnotationType().asElement();
                 if (!(annEl instanceof TypeElement te)) {
