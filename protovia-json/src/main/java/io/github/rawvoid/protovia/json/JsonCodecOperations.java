@@ -43,25 +43,33 @@ final class JsonCodecOperations {
         return codec instanceof ConfiguredJsonCodec<T> c ? c.delegate() : codec;
     }
 
+    private static <T> JsonWriter newWriter(JsonCodec<T> raw, JsonOptions options, T value) {
+        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 65_536);
+        return JsonWriter.of(options, hint);
+    }
+
     static <T> String toJson(JsonCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
-        JsonWriter writer = JsonWriter.of(codec.options());
-        unwrap(codec).writeTo(writer, value);
+        JsonCodec<T> raw = unwrap(codec);
+        JsonWriter writer = newWriter(raw, codec.options(), value);
+        raw.writeTo(writer, value);
         return writer.toJsonString();
     }
 
     static <T> byte[] toUtf8Bytes(JsonCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
-        JsonWriter writer = JsonWriter.of(codec.options());
-        unwrap(codec).writeTo(writer, value);
+        JsonCodec<T> raw = unwrap(codec);
+        JsonWriter writer = newWriter(raw, codec.options(), value);
+        raw.writeTo(writer, value);
         return writer.toUtf8Bytes();
     }
 
     static <T> void write(JsonCodec<T> codec, OutputStream out, T value) throws IOException {
         Objects.requireNonNull(out, "out");
         Objects.requireNonNull(value, "value");
-        JsonWriter writer = JsonWriter.of(codec.options());
-        unwrap(codec).writeTo(writer, value);
+        JsonCodec<T> raw = unwrap(codec);
+        JsonWriter writer = newWriter(raw, codec.options(), value);
+        raw.writeTo(writer, value);
         writer.writeTo(out);
     }
 

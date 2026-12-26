@@ -29,6 +29,8 @@ import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 import javax.lang.model.element.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,11 +51,17 @@ import static io.github.rawvoid.protovia.processor.model.Names.enumJsonWrite;
 import static io.github.rawvoid.protovia.processor.model.Names.jsonMapWrite;
 
 /**
- * Emits {@code writeTo(JsonWriter, T)} and chunked write helpers for generated JSON codecs.
+ * Emits {@code writeTo(JsonWriter, T)}, {@code estimateJsonSize(T)}, and chunked write helpers
+ * for generated JSON codecs.
  *
  * @author Rawvoid
  */
 final class JsonWriteEmitter {
+
+    private static final int DEFAULT_SIZE_ESTIMATE = 256;
+    private static final long MIN_SIZE_ESTIMATE = 64L;
+    private static final long MAX_SIZE_ESTIMATE = 65_536L;
+    private static final ClassName BYTE_BUFFER = ClassName.get(ByteBuffer.class);
 
     private JsonWriteEmitter() {
     }
@@ -237,11 +245,28 @@ final class JsonWriteEmitter {
     }
 
     private static void writeKey(CodeBlock.Builder b, JsonSlots.Slot slot) {
+        boolean jsonAscii = JsonSlots.isAscii(slot.keyJsonLiteral());
         if (!slot.hasDistinctProtoName()) {
-            b.addStatement("writer.writeRawFieldName($L)", slot.keyJsonConst());
-        } else {
-            b.addStatement("writer.writeRawFieldName(_presNames ? $L : $L)",
+            b.addStatement("writer.$L($L)",
+                jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
+                slot.keyJsonConst());
+            return;
+        }
+        boolean protoAscii = JsonSlots.isAscii(slot.keyProtoLiteral());
+        if (protoAscii == jsonAscii) {
+            b.addStatement("writer.$L(_presNames ? $L : $L)",
+                jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
                 slot.keyProtoConst(), slot.keyJsonConst());
+        } else {
+            b.beginControlFlow("if (_presNames)");
+            b.addStatement("writer.$L($L)",
+                protoAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
+                slot.keyProtoConst());
+            b.nextControlFlow("else");
+            b.addStatement("writer.$L($L)",
+                jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
+                slot.keyJsonConst());
+            b.endControlFlow();
         }
     }
 
@@ -597,6 +622,255 @@ final class JsonWriteEmitter {
             case BOOL -> CodeBlock.of("writer.writeBool(false)");
             case STRING, BYTES -> CodeBlock.of("writer.writeString(\"\")");
             default -> throw new IllegalStateException("unexpected scalar protoType: " + protoType);
+        };
+    }
+
+    static void emitEstimateSize(TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
+        Map<Integer, JsonSlots.Slot> slotByNumber = indexSlots(slots);
+        boolean split = slots.shouldSplitWrite(model);
+
+        long base = 2L;
+        CodeBlock.Builder dynamic = split ? null : CodeBlock.builder();
+        boolean hasDynamic = false;
+
+        for (FieldModel field : model.fields) {
+            if (field.kind == FieldKind.ONEOF) {
+                if (split) {
+                    base += 32L;
+                } else {
+                    hasDynamic = true;
+                    dynamic.beginControlFlow("if ($L != null)", field.readExpr);
+                    dynamic.addStatement("_est += 32L");
+                    dynamic.endControlFlow();
+                }
+                continue;
+            }
+
+            long keyOverhead = keyOverhead(slotByNumber.get(field.number));
+            switch (field.kind) {
+                case SCALAR -> {
+                    if (plan.fieldAdapter(field) != null || field.adapterType != null) {
+                        base += keyOverhead + 12L;
+                    } else if (field.protoType == ProtoType.STRING) {
+                        if (split) {
+                            base += keyOverhead + 16L;
+                        } else {
+                            hasDynamic = true;
+                            emitEstimateString(dynamic, field, keyOverhead);
+                        }
+                    } else if (field.protoType == ProtoType.BYTES) {
+                        if (split) {
+                            base += keyOverhead + 16L;
+                        } else {
+                            hasDynamic = true;
+                            emitEstimateBytes(dynamic, field, keyOverhead);
+                        }
+                    } else {
+                        base += keyOverhead + scalarAvgBytes(field.protoType);
+                    }
+                }
+                case ENUM -> base += keyOverhead + 16L;
+                case MESSAGE -> {
+                    long msgEst = plan.fieldAdapter(field) != null ? 16L : messageEstimate(field);
+                    if (split) {
+                        base += keyOverhead + msgEst;
+                    } else {
+                        hasDynamic = true;
+                        emitEstimateMessage(dynamic, field, keyOverhead + msgEst);
+                    }
+                }
+                case REPEATED -> {
+                    if (split) {
+                        base += keyOverhead + 16L;
+                    } else {
+                        hasDynamic = true;
+                        long elemFactor = plan.elementAdapter(field) != null
+                            ? 16L
+                            : repeatedElemFactor(field.element);
+                        emitEstimateRepeated(dynamic, field, keyOverhead + 2L, elemFactor);
+                    }
+                }
+                case MAP -> {
+                    if (split) {
+                        base += keyOverhead + 16L;
+                    } else {
+                        hasDynamic = true;
+                        emitEstimateMap(dynamic, field, keyOverhead + 2L);
+                    }
+                }
+                case ONEOF -> throw new AssertionError("handled above");
+            }
+        }
+
+        if (!hasDynamic || base >= MAX_SIZE_ESTIMATE) {
+            int clamped = (int) Math.max(MIN_SIZE_ESTIMATE, Math.min(base, MAX_SIZE_ESTIMATE));
+            if (clamped == DEFAULT_SIZE_ESTIMATE) {
+                return;
+            }
+            type.addMethod(MethodSpec.methodBuilder("estimateJsonSize")
+                .addAnnotation(Override.class)
+                .addModifiers(Modifier.PROTECTED)
+                .returns(TypeName.INT)
+                .addParameter(msgType, "value")
+                .addStatement("return $L", clamped)
+                .build());
+            return;
+        }
+
+        CodeBlock.Builder body = CodeBlock.builder();
+        body.addStatement("long _est = $LL", base);
+        body.add(dynamic.build());
+        body.addStatement("return (int) $T.min(_est, $LL)", Math.class, MAX_SIZE_ESTIMATE);
+
+        type.addMethod(MethodSpec.methodBuilder("estimateJsonSize")
+            .addAnnotation(Override.class)
+            .addModifiers(Modifier.PROTECTED)
+            .returns(TypeName.INT)
+            .addParameter(msgType, "value")
+            .addCode(body.build())
+            .build());
+    }
+
+    private static void emitEstimateString(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
+        long fixed = keyOverhead + 2L;
+        String f = field.localName;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        if (field.javaOptional) {
+            b.beginControlFlow("if ($L != null)", f);
+            b.addStatement("$T _s = $L.orElse(null)", String.class, f);
+            b.beginControlFlow("if (_s != null)");
+            b.addStatement("int _len = _s.length()");
+            b.beginControlFlow("if (_len != 0)");
+            b.addStatement("_est += $LL + (_s.charAt(0) >= 0x80 ? _len * 3L : _len)", fixed);
+            b.endControlFlow();
+            b.endControlFlow();
+            b.endControlFlow();
+        } else {
+            b.beginControlFlow("if ($L != null)", f);
+            b.addStatement("int _len = $L.length()", f);
+            b.beginControlFlow("if (_len != 0)");
+            b.addStatement("_est += $LL + ($L.charAt(0) >= 0x80 ? _len * 3L : _len)", fixed, f);
+            b.endControlFlow();
+            b.endControlFlow();
+        }
+    }
+
+    private static void emitEstimateBytes(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
+        long fixed = keyOverhead + 2L;
+        String f = field.localName;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        if (field.byteArray) {
+            if (field.javaOptional) {
+                b.beginControlFlow("if ($L != null)", f);
+                b.addStatement("byte[] _b = $L.orElse(null)", f);
+                b.beginControlFlow("if (_b != null && _b.length != 0)");
+                b.addStatement("_est += $LL + _b.length + (_b.length >>> 1)", fixed);
+                b.endControlFlow();
+                b.endControlFlow();
+            } else {
+                b.beginControlFlow("if ($L != null && $L.length != 0)", f, f);
+                b.addStatement("_est += $LL + $L.length + ($L.length >>> 1)", fixed, f, f);
+                b.endControlFlow();
+            }
+        } else if (field.byteBuffer) {
+            if (field.javaOptional) {
+                b.beginControlFlow("if ($L != null)", f);
+                b.addStatement("$T _bb = $L.orElse(null)", BYTE_BUFFER, f);
+                b.beginControlFlow("if (_bb != null)");
+                b.addStatement("int _r = _bb.remaining()");
+                b.beginControlFlow("if (_r != 0)");
+                b.addStatement("_est += $LL + _r + (_r >>> 1)", fixed);
+                b.endControlFlow();
+                b.endControlFlow();
+                b.endControlFlow();
+            } else {
+                b.beginControlFlow("if ($L != null)", f);
+                b.addStatement("int _r = $L.remaining()", f);
+                b.beginControlFlow("if (_r != 0)");
+                b.addStatement("_est += $LL + _r + (_r >>> 1)", fixed);
+                b.endControlFlow();
+                b.endControlFlow();
+            }
+        } else {
+            throw new IllegalStateException("unexpected unadapted BYTES field: " + field.name);
+        }
+    }
+
+    private static void emitEstimateMessage(CodeBlock.Builder b, FieldModel field, long presentBytes) {
+        if (field.javaOptional) {
+            String f = field.localName;
+            b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+            b.beginControlFlow("if ($L != null && $L.isPresent())", f, f);
+            b.addStatement("_est += $LL", presentBytes);
+            b.endControlFlow();
+        } else {
+            b.beginControlFlow("if ($L != null)", field.readExpr);
+            b.addStatement("_est += $LL", presentBytes);
+            b.endControlFlow();
+        }
+    }
+
+    private static void emitEstimateRepeated(
+        CodeBlock.Builder b, FieldModel field, long fixed, long elemFactor) {
+        String f = field.localName;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        if (field.array) {
+            b.beginControlFlow("if ($L != null && $L.length != 0)", f, f);
+            b.addStatement("_est += $LL + (long) $L.length * $LL", fixed, f, elemFactor);
+            b.endControlFlow();
+        } else {
+            b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
+            b.addStatement("_est += $LL + (long) $L.size() * $LL", fixed, f, elemFactor);
+            b.endControlFlow();
+        }
+    }
+
+    private static void emitEstimateMap(CodeBlock.Builder b, FieldModel field, long fixed) {
+        String f = field.localName;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
+        b.addStatement("_est += $LL + (long) $L.size() * 16L", fixed, f);
+        b.endControlFlow();
+    }
+
+    private static long keyOverhead(JsonSlots.Slot slot) {
+        return slot.keyJsonLiteral().getBytes(StandardCharsets.UTF_8).length + 1L;
+    }
+
+    private static long scalarAvgBytes(ProtoType protoType) {
+        return switch (protoType) {
+            case BOOL, INT32, UINT32, SINT32, FIXED32, SFIXED32 -> 6L;
+            case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> 12L;
+            case FLOAT, DOUBLE -> 10L;
+            default -> throw new IllegalStateException("unexpected fixed scalar protoType: " + protoType);
+        };
+    }
+
+    private static long repeatedElemFactor(FieldModel element) {
+        return switch (element.kind) {
+            case SCALAR -> switch (element.protoType) {
+                case BOOL, INT32, UINT32, SINT32, FIXED32, SFIXED32 -> 5L;
+                case FLOAT, DOUBLE, INT64, UINT64, SINT64, FIXED64, SFIXED64, STRING -> 12L;
+                case BYTES -> 16L;
+                default -> throw new IllegalStateException("unexpected scalar protoType: " + element.protoType);
+            };
+            case ENUM -> 12L;
+            case MESSAGE -> 32L;
+            default -> throw new IllegalStateException("unexpected repeated element kind: " + element.kind);
+        };
+    }
+
+    private static long messageEstimate(FieldModel field) {
+        if (field.wellKnownType == null) {
+            return 32L;
+        }
+        return switch (field.wellKnownType) {
+            case TIMESTAMP, DURATION -> 28L;
+            case DOUBLE_VALUE, FLOAT_VALUE, INT64_VALUE, UINT64_VALUE,
+                 INT32_VALUE, UINT32_VALUE, BOOL_VALUE, STRING_VALUE, BYTES_VALUE -> 12L;
+            case ANY -> 32L;
         };
     }
 

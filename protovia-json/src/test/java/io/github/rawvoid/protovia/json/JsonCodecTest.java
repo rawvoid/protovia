@@ -30,11 +30,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -515,6 +519,135 @@ public class JsonCodecTest {
         assertThrows(NullPointerException.class, () -> codec.fromUtf8Bytes(null, 0, 0));
         assertThrows(NullPointerException.class, () -> codec.fromByteBuffer(null));
         assertThrows(NullPointerException.class, () -> codec.read(null));
+    }
+
+    @Test
+    void estimateJsonSizeDefaultForwardingAndClamping() throws Exception {
+        SampleItem item = new SampleItem("ok", 1);
+        String expectedJson = "{\"itemName\":\"ok\",\"count\":1}";
+        byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
+
+        // Default estimateJsonSize(T) returns 256.
+        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item));
+        JsonCodec<SampleItem> minimal = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+        assertEquals(256, minimal.estimateJsonSize(item));
+
+        Field bufField = JsonWriter.class.getDeclaredField("buf");
+        bufField.setAccessible(true);
+
+        // Custom codec overriding estimateJsonSize receives exact value and passes clamped hint
+        // across toJson, toUtf8Bytes, and write(OutputStream), both directly and via ConfiguredJsonCodec.
+        AtomicInteger configuredEstimate = new AtomicInteger();
+        AtomicInteger callCount = new AtomicInteger();
+        AtomicReference<SampleItem> seenValue = new AtomicReference<>();
+        AtomicInteger observedInitialBufLen = new AtomicInteger(-1);
+        JsonCodec<SampleItem> hinted = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            protected int estimateJsonSize(SampleItem value) {
+                callCount.incrementAndGet();
+                seenValue.set(value);
+                return configuredEstimate.get();
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                try {
+                    observedInitialBufLen.set(((byte[]) bufField.get(writer)).length);
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+
+        int[] rawEstimates = {-100, Integer.MIN_VALUE, 0, 1, 63, 1024, 100_000, Integer.MAX_VALUE};
+        JsonOptions nonDefaultOpts = JsonOptions.DEFAULT.withIgnoringUnknownFields(true);
+        JsonCodec<SampleItem> wrapped = hinted.withOptions(nonDefaultOpts);
+        assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
+
+        for (int rawEstimate : rawEstimates) {
+            int expectedHint = Math.clamp(rawEstimate, 64, 65_536);
+            configuredEstimate.set(rawEstimate);
+
+            // ConfiguredJsonCodec forwards estimateJsonSize directly to its delegate.
+            callCount.set(0);
+            seenValue.set(null);
+            assertEquals(rawEstimate, wrapped.estimateJsonSize(item));
+            assertEquals(1, callCount.get());
+            assertSame(item, seenValue.get());
+
+            for (JsonCodec<SampleItem> target : List.of(hinted, wrapped)) {
+                callCount.set(0);
+                seenValue.set(null);
+                observedInitialBufLen.set(-1);
+                assertEquals(expectedJson, target.toJson(item));
+                assertEquals(1, callCount.get());
+                assertSame(item, seenValue.get());
+                assertEquals(expectedHint, observedInitialBufLen.get());
+
+                callCount.set(0);
+                seenValue.set(null);
+                observedInitialBufLen.set(-1);
+                assertArrayEquals(expectedUtf8, target.toUtf8Bytes(item));
+                assertEquals(1, callCount.get());
+                assertSame(item, seenValue.get());
+                assertEquals(expectedHint, observedInitialBufLen.get());
+
+                callCount.set(0);
+                seenValue.set(null);
+                observedInitialBufLen.set(-1);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                target.write(out, item);
+                assertArrayEquals(expectedUtf8, out.toByteArray());
+                assertEquals(1, callCount.get());
+                assertSame(item, seenValue.get());
+                assertEquals(expectedHint, observedInitialBufLen.get());
+            }
+
+            // Tight maxMessageSize caps the initial buffer below the clamped hint and enforces limits.
+            int tightFittingLimit = expectedUtf8.length + 6;
+            JsonCodec<SampleItem> tight = hinted.withOptions(JsonOptions.DEFAULT.withLimits(tightFittingLimit, 16));
+            observedInitialBufLen.set(-1);
+            assertEquals(expectedJson, tight.toJson(item));
+            assertEquals(Math.min(expectedHint, tightFittingLimit), observedInitialBufLen.get());
+            assertArrayEquals(expectedUtf8, tight.toUtf8Bytes(item));
+            ByteArrayOutputStream tightOut = new ByteArrayOutputStream();
+            tight.write(tightOut, item);
+            assertArrayEquals(expectedUtf8, tightOut.toByteArray());
+
+            JsonCodec<SampleItem> tooTight = hinted.withOptions(JsonOptions.DEFAULT.withLimits(expectedUtf8.length - 1, 16));
+            assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+                assertThrows(ProtoException.class, () -> tooTight.toJson(item)).kind());
+            assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+                assertThrows(ProtoException.class, () -> tooTight.toUtf8Bytes(item)).kind());
+            assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+                assertThrows(ProtoException.class, () -> tooTight.write(new ByteArrayOutputStream(), item)).kind());
+        }
     }
 
     // ---- Test fixtures ----

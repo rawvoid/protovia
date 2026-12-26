@@ -113,6 +113,20 @@ public abstract class JsonCodec<T> {
     }
 
     /**
+     * Returns an O(1) initial UTF-8 buffer capacity hint for encoding {@code value}.
+     * High-level encoding operations clamp the returned value to {@code [64, 65536]}.
+     *
+     * <p>The default implementation returns {@code 256}. Compile-time generated codecs override
+     * this with a lightweight O(1) estimate based on field lengths and collection sizes.
+     *
+     * @param value message to encode; must not be {@code null}
+     * @return estimated encoded UTF-8 byte length (hint only; need not be exact)
+     */
+    protected int estimateJsonSize(T value) {
+        return 256;
+    }
+
+    /**
      * @return non-null options applied by high-level methods on this codec
      */
     public final JsonOptions options() {
