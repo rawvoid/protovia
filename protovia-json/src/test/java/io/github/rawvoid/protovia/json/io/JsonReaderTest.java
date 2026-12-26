@@ -881,6 +881,455 @@ class JsonReaderTest {
         });
     }
 
+    // ---- 4. Depth transitions, SWAR boundaries, trusted UTF-8 & tryConsumeNull ----
+
+    @Test
+    void depthTransitionsAcrossStateBitsAndOverflowStack() {
+        int[] depths = {15, 16, 17, 18, 32, 64, 100};
+        JsonOptions opts = JsonOptions.builder().limits(64 * 1024, 128).build();
+
+        for (int target : depths) {
+            // Nested arrays.
+            String arrJson = "[".repeat(target) + target + "]".repeat(target);
+            JsonReader ra = JsonReader.of(arrJson, opts);
+            for (int d = 1; d <= target; d++) {
+                ra.beginArray();
+                assertEquals(d, ra.depth());
+                assertTrue(ra.nextElement());
+            }
+            assertEquals(target, ra.readInt32());
+            for (int d = target; d >= 1; d--) {
+                assertFalse(ra.nextElement());
+                ra.endArray();
+                assertEquals(d - 1, ra.depth());
+            }
+            ra.ensureEnd();
+
+            // Nested objects.
+            String objJson = "{\"a\":".repeat(target) + target + "}".repeat(target);
+            JsonReader ro = JsonReader.of(objJson, opts);
+            for (int d = 1; d <= target; d++) {
+                ro.beginObject();
+                assertEquals(d, ro.depth());
+                assertTrue(ro.nextField());
+                assertEquals("a", ro.fieldName());
+            }
+            assertEquals(target, ro.readInt32());
+            for (int d = target; d >= 1; d--) {
+                assertFalse(ro.nextField());
+                ro.endObject();
+                assertEquals(d - 1, ro.depth());
+            }
+            ro.ensureEnd();
+
+            // Iterative skipValue at each depth (succeeds at maxDepth == target, fails at target - 1).
+            if (target <= 64) {
+                JsonOptions exactDepth = JsonOptions.builder().limits(64 * 1024, target).build();
+                JsonOptions tooShallow = JsonOptions.builder().limits(64 * 1024, target - 1).build();
+                JsonReader sa = JsonReader.of(arrJson, exactDepth);
+                sa.skipValue();
+                sa.ensureEnd();
+                JsonReader so = JsonReader.of(objJson, exactDepth);
+                so.skipValue();
+                so.ensureEnd();
+                assertLimitExceeded(() -> JsonReader.of(arrJson, tooShallow).skipValue());
+                assertLimitExceeded(() -> JsonReader.of(objJson, tooShallow).skipValue());
+            }
+        }
+
+        // Explicitly exercise STATE_ARRAY_END == 8 at depth 16 (bit 63 of stateBits, unsigned >>>)
+        // followed by sibling elements at depth 15 and a fresh object at depth 16.
+        String arr16Json = "[".repeat(15) + "[1,2],3,{\"k\":4}" + "]".repeat(15);
+        JsonReader r16 = JsonReader.of(arr16Json, opts);
+        for (int d = 1; d <= 15; d++) {
+            r16.beginArray();
+            assertTrue(r16.nextElement());
+        }
+        r16.beginArray();
+        assertEquals(16, r16.depth());
+        assertTrue(r16.nextElement());
+        assertEquals(1, r16.readInt32());
+        assertTrue(r16.nextElement());
+        assertEquals(2, r16.readInt32());
+        assertFalse(r16.nextElement()); // sets STATE_ARRAY_END == 8 (bit 63 set)
+        assertFalse(r16.nextElement()); // reads STATE_ARRAY_END == 8 via unsigned >>>
+        r16.endArray();
+        assertEquals(15, r16.depth());
+        assertTrue(r16.nextElement());
+        assertEquals(3, r16.readInt32());
+        assertTrue(r16.nextElement());
+        r16.beginObject();
+        assertEquals(16, r16.depth());
+        assertTrue(r16.nextField());
+        assertEquals("k", r16.fieldName());
+        assertEquals(4, r16.readInt32());
+        assertFalse(r16.nextField());
+        r16.endObject();
+        for (int d = 15; d >= 1; d--) {
+            assertFalse(r16.nextElement());
+            r16.endArray();
+        }
+        r16.ensureEnd();
+    }
+
+    @Test
+    void markRewindAcrossDepthBoundaries() {
+        int[] markDepths = {0, 1, 15, 16, 17, 20};
+        JsonOptions opts = JsonOptions.builder().limits(64 * 1024, 64).build();
+
+        for (int d : markDepths) {
+            String json;
+            if (d == 0) {
+                json = "{\"a\":1,\"b\":2}";
+            } else {
+                json = "[".repeat(d) + "1,2" + "]".repeat(d);
+            }
+            JsonReader r = JsonReader.of(json, opts);
+            for (int i = 0; i < d; i++) {
+                r.beginArray();
+                assertTrue(r.nextElement());
+            }
+            JsonReader.Mark mark = r.mark();
+            assertEquals(d, r.depth());
+
+            if (d == 0) {
+                r.beginObject();
+                assertTrue(r.nextField());
+                assertEquals("a", r.fieldName());
+                assertEquals(1, r.readInt32());
+                assertTrue(r.nextField());
+                assertEquals("b", r.fieldName());
+                assertEquals(2, r.readInt32());
+                assertFalse(r.nextField());
+                r.endObject();
+                r.ensureEnd();
+
+                r.rewindTo(mark);
+                assertEquals(0, r.depth());
+                r.beginObject();
+                assertTrue(r.nextField());
+                assertEquals("a", r.fieldName());
+                assertEquals(1, r.readInt32());
+                assertTrue(r.nextField());
+                assertEquals("b", r.fieldName());
+                assertEquals(2, r.readInt32());
+                assertFalse(r.nextField());
+                r.endObject();
+                r.ensureEnd();
+            } else {
+                // Consume through closing brackets (mutating frames to STATE_ARRAY_END), then rewind.
+                assertEquals(1, r.readInt32());
+                assertTrue(r.nextElement());
+                assertEquals(2, r.readInt32());
+                for (int i = d; i >= 1; i--) {
+                    assertFalse(r.nextElement());
+                    r.endArray();
+                }
+                r.ensureEnd();
+
+                r.rewindTo(mark);
+                assertEquals(d, r.depth());
+                assertEquals(1, r.readInt32());
+                assertTrue(r.nextElement());
+                assertEquals(2, r.readInt32());
+                for (int i = d; i >= 1; i--) {
+                    assertFalse(r.nextElement());
+                    r.endArray();
+                }
+                r.ensureEnd();
+            }
+        }
+
+        // Reverse transition: mark at depth 15 and depth 16 (before overflowStack is populated),
+        // descend past depth 16 (populating overflowStack), rewind back to depth <= 16 (both from
+        // inside overflowStack and after closing to root), then re-descend past 16 and verify
+        // identical values.
+        int totalDepth = 20;
+        for (int markDepth : new int[]{15, 16}) {
+            int extraDepth = totalDepth - markDepth;
+            String deepJson = "[".repeat(markDepth)
+                + "[".repeat(extraDepth) + "{\"v\":101},102" + "]".repeat(extraDepth)
+                + ",203"
+                + "]".repeat(markDepth);
+            JsonReader r = JsonReader.of(deepJson, opts);
+            for (int i = 0; i < markDepth; i++) {
+                r.beginArray();
+                assertTrue(r.nextElement());
+            }
+            assertEquals(markDepth, r.depth());
+            JsonReader.Mark mark = r.mark();
+
+            // Pass 1: descend past 16 (allocating & populating overflowStack) and rewind directly
+            // from depth > 16 back to depth <= 16.
+            for (int i = 0; i < extraDepth; i++) {
+                r.beginArray();
+                assertTrue(r.nextElement());
+            }
+            assertEquals(totalDepth, r.depth());
+            r.beginObject();
+            assertEquals(totalDepth + 1, r.depth());
+            assertTrue(r.nextField());
+            assertEquals("v", r.fieldName());
+            assertEquals(101, r.readInt32());
+
+            r.rewindTo(mark);
+            assertEquals(markDepth, r.depth());
+
+            // Pass 2 & Pass 3: re-descend past 16, verify identical values all the way to
+            // ensureEnd(), then rewind again from depth 0 and re-verify.
+            for (int pass = 0; pass < 2; pass++) {
+                if (pass > 0) {
+                    r.rewindTo(mark);
+                    assertEquals(markDepth, r.depth());
+                }
+                for (int i = 0; i < extraDepth; i++) {
+                    r.beginArray();
+                    assertTrue(r.nextElement());
+                }
+                assertEquals(totalDepth, r.depth());
+                r.beginObject();
+                assertEquals(totalDepth + 1, r.depth());
+                assertTrue(r.nextField());
+                assertEquals("v", r.fieldName());
+                assertEquals(101, r.readInt32());
+                assertFalse(r.nextField());
+                r.endObject();
+                assertTrue(r.nextElement());
+                assertEquals(102, r.readInt32());
+                for (int i = 0; i < extraDepth; i++) {
+                    assertFalse(r.nextElement());
+                    r.endArray();
+                }
+                assertEquals(markDepth, r.depth());
+                assertTrue(r.nextElement());
+                assertEquals(203, r.readInt32());
+                for (int i = markDepth; i >= 1; i--) {
+                    assertFalse(r.nextElement());
+                    r.endArray();
+                }
+                r.ensureEnd();
+            }
+        }
+    }
+
+    @Test
+    void maxDepthIntegerMaxValueSmokeAtDepth20() {
+        ProtoLimits limits = ProtoLimits.of(1024, Integer.MAX_VALUE);
+        JsonOptions opts = JsonOptions.builder().limits(limits).build();
+        String json = "[".repeat(20) + "{\"x\":42}" + "]".repeat(20);
+
+        JsonReader r = JsonReader.of(utf8(json), opts);
+        for (int d = 1; d <= 20; d++) {
+            r.beginArray();
+            assertTrue(r.nextElement());
+        }
+        r.beginObject();
+        assertTrue(r.nextField());
+        assertEquals("x", r.fieldName());
+        assertEquals(42, r.readInt32());
+        assertFalse(r.nextField());
+        r.endObject();
+        for (int d = 20; d >= 1; d--) {
+            assertFalse(r.nextElement());
+            r.endArray();
+        }
+        r.ensureEnd();
+
+        JsonReader rs = JsonReader.of(utf8(json), opts);
+        rs.skipValue();
+        rs.ensureEnd();
+    }
+
+    @Test
+    void swar8ByteBoundaryStringsSkipAndQuotedSlice() {
+        // Pure ASCII strings of every length 0..24 including 0x20 and 0x7F.
+        for (int len = 0; len <= 24; len++) {
+            StringBuilder sb = new StringBuilder(len);
+            for (int i = 0; i < len; i++) {
+                if (i == 0) {
+                    sb.append(' ');
+                } else if (i == len - 1) {
+                    sb.append('\u007F');
+                } else {
+                    sb.append((char) ('a' + (i % 26)));
+                }
+            }
+            String s = sb.toString();
+            byte[] json = utf8("\"" + s + "\"");
+            assertEquals(s, JsonReader.of(json).readString(), "len=" + len);
+            JsonReader sr = JsonReader.of(json);
+            sr.skipValue();
+            sr.ensureEnd();
+        }
+
+        // Control chars (0x00, 0x01, 0x1F), quote, backslash, 2/3/4-byte UTF-8 at every lane 0..7
+        // across 8-byte blocks (lengths 8..16 and 16..24).
+        byte[] ctrlChars = {0x00, 0x01, 0x1F};
+        String[] multiByte = {"é", "中", "😀"};
+        int[] blockOffsets = {0, 8, 16};
+        for (int block : blockOffsets) {
+            for (int lane = 0; lane < 8; lane++) {
+                int prefixLen = block + lane;
+                String prefix = "a".repeat(prefixLen);
+                String tail = "z".repeat(4);
+
+                // Quote at lane.
+                byte[] quoteJson = utf8("\"" + prefix + "\"" + "ignored");
+                assertEquals(prefix, JsonReader.of(quoteJson).readString(),
+                    "quote at " + prefixLen);
+
+                // Backslash escape at lane.
+                byte[] escJson = utf8("\"" + prefix + "\\n" + tail + "\"");
+                assertEquals(prefix + "\n" + tail, JsonReader.of(escJson).readString(),
+                    "esc at " + prefixLen);
+                JsonReader escSkip = JsonReader.of(escJson);
+                escSkip.skipValue();
+                escSkip.ensureEnd();
+
+                // 2/3/4-byte UTF-8 at lane.
+                for (String mb : multiByte) {
+                    byte[] mbJson = utf8("\"" + prefix + mb + tail + "\"");
+                    assertEquals(prefix + mb + tail, JsonReader.of(mbJson).readString(),
+                        mb + " at " + prefixLen);
+                    JsonReader mbSkip = JsonReader.of(mbJson);
+                    mbSkip.skipValue();
+                    mbSkip.ensureEnd();
+                }
+
+                // Invalid control chars at lane: exact byte offset reported in readString, skipString,
+                // and readQuotedSlice (via readBytes and quoted readInt64).
+                for (byte ctrl : ctrlChars) {
+                    int expectedOffset = 1 + prefixLen;
+                    byte[] bad = new byte[1 + prefixLen + 1 + tail.length() + 1];
+                    bad[0] = '"';
+                    for (int i = 0; i < prefixLen; i++) {
+                        bad[1 + i] = 'A';
+                    }
+                    bad[expectedOffset] = ctrl;
+                    for (int i = 0; i < tail.length(); i++) {
+                        bad[expectedOffset + 1 + i] = 'Z';
+                    }
+                    bad[bad.length - 1] = '"';
+
+                    assertWireFormatAtByte(
+                        () -> JsonReader.of(bad).readString(),
+                        expectedOffset,
+                        "readString ctrl=0x" + Integer.toHexString(ctrl) + " pos=" + prefixLen);
+                    assertWireFormatAtByte(
+                        () -> JsonReader.of(bad).skipValue(),
+                        expectedOffset,
+                        "skipString ctrl=0x" + Integer.toHexString(ctrl) + " pos=" + prefixLen);
+                    assertWireFormatAtByte(
+                        () -> JsonReader.of(bad).readBytes(),
+                        expectedOffset,
+                        "readBytes ctrl=0x" + Integer.toHexString(ctrl) + " pos=" + prefixLen);
+                    assertWireFormatAtByte(
+                        () -> JsonReader.of(bad).readInt64(),
+                        expectedOffset,
+                        "readInt64 quoted ctrl=0x" + Integer.toHexString(ctrl) + " pos=" + prefixLen);
+
+                    // Non-zero slice baseOffset still reports offset relative to slice start.
+                    byte[] padded = new byte[5 + bad.length + 3];
+                    System.arraycopy(bad, 0, padded, 5, bad.length);
+                    assertWireFormatAtByte(
+                        () -> JsonReader.of(padded, 5, bad.length).readString(),
+                        expectedOffset,
+                        "sliced readString ctrl=0x" + Integer.toHexString(ctrl) + " pos=" + prefixLen);
+                }
+            }
+        }
+    }
+
+    @Test
+    void stringFactoryTrustedUtf8ValidationAndCharScratchReuse() {
+        // Control chars 0x00..0x1F are still rejected on JsonReader.of(String).
+        for (int c = 0; c <= 0x1F; c++) {
+            String json = "\"" + (char) c + "\"";
+            assertWireFormat(() -> JsonReader.of(json).readString(), "ctrl 0x" + Integer.toHexString(c));
+            assertWireFormat(() -> JsonReader.of(json).skipValue(), "skip ctrl 0x" + Integer.toHexString(c));
+        }
+
+        // Unpaired surrogate escapes and invalid escapes are still rejected on JsonReader.of(String).
+        String[] badEscapes = {"\"\\uD800\"", "\"\\uDC00\"", "\"\\uD800\\u0041\"", "\"\\x\""};
+        for (String bad : badEscapes) {
+            assertWireFormat(() -> JsonReader.of(bad).readString(), "readString " + bad);
+            assertWireFormat(() -> JsonReader.of(bad).skipValue(), "skipValue " + bad);
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of("{" + bad + ":1}");
+                r.beginObject();
+                r.nextField();
+            }, "nextField " + bad);
+        }
+
+        // Consecutive readString() calls reusing charScratch (growing past initial 64 chars and shrinking).
+        String[] values = {
+            "hello",
+            "café",
+            "你好世界",
+            "😀🚀",
+            "👨‍👩‍👧‍👦",
+            "\uD83D\uDE00",
+            "prefix-" + "中".repeat(40) + "-😀-" + "é".repeat(20),
+            "short-é"
+        };
+        String[] jsonItems = {
+            "\"hello\"",
+            "\"café\"",
+            "\"你好世界\"",
+            "\"😀🚀\"",
+            "\"👨‍👩‍👧‍👦\"",
+            "\"\\uD83D\\uDE00\"",
+            "\"prefix-" + "中".repeat(40) + "-😀-" + "é".repeat(20) + "\"",
+            "\"short-é\""
+        };
+        JsonReader r = JsonReader.of("[" + String.join(",", jsonItems) + "]");
+        r.beginArray();
+        for (String expected : values) {
+            assertTrue(r.nextElement());
+            assertEquals(expected, r.readString());
+        }
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
+
+    @Test
+    void tryConsumeNullWhitespaceAndInvalidTokenOffsets() {
+        JsonReader rNull = JsonReader.of("  \t\r\n null ");
+        assertTrue(rNull.tryConsumeNull());
+        rNull.ensureEnd();
+
+        JsonReader rInt = JsonReader.of("  \t\n 42");
+        assertFalse(rInt.tryConsumeNull());
+        assertEquals(42, rInt.readInt32());
+        rInt.ensureEnd();
+
+        JsonReader rStr = JsonReader.of("  \"hi\"");
+        assertFalse(rStr.tryConsumeNull());
+        assertEquals("hi", rStr.readString());
+        rStr.ensureEnd();
+
+        JsonReader rObj = JsonReader.of("  {}");
+        assertFalse(rObj.tryConsumeNull());
+        rObj.beginObject();
+        assertFalse(rObj.nextField());
+        rObj.endObject();
+        rObj.ensureEnd();
+
+        JsonReader rBad = JsonReader.of("  x");
+        assertFalse(rBad.tryConsumeNull());
+        assertWireFormatAtByte(rBad::readInt32, 2, "invalid token offset after tryConsumeNull");
+        assertWireFormatAtByte(() -> {
+            JsonReader r2 = JsonReader.of("  x");
+            assertFalse(r2.tryConsumeNull());
+            r2.peek();
+        }, 2, "peek invalid token offset after tryConsumeNull");
+        assertWireFormatAtByte(
+            () -> JsonReader.of("  nulx").tryConsumeNull(),
+            2,
+            "invalid null-prefix literal offset");
+    }
+
     // ---- Helpers ----
 
     private static void consumeAny(String json) {
@@ -917,6 +1366,14 @@ class JsonReaderTest {
     private static void assertWireFormat(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
         assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+    }
+
+    private static void assertWireFormatAtByte(Executable action, int expectedOffset, String label) {
+        ProtoException ex = assertThrows(ProtoException.class, action, label);
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertTrue(
+            ex.getMessage().contains("at byte " + expectedOffset),
+            label + ": expected 'at byte " + expectedOffset + "' in '" + ex.getMessage() + "'");
     }
 
     private static void assertLimitExceeded(Executable action) {

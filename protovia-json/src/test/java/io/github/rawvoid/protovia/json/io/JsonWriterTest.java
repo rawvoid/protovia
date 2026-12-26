@@ -379,7 +379,444 @@ class JsonWriterTest {
         });
     }
 
+    // ---- 4. Buffer sizing, UTF-8 decoding, depth & fast-path edge cases ----
+
+    @Test
+    void ofOptionsAndInitialCapacityBoundaries() {
+        assertThrows(NullPointerException.class, () -> JsonWriter.of(null));
+        assertThrows(NullPointerException.class, () -> JsonWriter.of(null, 16));
+        assertThrows(IllegalArgumentException.class, () -> JsonWriter.of(JsonOptions.DEFAULT, -1));
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> JsonWriter.of(JsonOptions.DEFAULT, Integer.MIN_VALUE));
+
+        int[] capacities = {0, 1, 4, 16, 1024, Integer.MAX_VALUE};
+        JsonOptions limit64 = JsonOptions.builder().limits(64, 16).build();
+        for (int cap : capacities) {
+            JsonWriter w = JsonWriter.of(limit64, cap);
+            w.beginObject();
+            w.writeFieldName("msg");
+            w.writeString("hello, 世界");
+            w.endObject();
+            String expected = "{\"msg\":\"hello, 世界\"}";
+            assertEquals(expected, w.toJsonString(), "cap=" + cap);
+            assertArrayEquals(utf8(expected), w.toUtf8Bytes(), "cap=" + cap);
+        }
+    }
+
+    @Test
+    void segmentedGrowthAcross64KiBBoundary() {
+        String chunk = "aé中😀"; // 1 + 2 + 3 + 4 = 10 UTF-8 bytes, 5 UTF-16 chars
+        String large = chunk.repeat(7200); // 72,000 UTF-8 bytes (> 65,536)
+
+        for (int cap : new int[]{0, 4, 256}) {
+            JsonWriter wStr = JsonWriter.of(JsonOptions.DEFAULT, cap);
+            wStr.writeString(large);
+            assertTrue(wStr.size() > 70_000);
+            String expected = "\"" + large + "\"";
+            assertArrayEquals(utf8(expected), wStr.toUtf8Bytes(), "str cap=" + cap);
+            assertEquals(
+                new String(wStr.toUtf8Bytes(), StandardCharsets.UTF_8),
+                wStr.toJsonString(),
+                "str parity cap=" + cap);
+            assertEquals(expected, wStr.toJsonString(), "str value cap=" + cap);
+        }
+
+        // Repeated array elements crossing 64 KiB from small initial capacity.
+        JsonWriter wArr = JsonWriter.of(JsonOptions.DEFAULT, 4);
+        StringBuilder sb = new StringBuilder("[");
+        wArr.beginArray();
+        int count = 10_000;
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            wArr.writeInt32(1_000_000 + i);
+            sb.append(1_000_000 + i);
+        }
+        wArr.endArray();
+        sb.append(']');
+        assertTrue(wArr.size() > 70_000);
+        assertEquals(sb.toString(), wArr.toJsonString());
+        assertArrayEquals(utf8(sb.toString()), wArr.toUtf8Bytes());
+    }
+
+    @Test
+    void toJsonStringExactUtf8Parity() {
+        String[] samples = {
+            "",
+            "abc",
+            "ascii-only-".repeat(40),
+            "éЖα",
+            "éЖα".repeat(30),
+            "你好世界".repeat(32),
+            "😀🚀👨‍👩‍👧‍👦\uD840\uDC00",
+            "aé中😀\"\\\b\f\n\r\t\u0000\u001F\u007F"
+        };
+        for (String s : samples) {
+            JsonWriter w = JsonWriter.of();
+            w.writeString(s);
+            assertUtf8Parity(w, "sample len=" + s.length());
+        }
+
+        // Non-ASCII map keys, boolean keys, and beginAnyObject/endAnyObject.
+        JsonWriter wObj = JsonWriter.of();
+        wObj.beginAnyObject("type.googleapis.com/pkg.中😀");
+        wObj.beginObject();
+        wObj.writeFieldName("éЖα");
+        wObj.writeString("你好");
+        wObj.writeFieldName("😀\uD840\uDC00");
+        wObj.writeString("👨‍👩‍👧‍👦");
+        wObj.writeFieldNameBool(true);
+        wObj.writeBool(false);
+        wObj.writeFieldNameBool(false);
+        wObj.writeInt32(7);
+        wObj.endObject();
+        wObj.endAnyObject();
+        assertUtf8Parity(wObj, "object with non-ASCII keys and Any");
+        assertEquals(
+            "{\"@type\":\"type.googleapis.com/pkg.中😀\",\"éЖα\":\"你好\","
+                + "\"😀\uD840\uDC00\":\"👨‍👩‍👧‍👦\",\"true\":false,\"false\":7}",
+            wObj.toJsonString());
+
+        // writeRawFieldName with non-ASCII UTF-8 bytes forces UTF-8 fallback.
+        JsonWriter wRawNonAscii = JsonWriter.of();
+        wRawNonAscii.beginObject();
+        wRawNonAscii.writeRawFieldName(utf8("\"中文\":"));
+        wRawNonAscii.writeInt32(1);
+        wRawNonAscii.endObject();
+        assertUtf8Parity(wRawNonAscii, "writeRawFieldName non-ASCII");
+        assertEquals("{\"中文\":1}", wRawNonAscii.toJsonString());
+
+        // writeRawFieldName non-ASCII mixed with non-ASCII value.
+        JsonWriter wRawMixed = JsonWriter.of();
+        wRawMixed.beginObject();
+        wRawMixed.writeRawFieldName(utf8("\"ключ\":"));
+        wRawMixed.writeString("😀");
+        wRawMixed.endObject();
+        assertUtf8Parity(wRawMixed, "writeRawFieldName non-ASCII + value");
+        assertEquals("{\"ключ\":\"😀\"}", wRawMixed.toJsonString());
+
+        // writeRawAsciiFieldName with valid ASCII key.
+        JsonWriter wRawAscii = JsonWriter.of();
+        wRawAscii.beginObject();
+        wRawAscii.writeRawAsciiFieldName(utf8("\"ascii_key\":"));
+        wRawAscii.writeString("value");
+        wRawAscii.endObject();
+        assertUtf8Parity(wRawAscii, "writeRawAsciiFieldName ASCII");
+        assertEquals("{\"ascii_key\":\"value\"}", wRawAscii.toJsonString());
+
+        // Hand-written caller passing non-ASCII UTF-8 bytes to writeRawAsciiFieldName when
+        // nonAsciiExtraBytes > 0 hits decodeTrackedUtf8ToString's out != charLen fallback
+        // (no trailing '\0' chars).
+        JsonWriter wRawAsciiMisuse = JsonWriter.of();
+        wRawAsciiMisuse.beginObject();
+        wRawAsciiMisuse.writeRawAsciiFieldName(utf8("\"中文\":"));
+        wRawAsciiMisuse.writeString("😀");
+        wRawAsciiMisuse.endObject();
+        String misuseStr = wRawAsciiMisuse.toJsonString();
+        assertEquals("{\"中文\":\"😀\"}", misuseStr);
+        assertEquals(-1, misuseStr.indexOf('\0'));
+        assertUtf8Parity(wRawAsciiMisuse, "writeRawAsciiFieldName misuse fallback");
+    }
+
+    @Test
+    void surrogatePairAcrossChunkBoundariesAndControlRebudget() {
+        // Trigger writeQuotedStringSlow at i=0 via leading 2-byte char so chunkEnd lands at 256.
+        String str255 = "é" + "a".repeat(254) + "😀" + "b".repeat(10);
+        assertEquals(255, str255.indexOf('\uD83D'));
+        JsonWriter w255 = JsonWriter.of();
+        w255.writeString(str255);
+        assertUtf8Parity(w255, "surrogate at 255/256");
+        assertEquals("\"" + str255 + "\"", w255.toJsonString());
+
+        // Worst-case chunk budget: 255 3-byte BMP chars + surrogate pair straddling 255/256.
+        String worstChunk = "中".repeat(255) + "😀" + "中".repeat(25);
+        JsonWriter wWorst = JsonWriter.of();
+        wWorst.writeString(worstChunk);
+        assertUtf8Parity(wWorst, "worst-case 3-byte chunk + surrogate at 255/256");
+        assertEquals("\"" + worstChunk + "\"", wWorst.toJsonString());
+
+        // Surrogate pair straddling 511/512 (second 256-char chunk boundary).
+        String str511 = "é" + "a".repeat(510) + "😀" + "c".repeat(10);
+        assertEquals(511, str511.indexOf('\uD83D'));
+        JsonWriter w511 = JsonWriter.of();
+        w511.writeString(str511);
+        assertUtf8Parity(w511, "surrogate at 511/512");
+        assertEquals("\"" + str511 + "\"", w511.toJsonString());
+
+        // Control char \u0000 inside chunk forces re-budget; surrogate pair straddles new chunkEnd.
+        String withCtrl = "é" + "a".repeat(99) + "\u0000" + "b".repeat(255) + "😀" + "z".repeat(20);
+        JsonWriter wCtrl = JsonWriter.of();
+        wCtrl.writeString(withCtrl);
+        assertUtf8Parity(wCtrl, "control char re-budget + straddling surrogate");
+        String expectedCtrl = "\"" + "é" + "a".repeat(99) + "\\u0000"
+            + "b".repeat(255) + "😀" + "z".repeat(20) + "\"";
+        assertEquals(expectedCtrl, wCtrl.toJsonString());
+    }
+
+    @Test
+    void exactMaxMessageSizeAndTightInitialCapacityBoundaries() {
+        // writeString("中") -> 5 bytes (" + 3-byte UTF-8 + ").
+        JsonWriter wCjk = JsonWriter.of(JsonOptions.builder().limits(5, 10).build());
+        wCjk.writeString("中");
+        assertEquals("\"中\"", wCjk.toJsonString());
+        assertEquals(5, wCjk.size());
+        assertLimitExceeded(() -> JsonWriter.of(JsonOptions.builder().limits(4, 10).build()).writeString("中"));
+
+        // writeString("\u0000") -> 8 bytes ("\u0000").
+        JsonWriter wNul = JsonWriter.of(JsonOptions.builder().limits(8, 10).build());
+        wNul.writeString("\u0000");
+        assertEquals("\"\\u0000\"", wNul.toJsonString());
+        assertEquals(8, wNul.size());
+        assertLimitExceeded(
+            () -> JsonWriter.of(JsonOptions.builder().limits(7, 10).build()).writeString("\u0000"));
+
+        // Compact array of 1-digit ints: [1,2,3] -> 7 bytes.
+        assertEquals("[1,2,3]", writeInt32Array(7, 1, 2, 3));
+        assertLimitExceeded(() -> writeInt32Array(6, 1, 2, 3));
+
+        // Compact array of 11-digit Integer.MIN_VALUE ints: [-2147483648,-2147483648] -> 25 bytes.
+        assertEquals(
+            "[-2147483648,-2147483648]",
+            writeInt32Array(25, Integer.MIN_VALUE, Integer.MIN_VALUE));
+        assertLimitExceeded(() -> writeInt32Array(24, Integer.MIN_VALUE, Integer.MIN_VALUE));
+
+        // Compact array of 20-digit Long.MIN_VALUE quoted int64s -> 47 bytes.
+        assertEquals(
+            "[\"-9223372036854775808\",\"-9223372036854775808\"]",
+            writeInt64Array(47, Long.MIN_VALUE, Long.MIN_VALUE));
+        assertLimitExceeded(() -> writeInt64Array(46, Long.MIN_VALUE, Long.MIN_VALUE));
+
+        // Tail write into tightly sized initialCapacity.
+        JsonWriter tightArr = JsonWriter.of(JsonOptions.builder().limits(5, 10).build(), 5);
+        tightArr.beginArray();
+        tightArr.writeInt32(1);
+        tightArr.writeInt32(2);
+        tightArr.endArray();
+        assertEquals("[1,2]", tightArr.toJsonString());
+
+        JsonWriter tightMinInt = JsonWriter.of(JsonOptions.builder().limits(11, 10).build(), 11);
+        tightMinInt.writeInt32(Integer.MIN_VALUE);
+        assertEquals("-2147483648", tightMinInt.toJsonString());
+
+        JsonWriter tightMinLong = JsonWriter.of(JsonOptions.builder().limits(22, 10).build(), 22);
+        tightMinLong.writeInt64(Long.MIN_VALUE);
+        assertEquals("\"-9223372036854775808\"", tightMinLong.toJsonString());
+    }
+
+    @Test
+    void depthTransitionsAcrossStateBitsAndOverflowStack() {
+        int[] depths = {15, 16, 17, 18, 32, 64, 100};
+        JsonOptions opts = JsonOptions.builder().limits(64 * 1024, 128).build();
+        JsonOptions prettyOpts = JsonOptions.builder().limits(64 * 1024, 128).prettyPrint(true).build();
+
+        for (int target : depths) {
+            // Nested objects with fields at every depth (and sibling fields at depth 16 & 17).
+            JsonWriter wObj = JsonWriter.of(opts);
+            StringBuilder expectedObj = new StringBuilder();
+            for (int d = 1; d <= target; d++) {
+                wObj.beginObject();
+                wObj.writeFieldName("a");
+                expectedObj.append("{\"a\":");
+            }
+            wObj.writeInt32(target);
+            expectedObj.append(target);
+            for (int d = target; d >= 1; d--) {
+                if (d == 16 || d == 17) {
+                    wObj.writeFieldName("s");
+                    wObj.writeInt32(d);
+                    expectedObj.append(",\"s\":").append(d);
+                }
+                wObj.endObject();
+                expectedObj.append('}');
+            }
+            assertEquals(expectedObj.toString(), wObj.toJsonString(), "nested obj depth=" + target);
+            assertEquals(0, wObj.depth());
+
+            // Nested arrays with multiple elements at depth 16 & 17 (bit-60..63 clear-before-OR).
+            JsonWriter wArr = JsonWriter.of(opts);
+            StringBuilder expectedArr = new StringBuilder();
+            for (int d = 1; d <= target; d++) {
+                wArr.beginArray();
+                expectedArr.append('[');
+            }
+            wArr.writeInt32(target);
+            expectedArr.append(target);
+            for (int d = target; d >= 1; d--) {
+                if (d == 16 || d == 17) {
+                    wArr.writeInt32(1);
+                    wArr.beginObject();
+                    wArr.writeFieldName("k");
+                    wArr.writeInt32(d);
+                    wArr.endObject();
+                    expectedArr.append(",1,{\"k\":").append(d).append('}');
+                }
+                wArr.endArray();
+                expectedArr.append(']');
+            }
+            assertEquals(expectedArr.toString(), wArr.toJsonString(), "nested arr depth=" + target);
+
+            // Mixed alternating object/array nesting.
+            JsonWriter wMixed = JsonWriter.of(opts);
+            StringBuilder expectedMixed = new StringBuilder();
+            for (int d = 1; d <= target; d++) {
+                if ((d & 1) == 1) {
+                    wMixed.beginObject();
+                    wMixed.writeFieldName("m");
+                    expectedMixed.append("{\"m\":");
+                } else {
+                    wMixed.beginArray();
+                    expectedMixed.append('[');
+                }
+            }
+            wMixed.writeBool(true);
+            expectedMixed.append("true");
+            for (int d = target; d >= 1; d--) {
+                if ((d & 1) == 1) {
+                    wMixed.endObject();
+                    expectedMixed.append('}');
+                } else {
+                    wMixed.endArray();
+                    expectedMixed.append(']');
+                }
+            }
+            assertEquals(expectedMixed.toString(), wMixed.toJsonString(), "mixed depth=" + target);
+
+            // Verify pretty-print indentation past INDENT_SPACES.length (64) at depth 100.
+            if (target == 100) {
+                JsonWriter wPretty = JsonWriter.of(prettyOpts);
+                for (int d = 1; d <= target; d++) {
+                    wPretty.beginArray();
+                }
+                wPretty.writeInt32(1);
+                for (int d = target; d >= 1; d--) {
+                    wPretty.endArray();
+                }
+                String expectedLeaf = "\n" + " ".repeat(target * 2) + "1\n";
+                assertTrue(wPretty.toJsonString().contains(expectedLeaf));
+            }
+        }
+
+        // Pop depth 16 and re-push depth 16 object over prior array state (clear-before-OR).
+        JsonWriter wReuse16 = JsonWriter.of(opts);
+        for (int d = 1; d <= 15; d++) {
+            wReuse16.beginArray();
+        }
+        wReuse16.beginArray();
+        wReuse16.writeInt32(1);
+        wReuse16.writeInt32(2);
+        wReuse16.endArray();
+        wReuse16.beginObject();
+        wReuse16.writeFieldName("x");
+        wReuse16.writeInt32(3);
+        wReuse16.writeFieldName("y");
+        wReuse16.writeInt32(4);
+        wReuse16.endObject();
+        for (int d = 15; d >= 1; d--) {
+            wReuse16.endArray();
+        }
+        assertEquals(
+            "[".repeat(15) + "[1,2],{\"x\":3,\"y\":4}" + "]".repeat(15),
+            wReuse16.toJsonString());
+    }
+
+    @Test
+    void compactFastPathIntegerWritesInArraysAndObjects() {
+        int[] i32s = {0, 1, -1, Integer.MIN_VALUE, Integer.MAX_VALUE};
+        long[] i64s = {0L, 1L, -1L, Long.MIN_VALUE, Long.MAX_VALUE};
+
+        // Array fast path (exercises STATE_ARRAY_EMPTY and STATE_ARRAY_NONEMPTY).
+        JsonWriter wArr = JsonWriter.of();
+        StringBuilder expectedArr = new StringBuilder("[");
+        wArr.beginArray();
+        boolean first = true;
+        for (int v : i32s) {
+            if (!first) expectedArr.append(',');
+            first = false;
+            wArr.writeInt32(v);
+            expectedArr.append(Integer.toString(v));
+        }
+        for (int v : i32s) {
+            expectedArr.append(',');
+            wArr.writeUInt32(v);
+            expectedArr.append(Integer.toUnsignedString(v));
+        }
+        for (long v : i64s) {
+            expectedArr.append(',');
+            wArr.writeInt64(v);
+            expectedArr.append('"').append(Long.toString(v)).append('"');
+        }
+        for (long v : i64s) {
+            expectedArr.append(',');
+            wArr.writeUInt64(v);
+            expectedArr.append('"').append(Long.toUnsignedString(v)).append('"');
+        }
+        wArr.endArray();
+        expectedArr.append(']');
+        assertEquals(expectedArr.toString(), wArr.toJsonString());
+
+        // Object fast path (exercises STATE_OBJECT_VALUE).
+        JsonWriter wObj = JsonWriter.of();
+        StringBuilder expectedObj = new StringBuilder("{");
+        wObj.beginObject();
+        first = true;
+        for (int i = 0; i < i32s.length; i++) {
+            if (!first) expectedObj.append(',');
+            first = false;
+            wObj.writeFieldName("i" + i);
+            wObj.writeInt32(i32s[i]);
+            expectedObj.append("\"i").append(i).append("\":").append(Integer.toString(i32s[i]));
+        }
+        for (int i = 0; i < i32s.length; i++) {
+            wObj.writeFieldName("u" + i);
+            wObj.writeUInt32(i32s[i]);
+            expectedObj.append(",\"u").append(i).append("\":").append(Integer.toUnsignedString(i32s[i]));
+        }
+        for (int i = 0; i < i64s.length; i++) {
+            wObj.writeFieldName("l" + i);
+            wObj.writeInt64(i64s[i]);
+            expectedObj.append(",\"l").append(i).append("\":\"").append(Long.toString(i64s[i])).append('"');
+        }
+        for (int i = 0; i < i64s.length; i++) {
+            wObj.writeFieldName("ul" + i);
+            wObj.writeUInt64(i64s[i]);
+            expectedObj.append(",\"ul").append(i).append("\":\"")
+                .append(Long.toUnsignedString(i64s[i])).append('"');
+        }
+        wObj.endObject();
+        expectedObj.append('}');
+        assertEquals(expectedObj.toString(), wObj.toJsonString());
+    }
+
     // ---- Helpers ----
+
+    private static String writeInt32Array(int maxMessageSize, int... values) {
+        JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(maxMessageSize, 10).build());
+        w.beginArray();
+        for (int v : values) {
+            w.writeInt32(v);
+        }
+        w.endArray();
+        return w.toJsonString();
+    }
+
+    private static String writeInt64Array(int maxMessageSize, long... values) {
+        JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(maxMessageSize, 10).build());
+        w.beginArray();
+        for (long v : values) {
+            w.writeInt64(v);
+        }
+        w.endArray();
+        return w.toJsonString();
+    }
+
+    private static void assertUtf8Parity(JsonWriter writer, String label) {
+        assertEquals(
+            new String(writer.toUtf8Bytes(), StandardCharsets.UTF_8),
+            writer.toJsonString(),
+            label);
+    }
 
     private static void assertLimitExceeded(Executable action) {
         ProtoException ex = assertThrows(ProtoException.class, action);
