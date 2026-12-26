@@ -22,7 +22,6 @@ import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
-import io.github.rawvoid.protovia.processor.model.ProtoIdent;
 import io.github.rawvoid.protovia.processor.model.Reserved;
 
 import java.util.ArrayList;
@@ -65,28 +64,24 @@ public final class ProtoPrinter {
     public static String print(EnumModel model) {
         StringBuilder out = new StringBuilder();
         header(out, model.protoPackage, Set.of());
-        out.append("enum ").append(model.protoEnumName).append(" {\n");
+        out.append("enum ").append(model.effectiveEnumName()).append(" {\n");
         printReserved(out, "  ", model.reserved);
-        String enumTypeName = model.protoEnumName == null || model.protoEnumName.isEmpty()
-            ? model.type.getSimpleName().toString()
-            : model.protoEnumName;
         for (EnumModel.Constant constant : model.constants) {
             if (constant.number() == 0) {
-                printEnumConstant(out, enumTypeName, constant);
+                printEnumConstant(out, model, constant);
             }
         }
         for (EnumModel.Constant constant : model.constants) {
             if (constant.number() != 0) {
-                printEnumConstant(out, enumTypeName, constant);
+                printEnumConstant(out, model, constant);
             }
         }
         out.append("}\n");
         return out.toString();
     }
 
-    private static void printEnumConstant(StringBuilder out, String enumTypeName, EnumModel.Constant constant) {
-        String protoName = ProtoIdent.enumConstantName(enumTypeName, constant.name());
-        out.append("  ").append(protoName).append(" = ").append(constant.number()).append(";\n");
+    private static void printEnumConstant(StringBuilder out, EnumModel model, EnumModel.Constant constant) {
+        out.append("  ").append(model.protoConstantName(constant)).append(" = ").append(constant.number()).append(";\n");
     }
 
     private static void header(StringBuilder out, String pkg, Set<String> imports) {

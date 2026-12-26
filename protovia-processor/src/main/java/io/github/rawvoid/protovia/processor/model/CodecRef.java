@@ -17,7 +17,8 @@
 package io.github.rawvoid.protovia.processor.model;
 
 /**
- * Static {@code ProtoCodec} singleton reference ({@code OwnerType.MEMBER}) emitted by code generation.
+ * Static codec singleton reference ({@code ProtoCodec} or {@code JsonCodec}, {@code OwnerType.MEMBER})
+ * emitted by code generation.
  *
  * @param ownerFqcn fully-qualified binary class name declaring the static codec field
  * @param member    static field name (e.g. {@code "INSTANCE"} or {@code "INT32"})

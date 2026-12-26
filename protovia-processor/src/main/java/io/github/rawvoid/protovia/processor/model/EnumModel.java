@@ -48,13 +48,43 @@ public final class EnumModel {
     public final Reserved reserved = Reserved.EMPTY;
 
     /**
+     * @return effective protobuf enum name, falling back to the Java simple name
+     */
+    public String effectiveEnumName() {
+        return protoEnumName == null || protoEnumName.isEmpty()
+            ? type.getSimpleName().toString()
+            : protoEnumName;
+    }
+
+    /**
      * @return {@code package.name} or just {@code name} when the proto package is empty
      */
     public String protoFullName() {
-        String name = protoEnumName == null || protoEnumName.isEmpty()
-            ? type.getSimpleName().toString()
-            : protoEnumName;
+        String name = effectiveEnumName();
         return protoPackage == null || protoPackage.isEmpty() ? name : protoPackage + "." + name;
+    }
+
+    /**
+     * @param constant enum constant entry
+     * @return canonical protobuf constant name (e.g. {@code CABIN_CLASS_BUSINESS})
+     */
+    public String protoConstantName(Constant constant) {
+        return ProtoIdent.enumConstantName(effectiveEnumName(), constant.name());
+    }
+
+    /**
+     * Returns the enum constant with protobuf number {@code 0}.
+     *
+     * @return zero-valued constant
+     * @throws IllegalStateException if no constant has number {@code 0}
+     */
+    public Constant zeroConstant() {
+        for (Constant constant : constants) {
+            if (constant.number() == 0) {
+                return constant;
+            }
+        }
+        throw new IllegalStateException("enum " + protoFullName() + " has no constant with number 0");
     }
 
     public record Constant(String name, int number) {
