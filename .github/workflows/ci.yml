@@ -36,6 +36,9 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
+      - name: Package published modules and verify Javadoc
+        run: mvn -B -pl protovia-core,protovia-processor package -DskipTests
+
       - name: Resolve project version
         id: project-version
         run: |

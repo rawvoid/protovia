@@ -32,6 +32,10 @@ import java.util.Objects;
  * codecs, or custom limits when configured on a fallback codec registered via
  * {@link #register(Class, ProtoCodec)}).
  *
+ * <p>Methods taking an entity instance (encoding and {@code mergeFrom}) look up codecs by exact
+ * runtime class ({@code getClass()}). Dynamic proxy subclasses (e.g. Spring, Hibernate, Mockito)
+ * should be unwrapped first or handled directly via the generated {@code XxxProtoCodec.INSTANCE}.
+ *
  * <p>For zero-reflection static dispatch (recommended for GraalVM Native Image) or isolated
  * per-trust-domain safety limits, invoke the methods directly on the generated codec
  * (e.g. {@code UserProtoCodec.INSTANCE.toBytes(user)} or
