@@ -38,15 +38,19 @@ final class Samples {
     }
 
     static User protoviaSmall() {
-        return protoviaUser("Ada", "dev", false);
+        return protoviaUser("Ada", "dev", List.of(1, 2, 3));
     }
 
     static User protoviaCjk() {
-        return protoviaUser("李明", CJK_BIO, false);
+        return protoviaUser("李明", CJK_BIO, List.of(1, 2, 3));
     }
 
     static User protoviaPacked() {
-        return protoviaUser("Ada", "dev", true);
+        return protoviaUser("Ada", "dev", packedRanksUnboxed());
+    }
+
+    static User pojoPacked() {
+        return protoviaUser("Ada", "dev", packedRanks());
     }
 
     static io.github.rawvoid.protovia.bench.official.User officialSmall() {
@@ -61,14 +65,14 @@ final class Samples {
         return officialUser("Ada", "dev", true);
     }
 
-    private static User protoviaUser(String name, String bio, boolean packed) {
+    private static User protoviaUser(String name, String bio, List<Integer> ranks) {
         User user = new User();
         user.name = name;
         user.age = 36;
         user.tags = List.of("dev", "java", "protobuf");
         user.address = new Address("Paris", "Rue");
         user.scores = scores();
-        user.ranks = packed ? packedRanksUnboxed() : List.of(1, 2, 3);
+        user.ranks = ranks;
         user.bio = bio;
         return user;
     }
