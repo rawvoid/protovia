@@ -37,7 +37,7 @@ jobs:
         run: mvn -B test
 
       - name: Package published modules and verify Javadoc
-        run: mvn -B -pl protovia-core,protovia-processor package -DskipTests
+        run: mvn -B -pl protovia-core,protovia-json,protovia-processor package -DskipTests
 
       - name: Resolve project version
         id: project-version
@@ -152,6 +152,7 @@ jobs:
           generate_release_notes: true
           files: |
             protovia-core/target/*.jar
+            protovia-json/target/*.jar
             protovia-processor/target/*.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

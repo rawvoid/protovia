@@ -31,6 +31,7 @@
 
     <modules>
         <module>protovia-core</module>
+        <module>protovia-json</module>
         <module>protovia-processor</module>
         <module>protovia-itest</module>
         <module>protovia-bench</module>
@@ -84,6 +85,11 @@
             <dependency>
                 <groupId>io.github.rawvoid</groupId>
                 <artifactId>protovia-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.rawvoid</groupId>
+                <artifactId>protovia-json</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
