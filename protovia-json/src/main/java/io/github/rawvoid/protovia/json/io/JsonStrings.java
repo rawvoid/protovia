@@ -90,16 +90,21 @@ final class JsonStrings {
             return EMPTY_BYTES;
         }
         int firstNonAscii = 0;
+        while (firstNonAscii + 4 <= len
+            && ((json.charAt(firstNonAscii)
+                | json.charAt(firstNonAscii + 1)
+                | json.charAt(firstNonAscii + 2)
+                | json.charAt(firstNonAscii + 3)) & 0xFF80) == 0) {
+            firstNonAscii += 4;
+        }
         while (firstNonAscii < len && json.charAt(firstNonAscii) < 0x80) {
             firstNonAscii++;
         }
         if (firstNonAscii == len) {
-            byte[] out = new byte[len];
-            for (int i = 0; i < len; i++) {
-                out[i] = (byte) json.charAt(i);
-            }
-            return out;
+            return json.getBytes(StandardCharsets.ISO_8859_1);
         }
+
+        boolean checkLimitInLoop = (long) len * 3L > Math.min(maxMessageSize, MAX_ARRAY_SIZE);
 
         // Single counting pass validating surrogates and running UTF-8 byte budget.
         long utf8Len = firstNonAscii;
@@ -107,22 +112,20 @@ final class JsonStrings {
             char c = json.charAt(i);
             if (c < 0x80) {
                 utf8Len += 1L;
+            } else if (c >= 0x800 && !Character.isSurrogate(c)) {
+                utf8Len += 3L;
             } else if (c < 0x800) {
                 utf8Len += 2L;
-            } else if (Character.isSurrogate(c)) {
-                if (Character.isHighSurrogate(c)
-                    && i + 1 < len
-                    && Character.isLowSurrogate(json.charAt(i + 1))) {
-                    utf8Len += 4L;
-                    i++;
-                } else {
-                    throw ProtoException.wireFormat(
-                        "unpaired UTF-16 surrogate in JSON input at char " + i);
-                }
+            } else if (Character.isHighSurrogate(c)
+                && i + 1 < len
+                && Character.isLowSurrogate(json.charAt(i + 1))) {
+                utf8Len += 4L;
+                i++;
             } else {
-                utf8Len += 3L;
+                throw ProtoException.wireFormat(
+                    "unpaired UTF-16 surrogate in JSON input at char " + i);
             }
-            if (utf8Len > maxMessageSize) {
+            if (checkLimitInLoop && utf8Len > maxMessageSize) {
                 throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
             }
         }
@@ -140,39 +143,33 @@ final class JsonStrings {
             char c = json.charAt(i);
             if (c < 0x80) {
                 out[p++] = (byte) c;
+            } else if (c >= 0x800 && !Character.isSurrogate(c)) {
+                out[p++] = (byte) (0xE0 | (c >>> 12));
+                out[p++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
+                out[p++] = (byte) (0x80 | (c & 0x3F));
             } else if (c < 0x800) {
                 out[p++] = (byte) (0xC0 | (c >>> 6));
                 out[p++] = (byte) (0x80 | (c & 0x3F));
-            } else if (Character.isHighSurrogate(c)) {
+            } else {
                 int cp = Character.toCodePoint(c, json.charAt(++i));
                 out[p++] = (byte) (0xF0 | (cp >>> 18));
                 out[p++] = (byte) (0x80 | ((cp >>> 12) & 0x3F));
                 out[p++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
                 out[p++] = (byte) (0x80 | (cp & 0x3F));
-            } else {
-                out[p++] = (byte) (0xE0 | (c >>> 12));
-                out[p++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
-                out[p++] = (byte) (0x80 | (c & 0x3F));
             }
         }
         return out;
     }
 
     /**
-     * Validates one multi-byte UTF-8 sequence starting at {@code pos} (where {@code buf[pos] < 0})
-     * per RFC 3629, rejecting invalid lead/continuation bytes, overlong encodings, surrogates,
-     * and code points above {@code U+10FFFF}.
+     * Strictly validates and decodes one multi-byte UTF-8 sequence starting at {@code pos}
+     * (where {@code buf[pos] < 0}) per RFC 3629, rejecting invalid lead/continuation bytes,
+     * overlong encodings, surrogates, and code points above {@code U+10FFFF}.
      *
-     * @return index immediately after the validated UTF-8 sequence
+     * @return packed {@code (seqLen << 24) | codePoint}
      */
-    static int validateUtf8Char(byte[] buf, int pos, int limit, int baseOffset) {
+    static int decodeUtf8Char(byte[] buf, int pos, int limit, int baseOffset) {
         int b0 = buf[pos] & 0xFF;
-        if (b0 >= 0xC2 && b0 <= 0xDF) {
-            if (limit - pos < 2 || (buf[pos + 1] & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            return pos + 2;
-        }
         if (b0 >= 0xE0 && b0 <= 0xEF) {
             if (limit - pos < 3) {
                 throw invalidUtf8(pos - baseOffset);
@@ -193,7 +190,19 @@ final class JsonStrings {
             } else if ((b1 & 0xC0) != 0x80) {
                 throw invalidUtf8(pos - baseOffset);
             }
-            return pos + 3;
+            int cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+            return (3 << 24) | cp;
+        }
+        if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if (limit - pos < 2) {
+                throw invalidUtf8(pos - baseOffset);
+            }
+            int b1 = buf[pos + 1] & 0xFF;
+            if ((b1 & 0xC0) != 0x80) {
+                throw invalidUtf8(pos - baseOffset);
+            }
+            int cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
+            return (2 << 24) | cp;
         }
         if (b0 >= 0xF0 && b0 <= 0xF4) {
             if (limit - pos < 4) {
@@ -216,9 +225,46 @@ final class JsonStrings {
             } else if ((b1 & 0xC0) != 0x80) {
                 throw invalidUtf8(pos - baseOffset);
             }
-            return pos + 4;
+            int cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+            return (4 << 24) | cp;
         }
         throw invalidUtf8(pos - baseOffset);
+    }
+
+    /**
+     * Decodes one multi-byte UTF-8 sequence starting at {@code pos} (where {@code buf[pos] < 0})
+     * from a buffer already guaranteed valid RFC 3629 UTF-8 by {@link #encodeUtf8Strict}.
+     *
+     * @return packed {@code (seqLen << 24) | codePoint}
+     */
+    static int decodeTrustedUtf8Char(byte[] buf, int pos) {
+        int b0 = buf[pos] & 0xFF;
+        if (b0 >= 0xE0 && b0 < 0xF0) {
+            int cp = ((b0 & 0x0F) << 12)
+                | ((buf[pos + 1] & 0x3F) << 6)
+                | (buf[pos + 2] & 0x3F);
+            return (3 << 24) | cp;
+        }
+        if (b0 < 0xE0) {
+            int cp = ((b0 & 0x1F) << 6) | (buf[pos + 1] & 0x3F);
+            return (2 << 24) | cp;
+        }
+        int cp = ((b0 & 0x07) << 18)
+            | ((buf[pos + 1] & 0x3F) << 12)
+            | ((buf[pos + 2] & 0x3F) << 6)
+            | (buf[pos + 3] & 0x3F);
+        return (4 << 24) | cp;
+    }
+
+    /**
+     * Validates one multi-byte UTF-8 sequence starting at {@code pos} (where {@code buf[pos] < 0})
+     * per RFC 3629, rejecting invalid lead/continuation bytes, overlong encodings, surrogates,
+     * and code points above {@code U+10FFFF}.
+     *
+     * @return index immediately after the validated UTF-8 sequence
+     */
+    static int validateUtf8Char(byte[] buf, int pos, int limit, int baseOffset) {
+        return pos + (decodeUtf8Char(buf, pos, limit, baseOffset) >>> 24);
     }
 
     /**

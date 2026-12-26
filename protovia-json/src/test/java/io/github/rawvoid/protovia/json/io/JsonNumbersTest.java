@@ -20,6 +20,8 @@ import io.github.rawvoid.protovia.ProtoException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
+import java.nio.charset.StandardCharsets;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -467,7 +469,261 @@ class JsonNumbersTest {
         }
     }
 
+    // ---- Fast length, DIGIT_PAIRS & fused reader vs slow fallback ----
+
+    @Test
+    void integerLengthAtEveryPowerOf10Boundary() {
+        byte[] buf = new byte[32];
+
+        // int32: 0, +-10^k (+-1) for k=0..9, Integer.MAX_VALUE, Integer.MIN_VALUE (+1).
+        int p32 = 1;
+        for (int k = 0; k <= 9; k++) {
+            int[] candidates = (k == 0)
+                ? new int[]{0, 1, -1}
+                : new int[]{p32 - 1, p32, p32 + 1, -(p32 - 1), -p32, -(p32 + 1)};
+            for (int v : candidates) {
+                assertInt32LengthAndWrite(v, buf);
+            }
+            if (k < 9) {
+                p32 *= 10;
+            }
+        }
+        assertInt32LengthAndWrite(Integer.MAX_VALUE, buf);
+        assertInt32LengthAndWrite(Integer.MIN_VALUE + 1, buf);
+        assertInt32LengthAndWrite(Integer.MIN_VALUE, buf);
+
+        // uint32: 0, 10^k (+-1) for k=0..9, 0x7FFF_FFFF, 0x8000_0000, -1 (4294967295).
+        int u32 = 1;
+        for (int k = 0; k <= 9; k++) {
+            int[] candidates = (k == 0) ? new int[]{0, 1} : new int[]{u32 - 1, u32, u32 + 1};
+            for (int v : candidates) {
+                assertUInt32LengthAndWrite(v, buf);
+            }
+            if (k < 9) {
+                u32 *= 10;
+            }
+        }
+        assertUInt32LengthAndWrite(0x7FFF_FFFF, buf);
+        assertUInt32LengthAndWrite(0x8000_0000, buf);
+        assertUInt32LengthAndWrite(-1, buf);
+
+        // int64: 0, +-10^k (+-1) for k=0..18, Long.MAX_VALUE, Long.MIN_VALUE (+1).
+        long p64 = 1L;
+        for (int k = 0; k <= 18; k++) {
+            long[] candidates = (k == 0)
+                ? new long[]{0L, 1L, -1L}
+                : new long[]{p64 - 1L, p64, p64 + 1L, -(p64 - 1L), -p64, -(p64 + 1L)};
+            for (long v : candidates) {
+                assertInt64LengthAndWrite(v, buf);
+            }
+            if (k < 18) {
+                p64 *= 10L;
+            }
+        }
+        assertInt64LengthAndWrite(Long.MAX_VALUE, buf);
+        assertInt64LengthAndWrite(Long.MIN_VALUE + 1L, buf);
+        assertInt64LengthAndWrite(Long.MIN_VALUE, buf);
+
+        // uint64: 0, 10^k (+-1) for k=0..18, Long.MAX_VALUE, 10^19 - 1, 10^19, -1L.
+        long u64 = 1L;
+        for (int k = 0; k <= 18; k++) {
+            long[] candidates = (k == 0) ? new long[]{0L, 1L} : new long[]{u64 - 1L, u64, u64 + 1L};
+            for (long v : candidates) {
+                assertUInt64LengthAndWrite(v, buf);
+            }
+            if (k < 18) {
+                u64 *= 10L;
+            }
+        }
+        long tenPow19 = Long.parseUnsignedLong("10000000000000000000");
+        assertUInt64LengthAndWrite(Long.MAX_VALUE, buf);
+        assertUInt64LengthAndWrite(tenPow19 - 1L, buf);
+        assertUInt64LengthAndWrite(tenPow19, buf);
+        assertUInt64LengthAndWrite(-1L, buf);
+    }
+
+    @Test
+    void digitPairsLittleEndianByteOrderAllRanges() {
+        byte[] buf = new byte[32];
+        for (int v = 0; v <= 99_999; v++) {
+            String expected = Integer.toString(v);
+            int len32 = JsonNumbers.writeInt32(v, buf, 0);
+            assertEquals(expected, new String(buf, 0, len32, StandardCharsets.US_ASCII), "i32 " + v);
+            int lenU32 = JsonNumbers.writeUInt32(v, buf, 0);
+            assertEquals(expected, new String(buf, 0, lenU32, StandardCharsets.US_ASCII), "u32 " + v);
+            int len64 = JsonNumbers.writeInt64(v, buf, 0);
+            assertEquals(expected, new String(buf, 0, len64, StandardCharsets.US_ASCII), "i64 " + v);
+            int lenU64 = JsonNumbers.writeUInt64(v, buf, 0);
+            assertEquals(expected, new String(buf, 0, lenU64, StandardCharsets.US_ASCII), "u64 " + v);
+        }
+    }
+
+    @Test
+    void fusedIntegerReadersVsSlowFallbacks() {
+        // Negative zero forms on all four integer readers.
+        for (String zero : new String[]{"0", "-0", "\"-0\"", "-0.0", "\"-0.0\""}) {
+            assertEquals(0, JsonReader.of(zero).readInt32(), "int32 " + zero);
+            assertEquals(0, JsonReader.of(zero).readUInt32(), "uint32 " + zero);
+            assertEquals(0L, JsonReader.of(zero).readInt64(), "int64 " + zero);
+            assertEquals(0L, JsonReader.of(zero).readUInt64(), "uint64 " + zero);
+        }
+
+        // 9-digit (fused fast path) and 10-digit (slow fallback) int32 & uint32, standalone & delimited.
+        assertInt32Both("999999999", 999_999_999);
+        assertInt32Both("-999999999", -999_999_999);
+        assertInt32Both("1000000000", 1_000_000_000);
+        assertInt32Both("-1000000000", -1_000_000_000);
+        assertInt32Both("2147483647", Integer.MAX_VALUE);
+        assertInt32Both("-2147483648", Integer.MIN_VALUE);
+        assertWireFormat(() -> JsonReader.of("2147483648").readInt32(), "int32 max+1");
+        assertWireFormat(() -> JsonReader.of("-2147483649").readInt32(), "int32 min-1");
+
+        assertUInt32Both("999999999", 999_999_999);
+        assertUInt32Both("1000000000", 1_000_000_000);
+        assertUInt32Both("2147483648", 0x8000_0000);
+        assertUInt32Both("4294967295", 0xFFFF_FFFF);
+        assertWireFormat(() -> JsonReader.of("4294967296").readUInt32(), "uint32 max+1");
+
+        // 18/19/20-digit quoted and unquoted int64 & uint64 (fast vs slow path).
+        assertInt64QuotedAndUnquoted("999999999999999999", 999_999_999_999_999_999L);
+        assertInt64QuotedAndUnquoted("-999999999999999999", -999_999_999_999_999_999L);
+        assertInt64QuotedAndUnquoted("9223372036854775807", Long.MAX_VALUE);
+        assertInt64QuotedAndUnquoted("-9223372036854775808", Long.MIN_VALUE);
+        assertWireFormat(() -> JsonReader.of("9223372036854775808").readInt64(), "int64 max+1");
+        assertWireFormat(() -> JsonReader.of("\"9223372036854775808\"").readInt64(), "int64 q max+1");
+        assertWireFormat(() -> JsonReader.of("-9223372036854775809").readInt64(), "int64 min-1");
+        assertWireFormat(() -> JsonReader.of("\"-9223372036854775809\"").readInt64(), "int64 q min-1");
+
+        long u64_19 = Long.parseUnsignedLong("9999999999999999999");
+        long u64_20 = Long.parseUnsignedLong("10000000000000000000");
+        assertUInt64QuotedAndUnquoted("9223372036854775808", Long.MIN_VALUE);
+        assertUInt64QuotedAndUnquoted("9999999999999999999", u64_19);
+        assertUInt64QuotedAndUnquoted("10000000000000000000", u64_20);
+        assertUInt64QuotedAndUnquoted("18446744073709551615", -1L);
+        assertWireFormat(() -> JsonReader.of("18446744073709551616").readUInt64(), "uint64 max+1");
+        assertWireFormat(() -> JsonReader.of("\"18446744073709551616\"").readUInt64(), "uint64 q max+1");
+
+        // Fallback syntax across all four readers.
+        assertEquals(42, JsonReader.of("\"\\u0034\\u0032\"").readInt32());
+        assertEquals(42, JsonReader.of("\"\\u0034\\u0032\"").readUInt32());
+        assertEquals(42L, JsonReader.of("\"\\u0034\\u0032\"").readInt64());
+        assertEquals(42L, JsonReader.of("\"\\u0034\\u0032\"").readUInt64());
+
+        assertEquals(1000, JsonReader.of("1e3").readInt32());
+        assertEquals(1000, JsonReader.of("1e3").readUInt32());
+        assertEquals(1000L, JsonReader.of("1e3").readInt64());
+        assertEquals(1000L, JsonReader.of("1e3").readUInt64());
+
+        assertEquals(1, JsonReader.of("1.0").readInt32());
+        assertEquals(1, JsonReader.of("1.0").readUInt32());
+        assertEquals(1L, JsonReader.of("1.0").readInt64());
+        assertEquals(1L, JsonReader.of("1.0").readUInt64());
+
+        for (String bad : new String[]{"\"123", "01", "1a"}) {
+            assertWireFormat(() -> JsonReader.of(bad).readInt32(), "int32 " + bad);
+            assertWireFormat(() -> JsonReader.of(bad).readUInt32(), "uint32 " + bad);
+            assertWireFormat(() -> JsonReader.of(bad).readInt64(), "int64 " + bad);
+            assertWireFormat(() -> JsonReader.of(bad).readUInt64(), "uint64 " + bad);
+        }
+        assertWireFormat(() -> JsonReader.of("-1").readUInt32(), "uint32 -1");
+        assertWireFormat(() -> JsonReader.of("-1").readUInt64(), "uint64 -1");
+    }
+
     // ---- Helpers ----
+
+    private static void assertInt32LengthAndWrite(int v, byte[] buf) {
+        String expected = Integer.toString(v);
+        int len = JsonNumbers.int32Length(v);
+        assertEquals(expected.length(), len, "int32Length(" + v + ")");
+        assertEquals(len, JsonNumbers.writeInt32(v, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+        assertEquals(len, JsonNumbers.writeInt32WithLength(v, len, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+    }
+
+    private static void assertUInt32LengthAndWrite(int v, byte[] buf) {
+        String expected = Integer.toUnsignedString(v);
+        int len = JsonNumbers.uint32Length(v);
+        assertEquals(expected.length(), len, "uint32Length(" + Integer.toUnsignedString(v) + ")");
+        assertEquals(len, JsonNumbers.writeUInt32(v, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+        assertEquals(len, JsonNumbers.writeUInt32WithLength(v, len, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+    }
+
+    private static void assertInt64LengthAndWrite(long v, byte[] buf) {
+        String expected = Long.toString(v);
+        int len = JsonNumbers.int64Length(v);
+        assertEquals(expected.length(), len, "int64Length(" + v + ")");
+        assertEquals(len, JsonNumbers.writeInt64(v, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+        assertEquals(len, JsonNumbers.writeInt64WithLength(v, len, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+    }
+
+    private static void assertUInt64LengthAndWrite(long v, byte[] buf) {
+        String expected = Long.toUnsignedString(v);
+        int len = JsonNumbers.uint64Length(v);
+        assertEquals(expected.length(), len, "uint64Length(" + expected + ")");
+        assertEquals(len, JsonNumbers.writeUInt64(v, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+        assertEquals(len, JsonNumbers.writeUInt64WithLength(v, len, buf, 0));
+        assertEquals(expected, new String(buf, 0, len, StandardCharsets.US_ASCII));
+    }
+
+    private static void assertInt32Both(String literal, int expected) {
+        assertEquals(expected, JsonReader.of(literal).readInt32(), literal);
+        JsonReader r = JsonReader.of("[" + literal + ",0]");
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readInt32(), "arr " + literal);
+        assertTrue(r.nextElement());
+        assertEquals(0, r.readInt32());
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
+
+    private static void assertUInt32Both(String literal, int expected) {
+        assertEquals(expected, JsonReader.of(literal).readUInt32(), literal);
+        JsonReader r = JsonReader.of("[" + literal + ",0]");
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readUInt32(), "arr " + literal);
+        assertTrue(r.nextElement());
+        assertEquals(0, r.readUInt32());
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
+
+    private static void assertInt64QuotedAndUnquoted(String literal, long expected) {
+        assertEquals(expected, JsonReader.of(literal).readInt64(), literal);
+        assertEquals(expected, JsonReader.of("\"" + literal + "\"").readInt64(), "q " + literal);
+        JsonReader r = JsonReader.of("[" + literal + ",\"" + literal + "\"]");
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readInt64(), "arr " + literal);
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readInt64(), "arr q " + literal);
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
+
+    private static void assertUInt64QuotedAndUnquoted(String literal, long expected) {
+        assertEquals(expected, JsonReader.of(literal).readUInt64(), literal);
+        assertEquals(expected, JsonReader.of("\"" + literal + "\"").readUInt64(), "q " + literal);
+        JsonReader r = JsonReader.of("[" + literal + ",\"" + literal + "\"]");
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readUInt64(), "arr " + literal);
+        assertTrue(r.nextElement());
+        assertEquals(expected, r.readUInt64(), "arr q " + literal);
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
 
     @FunctionalInterface
     private interface KeyParser {
