@@ -67,6 +67,11 @@ final class ConfiguredJsonCodec<T> extends JsonCodec<T> {
     }
 
     @Override
+    protected int estimateJsonSize(T value) {
+        return delegate.estimateJsonSize(value);
+    }
+
+    @Override
     public String toString() {
         return "ConfiguredJsonCodec{delegate=" + delegate + ", options=" + options() + "}";
     }
