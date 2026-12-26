@@ -1864,6 +1864,403 @@ class JsonCodecContainersAndStructuresTest {
             codec.fromJson("{\"glbvs\":\"a\",\"glbvs\":\"b\"}"));
     }
 
+    // ---- 8. estimateJsonSize & pure-ASCII fast path ----
+
+    @Test
+    void estimateJsonSizeMixedTypesPresentEmptyAndHugeString() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            nullableKeyAdapterSource(),
+            src("demo.RawTag", """
+                package demo;
+                import java.util.Arrays;
+
+                public final class RawTag {
+                  public final byte[] data;
+                  public RawTag(byte[] data) { this.data = data; }
+                  @Override public boolean equals(Object o) {
+                    return o instanceof RawTag other && Arrays.equals(data, other.data);
+                  }
+                  @Override public int hashCode() { return Arrays.hashCode(data); }
+                }
+                """),
+            src("demo.RawTagAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                import io.github.rawvoid.protovia.codec.ProtoAdapter;
+
+                @ProtoScalar(ProtoType.BYTES)
+                public final class RawTagAdapter implements ProtoAdapter<RawTag, byte[]> {
+                  public static final RawTagAdapter INSTANCE = new RawTagAdapter();
+                  private RawTagAdapter() {}
+                  @Override public byte[] toWire(RawTag value) { return value.data; }
+                  @Override public RawTag fromWire(byte[] wire) { return new RawTag(wire); }
+                }
+                """),
+            src("demo.SizedAllTypes", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import io.github.rawvoid.protovia.wkt.BytesValue;
+                import io.github.rawvoid.protovia.wkt.Int32Value;
+                import io.github.rawvoid.protovia.wkt.StringValue;
+                import java.nio.ByteBuffer;
+                import java.time.Duration;
+                import java.time.Instant;
+                import java.util.List;
+                import java.util.Map;
+                import java.util.Optional;
+
+                @ProtoMessage
+                public class SizedAllTypes {
+                  @ProtoField(number = 1) public Optional<String> optStr;
+                  @ProtoField(number = 2) public Optional<byte[]> optBytes;
+                  @ProtoField(number = 3) public Optional<ByteBuffer> optBuf;
+                  @ProtoField(number = 4, adapter = NullableKeyAdapter.class) public String adaptedStr;
+                  @ProtoField(number = 5, adapter = RawTagAdapter.class) public RawTag adaptedBytes;
+                  @ProtoField(number = 6) public ByteBuffer buf;
+                  @ProtoField(number = 7) public byte[] raw;
+                  @ProtoField(number = 8) public IntArrayList primInts;
+                  @ProtoField(number = 9) public List<Integer> boxedInts;
+                  @ProtoField(number = 10) public Map<String, Integer> scores;
+                  @ProtoField(number = 11) public Instant ts;
+                  @ProtoField(number = 12) public Duration dur;
+                  @ProtoField(number = 13) public StringValue strWkt;
+                  @ProtoField(number = 14) public Int32Value intWkt;
+                  @ProtoField(number = 15) public BytesValue bytesWkt;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 16, of = Integer.class, name = "num_choice"),
+                    @ProtoOneof.Case(number = 17, of = String.class, name = "text_choice")
+                  })
+                  public Object choice;
+                }
+                """));
+
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/SizedAllTypesJsonCodec.class");
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.SizedAllTypesJsonCodec");
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
+        Method estimateMethod = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class);
+        estimateMethod.setAccessible(true);
+        Constructor<?> tagCtor = bundle.loadClass("demo.RawTag").getConstructor(byte[].class);
+
+        // 1. All empty / null values.
+        Object empty = bundle.newInstance("demo.SizedAllTypes");
+        int emptyEst = (int) estimateMethod.invoke(codec, empty);
+        assertTrue(emptyEst >= 0 && emptyEst <= 65_536, "unexpected empty estimate: " + emptyEst);
+        String emptyJson = codec.toJson(empty);
+        byte[] emptyBytes = codec.toUtf8Bytes(empty);
+        assertEquals("{}", emptyJson);
+        assertEquals(emptyJson, new String(emptyBytes, StandardCharsets.UTF_8));
+        Object emptyDecoded = codec.fromJson(emptyJson);
+        assertNull(getField(emptyDecoded, "optStr"));
+        assertNull(getField(emptyDecoded, "optBytes"));
+        assertNull(getField(emptyDecoded, "optBuf"));
+        assertNull(getField(emptyDecoded, "adaptedStr"));
+        assertNull(getField(emptyDecoded, "adaptedBytes"));
+        assertNull(getField(emptyDecoded, "buf"));
+        assertNull(getField(emptyDecoded, "raw"));
+        assertEquals(new IntArrayList(), getField(emptyDecoded, "primInts"));
+        assertEquals(List.of(), getField(emptyDecoded, "boxedInts"));
+        assertEquals(Map.of(), getField(emptyDecoded, "scores"));
+        assertNull(getField(emptyDecoded, "ts"));
+        assertNull(getField(emptyDecoded, "dur"));
+        assertNull(getField(emptyDecoded, "strWkt"));
+        assertNull(getField(emptyDecoded, "intWkt"));
+        assertNull(getField(emptyDecoded, "bytesWkt"));
+        assertNull(getField(emptyDecoded, "choice"));
+
+        // Optional.empty(), empty strings, empty byte[]/ByteBuffer roundtrip cleanly.
+        Object empties = bundle.newInstance("demo.SizedAllTypes");
+        setField(empties, "optStr", Optional.empty());
+        setField(empties, "optBytes", Optional.empty());
+        setField(empties, "optBuf", Optional.empty());
+        setField(empties, "buf", ByteBuffer.allocate(0));
+        setField(empties, "raw", new byte[0]);
+        setField(empties, "primInts", new IntArrayList());
+        setField(empties, "boxedInts", List.of());
+        setField(empties, "scores", Map.of());
+        int emptiesEst = (int) estimateMethod.invoke(codec, empties);
+        assertTrue(emptiesEst >= 0 && emptiesEst <= 65_536, "unexpected empties estimate: " + emptiesEst);
+        assertEquals("{}", codec.toJson(empties));
+        assertTrue(incDefCodec.toJson(empties).contains("\"raw\":\"\""));
+        assertEquals(incDefCodec.toJson(empties), new String(incDefCodec.toUtf8Bytes(empties), StandardCharsets.UTF_8));
+
+        // 2. All fields populated.
+        byte[] backing = {9, 1, 2, 3, 4, 9};
+        ByteBuffer optBuf = ByteBuffer.wrap(backing, 1, 4);
+        ByteBuffer directBuf = ByteBuffer.allocateDirect(5);
+        directBuf.put((byte) 7).put(new byte[]{5, 6, 7}).put((byte) 8);
+        directBuf.position(1).limit(4);
+
+        Object full = bundle.newInstance("demo.SizedAllTypes");
+        setField(full, "optStr", Optional.of("hello-你好-😀"));
+        setField(full, "optBytes", Optional.of(new byte[]{10, 20, 30}));
+        setField(full, "optBuf", Optional.of(optBuf));
+        setField(full, "adaptedStr", "tag");
+        setField(full, "adaptedBytes", tagCtor.newInstance((Object) new byte[]{11, 12}));
+        setField(full, "buf", directBuf);
+        setField(full, "raw", new byte[]{13, 14, 15});
+        setField(full, "primInts", new IntArrayList(List.of(1, -2, 3)));
+        setField(full, "boxedInts", List.of(4, 5));
+        setField(full, "scores", Map.of("alpha", 10, "beta", 20));
+        Instant ts = Instant.parse("2025-05-06T07:08:09.123Z");
+        Duration dur = Duration.ofSeconds(42, 500_000_000);
+        setField(full, "ts", ts);
+        setField(full, "dur", dur);
+        setField(full, "strWkt", new StringValue("wrapped-é"));
+        setField(full, "intWkt", new Int32Value(99));
+        setField(full, "bytesWkt", new BytesValue(new byte[]{21, 22}));
+        setField(full, "choice", "picked");
+
+        int fullEst = (int) estimateMethod.invoke(codec, full);
+        assertTrue(fullEst > emptyEst && fullEst <= 65_536, "unexpected full estimate: " + fullEst);
+        String fullJson = codec.toJson(full);
+        byte[] fullBytes = codec.toUtf8Bytes(full);
+        assertEquals(fullJson, new String(fullBytes, StandardCharsets.UTF_8));
+        assertEquals(1, optBuf.position());
+        assertEquals(5, optBuf.limit());
+        assertEquals(1, directBuf.position());
+        assertEquals(4, directBuf.limit());
+
+        for (Object decoded : List.of(codec.fromJson(fullJson), codec.fromUtf8Bytes(fullBytes))) {
+            assertEquals(Optional.of("hello-你好-😀"), getField(decoded, "optStr"));
+            @SuppressWarnings("unchecked")
+            Optional<byte[]> decodedOptBytes = (Optional<byte[]>) getField(decoded, "optBytes");
+            assertArrayEquals(new byte[]{10, 20, 30}, decodedOptBytes.orElseThrow());
+            @SuppressWarnings("unchecked")
+            Optional<ByteBuffer> decodedOptBuf = (Optional<ByteBuffer>) getField(decoded, "optBuf");
+            assertArrayEquals(new byte[]{1, 2, 3, 4}, remainingBytes(decodedOptBuf.orElseThrow()));
+            assertEquals("tag", getField(decoded, "adaptedStr"));
+            assertEquals(tagCtor.newInstance((Object) new byte[]{11, 12}), getField(decoded, "adaptedBytes"));
+            assertArrayEquals(new byte[]{5, 6, 7}, remainingBytes((ByteBuffer) getField(decoded, "buf")));
+            assertArrayEquals(new byte[]{13, 14, 15}, (byte[]) getField(decoded, "raw"));
+            assertEquals(new IntArrayList(List.of(1, -2, 3)), getField(decoded, "primInts"));
+            assertEquals(List.of(4, 5), getField(decoded, "boxedInts"));
+            assertEquals(Map.of("alpha", 10, "beta", 20), getField(decoded, "scores"));
+            assertEquals(ts, getField(decoded, "ts"));
+            assertEquals(dur, getField(decoded, "dur"));
+            assertEquals(new StringValue("wrapped-é"), getField(decoded, "strWkt"));
+            assertEquals(new Int32Value(99), getField(decoded, "intWkt"));
+            assertArrayEquals(new byte[]{21, 22}, ((BytesValue) getField(decoded, "bytesWkt")).value());
+            assertEquals("picked", getField(decoded, "choice"));
+        }
+
+        // 3. Huge String (both ASCII and multi-byte leading char): estimate never overflows negative or throws.
+        Object hugeAscii = bundle.newInstance("demo.SizedAllTypes");
+        String bigAscii = "a".repeat(100_000);
+        setField(hugeAscii, "optStr", Optional.of(bigAscii));
+        int hugeAsciiEst = (int) estimateMethod.invoke(codec, hugeAscii);
+        assertEquals(65_536, hugeAsciiEst);
+        String hugeAsciiJson = codec.toJson(hugeAscii);
+        byte[] hugeAsciiBytes = codec.toUtf8Bytes(hugeAscii);
+        assertEquals(hugeAsciiJson, new String(hugeAsciiBytes, StandardCharsets.UTF_8));
+        assertEquals(Optional.of(bigAscii), getField(codec.fromJson(hugeAsciiJson), "optStr"));
+        assertEquals(Optional.of(bigAscii), getField(codec.fromUtf8Bytes(hugeAsciiBytes), "optStr"));
+
+        Object hugeCjk = bundle.newInstance("demo.SizedAllTypes");
+        String bigCjk = "你".repeat(30_000);
+        setField(hugeCjk, "optStr", Optional.of(bigCjk));
+        int hugeCjkEst = (int) estimateMethod.invoke(codec, hugeCjk);
+        assertEquals(65_536, hugeCjkEst);
+        String hugeCjkJson = codec.toJson(hugeCjk);
+        byte[] hugeCjkBytes = codec.toUtf8Bytes(hugeCjk);
+        assertEquals(hugeCjkJson, new String(hugeCjkBytes, StandardCharsets.UTF_8));
+        assertEquals(Optional.of(bigCjk), getField(codec.fromUtf8Bytes(hugeCjkBytes), "optStr"));
+    }
+
+    @Test
+    void eightyStringAndOptionalStringUnsplitAndSplitWriteBytecodeLimits() throws Exception {
+        StringBuilder eightyStrSb = new StringBuilder();
+        eightyStrSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\n")
+            .append("public class EightyStrings {\n");
+        for (int i = 1; i <= 80; i++) {
+            eightyStrSb.append("  @ProtoField(number = ").append(i).append(") public String s").append(i).append(";\n");
+        }
+        eightyStrSb.append("}\n");
+
+        StringBuilder eightyOptSb = new StringBuilder();
+        eightyOptSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("import java.util.Optional;\n")
+            .append("@ProtoMessage\n")
+            .append("public class EightyOptionalStrings {\n");
+        for (int i = 1; i <= 80; i++) {
+            eightyOptSb.append("  @ProtoField(number = ").append(i).append(") public Optional<String> o").append(i).append(";\n");
+        }
+        eightyOptSb.append("}\n");
+
+        StringBuilder splitSb = new StringBuilder();
+        splitSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\n")
+            .append("public class SplitStrings {\n");
+        for (int i = 1; i <= 85; i++) {
+            splitSb.append("  @ProtoField(number = ").append(i).append(") public String s").append(i).append(";\n");
+        }
+        splitSb.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.EightyStrings", eightyStrSb.toString()),
+            src("demo.EightyOptionalStrings", eightyOptSb.toString()),
+            src("demo.SplitStrings", splitSb.toString()));
+
+        // Verify unsplit 80-String and 80-Optional<String> codecs stay below HotSpot HugeMethodLimit (8000 B).
+        for (String simple : List.of("EightyStrings", "EightyOptionalStrings")) {
+            String codecFqcn = "demo." + simple + "JsonCodec";
+            String classPath = "demo/" + simple + "JsonCodec.class";
+            String genSrc = bundle.generatedSource(codecFqcn);
+            assertFalse(genSrc.contains("_writeTo_0"), simple + " should stay unsplit:\n" + genSrc);
+
+            Map<String, Integer> lengths = assertAllMethodsUnderLimit(bundle.compilation(), classPath);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "estimateJsonSize(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+        }
+
+        // Verify wide DTO where shouldSplitWrite == true keeps estimateJsonSize tiny (< 100 bytes).
+        String splitSrc = bundle.generatedSource("demo.SplitStringsJsonCodec");
+        assertTrue(splitSrc.contains("_writeTo_0"), "SplitStrings should split write:\n" + splitSrc);
+        Map<String, Integer> splitLengths = assertAllMethodsUnderLimit(
+            bundle.compilation(), "demo/SplitStringsJsonCodec.class");
+        assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "estimateJsonSize(", 100);
+        assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+
+        // Runtime round-trip sanity on all three codecs.
+        JsonCodec<Object> eightyStrCodec = bundle.jsonCodec("demo.EightyStringsJsonCodec");
+        Object eightyStr = bundle.newInstance("demo.EightyStrings");
+        setField(eightyStr, "s1", "first-é");
+        setField(eightyStr, "s80", "last-😀");
+        Object eightyStrDecoded = eightyStrCodec.fromUtf8Bytes(eightyStrCodec.toUtf8Bytes(eightyStr));
+        assertEquals("first-é", getField(eightyStrDecoded, "s1"));
+        assertNull(getField(eightyStrDecoded, "s2"));
+        assertEquals("last-😀", getField(eightyStrDecoded, "s80"));
+
+        JsonCodec<Object> eightyOptCodec = bundle.jsonCodec("demo.EightyOptionalStringsJsonCodec");
+        Object eightyOpt = bundle.newInstance("demo.EightyOptionalStrings");
+        setField(eightyOpt, "o1", Optional.of("opt-你好"));
+        setField(eightyOpt, "o80", Optional.of("opt-end"));
+        Object eightyOptDecoded = eightyOptCodec.fromJson(eightyOptCodec.toJson(eightyOpt));
+        assertEquals(Optional.of("opt-你好"), getField(eightyOptDecoded, "o1"));
+        assertNull(getField(eightyOptDecoded, "o2"));
+        assertEquals(Optional.of("opt-end"), getField(eightyOptDecoded, "o80"));
+
+        JsonCodec<Object> splitCodec = bundle.jsonCodec("demo.SplitStringsJsonCodec");
+        Object splitMsg = bundle.newInstance("demo.SplitStrings");
+        setField(splitMsg, "s1", "a");
+        setField(splitMsg, "s85", "z-你好");
+        Object splitDecoded = splitCodec.fromUtf8Bytes(splitCodec.toUtf8Bytes(splitMsg));
+        assertEquals("a", getField(splitDecoded, "s1"));
+        assertEquals("z-你好", getField(splitDecoded, "s85"));
+    }
+
+    @Test
+    void pureAsciiGeneratedCodecToJsonMatchesUtf8BytesAcrossUnicodeRanges() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.PureAsciiMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class PureAsciiMsg {
+                  @ProtoField(number = 1) public String ascii;
+                  @ProtoField(number = 2) public String twoByte;
+                  @ProtoField(number = 3) public String cjk;
+                  @ProtoField(number = 4) public String emoji;
+                  @ProtoField(number = 5, name = "family_emoji") public String family;
+                  @ProtoField(number = 6) public int count;
+                }
+                """));
+
+        String genSrc = bundle.generatedSource("demo.PureAsciiMsgJsonCodec");
+        assertTrue(genSrc.contains("writeRawAsciiFieldName("), genSrc);
+        assertFalse(genSrc.contains("writeRawFieldName("), genSrc);
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.PureAsciiMsgJsonCodec");
+        JsonCodec<Object> prettyCodec = codec.withOptions(JsonOptions.builder().prettyPrint(true).build());
+        JsonCodec<Object> presNamesCodec = codec.withOptions(JsonOptions.builder().preservingProtoFieldNames(true).build());
+
+        Object msg = bundle.newInstance("demo.PureAsciiMsg");
+        setField(msg, "ascii", "hello \"world\" \\ \n\t\u0001");
+        setField(msg, "twoByte", "é");
+        setField(msg, "cjk", "你好世界");
+        setField(msg, "emoji", "😀");
+        setField(msg, "family", "👨‍👩‍👧‍👦");
+        setField(msg, "count", 7);
+
+        for (JsonCodec<Object> c : List.of(codec, prettyCodec, presNamesCodec)) {
+            String json = c.toJson(msg);
+            byte[] utf8 = c.toUtf8Bytes(msg);
+            assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
+            Object fromJson = c.fromJson(json);
+            Object fromUtf8 = c.fromUtf8Bytes(utf8);
+            for (String field : List.of("ascii", "twoByte", "cjk", "emoji", "family", "count")) {
+                assertEquals(getField(msg, field), getField(fromJson, field), field);
+                assertEquals(getField(msg, field), getField(fromUtf8, field), field);
+            }
+        }
+    }
+
+    @Test
+    void estimateJsonSizeQualifiesShadowedJavaLangMathAndString() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.shadowmath.Math", """
+                package demo.shadowmath;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class Math {
+                  @ProtoField(number = 1) public String text;
+                }
+                """),
+            src("demo.shadowstring.String", """
+                package demo.shadowstring;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Optional;
+
+                @ProtoMessage
+                public class String {
+                  @ProtoField(number = 1) public Optional<java.lang.String> optText;
+                }
+                """));
+
+        String mathSrc = bundle.generatedSource("demo.shadowmath.MathJsonCodec");
+        assertTrue(mathSrc.contains("java.lang.Math.min(_est, 65536L)"), mathSrc);
+
+        String stringSrc = bundle.generatedSource("demo.shadowstring.StringJsonCodec");
+        assertTrue(stringSrc.contains("java.lang.String _s = f_optText.orElse(null)"), stringSrc);
+
+        JsonCodec<Object> mathCodec = bundle.jsonCodec("demo.shadowmath.MathJsonCodec");
+        Object mathMsg = bundle.newInstance("demo.shadowmath.Math");
+        setField(mathMsg, "text", "hello-你好");
+        String mathJson = mathCodec.toJson(mathMsg);
+        assertEquals("{\"text\":\"hello-你好\"}", mathJson);
+        assertEquals("hello-你好", getField(mathCodec.fromJson(mathJson), "text"));
+        assertEquals("hello-你好", getField(mathCodec.fromUtf8Bytes(mathCodec.toUtf8Bytes(mathMsg)), "text"));
+
+        JsonCodec<Object> stringCodec = bundle.jsonCodec("demo.shadowstring.StringJsonCodec");
+        Object stringMsg = bundle.newInstance("demo.shadowstring.String");
+        setField(stringMsg, "optText", Optional.of("world-😀"));
+        String stringJson = stringCodec.toJson(stringMsg);
+        assertEquals("{\"optText\":\"world-😀\"}", stringJson);
+        assertEquals(Optional.of("world-😀"), getField(stringCodec.fromJson(stringJson), "optText"));
+        assertEquals(Optional.of("world-😀"), getField(stringCodec.fromUtf8Bytes(stringCodec.toUtf8Bytes(stringMsg)), "optText"));
+    }
+
     // ---- Shared source fixtures ----
 
     private static JavaFileObject src(String fqcn, String source) {
@@ -2141,7 +2538,7 @@ class JsonCodecContainersAndStructuresTest {
         return out;
     }
 
-    private static void assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
+    private static Map<String, Integer> assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
         JavaFileObject classFile = compilation.generatedFile(StandardLocation.CLASS_OUTPUT, classPath)
             .orElseThrow(() -> new AssertionError("missing generated class file: " + classPath));
         byte[] bytes;
@@ -2154,6 +2551,19 @@ class JsonCodecContainersAndStructuresTest {
             assertTrue(entry.getValue() < HOTSPOT_HUGE_METHOD_LIMIT,
                 () -> classPath + "#" + entry.getKey() + " bytecode length "
                     + entry.getValue() + " >= " + HOTSPOT_HUGE_METHOD_LIMIT);
+        }
+        return codeLengths;
+    }
+
+    private static void assertMethodPresentAndUnderLimit(
+        Map<String, Integer> codeLengths, String classPath, String methodPrefix, int limit) {
+        List<Map.Entry<String, Integer>> matches = codeLengths.entrySet().stream()
+            .filter(e -> e.getKey().startsWith(methodPrefix))
+            .toList();
+        assertFalse(matches.isEmpty(), "missing method " + methodPrefix + " in " + classPath + ": " + codeLengths.keySet());
+        for (Map.Entry<String, Integer> entry : matches) {
+            assertTrue(entry.getValue() < limit,
+                () -> classPath + "#" + entry.getKey() + " bytecode length " + entry.getValue() + " >= " + limit);
         }
     }
 

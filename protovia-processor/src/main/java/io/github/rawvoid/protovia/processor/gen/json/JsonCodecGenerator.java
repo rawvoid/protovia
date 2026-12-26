@@ -82,6 +82,7 @@ public final class JsonCodecGenerator {
             .build());
 
         JsonWriteEmitter.emit(type, plan, msgType);
+        JsonWriteEmitter.emitEstimateSize(type, plan, msgType);
         JsonReadEmitter.emit(type, codecType, plan, msgType);
         JsonHelperEmitter.emit(type, codecType, plan);
 

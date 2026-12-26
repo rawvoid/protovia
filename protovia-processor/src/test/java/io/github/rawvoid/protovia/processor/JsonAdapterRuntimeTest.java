@@ -811,6 +811,169 @@ class JsonAdapterRuntimeTest {
             codec.fromJson("{\"user-id\":1,\"user_id\":2}"));
     }
 
+    @Test
+    void mixedAsciiProtoNameAndNonAsciiOrEscapedJsonNameUtf8Parity() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            src("demo.MixedFieldNames", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+
+                @ProtoMessage
+                public class MixedFieldNames {
+                  @ProtoField(number = 1, name = "full_name")
+                  @JsonField(name = "姓名")
+                  public String fullName;
+
+                  @ProtoField(number = 2, name = "escaped_key")
+                  @JsonField(name = "a\\\"b\\\\c")
+                  public String escapedKey;
+
+                  @ProtoField(number = 3, name = "emoji_key")
+                  @JsonField(name = "🏷️")
+                  public String emojiKey;
+
+                  @ProtoField(number = 4, name = "plain_ascii")
+                  @JsonField(name = "plainAscii")
+                  public String plainAscii;
+                }
+                """));
+
+        String genSrc = bundle.generatedSource("demo.MixedFieldNamesJsonCodec");
+        assertTrue(genSrc.contains("writeRawAsciiFieldName("), genSrc);
+        assertTrue(genSrc.contains("writeRawFieldName("), genSrc);
+
+        JsonCodec<Object> jsonNameCodec = bundle.jsonCodec("demo.MixedFieldNamesJsonCodec");
+        JsonCodec<Object> protoNameCodec = jsonNameCodec.withOptions(
+            JsonOptions.builder().preservingProtoFieldNames(true).build());
+
+        Object msg = bundle.newInstance("demo.MixedFieldNames");
+        setField(msg, "fullName", "张三-é");
+        setField(msg, "escapedKey", "val-\"quoted\"");
+        setField(msg, "emojiKey", "你好-😀");
+        setField(msg, "plainAscii", "ascii-👨‍👩‍👧‍👦");
+
+        // preservingProtoFieldNames = false (writes non-ASCII @JsonField names via writeRawFieldName).
+        String json = jsonNameCodec.toJson(msg);
+        byte[] utf8 = jsonNameCodec.toUtf8Bytes(msg);
+        assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
+        assertEquals(
+            "{\"姓名\":\"张三-é\",\"a\\\"b\\\\c\":\"val-\\\"quoted\\\"\",\"🏷️\":\"你好-😀\",\"plainAscii\":\"ascii-👨‍👩‍👧‍👦\"}",
+            json);
+        for (Object decoded : List.of(jsonNameCodec.fromJson(json), jsonNameCodec.fromUtf8Bytes(utf8))) {
+            assertEquals("张三-é", getField(decoded, "fullName"));
+            assertEquals("val-\"quoted\"", getField(decoded, "escapedKey"));
+            assertEquals("你好-😀", getField(decoded, "emojiKey"));
+            assertEquals("ascii-👨‍👩‍👧‍👦", getField(decoded, "plainAscii"));
+        }
+
+        // preservingProtoFieldNames = true (writes pure-ASCII protoName via writeRawAsciiFieldName).
+        String protoJson = protoNameCodec.toJson(msg);
+        byte[] protoUtf8 = protoNameCodec.toUtf8Bytes(msg);
+        assertEquals(new String(protoUtf8, StandardCharsets.UTF_8), protoJson);
+        assertEquals(
+            "{\"full_name\":\"张三-é\",\"escaped_key\":\"val-\\\"quoted\\\"\",\"emoji_key\":\"你好-😀\",\"plain_ascii\":\"ascii-👨‍👩‍👧‍👦\"}",
+            protoJson);
+        for (Object decoded : List.of(protoNameCodec.fromJson(protoJson), protoNameCodec.fromUtf8Bytes(protoUtf8))) {
+            assertEquals("张三-é", getField(decoded, "fullName"));
+            assertEquals("val-\"quoted\"", getField(decoded, "escapedKey"));
+            assertEquals("你好-😀", getField(decoded, "emojiKey"));
+            assertEquals("ascii-👨‍👩‍👧‍👦", getField(decoded, "plainAscii"));
+        }
+    }
+
+    @Test
+    void jsonAdapterOnStringAndBytesCompilesStrictlyAndEstimatesSafely() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            hexBytesJsonAdapterSource(),
+            src("demo.PrefixedStringJsonAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoException;
+                import io.github.rawvoid.protovia.json.JsonAdapter;
+                import io.github.rawvoid.protovia.json.io.JsonReader;
+                import io.github.rawvoid.protovia.json.io.JsonWriter;
+
+                public final class PrefixedStringJsonAdapter implements JsonAdapter<String> {
+                  public static final PrefixedStringJsonAdapter INSTANCE = new PrefixedStringJsonAdapter();
+                  private PrefixedStringJsonAdapter() {}
+                  @Override public void writeTo(JsonWriter writer, String value) {
+                    writer.writeString("p:" + value);
+                  }
+                  @Override public String readFrom(JsonReader reader) {
+                    String s = reader.readString();
+                    if (!s.startsWith("p:")) {
+                      throw ProtoException.wireFormat("missing prefix: " + s);
+                    }
+                    return s.substring(2);
+                  }
+                }
+                """),
+            src("demo.AdaptedStringBytes", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                import java.util.Optional;
+
+                @ProtoMessage
+                public class AdaptedStringBytes {
+                  @ProtoField(number = 1)
+                  @JsonField(adapter = PrefixedStringJsonAdapter.class)
+                  public String adaptedText;
+
+                  @ProtoField(number = 2)
+                  @JsonField(adapter = HexBytesJsonAdapter.class)
+                  public byte[] adaptedBytes;
+
+                  @ProtoField(number = 3)
+                  @JsonField(adapter = PrefixedStringJsonAdapter.class)
+                  public Optional<String> optAdaptedText;
+
+                  @ProtoField(number = 4)
+                  @JsonField(adapter = HexBytesJsonAdapter.class)
+                  public Optional<byte[]> optAdaptedBytes;
+
+                  @ProtoField(number = 5)
+                  public String plainText;
+                }
+                """));
+
+        String genSrc = bundle.generatedSource("demo.AdaptedStringBytesJsonCodec");
+        assertTrue(genSrc.contains("estimateJsonSize("), genSrc);
+        assertFalse(genSrc.contains("adaptedText.length()"), genSrc);
+        assertFalse(genSrc.contains("adaptedBytes.length"), genSrc);
+        assertFalse(genSrc.contains("optAdaptedText.orElse"), genSrc);
+        assertFalse(genSrc.contains("optAdaptedBytes.orElse"), genSrc);
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.AdaptedStringBytesJsonCodec");
+        Object msg = bundle.newInstance("demo.AdaptedStringBytes");
+        setField(msg, "adaptedText", "hello");
+        setField(msg, "adaptedBytes", new byte[]{0x0A, (byte) 0xFE});
+        setField(msg, "optAdaptedText", Optional.of("world"));
+        setField(msg, "optAdaptedBytes", Optional.of(new byte[]{0x01, 0x02}));
+        setField(msg, "plainText", "raw-你好");
+
+        String json = codec.toJson(msg);
+        byte[] utf8 = codec.toUtf8Bytes(msg);
+        assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
+        assertEquals(
+            "{\"adaptedText\":\"p:hello\",\"adaptedBytes\":\"0afe\","
+                + "\"optAdaptedText\":\"p:world\",\"optAdaptedBytes\":\"0102\","
+                + "\"plainText\":\"raw-你好\"}",
+            json);
+
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(utf8))) {
+            assertEquals("hello", getField(decoded, "adaptedText"));
+            assertArrayEquals(new byte[]{0x0A, (byte) 0xFE}, (byte[]) getField(decoded, "adaptedBytes"));
+            assertEquals(Optional.of("world"), getField(decoded, "optAdaptedText"));
+            @SuppressWarnings("unchecked")
+            Optional<byte[]> optBytes = (Optional<byte[]>) getField(decoded, "optAdaptedBytes");
+            assertArrayEquals(new byte[]{0x01, 0x02}, optBytes.orElseThrow());
+            assertEquals("raw-你好", getField(decoded, "plainText"));
+        }
+    }
+
     // ---- 7. Null & presence contracts ----
 
     @Test
