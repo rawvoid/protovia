@@ -18,6 +18,9 @@ package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.ProtoException;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -33,8 +36,49 @@ import java.util.Arrays;
  */
 final class JsonNumbers {
 
-    private static final byte[] DIGIT_TENS = new byte[100];
-    private static final byte[] DIGIT_ONES = new byte[100];
+    static final byte FLAG_WS = 1;
+    static final byte FLAG_DELIM = 2;
+    static final byte[] CHAR_CLASS = new byte[256];
+
+    private static final VarHandle SHORT_LE =
+        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
+
+    private static final short[] DIGIT_PAIRS = new short[100];
+
+    private static final int[] POW10_INT = {
+        0,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000
+    };
+
+    private static final long[] POW10_LONG = {
+        0L,
+        10L,
+        100L,
+        1_000L,
+        10_000L,
+        100_000L,
+        1_000_000L,
+        10_000_000L,
+        100_000_000L,
+        1_000_000_000L,
+        10_000_000_000L,
+        100_000_000_000L,
+        1_000_000_000_000L,
+        10_000_000_000_000L,
+        100_000_000_000_000L,
+        1_000_000_000_000_000L,
+        10_000_000_000_000_000L,
+        100_000_000_000_000_000L,
+        1_000_000_000_000_000_000L
+    };
 
     private static final byte[] MIN_INT_BYTES = "-2147483648".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] MIN_LONG_BYTES = "-9223372036854775808".getBytes(StandardCharsets.US_ASCII);
@@ -55,9 +99,16 @@ final class JsonNumbers {
 
     static {
         for (int i = 0; i < 100; i++) {
-            DIGIT_TENS[i] = (byte) ('0' + (i / 10));
-            DIGIT_ONES[i] = (byte) ('0' + (i % 10));
+            DIGIT_PAIRS[i] = (short) ((('0' + (i % 10)) << 8) | ('0' + (i / 10)));
         }
+        byte wsDelim = (byte) (FLAG_WS | FLAG_DELIM);
+        CHAR_CLASS[' '] = wsDelim;
+        CHAR_CLASS['\t'] = wsDelim;
+        CHAR_CLASS['\n'] = wsDelim;
+        CHAR_CLASS['\r'] = wsDelim;
+        CHAR_CLASS[','] = FLAG_DELIM;
+        CHAR_CLASS[']'] = FLAG_DELIM;
+        CHAR_CLASS['}'] = FLAG_DELIM;
     }
 
     private JsonNumbers() {
@@ -103,22 +154,44 @@ final class JsonNumbers {
             buf[pos++] = '-';
             v = -v;
         }
-        int len = positiveIntLength(v);
+        int end = pos + positiveIntLength(v);
+        writePositiveInt(v, buf, end);
+        return end;
+    }
+
+    static int writeInt32WithLength(int v, int len, byte[] buf, int pos) {
+        if (v == Integer.MIN_VALUE) {
+            System.arraycopy(MIN_INT_BYTES, 0, buf, pos, 11);
+            return pos + 11;
+        }
         int end = pos + len;
+        if (v < 0) {
+            buf[pos] = '-';
+            v = -v;
+        }
         writePositiveInt(v, buf, end);
         return end;
     }
 
     static int writeUInt32(int v, byte[] buf, int pos) {
         if (v >= 0) {
-            int len = positiveIntLength(v);
-            int end = pos + len;
+            int end = pos + positiveIntLength(v);
             writePositiveInt(v, buf, end);
             return end;
         }
         long u = Integer.toUnsignedLong(v);
         int end = pos + 10;
         writePositiveLong(u, buf, end);
+        return end;
+    }
+
+    static int writeUInt32WithLength(int v, int len, byte[] buf, int pos) {
+        int end = pos + len;
+        if (v >= 0) {
+            writePositiveInt(v, buf, end);
+        } else {
+            writePositiveLong(Integer.toUnsignedLong(v), buf, end);
+        }
         return end;
     }
 
@@ -131,54 +204,62 @@ final class JsonNumbers {
             buf[pos++] = '-';
             v = -v;
         }
-        int len = positiveLongLength(v);
+        int end = pos + positiveLongLength(v);
+        writePositiveLong(v, buf, end);
+        return end;
+    }
+
+    static int writeInt64WithLength(long v, int len, byte[] buf, int pos) {
+        if (v == Long.MIN_VALUE) {
+            System.arraycopy(MIN_LONG_BYTES, 0, buf, pos, 20);
+            return pos + 20;
+        }
         int end = pos + len;
+        if (v < 0) {
+            buf[pos] = '-';
+            v = -v;
+        }
         writePositiveLong(v, buf, end);
         return end;
     }
 
     static int writeUInt64(long v, byte[] buf, int pos) {
         if (v >= 0) {
-            int len = positiveLongLength(v);
-            int end = pos + len;
+            int end = pos + positiveLongLength(v);
             writePositiveLong(v, buf, end);
             return end;
         }
         int len = Long.compareUnsigned(v, TEN_POW_19_UNSIGNED) < 0 ? 19 : 20;
+        return writeNegativeUInt64(v, len, buf, pos);
+    }
+
+    static int writeUInt64WithLength(long v, int len, byte[] buf, int pos) {
+        if (v >= 0) {
+            int end = pos + len;
+            writePositiveLong(v, buf, end);
+            return end;
+        }
+        return writeNegativeUInt64(v, len, buf, pos);
+    }
+
+    private static int writeNegativeUInt64(long v, int len, byte[] buf, int pos) {
         int end = pos + len;
         long q = Long.divideUnsigned(v, 100L);
         int r = (int) (v - q * 100L);
-        buf[end - 1] = DIGIT_ONES[r];
-        buf[end - 2] = DIGIT_TENS[r];
-        writePositiveLong(q, buf, end - 2);
+        int p = end - 2;
+        SHORT_LE.set(buf, p, DIGIT_PAIRS[r]);
+        writePositiveLong(q, buf, p);
         return end;
     }
 
     private static int positiveIntLength(int v) {
-        if (v < 10) return 1;
-        if (v < 100) return 2;
-        if (v < 1_000) return 3;
-        if (v < 10_000) return 4;
-        if (v < 100_000) return 5;
-        if (v < 1_000_000) return 6;
-        if (v < 10_000_000) return 7;
-        if (v < 100_000_000) return 8;
-        if (v < 1_000_000_000) return 9;
-        return 10;
+        int t = ((32 - Integer.numberOfLeadingZeros(v | 1)) * 1233) >>> 12;
+        return t + 1 - ((v - POW10_INT[t]) >>> 31);
     }
 
     private static int positiveLongLength(long v) {
-        if (v >= 1_000_000_000_000_000_000L) {
-            return 19;
-        }
-        long p = 10L;
-        for (int i = 1; i < 18; i++) {
-            if (v < p) {
-                return i;
-            }
-            p *= 10L;
-        }
-        return 18;
+        int t = ((64 - Long.numberOfLeadingZeros(v | 1L)) * 1233) >>> 12;
+        return t + 1 - (int) ((v - POW10_LONG[t]) >>> 63);
     }
 
     private static void writePositiveInt(int v, byte[] buf, int end) {
@@ -187,12 +268,12 @@ final class JsonNumbers {
             int q = v / 100;
             int r = v - q * 100;
             v = q;
-            buf[--p] = DIGIT_ONES[r];
-            buf[--p] = DIGIT_TENS[r];
+            p -= 2;
+            SHORT_LE.set(buf, p, DIGIT_PAIRS[r]);
         }
         if (v >= 10) {
-            buf[--p] = DIGIT_ONES[v];
-            buf[--p] = DIGIT_TENS[v];
+            p -= 2;
+            SHORT_LE.set(buf, p, DIGIT_PAIRS[v]);
         } else {
             buf[--p] = (byte) ('0' + v);
         }
@@ -204,17 +285,20 @@ final class JsonNumbers {
             long q = v / 100L;
             int r = (int) (v - q * 100L);
             v = q;
-            buf[--p] = DIGIT_ONES[r];
-            buf[--p] = DIGIT_TENS[r];
+            p -= 2;
+            SHORT_LE.set(buf, p, DIGIT_PAIRS[r]);
         }
         writePositiveInt((int) v, buf, p);
     }
 
     // ---- Strict RFC 8259 number scanning & parsing ----
 
+    static boolean isWhitespace(byte b) {
+        return (CHAR_CLASS[b & 0xFF] & FLAG_WS) != 0;
+    }
+
     static boolean isTokenDelimiter(byte b) {
-        return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-            || b == ',' || b == ']' || b == '}';
+        return (CHAR_CLASS[b & 0xFF] & FLAG_DELIM) != 0;
     }
 
     /**

@@ -41,8 +41,8 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
 
     public static final AnyJsonCodec INSTANCE = new AnyJsonCodec();
 
-    private static final byte[] KEY_AT_TYPE = "\"@type\":".getBytes(StandardCharsets.UTF_8);
-    private static final byte[] KEY_VALUE = "\"value\":".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] KEY_AT_TYPE = "\"@type\":".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] KEY_VALUE = "\"value\":".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] NAME_AT_TYPE = "@type".getBytes(StandardCharsets.UTF_8);
     private static final byte[] NAME_VALUE = "value".getBytes(StandardCharsets.UTF_8);
     private static final int HASH_AT_TYPE = JsonReader.hashFieldName(NAME_AT_TYPE);
@@ -110,9 +110,9 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         JsonCodec<T> jsonCodec = entry.jsonCodec();
         if (jsonCodec.hasSpecialJsonMapping()) {
             writer.beginObject();
-            writer.writeRawFieldName(KEY_AT_TYPE);
+            writer.writeRawAsciiFieldName(KEY_AT_TYPE);
             writer.writeString(typeUrl);
-            writer.writeRawFieldName(KEY_VALUE);
+            writer.writeRawAsciiFieldName(KEY_VALUE);
             jsonCodec.writeTo(writer, decoded);
             writer.endObject();
         } else {
