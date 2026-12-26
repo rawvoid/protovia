@@ -24,7 +24,7 @@ import java.util.Map;
 
 /**
  * Immutable JSON codegen plan produced by {@link JsonBindingResolver} for a validated
- * {@link MessageModel}, bundling precomputed {@link JsonSlots} and all resolved
+ * {@link MessageModel}, bundling precomputed {@code JsonSlots} and all resolved
  * {@code JsonAdapter} / {@code JsonStringAdapter} bindings.
  *
  * @author Rawvoid

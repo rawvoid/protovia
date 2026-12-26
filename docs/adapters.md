@@ -136,3 +136,9 @@ LocalDate birthDate;   // 1970-01-01 writes tag + 0x00
 ```
 
 A Go / proto3-Java client using implicit-presence `int32` will omit `0`; Protovia then reads `null`. Use `optional = true` on both sides if unset vs. epoch must survive the wire.
+
+## Binary `ProtoAdapter` vs. JSON `JsonAdapter`
+
+- `ProtoAdapter` maps Java types to proto3 **wire scalars**. By default, `protovia-json` serializes adapted fields according to their wire scalar type (for example, an `int32` epoch-day `LocalDate` writes as a JSON number rather than an ISO date string).
+- Custom JSON formats or per-field JSON names belong in the optional `protovia-json` module via `JsonAdapter`, `JsonStringAdapter`, `@JsonField`, and `@JsonUseAdapters`, keeping domain value objects and binary `ProtoAdapter`s decoupled from JSON.
+- See [`docs/json-guide.md`](json-guide.md) for JSON configuration, custom adapter authoring, and precedence rules.

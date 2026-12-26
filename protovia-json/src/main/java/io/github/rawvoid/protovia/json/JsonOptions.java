@@ -33,8 +33,11 @@ import java.util.Objects;
  *       while never printing unset {@code optional}, {@code oneof}, or message/well-known-type fields.</li>
  *   <li>{@link #prettyPrint()} defaults to {@code false} (compact output with no insignificant
  *       whitespace).</li>
- *   <li>{@link #sortingMapKeys()} orders string map keys by unsigned UTF-8 / Unicode code point
- *       order, matching official protobuf {@code JsonFormat}.</li>
+ *   <li>{@link #sortingMapKeys()} sorts map keys canonically: string keys (and
+ *       {@code JsonStringAdapter} keys) in unsigned UTF-8 / Unicode code point order and unsigned
+ *       integer keys in unsigned order (matching canonical Protobuf / C++ {@code JsonFormat}; note
+ *       that Java {@code protobuf-java-util}'s {@code JsonFormat} uses raw {@code TreeMap} order:
+ *       UTF-16 for strings and signed {@code Integer}/{@code Long} for unsigned integers).</li>
  * </ul>
  *
  * @author Rawvoid
@@ -175,10 +178,13 @@ public final class JsonOptions {
     }
 
     /**
-     * Returns whether string map keys are sorted by unsigned UTF-8 / Unicode code point order,
-     * matching official protobuf {@code JsonFormat}.
+     * Returns whether map keys are sorted canonically: string keys (and {@code JsonStringAdapter}
+     * keys) by unsigned UTF-8 / Unicode code point order and unsigned integer keys in unsigned
+     * order (matching canonical Protobuf / C++ {@code JsonFormat}; note that Java
+     * {@code protobuf-java-util}'s {@code JsonFormat} uses raw {@code TreeMap} order: UTF-16 for
+     * strings and signed {@code Integer}/{@code Long} for unsigned integers).
      *
-     * @return {@code true} if string map keys are sorted
+     * @return {@code true} if map keys are sorted
      */
     public boolean sortingMapKeys() {
         return sortingMapKeys;
@@ -332,8 +338,11 @@ public final class JsonOptions {
     /**
      * Returns options with {@code sortingMapKeys}, returning {@code this} if unchanged.
      *
-     * @param sortingMapKeys whether to sort string map keys by unsigned UTF-8 / Unicode code point
-     *                       order, matching official protobuf {@code JsonFormat}
+     * @param sortingMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
+     *                       point order for strings, unsigned order for unsigned integers;
+     *                       matching canonical Protobuf / C++ {@code JsonFormat}, whereas Java
+     *                       {@code protobuf-java-util}'s {@code JsonFormat} uses raw
+     *                       {@code TreeMap} UTF-16 and signed integer order)
      * @return options instance
      */
     public JsonOptions withSortingMapKeys(boolean sortingMapKeys) {
@@ -507,8 +516,11 @@ public final class JsonOptions {
         }
 
         /**
-         * @param sortingMapKeys whether to sort string map keys by unsigned UTF-8 / Unicode code point
-         *                       order, matching official protobuf {@code JsonFormat}
+         * @param sortingMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
+         *                       point order for strings, unsigned order for unsigned integers;
+         *                       matching canonical Protobuf / C++ {@code JsonFormat}, whereas Java
+         *                       {@code protobuf-java-util}'s {@code JsonFormat} uses raw
+         *                       {@code TreeMap} UTF-16 and signed integer order)
          * @return this builder
          */
         public Builder sortingMapKeys(boolean sortingMapKeys) {
