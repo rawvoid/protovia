@@ -21,6 +21,7 @@ import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.MethodSpec;
+import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
@@ -45,6 +46,7 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_E
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.adapterInstance;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.arrayBuilderType;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.boxedType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.defaultValue;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumType;
@@ -78,21 +80,22 @@ final class JsonReadEmitter {
     static void emit(
         TypeSpec.Builder type,
         ClassName codecType,
-        MessageModel model,
-        JsonSlots slots,
+        JsonMessagePlan plan,
         TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         emitMatchField(type, slots);
-        boolean split = JsonSlots.shouldSplitRead(model);
+        boolean split = slots.shouldSplitRead(model);
         if (model.instantiation.usesLocals()) {
             if (split) {
-                emitImmutableSplit(type, codecType, model, slots, msgType);
+                emitImmutableSplit(type, codecType, plan, msgType);
             } else {
-                emitImmutableUnsplit(type, model, slots, msgType);
+                emitImmutableUnsplit(type, plan, msgType);
             }
         } else if (split) {
-            emitPojoSplit(type, model, slots, msgType);
+            emitPojoSplit(type, plan, msgType);
         } else {
-            emitPojoUnsplit(type, model, slots, msgType);
+            emitPojoUnsplit(type, plan, msgType);
         }
     }
 
@@ -169,13 +172,15 @@ final class JsonReadEmitter {
     // ---- POJO readFrom ----
 
     private static void emitPojoUnsplit(
-        TypeSpec.Builder type, MessageModel model, JsonSlots slots, TypeName msgType) {
+        TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         int oneofCount = slots.oneofCount();
         CodeBlock.Builder b = CodeBlock.builder();
         emitReadPrologue(b, slotCount, oneofCount, true);
         b.addStatement("$T msg = new $T()", msgType, msgType);
-        emitReadLoop(b, slots, ReadMode.POJO, List.of(), oneofCount);
+        emitReadLoop(b, plan, ReadMode.POJO, List.of(), oneofCount);
         for (FieldModel field : collectionFields(model)) {
             b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
             JsonSlots.assign(b, field, "msg", newImpl(field));
@@ -187,7 +192,9 @@ final class JsonReadEmitter {
     }
 
     private static void emitPojoSplit(
-        TypeSpec.Builder type, MessageModel model, JsonSlots slots, TypeName msgType) {
+        TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         int oneofCount = slots.oneofCount();
         List<List<JsonSlots.Slot>> chunks = JsonSlots.chunkSlots(slots.slots());
@@ -196,7 +203,7 @@ final class JsonReadEmitter {
         CodeBlock.Builder b = CodeBlock.builder();
         emitReadPrologue(b, slotCount, oneofCount, true);
         b.addStatement("$T msg = new $T()", msgType, msgType);
-        emitReadLoop(b, slots, ReadMode.POJO_SPLIT, chunks, oneofCount);
+        emitReadLoop(b, plan, ReadMode.POJO_SPLIT, chunks, oneofCount);
         for (int i = 0; i < collectionChunks.size(); i++) {
             b.addStatement("_fillAbsent_$L(msg)", i);
         }
@@ -205,7 +212,7 @@ final class JsonReadEmitter {
         type.addMethod(readFromSpec(msgType, b.build()));
 
         for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(pojoReadChunk(i, chunks.get(i), msgType, oneofCount));
+            type.addMethod(pojoReadChunk(i, chunks.get(i), plan, msgType, oneofCount));
         }
         for (int i = 0; i < collectionChunks.size(); i++) {
             type.addMethod(pojoFillAbsentChunk(i, collectionChunks.get(i), msgType));
@@ -213,11 +220,11 @@ final class JsonReadEmitter {
     }
 
     private static MethodSpec pojoReadChunk(
-        int index, List<JsonSlots.Slot> chunk, TypeName msgType, int oneofCount) {
+        int index, List<JsonSlots.Slot> chunk, JsonMessagePlan plan, TypeName msgType, int oneofCount) {
         boolean returnOneofs = oneofCount > 0 && oneofCount <= 64;
         boolean arrayOneofs = oneofCount > 64;
         CodeBlock.Builder b = CodeBlock.builder();
-        emitSlotSwitch(b, chunk, ReadMode.POJO_SPLIT, oneofCount);
+        emitSlotSwitch(b, chunk, plan, ReadMode.POJO_SPLIT, oneofCount);
         if (returnOneofs) {
             b.addStatement("return _oneofs");
         }
@@ -264,13 +271,15 @@ final class JsonReadEmitter {
     // ---- Immutable / Record / Builder readFrom ----
 
     private static void emitImmutableUnsplit(
-        TypeSpec.Builder type, MessageModel model, JsonSlots slots, TypeName msgType) {
+        TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         int oneofCount = slots.oneofCount();
         CodeBlock.Builder b = CodeBlock.builder();
         emitReadPrologue(b, slotCount, oneofCount, true);
         emitImmutableLocalInits(b, model);
-        emitReadLoop(b, slots, ReadMode.LOCALS, List.of(), oneofCount);
+        emitReadLoop(b, plan, ReadMode.LOCALS, List.of(), oneofCount);
         for (FieldModel field : collectionFields(model)) {
             b.beginControlFlow("if ($L == null)", field.localName);
             b.addStatement("$L = $L", field.localName, newImpl(field));
@@ -283,9 +292,10 @@ final class JsonReadEmitter {
     private static void emitImmutableSplit(
         TypeSpec.Builder type,
         ClassName codecType,
-        MessageModel model,
-        JsonSlots slots,
+        JsonMessagePlan plan,
         TypeName msgType) {
+        MessageModel model = plan.model();
+        JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         int oneofCount = slots.oneofCount();
         ClassName stateType = codecType.nestedClass(STATE_CLASS_NAME);
@@ -304,7 +314,7 @@ final class JsonReadEmitter {
         for (int i = 0; i < optionalInitChunks.size(); i++) {
             b.addStatement("_initState_$L(_s)", i);
         }
-        emitReadLoop(b, slots, ReadMode.LOCALS_SPLIT, chunks, oneofCount);
+        emitReadLoop(b, plan, ReadMode.LOCALS_SPLIT, chunks, oneofCount);
         for (int i = 0; i < collectionChunks.size(); i++) {
             b.addStatement("_fillAbsent_$L(_s)", i);
         }
@@ -315,7 +325,7 @@ final class JsonReadEmitter {
             type.addMethod(immutableInitStateChunk(i, optionalInitChunks.get(i), stateType));
         }
         for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(immutableReadChunk(i, chunks.get(i), stateType, oneofCount));
+            type.addMethod(immutableReadChunk(i, chunks.get(i), plan, stateType, oneofCount));
         }
         for (int i = 0; i < collectionChunks.size(); i++) {
             type.addMethod(immutableFillAbsentChunk(i, collectionChunks.get(i), stateType));
@@ -388,9 +398,9 @@ final class JsonReadEmitter {
     }
 
     private static MethodSpec immutableReadChunk(
-        int index, List<JsonSlots.Slot> chunk, ClassName stateType, int oneofCount) {
+        int index, List<JsonSlots.Slot> chunk, JsonMessagePlan plan, ClassName stateType, int oneofCount) {
         CodeBlock.Builder b = CodeBlock.builder();
-        emitSlotSwitch(b, chunk, ReadMode.LOCALS_SPLIT, oneofCount);
+        emitSlotSwitch(b, chunk, plan, ReadMode.LOCALS_SPLIT, oneofCount);
         return MethodSpec.methodBuilder("_readChunk_" + index)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
@@ -449,10 +459,11 @@ final class JsonReadEmitter {
 
     private static void emitReadLoop(
         CodeBlock.Builder b,
-        JsonSlots slots,
+        JsonMessagePlan plan,
         ReadMode mode,
         List<List<JsonSlots.Slot>> chunks,
         int oneofCount) {
+        JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         b.addStatement("reader.beginObject()");
         b.beginControlFlow("while (reader.nextField())");
@@ -474,7 +485,7 @@ final class JsonReadEmitter {
             if (mode == ReadMode.POJO_SPLIT || mode == ReadMode.LOCALS_SPLIT) {
                 emitChunkDispatch(b, chunks, mode, oneofCount);
             } else {
-                emitSlotSwitch(b, slots.slots(), mode, oneofCount);
+                emitSlotSwitch(b, slots.slots(), plan, mode, oneofCount);
             }
         }
 
@@ -538,11 +549,15 @@ final class JsonReadEmitter {
     }
 
     private static void emitSlotSwitch(
-        CodeBlock.Builder b, List<JsonSlots.Slot> slots, ReadMode mode, int oneofCount) {
+        CodeBlock.Builder b,
+        List<JsonSlots.Slot> slots,
+        JsonMessagePlan plan,
+        ReadMode mode,
+        int oneofCount) {
         b.beginControlFlow("switch (_slot)");
         for (JsonSlots.Slot slot : slots) {
             b.beginControlFlow("case $L ->", slot.index());
-            emitSlotDecode(b, slot, mode, oneofCount);
+            emitSlotDecode(b, slot, plan, mode, oneofCount);
             b.endControlFlow();
         }
         b.endControlFlow();
@@ -551,12 +566,22 @@ final class JsonReadEmitter {
     // ---- Per-slot decoding ----
 
     private static void emitSlotDecode(
-        CodeBlock.Builder b, JsonSlots.Slot slot, ReadMode mode, int oneofCount) {
+        CodeBlock.Builder b,
+        JsonSlots.Slot slot,
+        JsonMessagePlan plan,
+        ReadMode mode,
+        int oneofCount) {
         if (slot.isOneof()) {
-            emitOneofDecode(b, slot, mode, oneofCount);
+            emitOneofDecode(b, slot, plan, mode, oneofCount);
             return;
         }
         FieldModel field = slot.field();
+        JsonAdapterRef jsonAdapter = plan.fieldAdapter(field);
+        if (jsonAdapter != null) {
+            emitAdapterRead(b, jsonAdapter, "field " + field.name);
+            store(b, field, mode, wrapOptional(field, "_v"));
+            return;
+        }
         switch (field.kind) {
             case SCALAR -> store(b, field, mode, wrapOptional(field, readScalar(field)));
             case ENUM -> {
@@ -568,14 +593,37 @@ final class JsonReadEmitter {
             }
             case MESSAGE -> store(b, field, mode,
                 wrapOptional(field, CodeBlock.of("$L.readFrom(reader)", jsonCodecInstance(field))));
-            case REPEATED -> emitRepeatedDecode(b, field, mode);
+            case REPEATED -> emitRepeatedDecode(b, field, plan, mode);
             case MAP -> store(b, field, mode, CodeBlock.of("$L(reader)", Names.jsonMapRead(field)));
             case ONEOF -> throw new IllegalStateException("oneof field must be represented as case slots");
         }
     }
 
-    private static void emitRepeatedDecode(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
+    private static void emitRepeatedDecode(
+        CodeBlock.Builder b, FieldModel field, JsonMessagePlan plan, ReadMode mode) {
         b.addStatement("reader.beginArray()");
+        JsonAdapterRef elemAdapter = plan.elementAdapter(field);
+        if (elemAdapter != null) {
+            if (field.array) {
+                b.addStatement("$T _arr = new $T<>()",
+                    ParameterizedTypeName.get(ARRAY_LIST, boxedType(field.element)), ARRAY_LIST);
+                b.beginControlFlow("while (reader.nextElement())");
+                emitAdapterRead(b, elemAdapter, "field " + field.name);
+                b.addStatement("_arr.add(_v)");
+                b.endControlFlow();
+                b.addStatement("reader.endArray()");
+                store(b, field, mode, CodeBlock.of("_arr.toArray($T[]::new)", javaType(field.element)));
+                return;
+            }
+            b.addStatement("$T _list = $L", javaType(field), newImpl(field));
+            b.beginControlFlow("while (reader.nextElement())");
+            emitAdapterRead(b, elemAdapter, "field " + field.name);
+            b.addStatement("_list.add(_v)");
+            b.endControlFlow();
+            b.addStatement("reader.endArray()");
+            store(b, field, mode, CodeBlock.of("_list"));
+            return;
+        }
         if (field.array) {
             PrimitiveListSpec spec = PrimitiveListSpec.of(field);
             if (spec != null) {
@@ -630,9 +678,23 @@ final class JsonReadEmitter {
     }
 
     private static void emitOneofDecode(
-        CodeBlock.Builder b, JsonSlots.Slot slot, ReadMode mode, int oneofCount) {
+        CodeBlock.Builder b,
+        JsonSlots.Slot slot,
+        JsonMessagePlan plan,
+        ReadMode mode,
+        int oneofCount) {
         FieldModel field = slot.field();
         OneofCaseModel c = slot.oneofCase();
+        JsonAdapterRef caseAdapter = plan.oneofCaseAdapter(c);
+        if (caseAdapter != null) {
+            emitOneofCheckAndSet(b, slot, mode, oneofCount);
+            emitAdapterRead(b, caseAdapter, "oneof case " + c.exportName());
+            store(b, field, mode,
+                c.accessor == null
+                    ? CodeBlock.of("_v")
+                    : CodeBlock.of("new $T(_v)", oneofCaseType(c)));
+            return;
+        }
         if (c.empty()) {
             emitOneofCheckAndSet(b, slot, mode, oneofCount);
             b.addStatement("reader.beginObject()");
@@ -699,6 +761,17 @@ final class JsonReadEmitter {
     }
 
     // ---- Helpers ----
+
+    private static void emitAdapterRead(
+        CodeBlock.Builder b, JsonAdapterRef adapter, String contextLabel) {
+        ClassName adapterClass = ClassName.get(adapter.adapterType());
+        b.addStatement("$T _v = $T.INSTANCE.readFrom(reader)",
+            TypeName.get(adapter.targetType()), adapterClass);
+        b.beginControlFlow("if (_v == null)");
+        b.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION,
+            "JsonAdapter " + adapterClass.simpleName() + " returned null for " + contextLabel);
+        b.endControlFlow();
+    }
 
     private static void store(CodeBlock.Builder b, FieldModel field, ReadMode mode, CodeBlock expr) {
         switch (mode) {

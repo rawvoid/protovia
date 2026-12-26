@@ -49,7 +49,7 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCod
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.wireBoxedType;
 
 /**
- * Emits private helper methods (ASCII constant encoding, enum conversion, map read/write,
+ * Emits private helper methods (ASCII/UTF-8 constant encoding, enum conversion, map read/write,
  * and UTF-8 string key comparison) for a generated {@code XxxJsonCodec}.
  *
  * @author Rawvoid
@@ -64,11 +64,15 @@ final class JsonHelperEmitter {
      *
      * @param type      target codec class builder
      * @param codecType generated codec class name
-     * @param slots     precomputed JSON slots and feature flags
+     * @param plan      precomputed JSON plan containing slots and resolved adapter bindings
      */
-    static void emit(TypeSpec.Builder type, ClassName codecType, JsonSlots slots) {
+    static void emit(TypeSpec.Builder type, ClassName codecType, JsonMessagePlan plan) {
+        JsonSlots slots = plan.slots();
         if (slots.hasAnyAsciiConstants()) {
             type.addMethod(buildAsciiHelper());
+        }
+        if (slots.hasAnyUtf8Constants()) {
+            type.addMethod(buildUtf8Helper());
         }
         for (EnumModel enumModel : slots.uniqueEnums()) {
             type.addMethod(buildEnumNumberOf(enumModel));
@@ -77,8 +81,8 @@ final class JsonHelperEmitter {
             type.addMethod(buildEnumJsonRead(enumModel));
         }
         for (FieldModel field : slots.mapFields()) {
-            type.addMethod(buildMapWrite(codecType, field));
-            type.addMethod(buildMapRead(field));
+            type.addMethod(buildMapWrite(field, plan, codecType));
+            type.addMethod(buildMapRead(field, plan));
         }
         if (slots.hasStringKeyMap()) {
             type.addMethod(buildCompareUtf8());
@@ -91,6 +95,15 @@ final class JsonHelperEmitter {
             .returns(ArrayTypeName.of(TypeName.BYTE))
             .addParameter(String.class, "s")
             .addStatement("return s.getBytes($T.US_ASCII)", STANDARD_CHARSETS)
+            .build();
+    }
+
+    private static MethodSpec buildUtf8Helper() {
+        return MethodSpec.methodBuilder("_utf8")
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+            .returns(ArrayTypeName.of(TypeName.BYTE))
+            .addParameter(String.class, "s")
+            .addStatement("return s.getBytes($T.UTF_8)", STANDARD_CHARSETS)
             .build();
     }
 
@@ -205,16 +218,16 @@ final class JsonHelperEmitter {
             .build();
     }
 
-    private static MethodSpec buildMapWrite(ClassName codecType, FieldModel field) {
+    private static MethodSpec buildMapWrite(FieldModel field, JsonMessagePlan plan, ClassName codecType) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("writer.beginObject()");
         if (field.deterministic) {
-            emitSortedMapWrite(body, codecType, field);
+            emitSortedMapWrite(body, field, plan, codecType);
         } else {
             body.beginControlFlow("if (writer.options().sortingMapKeys())");
-            emitSortedMapWrite(body, codecType, field);
+            emitSortedMapWrite(body, field, plan, codecType);
             body.nextControlFlow("else");
-            emitUnsortedMapWrite(body, field);
+            emitUnsortedMapWrite(body, field, plan);
             body.endControlFlow();
         }
         body.addStatement("writer.endObject()");
@@ -227,40 +240,60 @@ final class JsonHelperEmitter {
             .build();
     }
 
-    private static void emitSortedMapWrite(CodeBlock.Builder body, ClassName codecType, FieldModel field) {
+    private static void emitSortedMapWrite(
+        CodeBlock.Builder body, FieldModel field, JsonMessagePlan plan, ClassName codecType) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
-        CodeBlock comparator = mapKeyComparator(codecType, mapKey.protoType);
+        JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
+        JsonAdapterRef valAdapter = plan.mapValueAdapter(field);
         TypeName boxedVal = boxedType(mapValue);
 
-        if (mapKey.adapterType != null) {
+        if (keyAdapter != null) {
             TypeName entryType = ParameterizedTypeName.get(
-                PROTO_MAPS_KEYED_ENTRY, wireBoxedType(mapKey), boxedVal);
-            body.addStatement("$T _entries = $T.sortedAdaptedEntries(map, _k -> $L.toWire(_k), $L)",
-                ArrayTypeName.of(entryType), PROTO_MAPS, adapterInstance(mapKey), comparator);
+                PROTO_MAPS_KEYED_ENTRY, ClassName.get(String.class), boxedVal);
+            body.addStatement(
+                "$T _entries = $T.sortedAdaptedEntries(map, _k -> $T.INSTANCE.toJsonString(_k), $T::_compareUtf8)",
+                ArrayTypeName.of(entryType),
+                PROTO_MAPS,
+                ClassName.get(keyAdapter.adapterType()),
+                codecType);
             body.beginControlFlow("for ($T _e : _entries)", entryType);
-            emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_e.wireKey()"));
-            emitWriteMapValue(body, field, "_e.value()");
+            body.addStatement("writer.writeFieldName(_e.wireKey())");
+            emitWriteMapValue(body, field, "_e.value()", valAdapter);
             body.endControlFlow();
         } else {
-            TypeName entryType = ParameterizedTypeName.get(MAP_ENTRY, boxedType(mapKey), boxedVal);
-            body.addStatement("$T _entries = $T.sortedEntriesArray(map, $L)",
-                ArrayTypeName.of(entryType), PROTO_MAPS, comparator);
-            body.beginControlFlow("for ($T _e : _entries)", entryType);
-            body.addStatement("$T _v = _e.getValue()", boxedVal);
-            body.beginControlFlow("if (_v == null)");
-            body.addStatement("throw $T.encodeError($S)",
-                PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
-            body.endControlFlow();
-            emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_e.getKey()"));
-            emitWriteMapValue(body, field, "_v");
-            body.endControlFlow();
+            CodeBlock comparator = mapKeyComparator(codecType, mapKey.protoType);
+            if (mapKey.adapterType != null) {
+                TypeName entryType = ParameterizedTypeName.get(
+                    PROTO_MAPS_KEYED_ENTRY, wireBoxedType(mapKey), boxedVal);
+                body.addStatement("$T _entries = $T.sortedAdaptedEntries(map, _k -> $L.toWire(_k), $L)",
+                    ArrayTypeName.of(entryType), PROTO_MAPS, adapterInstance(mapKey), comparator);
+                body.beginControlFlow("for ($T _e : _entries)", entryType);
+                emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_e.wireKey()"));
+                emitWriteMapValue(body, field, "_e.value()", valAdapter);
+                body.endControlFlow();
+            } else {
+                TypeName entryType = ParameterizedTypeName.get(MAP_ENTRY, boxedType(mapKey), boxedVal);
+                body.addStatement("$T _entries = $T.sortedEntriesArray(map, $L)",
+                    ArrayTypeName.of(entryType), PROTO_MAPS, comparator);
+                body.beginControlFlow("for ($T _e : _entries)", entryType);
+                body.addStatement("$T _v = _e.getValue()", boxedVal);
+                body.beginControlFlow("if (_v == null)");
+                body.addStatement("throw $T.encodeError($S)",
+                    PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
+                body.endControlFlow();
+                emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_e.getKey()"));
+                emitWriteMapValue(body, field, "_v", valAdapter);
+                body.endControlFlow();
+            }
         }
     }
 
-    private static void emitUnsortedMapWrite(CodeBlock.Builder body, FieldModel field) {
+    private static void emitUnsortedMapWrite(CodeBlock.Builder body, FieldModel field, JsonMessagePlan plan) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
+        JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
+        JsonAdapterRef valAdapter = plan.mapValueAdapter(field);
         TypeName boxedKey = boxedType(mapKey);
         TypeName boxedVal = boxedType(mapValue);
         TypeName entryType = ParameterizedTypeName.get(MAP_ENTRY, boxedKey, boxedVal);
@@ -272,7 +305,16 @@ final class JsonHelperEmitter {
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        if (mapKey.adapterType != null) {
+        if (keyAdapter != null) {
+            body.addStatement("$T _kw = $T.INSTANCE.toJsonString(_k)",
+                String.class, ClassName.get(keyAdapter.adapterType()));
+            body.beginControlFlow("if (_kw == null)");
+            body.addStatement("throw $T.encodeError($S)",
+                PROTO_EXCEPTION,
+                keyAdapter.adapterType().getQualifiedName() + ".toJsonString returned null for field " + field.name);
+            body.endControlFlow();
+            body.addStatement("writer.writeFieldName(_kw)");
+        } else if (mapKey.adapterType != null) {
             body.addStatement("$T _kw = $L.toWire(_k)", wireBoxedType(mapKey), adapterInstance(mapKey));
             body.beginControlFlow("if (_kw == null)");
             body.addStatement("throw $T.encodeError($S)",
@@ -282,7 +324,7 @@ final class JsonHelperEmitter {
         } else {
             emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_k"));
         }
-        emitWriteMapValue(body, field, "_v");
+        emitWriteMapValue(body, field, "_v", valAdapter);
         body.endControlFlow();
     }
 
@@ -311,7 +353,13 @@ final class JsonHelperEmitter {
         body.addStatement("writer.$L($L)", method, keyExpr);
     }
 
-    private static void emitWriteMapValue(CodeBlock.Builder body, FieldModel field, String valueExpr) {
+    private static void emitWriteMapValue(
+        CodeBlock.Builder body, FieldModel field, String valueExpr, JsonAdapterRef valAdapter) {
+        if (valAdapter != null) {
+            body.addStatement("$T.INSTANCE.writeTo(writer, $L)",
+                ClassName.get(valAdapter.adapterType()), valueExpr);
+            return;
+        }
         FieldModel mapValue = field.mapValue;
         if (mapValue.adapterType != null) {
             body.addStatement("$T _vw = $L.toWire($L)",
@@ -330,24 +378,37 @@ final class JsonHelperEmitter {
         }
     }
 
-    private static MethodSpec buildMapRead(FieldModel field) {
+    private static MethodSpec buildMapRead(FieldModel field, JsonMessagePlan plan) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
+        JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
+        JsonAdapterRef valAdapter = plan.mapValueAdapter(field);
+        boolean unadaptedEnum = valAdapter == null && mapValue.kind == FieldKind.ENUM;
         TypeName boxedKey = boxedType(mapKey);
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("$T _map = $L", javaType(field), JsonGenTypes.newImpl(field));
-        if (mapValue.kind == FieldKind.ENUM) {
+        if (unadaptedEnum) {
             body.addStatement("$T<$T> _skipped = null", SET, boxedKey);
         }
         body.addStatement("reader.beginObject()");
         body.beginControlFlow("while (reader.nextField())");
-        CodeBlock keyRead = readMapKeyExpr(mapKey.protoType);
-        if (mapKey.adapterType != null) {
-            body.addStatement("$T _k = $L.fromWire($L)", boxedKey, adapterInstance(mapKey), keyRead);
+        if (keyAdapter != null) {
+            body.addStatement("$T _k = $T.INSTANCE.fromJsonString(reader.fieldName())",
+                boxedKey, ClassName.get(keyAdapter.adapterType()));
+            body.beginControlFlow("if (_k == null)");
+            body.addStatement("throw $T.wireFormat($S)",
+                PROTO_EXCEPTION,
+                keyAdapter.adapterType().getQualifiedName() + ".fromJsonString returned null for field " + field.name);
+            body.endControlFlow();
         } else {
-            body.addStatement("$T _k = $L", boxedKey, keyRead);
+            CodeBlock keyRead = readMapKeyExpr(mapKey.protoType);
+            if (mapKey.adapterType != null) {
+                body.addStatement("$T _k = $L.fromWire($L)", boxedKey, adapterInstance(mapKey), keyRead);
+            } else {
+                body.addStatement("$T _k = $L", boxedKey, keyRead);
+            }
         }
-        if (mapValue.kind == FieldKind.ENUM) {
+        if (unadaptedEnum) {
             EnumModel enumModel = mapValue.enumModel;
             body.addStatement("$T _v = $L(reader)", enumType(enumModel), Names.enumJsonRead(enumModel));
             if (enumModel.unrecognized != null) {
@@ -369,7 +430,7 @@ final class JsonHelperEmitter {
             body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
         } else {
-            emitReadNonEnumMapValue(body, mapValue);
+            emitReadNonEnumMapValue(body, field, mapValue, valAdapter);
             body.beginControlFlow("if (_map.put(_k, _v) != null)");
             body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
@@ -397,7 +458,18 @@ final class JsonHelperEmitter {
         };
     }
 
-    private static void emitReadNonEnumMapValue(CodeBlock.Builder body, FieldModel mapValue) {
+    private static void emitReadNonEnumMapValue(
+        CodeBlock.Builder body, FieldModel field, FieldModel mapValue, JsonAdapterRef valAdapter) {
+        if (valAdapter != null) {
+            body.addStatement("$T _v = $T.INSTANCE.readFrom(reader)",
+                TypeName.get(valAdapter.targetType()), ClassName.get(valAdapter.adapterType()));
+            body.beginControlFlow("if (_v == null)");
+            body.addStatement("throw $T.wireFormat($S)",
+                PROTO_EXCEPTION,
+                valAdapter.adapterType().getQualifiedName() + ".readFrom returned null for field " + field.name);
+            body.endControlFlow();
+            return;
+        }
         TypeName boxedVal = boxedType(mapValue);
         if (mapValue.adapterType != null) {
             body.addStatement("$T _v = $L.fromWire($L)",
