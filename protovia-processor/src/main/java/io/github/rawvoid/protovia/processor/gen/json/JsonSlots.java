@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.defaultValue;
@@ -56,15 +57,32 @@ final class JsonSlots {
 
     private static final int FNV1A_OFFSET_BASIS = 0x811c9dc5;
     private static final int FNV1A_PRIME = 0x01000193;
+    private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
 
     private final List<Slot> slots;
     private final List<HashBucket> hashBuckets;
     private final int oneofCount;
     private final boolean hasStringKeyMap;
+    private final boolean hasAnyAsciiConstants;
+    private final boolean hasAnyUtf8Constants;
     private final List<EnumModel> uniqueEnums;
     private final List<FieldModel> mapFields;
+    private final Set<Integer> adaptedFieldNumbers;
+    private final Set<Integer> adaptedElementNumbers;
+    private final Set<Integer> adaptedOneofCaseNumbers;
 
-    JsonSlots(MessageModel model) {
+    JsonSlots(
+        MessageModel model,
+        Map<Integer, String> customJsonNames,
+        Set<Integer> adaptedFieldNumbers,
+        Set<Integer> adaptedElementNumbers,
+        Set<Integer> adaptedMapKeyNumbers,
+        Set<Integer> adaptedMapValueNumbers,
+        Set<Integer> adaptedOneofCaseNumbers) {
+        this.adaptedFieldNumbers = Set.copyOf(adaptedFieldNumbers);
+        this.adaptedElementNumbers = Set.copyOf(adaptedElementNumbers);
+        this.adaptedOneofCaseNumbers = Set.copyOf(adaptedOneofCaseNumbers);
+
         List<Slot> builtSlots = new ArrayList<>();
         Map<String, EnumModel> enums = new LinkedHashMap<>();
         List<FieldModel> maps = new ArrayList<>();
@@ -88,13 +106,19 @@ final class JsonSlots {
                         fnv1a32(jsonName),
                         fnv1a32(protoName));
                     builtSlots.add(slot);
-                    if (c.payload != null && c.payload.kind == FieldKind.ENUM && c.payload.enumModel != null) {
+                    if (!this.adaptedOneofCaseNumbers.contains(c.number)
+                        && c.payload != null
+                        && c.payload.kind == FieldKind.ENUM
+                        && c.payload.enumModel != null) {
                         recordEnum(enums, c.payload.enumModel);
                     }
                 }
             } else {
                 String protoName = field.exportName();
-                String jsonName = ProtoIdent.toJsonName(protoName);
+                String custom = customJsonNames.get(field.number);
+                String jsonName = (custom != null && !custom.isEmpty())
+                    ? custom
+                    : ProtoIdent.toJsonName(protoName);
                 Slot slot = new Slot(
                     builtSlots.size(),
                     field.number,
@@ -108,22 +132,27 @@ final class JsonSlots {
                 builtSlots.add(slot);
                 switch (field.kind) {
                     case ENUM -> {
-                        if (field.enumModel != null) {
+                        if (!this.adaptedFieldNumbers.contains(field.number) && field.enumModel != null) {
                             recordEnum(enums, field.enumModel);
                         }
                     }
                     case REPEATED -> {
-                        if (field.element != null && field.element.kind == FieldKind.ENUM
+                        if (!this.adaptedElementNumbers.contains(field.number)
+                            && field.element != null
+                            && field.element.kind == FieldKind.ENUM
                             && field.element.enumModel != null) {
                             recordEnum(enums, field.element.enumModel);
                         }
                     }
                     case MAP -> {
                         maps.add(field);
-                        if (field.mapKey != null && field.mapKey.protoType == ProtoType.STRING) {
+                        if ((field.mapKey != null && field.mapKey.protoType == ProtoType.STRING)
+                            || adaptedMapKeyNumbers.contains(field.number)) {
                             stringKeyMap = true;
                         }
-                        if (field.mapValue != null && field.mapValue.kind == FieldKind.ENUM
+                        if (!adaptedMapValueNumbers.contains(field.number)
+                            && field.mapValue != null
+                            && field.mapValue.kind == FieldKind.ENUM
                             && field.mapValue.enumModel != null) {
                             recordEnum(enums, field.mapValue.enumModel);
                         }
@@ -140,10 +169,59 @@ final class JsonSlots {
         this.hasStringKeyMap = stringKeyMap;
         this.uniqueEnums = List.copyOf(enums.values());
         this.mapFields = List.copyOf(maps);
+
+        boolean anyAscii = false;
+        boolean anyUtf8 = false;
+        for (Slot slot : this.slots) {
+            if (isAscii(slot.keyJsonLiteral())) {
+                anyAscii = true;
+            } else {
+                anyUtf8 = true;
+            }
+            if (isAscii(slot.jsonName())) {
+                anyAscii = true;
+            } else {
+                anyUtf8 = true;
+            }
+            if (slot.hasDistinctProtoName()) {
+                if (isAscii(slot.keyProtoLiteral())) {
+                    anyAscii = true;
+                } else {
+                    anyUtf8 = true;
+                }
+                if (isAscii(slot.protoName())) {
+                    anyAscii = true;
+                } else {
+                    anyUtf8 = true;
+                }
+            }
+        }
+        for (EnumModel enumModel : this.uniqueEnums) {
+            if (!enumModel.constants.isEmpty()) {
+                anyAscii = true;
+                break;
+            }
+        }
+        this.hasAnyAsciiConstants = anyAscii;
+        this.hasAnyUtf8Constants = anyUtf8;
     }
 
-    static JsonSlots of(MessageModel model) {
-        return new JsonSlots(model);
+    static JsonSlots of(
+        MessageModel model,
+        Map<Integer, String> customJsonNames,
+        Set<Integer> adaptedFieldNumbers,
+        Set<Integer> adaptedElementNumbers,
+        Set<Integer> adaptedMapKeyNumbers,
+        Set<Integer> adaptedMapValueNumbers,
+        Set<Integer> adaptedOneofCaseNumbers) {
+        return new JsonSlots(
+            model,
+            customJsonNames,
+            adaptedFieldNumbers,
+            adaptedElementNumbers,
+            adaptedMapKeyNumbers,
+            adaptedMapValueNumbers,
+            adaptedOneofCaseNumbers);
     }
 
     private static void recordEnum(Map<String, EnumModel> enums, EnumModel enumModel) {
@@ -216,6 +294,55 @@ final class JsonSlots {
         return h;
     }
 
+    /**
+     * Returns {@code true} iff every UTF-16 code unit in {@code s} is US-ASCII ({@code < 0x80}).
+     */
+    static boolean isAscii(String s) {
+        for (int i = 0, len = s.length(); i < len; i++) {
+            if (s.charAt(i) >= 0x80) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Escapes {@code s} as JSON string content per RFC 8259 (without surrounding quotes).
+     */
+    static String escapeJsonString(String s) {
+        int len = s.length();
+        StringBuilder sb = null;
+        int last = 0;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            String esc = switch (c) {
+                case '"' -> "\\\"";
+                case '\\' -> "\\\\";
+                case '\b' -> "\\b";
+                case '\f' -> "\\f";
+                case '\n' -> "\\n";
+                case '\r' -> "\\r";
+                case '\t' -> "\\t";
+                default -> c < 0x20 ? unicodeEscape(c) : null;
+            };
+            if (esc != null) {
+                if (sb == null) {
+                    sb = new StringBuilder(len + 8);
+                }
+                sb.append(s, last, i).append(esc);
+                last = i + 1;
+            }
+        }
+        if (sb == null) {
+            return s;
+        }
+        return sb.append(s, last, len).toString();
+    }
+
+    private static String unicodeEscape(char c) {
+        return "\\u00" + HEX_DIGITS[(c >>> 4) & 0xF] + HEX_DIGITS[c & 0xF];
+    }
+
     List<Slot> slots() {
         return slots;
     }
@@ -228,16 +355,16 @@ final class JsonSlots {
         return oneofCount;
     }
 
-    boolean hasEnum() {
-        return !uniqueEnums.isEmpty();
-    }
-
     boolean hasStringKeyMap() {
         return hasStringKeyMap;
     }
 
     boolean hasAnyAsciiConstants() {
-        return !slots.isEmpty() || hasEnum();
+        return hasAnyAsciiConstants;
+    }
+
+    boolean hasAnyUtf8Constants() {
+        return hasAnyUtf8Constants;
     }
 
     List<EnumModel> uniqueEnums() {
@@ -248,7 +375,7 @@ final class JsonSlots {
         return mapFields;
     }
 
-    static boolean shouldSplitWrite(MessageModel model) {
+    boolean shouldSplitWrite(MessageModel model) {
         int units = 0;
         for (FieldModel field : model.fields) {
             units += fieldUnits(field);
@@ -259,7 +386,7 @@ final class JsonSlots {
         return false;
     }
 
-    static boolean shouldSplitRead(MessageModel model) {
+    boolean shouldSplitRead(MessageModel model) {
         if (shouldSplitWrite(model)) {
             return true;
         }
@@ -269,7 +396,7 @@ final class JsonSlots {
         return countSlots(model) > SPLIT_THRESHOLD;
     }
 
-    static List<List<FieldModel>> chunkFields(List<FieldModel> fields) {
+    List<List<FieldModel>> chunkFields(List<FieldModel> fields) {
         List<List<FieldModel>> chunks = new ArrayList<>();
         List<FieldModel> current = new ArrayList<>();
         int currentUnits = 0;
@@ -301,12 +428,14 @@ final class JsonSlots {
         return chunks;
     }
 
-    private static int fieldUnits(FieldModel field) {
+    private int fieldUnits(FieldModel field) {
         return switch (field.kind) {
             case ONEOF -> {
                 int units = 0;
                 for (OneofCaseModel c : field.oneofCases) {
-                    units += (c.payload != null && c.payload.kind == FieldKind.ENUM) ? 2 : 1;
+                    boolean heavy = adaptedOneofCaseNumbers.contains(c.number)
+                        || (c.payload != null && c.payload.kind == FieldKind.ENUM);
+                    units += heavy ? 2 : 1;
                 }
                 yield Math.max(1, units);
             }
@@ -314,11 +443,14 @@ final class JsonSlots {
                 PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
                 boolean dualLoop = spec != null && !field.array
                     && !javaType(field).equals(primitiveListType(spec));
-                boolean adapted = field.element != null && field.element.adapterType != null;
+                boolean adapted = adaptedElementNumbers.contains(field.number)
+                    || (field.element != null && field.element.adapterType != null);
                 yield (dualLoop || adapted) ? 3 : 2;
             }
-            case SCALAR -> (!field.optional && !field.javaOptional && field.adapterType != null) ? 2 : 1;
-            case ENUM, MAP, MESSAGE -> 1;
+            case SCALAR -> (adaptedFieldNumbers.contains(field.number)
+                || (!field.optional && !field.javaOptional && field.adapterType != null)) ? 2 : 1;
+            case ENUM, MESSAGE -> adaptedFieldNumbers.contains(field.number) ? 2 : 1;
+            case MAP -> 1;
         };
     }
 
@@ -440,7 +572,7 @@ final class JsonSlots {
         }
 
         String keyJsonLiteral() {
-            return "\"" + jsonName + "\":";
+            return "\"" + escapeJsonString(jsonName) + "\":";
         }
 
         String keyProtoLiteral() {
