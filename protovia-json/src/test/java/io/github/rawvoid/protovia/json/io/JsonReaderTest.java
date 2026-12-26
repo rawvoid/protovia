@@ -22,21 +22,18 @@ import io.github.rawvoid.protovia.json.JsonOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests for RFC 8259 grammar, streaming container handling, pretty printing,
- * raw writers, limits, Any SPI, mark/rewind, and protocol misuse guards in
- * {@link JsonReader} and {@link JsonWriter}.
+ * Tests for RFC 8259 grammar, streaming container handling, limits,
+ * mark/rewind, {@code @type} scoping, and protocol misuse guards in
+ * {@link JsonReader}.
  *
  * @author Rawvoid
  */
-class JsonReaderWriterTest {
+class JsonReaderTest {
 
     // ---- 1. RFC 8259 grammar ----
 
@@ -315,7 +312,7 @@ class JsonReaderWriterTest {
     }
 
     @Test
-    void readerArraySliceRespectsOffsetAndLength() {
+    void arraySliceRespectsOffsetAndLength() {
         byte[] backing = utf8("GARBAGE  [1, \"hi\"]  GARBAGE");
         int offset = 9;
         int length = 9;
@@ -339,133 +336,11 @@ class JsonReaderWriterTest {
         });
     }
 
-    // ---- 2. Pretty print & raw writers ----
+    // ---- 2. Limits & security ----
 
     @Test
-    void prettyPrintFormattingAndRawWriters() throws IOException {
-        JsonOptions pretty = JsonOptions.builder().prettyPrint(true).build();
-        JsonWriter w = JsonWriter.of(pretty);
-        w.beginObject();
-        w.writeRawFieldName(utf8("\"raw\":"));
-        w.beginObject();
-        w.writeFieldName("nested");
-        w.beginArray();
-        w.writeInt32(1);
-        w.writeRawQuotedAscii(utf8("\"ENUM_A\""));
-        w.beginObject();
-        w.endObject();
-        w.beginArray();
-        w.endArray();
-        w.endArray();
-        w.endObject();
-        w.writeFieldName("emptyObj");
-        w.beginObject();
-        w.endObject();
-        w.writeFieldNameInt32(-7);
-        w.writeInt32(1);
-        w.writeFieldNameUInt32(-1);
-        w.writeInt32(2);
-        w.writeFieldNameInt64(Long.MIN_VALUE);
-        w.writeInt32(3);
-        w.writeFieldNameUInt64(-1L);
-        w.writeInt32(4);
-        w.writeFieldNameBool(true);
-        w.writeBool(false);
-        w.endObject();
-
-        String expected = """
-            {
-              "raw": {
-                "nested": [
-                  1,
-                  "ENUM_A",
-                  {},
-                  []
-                ]
-              },
-              "emptyObj": {},
-              "-7": 1,
-              "4294967295": 2,
-              "-9223372036854775808": 3,
-              "18446744073709551615": 4,
-              "true": false
-            }""";
-        assertEquals(expected, w.toJsonString());
-        assertEquals(utf8(expected).length, w.size());
-        assertSame(pretty, w.options());
-        assertEquals(0, w.depth());
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        w.writeTo(baos);
-        assertArrayEquals(utf8(expected), baos.toByteArray());
-
-        // Compact mode with the same raw/typed field name writers.
-        JsonWriter compact = JsonWriter.of();
-        compact.beginObject();
-        compact.writeRawFieldName(utf8("\"raw\":"));
-        compact.writeRawQuotedAscii(utf8("\"OK\""));
-        compact.writeFieldNameInt32(-7);
-        compact.writeInt32(1);
-        compact.writeFieldNameUInt32(-1);
-        compact.writeInt32(2);
-        compact.writeFieldNameInt64(Long.MIN_VALUE);
-        compact.writeInt32(3);
-        compact.writeFieldNameUInt64(-1L);
-        compact.writeInt32(4);
-        compact.writeFieldNameBool(false);
-        compact.writeBool(true);
-        compact.endObject();
-        assertEquals(
-            "{\"raw\":\"OK\",\"-7\":1,\"4294967295\":2,\"-9223372036854775808\":3,\"18446744073709551615\":4,\"false\":true}",
-            compact.toJsonString());
-
-        // Pretty-print empty root object and array remain compact {} / [].
-        JsonWriter emptyPrettyObj = JsonWriter.of(pretty);
-        emptyPrettyObj.beginObject();
-        emptyPrettyObj.endObject();
-        assertEquals("{}", emptyPrettyObj.toJsonString());
-
-        JsonWriter emptyPrettyArr = JsonWriter.of(pretty);
-        emptyPrettyArr.beginArray();
-        emptyPrettyArr.endArray();
-        assertEquals("[]", emptyPrettyArr.toJsonString());
-    }
-
-    // ---- 3. Limits, security & Any SPI ----
-
-    @Test
-    void maxMessageSizeEnforcedOnWriterAndReader() {
+    void maxMessageSizeEnforced() {
         JsonOptions limit5 = JsonOptions.builder().limits(5, 10).build();
-
-        // Exact fit on JsonWriter succeeds ("abc" -> 5 bytes).
-        JsonWriter wOk = JsonWriter.of(limit5);
-        wOk.writeString("abc");
-        assertEquals("\"abc\"", wOk.toJsonString());
-
-        // +1 byte fails with LIMIT_EXCEEDED.
-        assertLimitExceeded(() -> JsonWriter.of(limit5).writeString("abcd"));
-        // Escape expansion fails ("\"\\n\"" is 4 bytes, "\"\\n\\n\"" is 6 bytes > 5).
-        JsonWriter wEsc = JsonWriter.of(limit5);
-        wEsc.writeString("\n");
-        assertEquals("\"\\n\"", wEsc.toJsonString());
-        assertLimitExceeded(() -> JsonWriter.of(limit5).writeString("\n\n"));
-        // UTF-8 expansion fails ("\"中\"" is 5 bytes, "\"中a\"" is 6 bytes > 5).
-        JsonWriter wUtf8 = JsonWriter.of(limit5);
-        wUtf8.writeString("中");
-        assertEquals("\"中\"", wUtf8.toJsonString());
-        assertLimitExceeded(() -> JsonWriter.of(limit5).writeString("中a"));
-
-        // Base64 size limit guard (6 bytes -> 8 b64 + 2 quotes = 10; 7 bytes -> 12 + 2 = 14).
-        JsonOptions limit10 = JsonOptions.builder().limits(10, 10).build();
-        JsonWriter wB64 = JsonWriter.of(limit10);
-        wB64.writeBytes(new byte[6]);
-        assertEquals(10, wB64.size());
-        assertLimitExceeded(() -> JsonWriter.of(limit10).writeBytes(new byte[7]));
-
-        ByteBuffer direct7 = ByteBuffer.allocateDirect(7);
-        assertLimitExceeded(() -> JsonWriter.of(limit10).writeBytes(direct7));
-        assertEquals(0, direct7.position());
-        assertEquals(7, direct7.limit());
 
         // JsonReader.of(String, options) checks char length AND multi-byte UTF-8 expansion.
         assertLimitExceeded(() -> JsonReader.of("123456", limit5));
@@ -482,24 +357,6 @@ class JsonReaderWriterTest {
     @Test
     void maxDepthAndDeepIterativeSkipValue() {
         JsonOptions depth3 = JsonOptions.builder().limits(1024, 3).build();
-
-        JsonWriter wOk = JsonWriter.of(depth3);
-        wOk.beginArray();
-        wOk.beginObject();
-        wOk.writeFieldName("a");
-        wOk.beginArray();
-        wOk.endArray();
-        wOk.endObject();
-        wOk.endArray();
-        assertEquals("[{\"a\":[]}]", wOk.toJsonString());
-
-        assertLimitExceeded(() -> {
-            JsonWriter w = JsonWriter.of(depth3);
-            w.beginArray();
-            w.beginArray();
-            w.beginArray();
-            w.beginArray();
-        });
 
         JsonReader rOk = JsonReader.of("[{\"a\":[]}]", depth3);
         rOk.beginArray();
@@ -561,135 +418,15 @@ class JsonReaderWriterTest {
         ProtoLimits limits = ProtoLimits.of(1024, Integer.MAX_VALUE);
         JsonOptions opts = JsonOptions.builder().limits(limits).build();
 
-        JsonWriter w = JsonWriter.of(opts);
-        w.beginObject();
-        w.writeFieldName("a");
-        w.writeInt32(42);
-        w.endObject();
-
-        JsonReader r = JsonReader.of(w.toUtf8Bytes(), opts);
+        JsonReader r = JsonReader.of(utf8("{\"a\":42}"), opts);
         r.skipValue();
         r.ensureEnd();
     }
 
-    @Test
-    void writerAnyObjectSpi() {
-        // Empty delegate compact.
-        JsonWriter w1 = JsonWriter.of();
-        w1.beginAnyObject("type.googleapis.com/Empty");
-        w1.beginObject();
-        w1.endObject();
-        w1.endAnyObject();
-        assertEquals("{\"@type\":\"type.googleapis.com/Empty\"}", w1.toJsonString());
-
-        // Non-empty delegate compact.
-        JsonWriter w2 = JsonWriter.of();
-        w2.beginAnyObject("type.googleapis.com/Foo");
-        w2.beginObject();
-        w2.writeFieldName("x");
-        w2.writeInt32(7);
-        w2.endObject();
-        w2.endAnyObject();
-        assertEquals("{\"@type\":\"type.googleapis.com/Foo\",\"x\":7}", w2.toJsonString());
-
-        // Pretty print empty and non-empty Any.
-        JsonOptions pretty = JsonOptions.builder().prettyPrint(true).build();
-        JsonWriter w3 = JsonWriter.of(pretty);
-        w3.beginAnyObject("type.googleapis.com/Empty");
-        w3.beginObject();
-        w3.endObject();
-        w3.endAnyObject();
-        assertEquals("{\n  \"@type\": \"type.googleapis.com/Empty\"\n}", w3.toJsonString());
-
-        JsonWriter w4 = JsonWriter.of(pretty);
-        w4.beginAnyObject("type.googleapis.com/Foo");
-        w4.beginObject();
-        w4.writeFieldName("x");
-        w4.writeInt32(7);
-        w4.endObject();
-        w4.endAnyObject();
-        assertEquals("{\n  \"@type\": \"type.googleapis.com/Foo\",\n  \"x\": 7\n}", w4.toJsonString());
-
-        // beginAnyObject inside an array (compact and pretty-printed).
-        JsonWriter wArrCompact = JsonWriter.of();
-        wArrCompact.beginArray();
-        wArrCompact.beginAnyObject("type.googleapis.com/First");
-        wArrCompact.beginObject();
-        wArrCompact.writeFieldName("a");
-        wArrCompact.writeInt32(1);
-        wArrCompact.endObject();
-        wArrCompact.endAnyObject();
-        wArrCompact.beginAnyObject("type.googleapis.com/Empty");
-        wArrCompact.beginObject();
-        wArrCompact.endObject();
-        wArrCompact.endAnyObject();
-        wArrCompact.writeInt32(42);
-        wArrCompact.endArray();
-        assertEquals(
-            "[{\"@type\":\"type.googleapis.com/First\",\"a\":1},{\"@type\":\"type.googleapis.com/Empty\"},42]",
-            wArrCompact.toJsonString());
-
-        JsonWriter wArrPretty = JsonWriter.of(pretty);
-        wArrPretty.beginArray();
-        wArrPretty.beginAnyObject("type.googleapis.com/First");
-        wArrPretty.beginObject();
-        wArrPretty.writeFieldName("a");
-        wArrPretty.writeInt32(1);
-        wArrPretty.endObject();
-        wArrPretty.endAnyObject();
-        wArrPretty.beginAnyObject("type.googleapis.com/Empty");
-        wArrPretty.beginObject();
-        wArrPretty.endObject();
-        wArrPretty.endAnyObject();
-        wArrPretty.endArray();
-        assertEquals("""
-            [
-              {
-                "@type": "type.googleapis.com/First",
-                "a": 1
-              },
-              {
-                "@type": "type.googleapis.com/Empty"
-              }
-            ]""", wArrPretty.toJsonString());
-
-        // Unconsumed beginAnyObject throws ENCODE_ERROR on endAnyObject or non-object value.
-        assertEncodeError(() -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/Foo");
-            w.endAnyObject();
-        });
-        assertEncodeError(() -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/Foo");
-            w.writeInt32(1);
-        });
-        assertEncodeError(() -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/Foo");
-            w.beginArray();
-        });
-        assertEncodeError(() -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/\uD800");
-            w.beginObject();
-        });
-
-        // Misuse throws IllegalStateException.
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/A");
-            w.beginAnyObject("type.googleapis.com/B");
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginAnyObject("type.googleapis.com/A");
-            w.toJsonString();
-        });
-    }
+    // ---- 3. Mark/rewind, @type scoping & protocol guards ----
 
     @Test
-    void readerMarkRewindAndIgnoreAtTypeScoping() {
+    void markRewindAndIgnoreAtTypeScoping() {
         // Mid-object mark and rewind.
         JsonReader r = JsonReader.of("{\"a\":1,\"@type\":\"type.googleapis.com/Outer\",\"b\":{\"@type\":\"inner\"}}");
         r.beginObject();
@@ -1101,64 +838,6 @@ class JsonReaderWriterTest {
 
     @Test
     void protocolMisuseThrowsIllegalStateException() {
-        // JsonWriter misuse.
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.writeInt32(1);
-            w.writeInt32(2);
-        });
-        assertThrows(IllegalStateException.class, () -> JsonWriter.of().writeFieldName("a"));
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginArray();
-            w.writeFieldName("a");
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginObject();
-            w.writeFieldName("a");
-            w.writeFieldName("b");
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginObject();
-            w.writeInt32(1);
-        });
-        assertThrows(IllegalStateException.class, () -> JsonWriter.of().endObject());
-        assertThrows(IllegalStateException.class, () -> JsonWriter.of().endArray());
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginObject();
-            w.endArray();
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginArray();
-            w.endObject();
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginObject();
-            w.writeFieldName("a");
-            w.endObject();
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginObject();
-            w.toJsonString();
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginArray();
-            w.toUtf8Bytes();
-        });
-        assertThrows(IllegalStateException.class, () -> {
-            JsonWriter w = JsonWriter.of();
-            w.beginArray();
-            w.writeTo(new ByteArrayOutputStream());
-        });
-
-        // JsonReader misuse.
         assertThrows(IllegalStateException.class, () -> {
             JsonReader r = JsonReader.of("1");
             assertEquals(1, r.readInt32());
@@ -1243,11 +922,6 @@ class JsonReaderWriterTest {
     private static void assertLimitExceeded(Executable action) {
         ProtoException ex = assertThrows(ProtoException.class, action);
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, ex.kind(), ex.getMessage());
-    }
-
-    private static void assertEncodeError(Executable action) {
-        ProtoException ex = assertThrows(ProtoException.class, action);
-        assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind(), ex.getMessage());
     }
 
     private static byte[] utf8(String s) {
