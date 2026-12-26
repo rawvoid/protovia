@@ -1246,7 +1246,7 @@ class ProtoviaTest {
         };
         ProtoException negEx = assertThrows(ProtoException.class, () -> negativeSize.toBytes(item));
         assertEquals(ProtoException.Kind.ENCODE_ERROR, negEx.kind());
-        assertTrue(negEx.getMessage().contains("negative computed size"));
+        assertTrue(negEx.getMessage().contains("negative computed size (possible overflow)"));
 
         // Protovia honors limits() configured on a registered fallback codec
         Protovia.register(DirectItem.class, codec.withLimits(4, 16));

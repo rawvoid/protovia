@@ -41,7 +41,7 @@ public class ProtoException extends RuntimeException {
         CODEC_NOT_FOUND,
         /** Failure while encoding a value (size mismatch, overflow, null element, or out-of-range value). */
         ENCODE_ERROR,
-        /** Uncategorized failure (default for custom callers using the legacy message-only constructors). */
+        /** Uncategorized failure (default for custom callers using constructors without an explicit {@link Kind}). */
         OTHER
     }
 

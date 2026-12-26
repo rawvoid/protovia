@@ -179,6 +179,58 @@ class WireFormatTest {
     }
 
     @Test
+    void readMessageNullCodecDoesNotAdvancePosition() {
+        // Valid length-delimited buffer: throws NPE without consuming length prefix
+        byte[] valid = bytes(0x03, 0x08, 0x96, 0x01);
+        ProtoReader validReader = reader(valid);
+        assertThrows(NullPointerException.class, () -> validReader.readMessage(null));
+        assertEquals(0, validReader.position());
+        assertThrows(NullPointerException.class, () -> validReader.readMessage(null, new Nested(1)));
+        assertEquals(0, validReader.position());
+
+        // Empty/truncated buffer: throws NPE rather than ProtoException
+        ProtoReader emptyReader = reader(new byte[0]);
+        assertThrows(NullPointerException.class, () -> emptyReader.readMessage(null));
+        assertEquals(0, emptyReader.position());
+        assertThrows(NullPointerException.class, () -> emptyReader.readMessage(null, new Nested(1)));
+        assertEquals(0, emptyReader.position());
+
+        // At depth == maxDepth: throws NPE rather than LIMIT_EXCEEDED without advancing position
+        ProtoLimits depthOne = ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 1);
+        ProtoReader depthReader = ProtoReader.of(bytes(0x02, 0x08, 0x01), depthOne);
+        ProtoCodec<Object> outer = new ProtoCodec<>() {
+            @Override
+            public Class<Object> type() {
+                return Object.class;
+            }
+
+            @Override
+            public int computeSize(Object value) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void writeTo(ProtoWriter writer, Object value) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Object readFrom(ProtoReader inner) {
+                int before = inner.position();
+                assertThrows(NullPointerException.class, () -> inner.readMessage(null));
+                assertEquals(before, inner.position());
+                assertThrows(NullPointerException.class, () -> inner.readMessage(null, new Object()));
+                assertEquals(before, inner.position());
+                // Drain remaining bytes so outer popLimit succeeds
+                inner.readTag();
+                inner.readInt32();
+                return new Object();
+            }
+        };
+        assertNotNull(depthReader.readMessage(outer));
+    }
+
+    @Test
     void skipUnknownVarintAndLength() {
         // field 1 string "hi", field 2 int32 1, field 3 string "x"
         byte[] data = write(w -> {
