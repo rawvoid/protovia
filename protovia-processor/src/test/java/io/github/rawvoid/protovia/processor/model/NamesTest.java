@@ -76,6 +76,35 @@ class NamesTest {
         assertEquals("from_com_a_Status", Names.enumFrom(a));
         assertEquals("numberOf_com_b_Status", Names.enumNumberOf(b));
         assertEquals("from_com_b_Status", Names.enumFrom(b));
+        assertEquals("jsonNameOf_com_a_Status", Names.enumJsonNameOf(a));
+        assertEquals("readEnum_com_a_Status", Names.enumJsonRead(a));
+        assertEquals("writeEnum_com_a_Status", Names.enumJsonWrite(a));
+        assertEquals("jsonNameOf_com_b_Status", Names.enumJsonNameOf(b));
+        assertEquals("readEnum_com_b_Status", Names.enumJsonRead(b));
+        assertEquals("writeEnum_com_b_Status", Names.enumJsonWrite(b));
+    }
+
+    @Test
+    void enumConstFieldIsInjectiveAcrossEnumAndConstantBoundaries() {
+        EnumModel lower = EnumModel.builder().typeName("com.a.status").build();
+        EnumModel nested = EnumModel.builder().typeName("com.a.status.X").build();
+
+        String first = Names.enumConstField(lower, "X_Y");
+        String second = Names.enumConstField(nested, "Y");
+        assertEquals("ENUM_com_a_status_X_0Y", first);
+        assertEquals("ENUM_com_a_status_X_Y", second);
+        assertNotEquals(first, second);
+    }
+
+    @Test
+    void jsonMapHelperNamesAreKeyedByFieldNumber() {
+        FieldModel lower = FieldModel.builder().number(1).name("foo").build();
+        FieldModel upper = FieldModel.builder().number(2).name("Foo").build();
+
+        assertEquals("_writeMap_1", Names.jsonMapWrite(lower));
+        assertEquals("_writeMap_2", Names.jsonMapWrite(upper));
+        assertEquals("_readMap_1", Names.jsonMapRead(lower));
+        assertEquals("_readMap_2", Names.jsonMapRead(upper));
     }
 
     @Test

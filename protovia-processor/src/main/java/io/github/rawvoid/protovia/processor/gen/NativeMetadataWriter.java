@@ -27,13 +27,14 @@ import java.io.IOException;
 import java.io.Writer;
 
 /**
- * Writes an Isolating-APT-safe per-codec GraalVM Native Image {@code reflect-config.json} under
- * {@code CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/}.
+ * Writes Isolating-APT-safe per-codec GraalVM Native Image {@code reflect-config.json} files under
+ * {@code CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/}
+ * and {@code CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia.json/<pkg>/<JsonCodecSimpleName>/}.
  *
  * <p>Each entry registers only the generated codec class and its {@code INSTANCE} field, guarded by
- * {@code condition.typeReachable = io.github.rawvoid.protovia.runtime.CodecLookup}. Applications
- * using direct {@code ProtoCodec} methods (e.g. {@code UserProtoCodec.INSTANCE.toBytes(...)}) never
- * reach {@code CodecLookup}, allowing Native Image to tree-shake all generated reflection entries.
+ * {@code condition.typeReachable} on {@code CodecLookup} or {@code JsonCodecLookup}. Applications
+ * using direct codec methods (e.g. {@code UserProtoCodec.INSTANCE.toBytes(...)}) never reach lookup
+ * helpers, allowing Native Image to tree-shake all generated reflection entries.
  *
  * <p>Enabled by default; disable with {@code -Aprotovia.nativeMetadata=false}.
  *
@@ -45,6 +46,8 @@ public final class NativeMetadataWriter {
 
     private static final String RESOURCE_ROOT = "META-INF/native-image/io.github.rawvoid.protovia/";
     private static final String CONDITION_TYPE = CodecLookup.class.getName();
+    private static final String JSON_RESOURCE_ROOT = "META-INF/native-image/io.github.rawvoid.protovia.json/";
+    private static final String JSON_CONDITION_TYPE = "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup";
 
     private final ProcessingEnvironment env;
     private final boolean enabled;
@@ -55,15 +58,24 @@ public final class NativeMetadataWriter {
     }
 
     public void write(TypeElement origin, String codecFqcn) {
+        writeReflectConfig(origin, RESOURCE_ROOT, CONDITION_TYPE, codecFqcn);
+    }
+
+    public void writeJson(TypeElement origin, String jsonCodecFqcn) {
+        writeReflectConfig(origin, JSON_RESOURCE_ROOT, JSON_CONDITION_TYPE, jsonCodecFqcn);
+    }
+
+    private void writeReflectConfig(
+        TypeElement origin, String resourceRoot, String conditionType, String codecFqcn) {
         if (!enabled) {
             return;
         }
-        String resource = resourcePath(codecFqcn);
+        String resource = resourcePath(resourceRoot, codecFqcn);
         try {
             FileObject file = env.getFiler().createResource(
                 StandardLocation.CLASS_OUTPUT, "", resource, origin);
             try (Writer writer = file.openWriter()) {
-                writer.write(renderReflectConfig(codecFqcn));
+                writer.write(renderReflectConfig(conditionType, codecFqcn));
             }
         } catch (IOException e) {
             env.getMessager().printMessage(
@@ -73,11 +85,11 @@ public final class NativeMetadataWriter {
         }
     }
 
-    private static String resourcePath(String codecFqcn) {
-        return RESOURCE_ROOT + codecFqcn.replace('.', '/') + "/reflect-config.json";
+    private static String resourcePath(String resourceRoot, String codecFqcn) {
+        return resourceRoot + codecFqcn.replace('.', '/') + "/reflect-config.json";
     }
 
-    private static String renderReflectConfig(String codecFqcn) {
+    private static String renderReflectConfig(String conditionType, String codecFqcn) {
         return """
             [
               {
@@ -92,7 +104,7 @@ public final class NativeMetadataWriter {
                 ]
               }
             ]
-            """.formatted(CONDITION_TYPE, codecFqcn);
+            """.formatted(conditionType, codecFqcn);
     }
 
     private static boolean parseEnabled(ProcessingEnvironment env) {

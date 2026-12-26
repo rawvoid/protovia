@@ -37,6 +37,11 @@
             <artifactId>protovia-core</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.github.rawvoid</groupId>
+            <artifactId>protovia-json</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <scope>provided</scope>

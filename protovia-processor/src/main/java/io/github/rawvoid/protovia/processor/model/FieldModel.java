@@ -68,6 +68,7 @@ public final class FieldModel {
     @Builder.Default
     public final boolean implCopyConstructor = true;
     public final CodecRef codec;
+    public final CodecRef jsonCodec;
     public final WellKnownType wellKnownType;
     public final TypeElement adapterType;
     public final EnumModel enumModel;

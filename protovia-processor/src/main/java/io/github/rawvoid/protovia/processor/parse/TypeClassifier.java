@@ -121,6 +121,7 @@ final class TypeClassifier {
             r.kind = FieldKind.MESSAGE;
             r.messageType = element;
             r.codec = CodecRef.instance(Names.codecFqcn(env.elements, element));
+            r.jsonCodec = CodecRef.instance(Names.jsonCodecFqcn(env.elements, element));
             return r;
         }
         diag.error(origin, "unsupported type for field '" + name + "': " + element.getQualifiedName()
@@ -175,6 +176,7 @@ final class TypeClassifier {
         Resolved r = new Resolved();
         r.kind = FieldKind.MESSAGE;
         r.codec = wkt.codec();
+        r.jsonCodec = wkt.jsonCodec();
         r.wellKnownType = wkt;
         return r;
     }

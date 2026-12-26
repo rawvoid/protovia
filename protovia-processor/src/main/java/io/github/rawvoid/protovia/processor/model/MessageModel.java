@@ -38,6 +38,7 @@ public final class MessageModel {
     public final String protoPackage;
     public final String protoMessageName;
     public final String codecSimpleName;
+    public final String jsonCodecSimpleName;
     public final boolean record;
     @Singular
     public final List<FieldModel> fields;

@@ -38,5 +38,6 @@ final class Resolved {
     EnumModel enumModel;
     TypeElement messageType;
     CodecRef codec;
+    CodecRef jsonCodec;
     WellKnownType wellKnownType;
 }

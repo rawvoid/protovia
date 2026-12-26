@@ -112,6 +112,33 @@ public final class ProtoIdent {
     }
 
     /**
+     * Converts a protobuf field name to its official {@code protoc} lowerCamelCase JSON name.
+     *
+     * @param protoName protobuf field name
+     * @return JSON field name matching {@code protoc}'s {@code ToJsonName}
+     */
+    public static String toJsonName(String protoName) {
+        if (protoName == null || protoName.isEmpty()) {
+            return protoName;
+        }
+        int len = protoName.length();
+        StringBuilder out = new StringBuilder(len);
+        boolean capitalizeNext = false;
+        for (int i = 0; i < len; i++) {
+            char c = protoName.charAt(i);
+            if (c == '_') {
+                capitalizeNext = true;
+            } else if (capitalizeNext) {
+                out.append(c >= 'a' && c <= 'z' ? (char) (c - 'a' + 'A') : c);
+                capitalizeNext = false;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
      * Protobuf enum constant: {@code CabinClass} + {@code BUSINESS} → {@code CABIN_CLASS_BUSINESS}.
      * The Java constant is itself snake-cased ({@code Unknown} / {@code ActiveUser} →
      * {@code UNKNOWN} / {@code ACTIVE_USER}).

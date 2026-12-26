@@ -60,10 +60,22 @@ public final class Names {
     }
 
     public static String codecSimpleName(Elements elements, TypeElement type) {
+        return codecSimpleName(elements, type, "ProtoCodec");
+    }
+
+    public static String jsonCodecFqcn(Elements elements, TypeElement type) {
+        return binaryName(elements, type) + "JsonCodec";
+    }
+
+    public static String jsonCodecSimpleName(Elements elements, TypeElement type) {
+        return codecSimpleName(elements, type, "JsonCodec");
+    }
+
+    private static String codecSimpleName(Elements elements, TypeElement type, String suffix) {
         String binaryName = binaryName(elements, type);
         String pkg = packageName(type);
         String typePart = pkg.isEmpty() ? binaryName : binaryName.substring(pkg.length() + 1);
-        return typePart + "ProtoCodec";
+        return typePart + suffix;
     }
 
     public static String typeName(TypeElement type, String currentPackage) {
@@ -184,6 +196,22 @@ public final class Names {
         return "from_" + sanitizeFqn(enumFqn(model));
     }
 
+    public static String enumJsonNameOf(EnumModel model) {
+        return "jsonNameOf_" + sanitizeFqn(enumFqn(model));
+    }
+
+    public static String enumJsonRead(EnumModel model) {
+        return "readEnum_" + sanitizeFqn(enumFqn(model));
+    }
+
+    public static String enumJsonWrite(EnumModel model) {
+        return "writeEnum_" + sanitizeFqn(enumFqn(model));
+    }
+
+    public static String enumConstField(EnumModel model, String constantName) {
+        return "ENUM_" + sanitizeFqn(enumFqn(model) + "." + constantName);
+    }
+
     public static String packedSizeOf(FieldModel field) {
         return "packedSizeOf_" + field.number;
     }
@@ -198,6 +226,14 @@ public final class Names {
 
     public static String mapEntryRead(FieldModel field) {
         return "readEntry_" + field.number;
+    }
+
+    public static String jsonMapWrite(FieldModel field) {
+        return "_writeMap_" + field.number;
+    }
+
+    public static String jsonMapRead(FieldModel field) {
+        return "_readMap_" + field.number;
     }
 
     private static String enumFqn(EnumModel model) {
