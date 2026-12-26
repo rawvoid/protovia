@@ -1,6 +1,6 @@
 # Protovia Roadmap
 
-Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, type adapters, MappedSuperclass inheritance, Lombok interoperability, wide-DTO splitting, and GraalVM Native Image support are complete and production-ready.
+Protovia's core proto3 feature set, wire hot-path optimizations, `.proto` export, compile-time Proto3 JSON (`protovia-json`) with custom JSON adapters (`JsonAdapter`, `JsonStringAdapter`, `@JsonField`, `@JsonUseAdapters`), type adapters, MappedSuperclass inheritance, Lombok interoperability, wide-DTO splitting, and GraalVM Native Image support are complete and production-ready.
 
 This document tracks the remaining high-value work planned for Protovia.
 
@@ -32,20 +32,13 @@ Any future work must preserve these invariants:
 #### 2. `google.protobuf.Struct` / `Value` / `ListValue`
 - **Problem**: Protovia already ships built-in codecs for `Timestamp`, `Duration`, `Any`, and all 9 wrapper types, leaving `Struct` / `Value` / `ListValue` as the only missing core proto3 well-known types. These are frequently needed when interoperating with Go, gRPC, or Google APIs carrying dynamic JSON-like metadata.
 - **Direction**:
-  - Add immutable value types (`ProtoStruct`, `ProtoValue`, `ProtoListValue`) and their zero-dependency `ProtoCodec` implementations under `io.github.rawvoid.protovia.wkt`.
+  - Add immutable value types (`ProtoStruct`, `ProtoValue`, `ProtoListValue`) and their zero-dependency `ProtoCodec` implementations under `io.github.rawvoid.protovia.wkt` (along with their corresponding JSON codecs in `protovia-json`).
   - Register `google/protobuf/struct.proto` in `WellKnownType` for `.proto` export and verify bidirectional interoperability against `com.google.protobuf.Struct` / `Value` / `ListValue`.
 
 ---
 
 ### Medium Priority (Ecosystem Expansion — Build When User Demand Justifies)
 
-#### 3. Proto3 JSON Mapping (Separate Module: `protovia-json`)
-- **Use case**: gRPC-Gateway, Envoy JSON transcoding, and cross-language diagnostic logging where canonical proto3 JSON rules matter (64-bit integers as decimal strings, RFC 3339 timestamps, enum names, `Any` `@type`, `Struct`/`Value`).
-- **Constraints**:
-  - Must live in an optional separate module (`protovia-json`) so `protovia-core` remains zero-dependency and lightweight.
-  - Must reuse existing schema metadata and proto export names (`@ProtoField(name)` / `protoFullName()`), with no second annotation vocabulary.
-  - Adapted fields serialize according to their **proto wire scalar type** (e.g., an `int32` epoch-day `LocalDate` writes as a JSON number, not an ISO string); do not add `toJson`/`fromJson` hooks to `ProtoAdapter`.
-
-#### 4. Kotlin `data class` Interoperability
+#### 3. Kotlin `data class` Interoperability
 - **Use case**: JVM backend services written in Kotlin (Spring Boot Kotlin, Ktor) adopting Protovia.
 - **Direction**: Start with a lightweight compatibility matrix and integration tests under KAPT (default-parameter constructors, Kotlin non-null semantics, `copy()` / immutable construction binding, `@ProtoField` site targets `@field:` / `@get:`) before considering a dedicated KSP processor.
