@@ -2607,6 +2607,442 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals("last", getField(r40.get(0), "name"));
     }
 
+    @Test
+    void speculativeOrderedReadFallbackOneofEnumAnd64SlotBoundary() throws Exception {
+        StringBuilder sixtyFourSb = new StringBuilder();
+        sixtyFourSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\n")
+            .append("public class SixtyFourFields {\n");
+        for (int i = 1; i <= 64; i++) {
+            sixtyFourSb.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        sixtyFourSb.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            statusEnumSource(),
+            src("demo.SpecMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                import java.util.List;
+
+                @ProtoMessage
+                public class SpecMsg {
+                  public sealed interface Choice permits TextChoice, NumChoice, StatusChoice {}
+                  public record TextChoice(String value) implements Choice {}
+                  public record NumChoice(int value) implements Choice {}
+                  public record StatusChoice(Status value) implements Choice {}
+
+                  @ProtoField(number = 1) public int myCount;
+                  @ProtoField(number = 2) @JsonField(name = "标签") public String label;
+                  @ProtoField(number = 3) public Status status;
+                  @ProtoField(number = 4) public List<String> tags;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, of = TextChoice.class, name = "text_choice"),
+                    @ProtoOneof.Case(number = 6, of = NumChoice.class, name = "num_choice"),
+                    @ProtoOneof.Case(number = 7, of = StatusChoice.class, name = "status_choice")
+                  })
+                  public Choice choice;
+                }
+                """),
+            src("demo.SpecRec", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+
+                @ProtoMessage
+                public record SpecRec(
+                    @ProtoField(number = 1) int firstNum,
+                    @ProtoField(number = 2) String title,
+                    @ProtoField(number = 3) Status status,
+                    @ProtoField(number = 4) List<String> items) {}
+                """),
+            src("demo.SixtyFourFields", sixtyFourSb.toString()));
+
+        // Verify speculative path + outlined _readFallback + _readRepeated helpers + bytecode budgets.
+        String specMsgSrc = bundle.generatedSource("demo.SpecMsgJsonCodec");
+        assertTrue(specMsgSrc.contains("tryMatchField("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readFallback("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readRepeated_4("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("tryReadStringSlice()"), specMsgSrc);
+
+        String sixtyFourSrc = bundle.generatedSource("demo.SixtyFourFieldsJsonCodec");
+        assertTrue(sixtyFourSrc.contains("tryMatchField("), sixtyFourSrc);
+        assertTrue(sixtyFourSrc.contains("_seen = -1L;"), sixtyFourSrc);
+        Map<String, Integer> sixtyFourLengths = assertAllMethodsUnderLimit(
+            bundle.compilation(), "demo/SixtyFourFieldsJsonCodec.class");
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "_readFallback(", HOTSPOT_HUGE_METHOD_LIMIT);
+
+        JsonCodec<Object> msgCodec = bundle.jsonCodec("demo.SpecMsgJsonCodec");
+        JsonCodec<Object> msgIgnoreUnknown = msgCodec.withOptions(
+            JsonOptions.DEFAULT.withIgnoringUnknownFields(true));
+        JsonCodec<Object> msgPretty = msgCodec.withOptions(
+            JsonOptions.DEFAULT.withPrettyPrint(true).withIncludingDefaultValues(true));
+        JsonCodec<Object> msgProtoNames = msgCodec.withOptions(
+            JsonOptions.DEFAULT.withPreservingProtoFieldNames(true).withIncludingDefaultValues(true));
+        Object statusActive = bundle.enumConstant("demo.Status", "ACTIVE");
+        Object statusUnrec = bundle.enumConstant("demo.Status", "UNRECOGNIZED");
+        Class<?> numChoiceClass = bundle.loadClass("demo.SpecMsg$NumChoice");
+        Class<?> textChoiceClass = bundle.loadClass("demo.SpecMsg$TextChoice");
+
+        // 1. Canonical in-order, pretty-printed, proto-name, out-of-order, escaped key, and empty {}.
+        Object sample = bundle.newInstance("demo.SpecMsg");
+        setField(sample, "myCount", 7);
+        setField(sample, "label", "你好");
+        setField(sample, "status", statusActive);
+        setField(sample, "tags", List.of("a", "b"));
+        setField(sample, "choice", textChoiceClass.getDeclaredConstructor(String.class).newInstance("hi"));
+
+        for (String json : List.of(
+            msgCodec.toJson(sample),
+            msgPretty.toJson(sample),
+            msgProtoNames.toJson(sample),
+            "{\"tags\":[\"a\",\"b\"],\"textChoice\":\"hi\",\"status\":\"STATUS_\\u0041CTIVE\",\"\\u6807\\u7B7E\":\"你好\",\"myCount\":7}",
+            "{\"myCount\":7,\"标签\":\"你好\",\"status\":1,\"tags\":[\"a\",\"b\"],\"textChoice\":\"hi\"}"
+        )) {
+            for (boolean utf8Mode : new boolean[]{false, true}) {
+                Object decoded = utf8Mode
+                    ? msgCodec.fromUtf8Bytes(json.getBytes(StandardCharsets.UTF_8))
+                    : msgCodec.fromJson(json);
+                assertEquals(7, getField(decoded, "myCount"), json);
+                assertEquals("你好", getField(decoded, "label"), json);
+                assertEquals(statusActive, getField(decoded, "status"), json);
+                assertEquals(List.of("a", "b"), getField(decoded, "tags"), json);
+                assertEquals(getField(sample, "choice"), getField(decoded, "choice"), json);
+            }
+        }
+
+        // Empty {} via speculative tryEndObject().
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            Object empty = utf8Mode
+                ? msgCodec.fromUtf8Bytes("{}".getBytes(StandardCharsets.UTF_8))
+                : msgCodec.fromJson("{}");
+            assertEquals(0, getField(empty, "myCount"));
+            assertEquals(List.of(), getField(empty, "tags"));
+            assertNull(getField(empty, "choice"));
+        }
+
+        // 2. Speculative null + duplicate detection across speculative and fallback boundaries.
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            java.util.function.Function<String, Object> decode = j -> utf8Mode
+                ? msgCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                : msgCodec.fromJson(j);
+            java.util.function.Function<String, Object> decodeLenient = j -> utf8Mode
+                ? msgIgnoreUnknown.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                : msgIgnoreUnknown.fromJson(j);
+
+            // Explicit null on speculative path followed by another field.
+            Object withNull = decode.apply("{\"myCount\":null,\"标签\":null,\"status\":\"STATUS_ACTIVE\"}");
+            assertEquals(0, getField(withNull, "myCount"));
+            assertNull(getField(withNull, "label"));
+            assertEquals(statusActive, getField(withNull, "status"));
+
+            // Duplicate after speculative match, after speculative null, and camelCase + snake_case.
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"myCount\":2}"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":null,\"myCount\":2}"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"my_count\":2}"));
+
+            // Unknown fields before, middle, and after speculative prefix.
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"extra\":9}"));
+            Object ignored = decodeLenient.apply("{\"myCount\":1,\"extra\":9,\"tags\":[\"x\"],\"tail\":true}");
+            assertEquals(1, getField(ignored, "myCount"));
+            assertEquals(List.of("x"), getField(ignored, "tags"));
+
+            // Oneof: null case + active case allowed; unknown enum case (lenient) + active case allowed;
+            // conflicting in-order and out-of-order cases rejected.
+            Object nullThenActive = decode.apply("{\"myCount\":1,\"textChoice\":null,\"numChoice\":9}");
+            assertEquals(numChoiceClass.getDeclaredConstructor(int.class).newInstance(9),
+                getField(nullThenActive, "choice"));
+            Object unknownEnumOneof = decodeLenient.apply("{\"statusChoice\":\"NO_SUCH\",\"numChoice\":5}");
+            assertEquals(numChoiceClass.getDeclaredConstructor(int.class).newInstance(5),
+                getField(unknownEnumOneof, "choice"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decode.apply("{\"textChoice\":\"a\",\"numChoice\":1}"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decode.apply("{\"numChoice\":1,\"textChoice\":\"a\"}"));
+
+            // Enum: numeric unknown -> UNRECOGNIZED; unknown string -> WIRE_FORMAT / lenient null; invalid token -> WIRE_FORMAT.
+            Object numUnrec = decode.apply("{\"myCount\":1,\"status\":99}");
+            assertEquals(statusUnrec, getField(numUnrec, "status"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decode.apply("{\"myCount\":1,\"status\":\"BOGUS\"}"));
+            Object strUnknownLenient = decodeLenient.apply("{\"myCount\":1,\"status\":\"BOGUS\"}");
+            assertNull(getField(strUnknownLenient, "status"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decode.apply("{\"myCount\":1,\"status\":true}"));
+        }
+
+        // 3. Immutable record speculative path (canonical, null, out-of-order, duplicate).
+        JsonCodec<Object> recCodec = bundle.jsonCodec("demo.SpecRecJsonCodec");
+        String recCanonical = "{\"firstNum\":3,\"title\":\"rec\",\"status\":\"STATUS_ACTIVE\",\"items\":[\"k\"]}";
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            Object rec = utf8Mode
+                ? recCodec.fromUtf8Bytes(recCanonical.getBytes(StandardCharsets.UTF_8))
+                : recCodec.fromJson(recCanonical);
+            assertEquals(3, invoke(rec, "firstNum", new Class<?>[0]));
+            assertEquals("rec", invoke(rec, "title", new Class<?>[0]));
+            assertEquals(statusActive, invoke(rec, "status", new Class<?>[0]));
+            assertEquals(List.of("k"), invoke(rec, "items", new Class<?>[0]));
+
+            String recRev = "{\"items\":[\"z\"],\"firstNum\":4}";
+            Object rev = utf8Mode
+                ? recCodec.fromUtf8Bytes(recRev.getBytes(StandardCharsets.UTF_8))
+                : recCodec.fromJson(recRev);
+            assertEquals(4, invoke(rev, "firstNum", new Class<?>[0]));
+            assertEquals(List.of("z"), invoke(rev, "items", new Class<?>[0]));
+
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+                String dup = "{\"firstNum\":1,\"title\":\"a\",\"firstNum\":2}";
+                if (utf8Mode) {
+                    recCodec.fromUtf8Bytes(dup.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    recCodec.fromJson(dup);
+                }
+            });
+        }
+
+        // 4. 64-slot boundary: all 64 fields match speculatively and trailing duplicate on slot 63 (f64) throws.
+        JsonCodec<Object> sixtyFourCodec = bundle.jsonCodec("demo.SixtyFourFieldsJsonCodec");
+        StringBuilder all64 = new StringBuilder("{");
+        for (int i = 1; i <= 64; i++) {
+            if (i > 1) {
+                all64.append(',');
+            }
+            all64.append("\"f").append(i).append("\":").append(i);
+        }
+        String all64Ok = all64 + "}";
+        String all64DupLast = all64 + ",\"f64\":999}";
+        String all64DupFirst = all64 + ",\"f1\":999}";
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            Object decoded64 = utf8Mode
+                ? sixtyFourCodec.fromUtf8Bytes(all64Ok.getBytes(StandardCharsets.UTF_8))
+                : sixtyFourCodec.fromJson(all64Ok);
+            assertEquals(1, getField(decoded64, "f1"));
+            assertEquals(64, getField(decoded64, "f64"));
+
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+                if (utf8Mode) {
+                    sixtyFourCodec.fromUtf8Bytes(all64DupLast.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    sixtyFourCodec.fromJson(all64DupLast);
+                }
+            });
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+                if (utf8Mode) {
+                    sixtyFourCodec.fromUtf8Bytes(all64DupFirst.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    sixtyFourCodec.fromJson(all64DupFirst);
+                }
+            });
+        }
+    }
+
+    @Test
+    void speculativeRecordOneofAdapterBuilderEscapedKeyAndAnyIntegration() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            statusEnumSource(),
+            src("demo.PrefixJsonAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.json.JsonAdapter;
+                import io.github.rawvoid.protovia.json.io.JsonReader;
+                import io.github.rawvoid.protovia.json.io.JsonWriter;
+
+                public final class PrefixJsonAdapter implements JsonAdapter<String> {
+                  public static final PrefixJsonAdapter INSTANCE = new PrefixJsonAdapter();
+                  private PrefixJsonAdapter() {}
+                  @Override public void writeTo(JsonWriter writer, String value) {
+                    writer.writeString("p:" + value);
+                  }
+                  @Override public String readFrom(JsonReader reader) {
+                    String s = reader.readString();
+                    return s.startsWith("p:") ? s.substring(2) : s;
+                  }
+                }
+                """),
+            src("demo.SpecRecFull", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+
+                @ProtoMessage
+                public record SpecRecFull(
+                    @ProtoField(number = 1) @JsonField(name = "a\\\"b\\\\c") String escapedKey,
+                    @ProtoField(number = 2) @JsonField(adapter = PrefixJsonAdapter.class) String adapted,
+                    @ProtoOneof({
+                      @ProtoOneof.Case(number = 3, of = StrOpt.class, name = "str_opt"),
+                      @ProtoOneof.Case(number = 4, of = IntOpt.class, name = "int_opt")
+                    }) Choice choice) {
+                  public sealed interface Choice permits StrOpt, IntOpt {}
+                  public record StrOpt(String value) implements Choice {}
+                  public record IntOpt(int value) implements Choice {}
+                }
+                """),
+            src("demo.SpecBuilderMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public final class SpecBuilderMsg {
+                  private final int id;
+                  private final String note;
+
+                  private SpecBuilderMsg(int id, String note) {
+                    this.id = id;
+                    this.note = note;
+                  }
+
+                  @ProtoField(number = 1) public int getId() { return id; }
+                  @ProtoField(number = 2) public String getNote() { return note; }
+
+                  public static Builder newBuilder() { return new Builder(); }
+
+                  public static final class Builder {
+                    private int id;
+                    private String note;
+                    public Builder setId(int id) { this.id = id; return this; }
+                    public Builder setNote(String note) { this.note = note; return this; }
+                    public SpecBuilderMsg build() { return new SpecBuilderMsg(id, note); }
+                  }
+                }
+                """),
+            src("demo.AnyHost", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAny;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class AnyHost {
+                  @ProtoField(number = 1) public String tag;
+                  @ProtoField(number = 2) public ProtoAny payload;
+                }
+                """),
+            src("demo.AnyInner", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAny;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class AnyInner {
+                  @ProtoField(number = 1) public int code;
+                  @ProtoField(number = 2) public String name;
+                  @ProtoField(number = 3) public ProtoAny nested;
+                }
+                """));
+
+        // Verify speculative path generated for Record, Builder, and Any-bearing POJOs.
+        assertTrue(bundle.generatedSource("demo.SpecRecFullJsonCodec").contains("tryMatchField("));
+        assertTrue(bundle.generatedSource("demo.SpecBuilderMsgJsonCodec").contains("tryMatchField("));
+        assertTrue(bundle.generatedSource("demo.AnyHostJsonCodec").contains("tryMatchField("));
+        assertTrue(bundle.generatedSource("demo.AnyInnerJsonCodec").contains("tryMatchField("));
+
+        JsonCodec<Object> recCodec = bundle.jsonCodec("demo.SpecRecFullJsonCodec");
+        Class<?> strOptClass = bundle.loadClass("demo.SpecRecFull$StrOpt");
+        Class<?> intOptClass = bundle.loadClass("demo.SpecRecFull$IntOpt");
+        Object strOptVal = strOptClass.getDeclaredConstructor(String.class).newInstance("hello");
+        Object intOptVal = intOptClass.getDeclaredConstructor(int.class).newInstance(42);
+
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            java.util.function.Function<String, Object> decRec = j -> utf8Mode
+                ? recCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                : recCodec.fromJson(j);
+
+            // 1. Escaped custom @JsonField(name = "a\"b\\c") on compact speculative path AND \u0022/\u005C fallback.
+            String compactSpec = "{\"a\\\"b\\\\c\":\"v1\",\"adapted\":\"p:raw\",\"strOpt\":\"hello\"}";
+            String unicodeEscFallback = "{\"a\\u0022b\\u005Cc\":\"v1\",\"adapted\":\"p:raw\",\"strOpt\":\"hello\"}";
+            for (String json : List.of(compactSpec, unicodeEscFallback)) {
+                Object decoded = decRec.apply(json);
+                assertEquals("v1", invoke(decoded, "escapedKey", new Class<?>[0]), json);
+                assertEquals("raw", invoke(decoded, "adapted", new Class<?>[0]), json);
+                assertEquals(strOptVal, invoke(decoded, "choice", new Class<?>[0]), json);
+            }
+
+            // Record oneof: null case + active case allowed; in-order and out-of-order conflicts rejected.
+            Object nullThenInt = decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"adapted\":\"p:x\",\"strOpt\":null,\"intOpt\":42}");
+            assertEquals(intOptVal, invoke(nullThenInt, "choice", new Class<?>[0]));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"adapted\":\"p:x\",\"strOpt\":\"s\",\"intOpt\":1}"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decRec.apply("{\"intOpt\":1,\"strOpt\":\"s\"}"));
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"a\\u0022b\\u005Cc\":\"dup\"}"));
+        }
+
+        // 2. Builder-instantiated speculative message (canonical in-order, out-of-order, null, duplicate).
+        JsonCodec<Object> builderCodec = bundle.jsonCodec("demo.SpecBuilderMsgJsonCodec");
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            java.util.function.Function<String, Object> decBuilder = j -> utf8Mode
+                ? builderCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                : builderCodec.fromJson(j);
+
+            Object ordered = decBuilder.apply("{\"id\":11,\"note\":\"ok\"}");
+            assertEquals(11, invoke(ordered, "getId", new Class<?>[0]));
+            assertEquals("ok", invoke(ordered, "getNote", new Class<?>[0]));
+
+            Object reversed = decBuilder.apply("{\"note\":\"rev\",\"id\":12}");
+            assertEquals(12, invoke(reversed, "getId", new Class<?>[0]));
+            assertEquals("rev", invoke(reversed, "getNote", new Class<?>[0]));
+
+            Object withNull = decBuilder.apply("{\"id\":null,\"note\":\"n\"}");
+            assertEquals(0, invoke(withNull, "getId", new Class<?>[0]));
+            assertEquals("n", invoke(withNull, "getNote", new Class<?>[0]));
+
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+                () -> decBuilder.apply("{\"id\":1,\"note\":\"ok\",\"id\":2}"));
+        }
+
+        // 3. End-to-end AnyJsonCodec wrapping speculative-enabled generated codecs (@type first, @type last, nested Any).
+        ProtoCodec<Object> innerProto = bundle.protoCodec("demo.AnyInnerProtoCodec");
+        JsonCodec<Object> innerJson = bundle.jsonCodec("demo.AnyInnerJsonCodec");
+        JsonTypeRegistry registry = JsonTypeRegistry.builder().add(innerProto, innerJson).build();
+        JsonOptions anyOpts = JsonOptions.builder().typeRegistry(registry).build();
+        JsonCodec<Object> hostCodec = bundle.jsonCodec("demo.AnyHostJsonCodec").withOptions(anyOpts);
+
+        String typeUrl = "type.googleapis.com/demo.AnyInner";
+        String anyTypeFirst = "{\"tag\":\"t1\",\"payload\":{\"@type\":\"" + typeUrl
+            + "\",\"code\":7,\"name\":\"outer\",\"nested\":{\"@type\":\"" + typeUrl
+            + "\",\"code\":9,\"name\":\"leaf\"}}}";
+        String anyTypeLast = "{\"tag\":\"t1\",\"payload\":{\"code\":7,\"name\":\"outer\",\"nested\":{"
+            + "\"code\":9,\"name\":\"leaf\",\"@type\":\"" + typeUrl + "\"},\"@type\":\"" + typeUrl + "\"}}";
+        String anyDupType = "{\"tag\":\"t1\",\"payload\":{\"@type\":\"" + typeUrl
+            + "\",\"code\":7,\"@type\":\"" + typeUrl + "\"}}";
+
+        for (boolean utf8Mode : new boolean[]{false, true}) {
+            java.util.function.Function<String, Object> decHost = j -> utf8Mode
+                ? hostCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                : hostCodec.fromJson(j);
+
+            for (String json : List.of(anyTypeFirst, anyTypeLast)) {
+                Object host = decHost.apply(json);
+                assertEquals("t1", getField(host, "tag"), json);
+                ProtoAny outerAny = (ProtoAny) getField(host, "payload");
+                assertNotNull(outerAny);
+                Object outerInner = innerProto.unpack(outerAny);
+                assertEquals(7, getField(outerInner, "code"), json);
+                assertEquals("outer", getField(outerInner, "name"), json);
+                ProtoAny nestedAny = (ProtoAny) getField(outerInner, "nested");
+                assertNotNull(nestedAny);
+                Object leaf = innerProto.unpack(nestedAny);
+                assertEquals(9, getField(leaf, "code"), json);
+                assertEquals("leaf", getField(leaf, "name"), json);
+            }
+
+            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decHost.apply(anyDupType));
+        }
+    }
+
     // ---- Shared source fixtures ----
 
     private static JavaFileObject src(String fqcn, String source) {

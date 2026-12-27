@@ -93,6 +93,7 @@ final class JsonStringReaderOps {
         }
         r.pos++;
         r.hasActiveField = false;
+        r.hasActiveSlice = false;
         r.depth--;
     }
 
@@ -119,11 +120,13 @@ final class JsonStringReaderOps {
         }
         byte state = r.topState();
         if (state == JsonReader.STATE_ARRAY_END) {
+            r.hasActiveSlice = false;
             return false;
         }
         if (state != JsonReader.STATE_ARRAY_START && state != JsonReader.STATE_ARRAY_AFTER_VALUE) {
             throw new IllegalStateException("cannot read next array element in current state");
         }
+        r.hasActiveSlice = false;
         String s = r.str;
         int lim = r.limit;
         if (r.pos < lim && JsonNumbers.isWhitespace(s.charAt(r.pos))) {
@@ -173,6 +176,7 @@ final class JsonStringReaderOps {
             throw ProtoException.wireFormat("expected ']' at byte " + errByte(r, r.pos));
         }
         r.pos++;
+        r.hasActiveSlice = false;
         r.depth--;
     }
 
@@ -182,6 +186,7 @@ final class JsonStringReaderOps {
                 "unclosed JSON container(s), depth=" + r.depth + " at byte " + errByte(r, r.pos));
         }
         skipWhitespaceStr(r);
+        r.hasActiveSlice = false;
         if (r.pos != r.limit) {
             throw ProtoException.wireFormat(
                 "trailing content after JSON value at byte " + errByte(r, r.pos));
@@ -195,12 +200,14 @@ final class JsonStringReaderOps {
         byte state = r.topState();
         if (state == JsonReader.STATE_OBJECT_END) {
             r.hasActiveField = false;
+            r.hasActiveSlice = false;
             return false;
         }
         if (state != JsonReader.STATE_OBJECT_START && state != JsonReader.STATE_OBJECT_AFTER_VALUE) {
             throw new IllegalStateException("cannot read next field in current state");
         }
         r.hasActiveField = false;
+        r.hasActiveSlice = false;
         boolean ignoreAtType = r.ignoreAtTypeSize > 0
             && r.ignoreAtTypeDepths[r.ignoreAtTypeSize - 1] == r.depth;
         String s = r.str;
@@ -276,6 +283,46 @@ final class JsonStringReaderOps {
                 "expected ':' after field name at byte " + errByte(r, r.pos));
         }
         r.pos++;
+    }
+
+    static int tryMatchFieldAfterColonStrSlow(JsonReader r, int p) {
+        r.hasActiveField = false;
+        r.hasActiveSlice = false;
+        String s = r.str;
+        int lim = r.limit;
+        while (p < lim && JsonNumbers.isWhitespace(s.charAt(p))) {
+            p++;
+        }
+        if (p < lim && s.charAt(p) == 'n') {
+            if (lim - p < 4
+                || s.charAt(p + 1) != 'u'
+                || s.charAt(p + 2) != 'l'
+                || s.charAt(p + 3) != 'l'
+                || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 4)))) {
+                throw ProtoException.wireFormat(
+                    "invalid JSON literal at byte " + errByte(r, p));
+            }
+            r.pos = p + 4;
+            r.setTopState(JsonReader.STATE_OBJECT_AFTER_VALUE);
+            return 0;
+        }
+        r.pos = p;
+        r.setTopState(JsonReader.STATE_OBJECT_VALUE);
+        return 1;
+    }
+
+    static boolean tryReadStringSliceStrSlow(JsonReader r, int start, int p) {
+        if (p >= r.limit) {
+            throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+        }
+        int len = unescapeStrToScratch(r, start, p);
+        r.sliceBuf = r.scratch;
+        r.sliceStart = 0;
+        r.sliceEnd = len;
+        r.sliceHash = JsonStrings.fnv1a32(r.scratch, 0, len);
+        r.hasActiveSlice = true;
+        r.finishValue();
+        return true;
     }
 
     static void skipWhitespaceStr(JsonReader r) {
@@ -442,6 +489,7 @@ final class JsonStringReaderOps {
     static void readFieldNameStrSlow(JsonReader r, int start, int p) {
         int len = unescapeStrToScratch(r, start, p);
         r.keyBuf = r.scratch;
+        r.keyAscii = false;
         r.keyStart = 0;
         r.keyEnd = len;
         r.keyHash = JsonStrings.fnv1a32(r.scratch, 0, len);
@@ -453,6 +501,7 @@ final class JsonStringReaderOps {
      * {@code r.pos} past the closing quote.
      */
     static int unescapeStrToScratch(JsonReader r, int start, int firstSpecial) {
+        r.hasActiveSlice = false;
         String s = r.str;
         int lim = r.limit;
         int prefixLen = firstSpecial - start;
@@ -563,6 +612,7 @@ final class JsonStringReaderOps {
      * ({@code r.sliceBuf == null}) or UTF-8 {@code r.scratch} ({@code r.sliceBuf == r.scratch}).
      */
     static void readQuotedSliceStr(JsonReader r) {
+        r.hasActiveSlice = false;
         String s = r.str;
         int lim = r.limit;
         int start = ++r.pos;
@@ -589,6 +639,7 @@ final class JsonStringReaderOps {
     }
 
     private static int copyAsciiSliceToScratch(JsonReader r, int start, int end, int errCharPos) {
+        r.hasActiveSlice = false;
         String s = r.str;
         int len = end - start;
         r.ensureScratch(0, len);

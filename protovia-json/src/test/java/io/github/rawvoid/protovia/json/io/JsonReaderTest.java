@@ -1871,6 +1871,392 @@ class JsonReaderTest {
         }
     }
 
+    @Test
+    void tryMatchFieldAndTryEndObjectParityBothModes() {
+        byte[] keyA = utf8("\"a\":");
+        byte[] keyB = utf8("\"beta\":");
+        byte[] keyC = utf8("\"c\":");
+        byte[] keyLong = utf8("\"veryLongFieldName\":");
+        byte[] keyUtf8 = utf8("\"标签\":");
+
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+
+            // 1. Dense canonical in-order + explicit null + whitespace after colon + tryEndObject.
+            String dense = "{\"a\":42,\"beta\": null,\"c\": \"ok\"}";
+            JsonReader r = stringMode ? JsonReader.of(dense) : JsonReader.of(utf8(dense));
+            r.beginObject();
+            assertEquals(1, r.tryMatchField(keyA), mode);
+            assertEquals(42, r.readInt32(), mode);
+            assertEquals(0, r.tryMatchField(keyB), mode);
+            assertEquals(1, r.tryMatchField(keyC), mode);
+            assertEquals("ok", r.readString(), mode);
+            assertTrue(r.tryEndObject(), mode);
+            assertEquals(0, r.depth(), mode);
+            r.ensureEnd();
+
+            // Whitespace between null and ',' falls back cleanly to nextField().
+            String spacedNull = "{\"beta\": null ,\"c\":\"ok\"}";
+            JsonReader sn = stringMode ? JsonReader.of(spacedNull) : JsonReader.of(utf8(spacedNull));
+            sn.beginObject();
+            assertEquals(0, sn.tryMatchField(keyB), mode);
+            assertEquals(-1, sn.tryMatchField(keyC), mode);
+            assertTrue(sn.nextField(), mode);
+            assertEquals("c", sn.fieldName(), mode);
+            assertEquals("ok", sn.readString(), mode);
+            assertTrue(sn.tryEndObject(), mode);
+            sn.ensureEnd();
+
+            // 2. Empty object {} -> tryMatchField returns -1, tryEndObject succeeds.
+            JsonReader empty = stringMode ? JsonReader.of("{}") : JsonReader.of(utf8("{}"));
+            empty.beginObject();
+            assertEquals(-1, empty.tryMatchField(keyA), mode);
+            assertTrue(empty.tryEndObject(), mode);
+            empty.ensureEnd();
+
+            // 3. Mismatches leave position and state untouched so nextField() fallback works.
+            for (String fallbackJson : new String[]{
+                "{\"c\":\"x\",\"a\":1}",
+                "{ \"a\":1}",
+                "{\"a\":1, \"beta\":\"v\"}",
+                "{\"\\u0061\":7}",
+                "{\"z\":9}",
+                "{\"a\":1,\"extra\":2}"
+            }) {
+                JsonReader fr = stringMode
+                    ? JsonReader.of(fallbackJson)
+                    : JsonReader.of(utf8(fallbackJson));
+                fr.beginObject();
+                int first = fr.tryMatchField(keyA);
+                if (first > 0) {
+                    fr.readInt32();
+                }
+                assertEquals(-1, fr.tryMatchField(keyLong), mode + " " + fallbackJson);
+                assertEquals(-1, fr.tryMatchField(keyB), mode + " " + fallbackJson);
+                if (!fr.tryEndObject()) {
+                    while (fr.nextField()) {
+                        fr.skipValue();
+                    }
+                    fr.endObject();
+                }
+                fr.ensureEnd();
+            }
+
+            // 4. Non-ASCII key: UTF-8 mode matches directly; String mode falls back safely to nextField().
+            String nonAsciiKey = "{\"标签\":11}";
+            JsonReader nak = stringMode
+                ? JsonReader.of(nonAsciiKey)
+                : JsonReader.of(utf8(nonAsciiKey));
+            nak.beginObject();
+            int nakRes = nak.tryMatchField(keyUtf8);
+            if (stringMode) {
+                assertEquals(-1, nakRes, mode);
+                assertTrue(nak.nextField(), mode);
+                assertEquals("标签", nak.fieldName(), mode);
+                assertEquals(11, nak.readInt32(), mode);
+                assertFalse(nak.nextField(), mode);
+                nak.endObject();
+            } else {
+                assertEquals(1, nakRes, mode);
+                assertEquals(11, nak.readInt32(), mode);
+                assertTrue(nak.tryEndObject(), mode);
+            }
+            nak.ensureEnd();
+
+            // 5. Active @type ignore scope forces -1 fallback so nextField() strips @type.
+            String anyJson = "{\"a\":1,\"@type\":\"type.googleapis.com/Demo\"}";
+            JsonReader ar = stringMode ? JsonReader.of(anyJson) : JsonReader.of(utf8(anyJson));
+            int tok = ar.pushIgnoreAtTypeForNextObject();
+            ar.beginObject();
+            assertEquals(-1, ar.tryMatchField(keyA), mode);
+            assertTrue(ar.nextField(), mode);
+            assertEquals("a", ar.fieldName(), mode);
+            assertEquals(1, ar.readInt32(), mode);
+            assertFalse(ar.nextField(), mode);
+            ar.endObject();
+            ar.popIgnoreAtType(tok);
+            ar.ensureEnd();
+
+            // 6. Malformed trailing comma / invalid literal / truncated input after colon.
+            JsonReader trailingComma = stringMode
+                ? JsonReader.of("{\"a\":1,}")
+                : JsonReader.of(utf8("{\"a\":1,}"));
+            trailingComma.beginObject();
+            assertEquals(1, trailingComma.tryMatchField(keyA), mode);
+            assertEquals(1, trailingComma.readInt32(), mode);
+            assertEquals(-1, trailingComma.tryMatchField(keyB), mode);
+            assertFalse(trailingComma.tryEndObject(), mode);
+            assertWireFormat(trailingComma::nextField, mode + " trailing comma");
+
+            for (String badLit : new String[]{"{\"a\":nul}", "{\"a\":nullx}", "{\"a\":nan}"}) {
+                JsonReader bl = stringMode ? JsonReader.of(badLit) : JsonReader.of(utf8(badLit));
+                bl.beginObject();
+                assertWireFormat(() -> bl.tryMatchField(keyA), mode + " " + badLit);
+            }
+
+            for (String trunc : new String[]{"{\"a\":", "{\"a\":   "}) {
+                JsonReader tr = stringMode ? JsonReader.of(trunc) : JsonReader.of(utf8(trunc));
+                tr.beginObject();
+                assertEquals(1, tr.tryMatchField(keyA), mode + " " + trunc);
+                assertWireFormat(tr::readInt32, mode + " " + trunc);
+            }
+
+            // Non-whitespace control char after colon is NOT skipped and fails value decode.
+            String ctrlAfterColon = "{\"a\":\u0001}";
+            JsonReader cr = stringMode
+                ? JsonReader.of(ctrlAfterColon)
+                : JsonReader.of(utf8(ctrlAfterColon));
+            cr.beginObject();
+            assertEquals(1, cr.tryMatchField(keyA), mode);
+            assertWireFormat(cr::readInt32, mode);
+
+            // Null right before EOF is consumed cleanly and nextField() reports unterminated object.
+            JsonReader nullEof = stringMode
+                ? JsonReader.of("{\"a\":null")
+                : JsonReader.of(utf8("{\"a\":null"));
+            nullEof.beginObject();
+            assertEquals(0, nullEof.tryMatchField(keyA), mode);
+            assertFalse(nullEof.tryEndObject(), mode);
+            assertWireFormat(nullEof::nextField, mode);
+
+            // 7. Defensive guards: null key -> NPE; malformed SPI keys / invalid states -> -1 / false.
+            JsonReader guard = stringMode ? JsonReader.of("{\"a\":1}") : JsonReader.of(utf8("{\"a\":1}"));
+            assertThrows(NullPointerException.class, () -> guard.tryMatchField(null), mode);
+            assertEquals(-1, guard.tryMatchField(keyA), mode + " depth 0");
+            assertFalse(guard.tryEndObject(), mode + " depth 0");
+            guard.beginObject();
+            assertEquals(-1, guard.tryMatchField(new byte[0]), mode);
+            assertEquals(-1, guard.tryMatchField(utf8("\"a")), mode);
+            assertEquals(-1, guard.tryMatchField(utf8("\"a\"x")), mode);
+            assertEquals(-1, guard.tryMatchField(utf8("xa\":")), mode);
+            assertEquals(-1, guard.tryMatchField(utf8("\"ab:")), mode);
+            assertEquals(1, guard.tryMatchField(keyA), mode);
+            // Now in STATE_OBJECT_VALUE: neither tryMatchField nor tryEndObject mutates state.
+            assertEquals(-1, guard.tryMatchField(keyB), mode);
+            assertFalse(guard.tryEndObject(), mode);
+            assertEquals(1, guard.readInt32(), mode);
+            assertTrue(guard.tryEndObject(), mode);
+            guard.ensureEnd();
+
+            // Inside array: tryMatchField -> -1, tryEndObject -> false.
+            JsonReader arrR = stringMode ? JsonReader.of("[1]") : JsonReader.of(utf8("[1]"));
+            arrR.beginArray();
+            assertEquals(-1, arrR.tryMatchField(keyA), mode);
+            assertFalse(arrR.tryEndObject(), mode);
+            assertTrue(arrR.nextElement(), mode);
+            assertEquals(1, arrR.readInt32(), mode);
+            assertFalse(arrR.nextElement(), mode);
+            arrR.endArray();
+            arrR.ensureEnd();
+        }
+    }
+
+    @Test
+    void tryReadStringSliceAndFieldNameAsciiParityBothModes() {
+        byte[] quotedOk = utf8("\"METRIC_STATE_OK\"");
+        byte[] quotedEmpty = utf8("\"\"");
+        byte[] quotedUtf8 = utf8("\"标签🚀\"");
+
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+
+            // 1. ASCII, empty, escaped, non-ASCII UTF-8/emoji, and non-string tokens.
+            String arr = "[\"METRIC_STATE_OK\",\"\",\"METRIC_STATE_\\u004FK\",\"标签🚀\",123,true,null]";
+            JsonReader r = stringMode ? JsonReader.of(arr) : JsonReader.of(utf8(arr));
+            assertThrows(IllegalStateException.class, r::stringSliceHash, mode);
+            assertThrows(IllegalStateException.class, r::stringSlice, mode);
+            assertThrows(IllegalStateException.class, () -> r.stringSliceEqualsQuoted(quotedOk), mode);
+
+            r.beginArray();
+
+            assertTrue(r.nextElement(), mode);
+            assertTrue(r.tryReadStringSlice(), mode);
+            assertEquals(JsonReader.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
+            assertTrue(r.stringSliceEqualsQuoted(quotedOk), mode);
+            assertFalse(r.stringSliceEqualsQuoted(quotedEmpty), mode);
+            assertFalse(r.stringSliceEqualsQuoted(quotedUtf8), mode);
+            assertFalse(r.stringSliceEqualsQuoted(new byte[1]), mode);
+            assertThrows(NullPointerException.class, () -> r.stringSliceEqualsQuoted(null), mode);
+            assertEquals("METRIC_STATE_OK", r.stringSlice(), mode);
+
+            assertTrue(r.nextElement(), mode);
+            assertTrue(r.tryReadStringSlice(), mode);
+            assertEquals(JsonReader.hashFieldName(""), r.stringSliceHash(), mode);
+            assertTrue(r.stringSliceEqualsQuoted(quotedEmpty), mode);
+            assertEquals("", r.stringSlice(), mode);
+
+            assertTrue(r.nextElement(), mode);
+            assertTrue(r.tryReadStringSlice(), mode);
+            assertEquals(JsonReader.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
+            assertTrue(r.stringSliceEqualsQuoted(quotedOk), mode);
+            assertEquals("METRIC_STATE_OK", r.stringSlice(), mode);
+
+            assertTrue(r.nextElement(), mode);
+            assertTrue(r.tryReadStringSlice(), mode);
+            assertEquals(JsonReader.hashFieldName("标签🚀"), r.stringSliceHash(), mode);
+            assertTrue(r.stringSliceEqualsQuoted(quotedUtf8), mode);
+            assertEquals("标签🚀", r.stringSlice(), mode);
+
+            // Non-string tokens return false and clear active slice state.
+            assertTrue(r.nextElement(), mode);
+            assertFalse(r.tryReadStringSlice(), mode);
+            assertThrows(IllegalStateException.class, r::stringSliceHash, mode);
+            assertEquals(123, r.readInt32(), mode);
+
+            assertTrue(r.nextElement(), mode);
+            assertFalse(r.tryReadStringSlice(), mode);
+            assertTrue(r.readBool(), mode);
+
+            assertTrue(r.nextElement(), mode);
+            assertFalse(r.tryReadStringSlice(), mode);
+            assertTrue(r.tryConsumeNull(), mode);
+
+            assertFalse(r.nextElement(), mode);
+            r.endArray();
+            r.ensureEnd();
+
+            // 2. rewindTo invalidates active slice.
+            JsonReader rr = stringMode ? JsonReader.of("\"OK\"") : JsonReader.of(utf8("\"OK\""));
+            JsonReader.Mark mark = rr.mark();
+            assertTrue(rr.tryReadStringSlice(), mode);
+            assertEquals("OK", rr.stringSlice(), mode);
+            rr.rewindTo(mark);
+            assertThrows(IllegalStateException.class, rr::stringSlice, mode);
+            assertEquals("OK", rr.readString(), mode);
+            rr.ensureEnd();
+
+            // 3. Invalid string tokens fail with WIRE_FORMAT.
+            for (String bad : new String[]{"\"unterminated", "\"a\u0000b\"", "\"\\x\"", "\"\\uD800\""}) {
+                JsonReader br = stringMode ? JsonReader.of(bad) : JsonReader.of(utf8(bad));
+                assertWireFormat(br::tryReadStringSlice, mode + " " + bad);
+            }
+
+            // 4. ASCII vs non-ASCII vs escaped object fieldName() decoding parity.
+            String obj = "{\"ascii\":1,\"标签\":2,\"esc\\u0041\":3,\"emoji🚀\":4}";
+            JsonReader fr = stringMode ? JsonReader.of(obj) : JsonReader.of(utf8(obj));
+            fr.beginObject();
+            assertTrue(fr.nextField(), mode);
+            assertEquals("ascii", fr.fieldName(), mode);
+            assertEquals(1, fr.readInt32(), mode);
+            assertTrue(fr.nextField(), mode);
+            assertEquals("标签", fr.fieldName(), mode);
+            assertEquals(2, fr.readInt32(), mode);
+            assertTrue(fr.nextField(), mode);
+            assertEquals("escA", fr.fieldName(), mode);
+            assertEquals(3, fr.readInt32(), mode);
+            assertTrue(fr.nextField(), mode);
+            assertEquals("emoji🚀", fr.fieldName(), mode);
+            assertEquals(4, fr.readInt32(), mode);
+            assertFalse(fr.nextField(), mode);
+            fr.endObject();
+            fr.ensureEnd();
+        }
+
+        // Unpaired raw UTF-16 surrogate in String mode and invalid UTF-8 bytes in UTF-8 mode.
+        assertWireFormat(() -> JsonReader.of("\"" + '\uD800' + "\"").tryReadStringSlice());
+        assertWireFormat(() -> JsonReader.of(new byte[]{'"', (byte) 0xFF, '"'}).tryReadStringSlice());
+
+        // 5. Slice lifecycle symmetry: every advancing op & failed tryReadStringSlice clears hasActiveSlice,
+        // including String-mode copyAsciiSliceToScratch reuse after escaped/non-ASCII slice.
+        byte[] keyA = utf8("\"a\":");
+        byte[] keyB = utf8("\"b\":");
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+
+            // nextElement + copyAsciiSliceToScratch reuse after escaped string slice.
+            String arrReuse = "[\"\\u0041\",1000000000,\"\\u0042\"]";
+            JsonReader ar = stringMode ? JsonReader.of(arrReuse) : JsonReader.of(utf8(arrReuse));
+            ar.beginArray();
+            assertTrue(ar.nextElement(), mode);
+            assertTrue(ar.tryReadStringSlice(), mode);
+            assertEquals("A", ar.stringSlice(), mode);
+            assertTrue(ar.nextElement(), mode);
+            assertThrows(IllegalStateException.class, ar::stringSlice, mode + " after nextElement");
+            assertThrows(IllegalStateException.class, ar::stringSliceHash, mode + " after nextElement");
+            assertEquals(1_000_000_000, ar.readInt32(), mode);
+            assertTrue(ar.nextElement(), mode);
+            assertTrue(ar.tryReadStringSlice(), mode);
+            assertEquals("B", ar.stringSlice(), mode);
+            assertFalse(ar.nextElement(), mode);
+            assertThrows(IllegalStateException.class, ar::stringSlice, mode + " after nextElement false");
+            ar.endArray();
+            ar.ensureEnd();
+
+            // endArray invalidates active slice when called directly after last element.
+            String singleArr = "[\"X\"]";
+            JsonReader ea = stringMode ? JsonReader.of(singleArr) : JsonReader.of(utf8(singleArr));
+            ea.beginArray();
+            assertTrue(ea.nextElement(), mode);
+            assertTrue(ea.tryReadStringSlice(), mode);
+            assertEquals("X", ea.stringSlice(), mode);
+            ea.endArray();
+            assertThrows(IllegalStateException.class, ea::stringSlice, mode + " after endArray");
+            ea.ensureEnd();
+
+            // tryMatchField (on match) and tryEndObject (on true) invalidate active slice;
+            // mismatch (-1) leaves active slice intact.
+            String objSpec = "{\"a\":\"V1\",\"b\":\"V2\"}";
+            JsonReader os = stringMode ? JsonReader.of(objSpec) : JsonReader.of(utf8(objSpec));
+            os.beginObject();
+            assertEquals(1, os.tryMatchField(keyA), mode);
+            assertTrue(os.tryReadStringSlice(), mode);
+            assertEquals("V1", os.stringSlice(), mode);
+            assertEquals(-1, os.tryMatchField(utf8("\"nope\":")), mode);
+            assertEquals("V1", os.stringSlice(), mode + " untouched on tryMatchField mismatch");
+            assertEquals(1, os.tryMatchField(keyB), mode);
+            assertThrows(IllegalStateException.class, os::stringSlice, mode + " after tryMatchField match");
+            assertTrue(os.tryReadStringSlice(), mode);
+            assertEquals("V2", os.stringSlice(), mode);
+            assertTrue(os.tryEndObject(), mode);
+            assertThrows(IllegalStateException.class, os::stringSlice, mode + " after tryEndObject");
+            os.ensureEnd();
+
+            // nextField (true and false) and endObject invalidate active slice.
+            String objLoop = "{\"a\":\"V1\",\"b\":\"V2\"}";
+            JsonReader ol = stringMode ? JsonReader.of(objLoop) : JsonReader.of(utf8(objLoop));
+            ol.beginObject();
+            assertTrue(ol.nextField(), mode);
+            assertTrue(ol.tryReadStringSlice(), mode);
+            assertEquals("V1", ol.stringSlice(), mode);
+            assertTrue(ol.nextField(), mode);
+            assertThrows(IllegalStateException.class, ol::stringSlice, mode + " after nextField true");
+            assertTrue(ol.tryReadStringSlice(), mode);
+            assertEquals("V2", ol.stringSlice(), mode);
+            assertFalse(ol.nextField(), mode);
+            assertThrows(IllegalStateException.class, ol::stringSlice, mode + " after nextField false");
+            ol.endObject();
+            ol.ensureEnd();
+
+            String objDirectEnd = "{\"a\":\"V1\"}";
+            JsonReader ode = stringMode ? JsonReader.of(objDirectEnd) : JsonReader.of(utf8(objDirectEnd));
+            ode.beginObject();
+            assertTrue(ode.nextField(), mode);
+            assertTrue(ode.tryReadStringSlice(), mode);
+            assertEquals("V1", ode.stringSlice(), mode);
+            ode.endObject();
+            assertThrows(IllegalStateException.class, ode::stringSlice, mode + " after endObject");
+            ode.ensureEnd();
+
+            // ensureEnd invalidates root active slice.
+            JsonReader rootSlice = stringMode ? JsonReader.of("\"ROOT\"") : JsonReader.of(utf8("\"ROOT\""));
+            assertTrue(rootSlice.tryReadStringSlice(), mode);
+            assertEquals("ROOT", rootSlice.stringSlice(), mode);
+            rootSlice.ensureEnd();
+            assertThrows(IllegalStateException.class, rootSlice::stringSlice, mode + " after ensureEnd");
+
+            // Failed tryReadStringSlice clears any prior active slice before throwing.
+            String badSecond = "[\"GOOD\",\"unterminated";
+            JsonReader bs = stringMode ? JsonReader.of(badSecond) : JsonReader.of(utf8(badSecond));
+            bs.beginArray();
+            assertTrue(bs.nextElement(), mode);
+            assertTrue(bs.tryReadStringSlice(), mode);
+            assertEquals("GOOD", bs.stringSlice(), mode);
+            assertTrue(bs.nextElement(), mode);
+            assertWireFormat(bs::tryReadStringSlice, mode + " malformed second element");
+            assertThrows(IllegalStateException.class, bs::stringSlice, mode + " after failed tryReadStringSlice");
+        }
+    }
+
     // ---- Helpers ----
 
     private static void assertSlicedWireFormatAtByte(

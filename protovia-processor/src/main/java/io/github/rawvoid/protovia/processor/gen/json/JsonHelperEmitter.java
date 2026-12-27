@@ -31,8 +31,14 @@ import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Modifier;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.HASH_SET;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.MAP_ENTRY;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_EXCEPTION;
@@ -170,30 +176,51 @@ final class JsonHelperEmitter {
     }
 
     private static MethodSpec buildEnumJsonRead(EnumModel enumModel) {
-        CodeBlock.Builder body = CodeBlock.builder();
-        body.add("return switch (reader.peek()) {\n");
-        body.indent();
-        body.beginControlFlow("case STRING ->");
-        body.addStatement("$T _s = reader.readString()", String.class);
-        body.add("yield switch (_s) {\n");
-        body.indent();
+        Map<Integer, List<EnumModel.Constant>> byHash = new HashMap<>();
         for (EnumModel.Constant c : enumModel.constants) {
-            body.addStatement("case $S -> $L",
-                enumModel.protoConstantName(c),
-                enumConstant(enumModel, c.name()));
+            int hash = JsonSlots.fnv1a32(enumModel.protoConstantName(c));
+            byHash.computeIfAbsent(hash, ignored -> new ArrayList<>()).add(c);
         }
-        body.beginControlFlow("default ->");
+        List<Integer> sortedHashes = new ArrayList<>(byHash.keySet());
+        sortedHashes.sort(Integer::compare);
+
+        CodeBlock.Builder body = CodeBlock.builder();
+        body.beginControlFlow("if (reader.tryReadStringSlice())");
+        if (!sortedHashes.isEmpty()) {
+            body.add("$T _e = switch (reader.stringSliceHash()) {\n", enumType(enumModel));
+            body.indent();
+            for (int hash : sortedHashes) {
+                List<EnumModel.Constant> entries = byHash.get(hash);
+                CodeBlock.Builder expr = CodeBlock.builder();
+                for (int i = 0; i < entries.size(); i++) {
+                    EnumModel.Constant c = entries.get(i);
+                    if (i > 0) {
+                        expr.add(" : ");
+                    }
+                    expr.add("reader.stringSliceEqualsQuoted($L) ? $L",
+                        Names.enumConstField(enumModel, c.name()),
+                        enumConstant(enumModel, c.name()));
+                }
+                expr.add(" : null");
+                body.addStatement("case $L -> $L", hash, expr.build());
+            }
+            body.addStatement("default -> null");
+            body.unindent();
+            body.add("};\n");
+            body.beginControlFlow("if (_e != null)");
+            body.addStatement("return _e");
+            body.endControlFlow();
+        }
         body.beginControlFlow("if (reader.options().ignoringUnknownFields())");
-        body.addStatement("yield null");
+        body.addStatement("return null");
         body.endControlFlow();
-        body.addStatement("throw $T.wireFormat(\"unknown enum value '\" + _s + $S)",
+        body.addStatement("throw $T.wireFormat(\"unknown enum value '\" + reader.stringSlice() + $S)",
             PROTO_EXCEPTION,
             "' for " + enumModel.typeName);
         body.endControlFlow();
-        body.unindent();
-        body.add("};\n");
-        body.endControlFlow();
-        body.add("case NUMBER -> switch (reader.readInt32()) {\n");
+
+        body.beginControlFlow("if (reader.peek() == $T.NUMBER)", JSON_TOKEN);
+        body.add("return switch (reader.readInt32()) {\n");
         body.indent();
         for (EnumModel.Constant c : enumModel.constants) {
             body.addStatement("case $L -> $L", c.number(), enumConstant(enumModel, c.name()));
@@ -205,11 +232,10 @@ final class JsonHelperEmitter {
         }
         body.unindent();
         body.add("};\n");
-        body.addStatement("default -> throw $T.wireFormat($S)",
+        body.endControlFlow();
+        body.addStatement("throw $T.wireFormat($S)",
             PROTO_EXCEPTION,
             "expected enum string or int32 for " + enumModel.typeName);
-        body.unindent();
-        body.add("};\n");
         return MethodSpec.methodBuilder(Names.enumJsonRead(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(enumType(enumModel))

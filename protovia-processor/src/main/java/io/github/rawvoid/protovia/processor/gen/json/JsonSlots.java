@@ -307,6 +307,25 @@ final class JsonSlots {
     }
 
     /**
+     * Returns {@code true} iff {@code s} contains no unpaired UTF-16 surrogates.
+     */
+    static boolean hasValidUtf16(String s) {
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (Character.isSurrogate(c)) {
+                if (!Character.isHighSurrogate(c)
+                    || i + 1 >= len
+                    || !Character.isLowSurrogate(s.charAt(i + 1))) {
+                    return false;
+                }
+                i++;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Escapes {@code s} as JSON string content per RFC 8259 (without surrounding quotes).
      */
     static String escapeJsonString(String s) {
