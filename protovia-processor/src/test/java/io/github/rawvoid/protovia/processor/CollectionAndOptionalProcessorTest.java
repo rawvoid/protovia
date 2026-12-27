@@ -52,15 +52,19 @@ class CollectionAndOptionalProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
-            .contains("instanceof IntArrayList");
+            .contains("ProtoLists.ensureIntList(msg.ranks)");
         assertThat(compilation)
             .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
-            .contains("IntArrayList::new");
+            .contains("PackedWire.sizeInt32(f_ranks, \"ranks\")");
         assertThat(compilation)
             .generatedSourceFile("demo.NumsProtoCodec")
             .contentsAsUtf8String()
-            .contains("getInt(_i)");
+            .contains("PackedWire.writeInt32(writer, f_ranks, \"ranks\")");
+        assertThat(compilation)
+            .generatedSourceFile("demo.NumsProtoCodec")
+            .contentsAsUtf8String()
+            .contains("PackedWire.readInt32(reader, _col_1)");
     }
 
     @Test
@@ -324,23 +328,23 @@ class CollectionAndOptionalProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoLists.ensureMutableCollection(msg.collection, ArrayList::new)");
+            .contains("ProtoLists.ensureMutableCollection(_cur, ArrayList::new)");
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoLists.ensureMutableCollection(msg.intCollection, IntArrayList::new)");
+            .contains("ProtoLists.ensureMutableCollection(_cur, IntArrayList::new)");
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoLists.ensureMutableSet(msg.sortedSet, TreeSet::new)");
+            .contains("ProtoLists.ensureMutableSet(_cur, TreeSet::new)");
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoLists.ensureMutablePrimitiveList(msg.ints, IntArrayList::new)");
+            .contains("_col_12 = _cur != null ? _cur : new IntArrayList()");
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("ProtoLists.ensureMutableMap(msg.sortedMap, TreeMap::new)");
+            .contains("ProtoLists.ensureMutableMap(_cur, TreeMap::new)");
         assertThat(compilation)
             .generatedSourceFile("demo.AllCollectionsRecordProtoCodec")
             .contentsAsUtf8String()

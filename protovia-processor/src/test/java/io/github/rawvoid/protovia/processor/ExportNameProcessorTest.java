@@ -46,7 +46,7 @@ class ExportNameProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
-            .contains("packedSizeOf_1");
+            .contains("PackedWire.sizeInt32(f_tags, \"tags\")");
         assertThat(compilation)
             .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()

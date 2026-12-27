@@ -97,6 +97,20 @@ public final class SizeCache {
         return slots[readPos++];
     }
 
+    /**
+     * Returns the next cached size, or {@code -1} if no cached size is queued.
+     *
+     * @return next cached size, or {@code -1} when exhausted
+     */
+    public int takeOrNegative() {
+        int r = readPos;
+        if (r < writePos) {
+            readPos = r + 1;
+            return slots[r];
+        }
+        return -1;
+    }
+
     public void pushObject(Object value) {
         pushObject(value, objects, objWritePos);
     }
@@ -131,6 +145,23 @@ public final class SizeCache {
         Object value = objects[objReadPos];
         objects[objReadPos++] = null;
         return value;
+    }
+
+    /**
+     * Returns the next cached auxiliary object, or {@code null} if none is queued.
+     *
+     * @return next cached auxiliary object, or {@code null} when exhausted
+     */
+    public Object takeObjectOrNull() {
+        int r = objReadPos;
+        if (r < objWritePos) {
+            objReadPos = r + 1;
+            Object[] objs = objects;
+            Object value = objs[r];
+            objs[r] = null;
+            return value;
+        }
+        return null;
     }
 
     private static int growCapacity(int currentLength) {

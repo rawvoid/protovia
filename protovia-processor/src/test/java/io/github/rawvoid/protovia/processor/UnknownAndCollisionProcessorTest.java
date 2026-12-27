@@ -283,11 +283,11 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("packedSizeOf_20");
+            .contains("PackedWire.sizeInt32(f_foo, \"foo\")");
         assertThat(compilation)
             .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("packedSizeOf_21");
+            .contains("PackedWire.sizeInt32(f_Foo, \"Foo\")");
         assertThat(compilation)
             .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
@@ -399,35 +399,40 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("UnknownFields.newBuilder(existing != null ? existing.extra() : null)");
+            .contains("UnknownFields _existingUnknown = existing != null ? existing.extra() : null;");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("UnknownFields f_extra = _ub.build()");
+            .contains("UnknownFields.Builder _ub = null;");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeField(1)");
+            .contains("UnknownFields f_extra = _ub != null ? _ub.build()"
+                + " : (_existingUnknown != null ? _existingUnknown : UnknownFields.EMPTY);");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeFields(10, 11, 12, 13)");
+            .contains("_removeUnknownField(_ub, _existingUnknown, 1)");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeFields(11, 12, 13)");
+            .contains("private static final int[] _ONEOF_ENUMS_10 = { 10, 11, 12, 13 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeFields(10, 12, 13)");
+            .contains("private static final int[] _ONEOF_ENUMS_10_EX_10 = { 11, 12, 13 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeFields(10, 11, 13)");
+            .contains("private static final int[] _ONEOF_ENUMS_10_EX_11 = { 10, 12, 13 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub.removeFields(10, 11, 12)");
+            .contains("private static final int[] _ONEOF_ENUMS_10_EX_12 = { 10, 11, 13 };");
+        assertThat(compilation)
+            .generatedSourceFile("demo.RichRecordProtoCodec")
+            .contentsAsUtf8String()
+            .contains("private static final int[] _ONEOF_ENUMS_10_EX_13 = { 10, 11, 12 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
@@ -443,7 +448,8 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.ImmutableWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("UnknownFields f_extra = _ub.build()");
+            .contains("UnknownFields f_extra = _ub != null ? _ub.build()"
+                + " : (_existingUnknown != null ? _existingUnknown : UnknownFields.EMPTY);");
         assertThat(compilation)
             .generatedSourceFile("demo.ImmutableWithUnknownProtoCodec")
             .contentsAsUtf8String()
@@ -565,15 +571,20 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.SingleCaseRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("reader.readMessage(CityProtoCodec.INSTANCE, f_direct instanceof City _prev ? _prev : null)");
+            .contains("City _cur = f_direct instanceof City _prev ? _prev : null;");
         assertThat(compilation)
             .generatedSourceFile("demo.SingleCaseRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("new CityWrap(reader.readMessage(CityProtoCodec.INSTANCE, f_wrapped instanceof CityWrap _prev ? _prev.city() : null))");
+            .contains("City _cur = f_wrapped instanceof CityWrap _prev ? _prev.city() : null;");
+        assertThat(compilation)
+            .generatedSourceFile("demo.SingleCaseRecordProtoCodec")
+            .contentsAsUtf8String()
+            .contains("_val = _cur == null ? CityProtoCodec.INSTANCE.readFrom(reader)"
+                + " : CityProtoCodec.INSTANCE.mergeFrom(reader, _cur);");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("readEntry_1(reader, _col_1, _ub)");
+            .contains("_ub = readEntry_1(reader, _col_1, _ub, _existingUnknown)");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
@@ -589,7 +600,8 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("v = reader.readMessage(CityProtoCodec.INSTANCE, v)");
+            .contains("v = v == null ? CityProtoCodec.INSTANCE.readFrom(reader)"
+                + " : CityProtoCodec.INSTANCE.mergeFrom(reader, v);");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()

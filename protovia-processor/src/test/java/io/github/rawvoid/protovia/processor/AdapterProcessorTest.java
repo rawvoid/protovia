@@ -311,7 +311,7 @@ class AdapterProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
-            .contains("CodedSize.int32(2, itemWire)");
+            .contains("1 + CodedSize.int32(itemWire)");
         assertThat(compilation)
             .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
@@ -649,7 +649,7 @@ class AdapterProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("CodedSize.int32(10, _wire_10)");
+            .contains("1 + CodedSize.int32(_wire_10)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()

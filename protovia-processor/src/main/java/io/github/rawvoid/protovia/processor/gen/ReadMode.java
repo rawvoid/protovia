@@ -55,6 +55,14 @@ enum ReadMode {
         return this == LOCALS_SPLIT ? "_s._ub" : "_ub";
     }
 
+    boolean usesLazyUnknown() {
+        return this != POJO_SPLIT;
+    }
+
+    String existingUnknownRef() {
+        return this == LOCALS_SPLIT ? "_s._existingUnknown" : "_existingUnknown";
+    }
+
     String repeatedVar(FieldModel field) {
         if (field.array) {
             return arrayBuilderRef(field);

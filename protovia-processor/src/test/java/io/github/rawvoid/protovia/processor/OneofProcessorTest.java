@@ -573,7 +573,12 @@ class OneofProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.BagProtoCodec")
             .contentsAsUtf8String()
-            .contains("reader.readMessage(AddressProtoCodec.INSTANCE, _cur instanceof Address _prev ? _prev : null)");
+            .contains("Address _cur = _raw instanceof Address _prev ? _prev : null;");
+        assertThat(compilation)
+            .generatedSourceFile("demo.BagProtoCodec")
+            .contentsAsUtf8String()
+            .contains("_val = _cur == null ? AddressProtoCodec.INSTANCE.readFrom(reader)"
+                + " : AddressProtoCodec.INSTANCE.mergeFrom(reader, _cur);");
         assertThat(compilation)
             .generatedSourceFile("demo.BagProtoCodec")
             .contentsAsUtf8String()
@@ -608,7 +613,12 @@ class OneofProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()
-            .contains("reader.readMessage(CityProtoCodec.INSTANCE, _cur instanceof City _prev ? _prev : null)");
+            .contains("City _cur = _raw instanceof City _prev ? _prev : null;");
+        assertThat(compilation)
+            .generatedSourceFile("demo.PlaceProtoCodec")
+            .contentsAsUtf8String()
+            .contains("_val = _cur == null ? CityProtoCodec.INSTANCE.readFrom(reader)"
+                + " : CityProtoCodec.INSTANCE.mergeFrom(reader, _cur);");
         assertThat(compilation)
             .generatedSourceFile("demo.PlaceProtoCodec")
             .contentsAsUtf8String()

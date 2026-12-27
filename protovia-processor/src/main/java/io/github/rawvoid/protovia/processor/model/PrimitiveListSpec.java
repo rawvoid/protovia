@@ -29,17 +29,16 @@ import lombok.experimental.Accessors;
 @Accessors(fluent = true)
 @RequiredArgsConstructor
 public enum PrimitiveListSpec {
-    INT("IntArrayList", "addInt", "ensureIntCapacity", "toIntArray", "getInt"),
-    LONG("LongArrayList", "addLong", "ensureLongCapacity", "toLongArray", "getLong"),
-    FLOAT("FloatArrayList", "addFloat", "ensureFloatCapacity", "toFloatArray", "getFloat"),
-    DOUBLE("DoubleArrayList", "addDouble", "ensureDoubleCapacity", "toDoubleArray", "getDouble"),
-    BOOLEAN("BooleanArrayList", "addBoolean", "ensureBooleanCapacity", "toBooleanArray", "getBoolean");
+    INT("IntArrayList", "addInt", "toIntArray", "getInt"),
+    LONG("LongArrayList", "addLong", "toLongArray", "getLong"),
+    FLOAT("FloatArrayList", "addFloat", "toFloatArray", "getFloat"),
+    DOUBLE("DoubleArrayList", "addDouble", "toDoubleArray", "getDouble"),
+    BOOLEAN("BooleanArrayList", "addBoolean", "toBooleanArray", "getBoolean");
 
     private static final String COLLECT_PACKAGE = "io.github.rawvoid.protovia.collect";
 
     private final String simpleName;
     private final String add;
-    private final String ensure;
     private final String toArray;
     private final String get;
 

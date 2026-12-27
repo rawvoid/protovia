@@ -94,6 +94,46 @@ public final class DoubleArrayList extends AbstractPrimitiveList<Double> {
         }
     }
 
+    /**
+     * Ensures capacity for {@code additional} more elements beyond {@link #size()}.
+     *
+     * @param additional number of elements to append
+     * @implNote Generated-code runtime SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public void ensureCapacityForAppend(int additional) {
+        if (additional > 0) {
+            ensureCapacity(checkedCapacity(size, additional));
+        }
+    }
+
+    /**
+     * Returns the backing primitive array for bulk wire access over {@code [0, size())}.
+     *
+     * @return backing {@code double[]} array
+     * @implNote Generated-code runtime SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public double[] rawArray() {
+        return values;
+    }
+
+    /**
+     * Updates the logical size after bulk appending directly into {@link #rawArray()}.
+     *
+     * @param newSize new size in {@code [size(), rawArray().length]}
+     * @implNote Generated-code runtime SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public void setSizeAfterAppend(int newSize) {
+        if (newSize < size || newSize > values.length) {
+            throw new IndexOutOfBoundsException(
+                "newSize=" + newSize + " size=" + size + " capacity=" + values.length);
+        }
+        this.size = newSize;
+        this.modCount++;
+    }
+
     int capacity() {
         return values.length;
     }

@@ -136,6 +136,23 @@ public final class CodedSize {
         return fixed64(fieldNumber);
     }
 
+    public static int lengthDelimitedNoTag(int dataSize) {
+        return uint32(dataSize) + dataSize;
+    }
+
+    public static int stringNoTag(String value) {
+        int utf8 = Utf8.encodedLength(value);
+        return uint32(utf8) + utf8;
+    }
+
+    public static int bytesNoTag(byte[] value) {
+        return lengthDelimitedNoTag(value.length);
+    }
+
+    public static int bytesNoTag(ByteBuffer value) {
+        return lengthDelimitedNoTag(value.remaining());
+    }
+
     public static int lengthDelimited(int fieldNumber, int dataSize) {
         return tag(fieldNumber, WireType.LEN) + uint32(dataSize) + dataSize;
     }

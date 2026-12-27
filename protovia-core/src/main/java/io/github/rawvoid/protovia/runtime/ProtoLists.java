@@ -30,6 +30,8 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +138,146 @@ public final class ProtoLists {
         return copy;
     }
 
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<Integer>}, upgrading
+     * {@code null} or an empty non-primitive list directly to {@link IntArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @return mutable list ready for appending
+     */
+    public static List<Integer> ensureIntList(List<Integer> list) {
+        if (list instanceof IntArrayList) {
+            return list;
+        }
+        if (list == null || list.isEmpty()) {
+            return new IntArrayList();
+        }
+        return ensureMutablePrimitiveList(list, IntArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<Long>}, upgrading
+     * {@code null} or an empty non-primitive list directly to {@link LongArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @return mutable list ready for appending
+     */
+    public static List<Long> ensureLongList(List<Long> list) {
+        if (list instanceof LongArrayList) {
+            return list;
+        }
+        if (list == null || list.isEmpty()) {
+            return new LongArrayList();
+        }
+        return ensureMutablePrimitiveList(list, LongArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<Float>}, upgrading
+     * {@code null} or an empty non-primitive list directly to {@link FloatArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @return mutable list ready for appending
+     */
+    public static List<Float> ensureFloatList(List<Float> list) {
+        if (list instanceof FloatArrayList) {
+            return list;
+        }
+        if (list == null || list.isEmpty()) {
+            return new FloatArrayList();
+        }
+        return ensureMutablePrimitiveList(list, FloatArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<Double>}, upgrading
+     * {@code null} or an empty non-primitive list directly to {@link DoubleArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @return mutable list ready for appending
+     */
+    public static List<Double> ensureDoubleList(List<Double> list) {
+        if (list instanceof DoubleArrayList) {
+            return list;
+        }
+        if (list == null || list.isEmpty()) {
+            return new DoubleArrayList();
+        }
+        return ensureMutablePrimitiveList(list, DoubleArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<Boolean>}, upgrading
+     * {@code null} or an empty non-primitive list directly to {@link BooleanArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @return mutable list ready for appending
+     */
+    public static List<Boolean> ensureBooleanList(List<Boolean> list) {
+        if (list instanceof BooleanArrayList) {
+            return list;
+        }
+        if (list == null || list.isEmpty()) {
+            return new BooleanArrayList();
+        }
+        return ensureMutablePrimitiveList(list, BooleanArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code List<E>}, defaulting to
+     * {@link ArrayList}.
+     *
+     * @param list existing list, or {@code null}
+     * @param <E>  element type
+     * @return mutable list ready for appending
+     */
+    public static <E> List<E> ensureArrayList(List<E> list) {
+        if (list == null) {
+            return new ArrayList<>();
+        }
+        if (list instanceof ArrayList) {
+            return list;
+        }
+        return ensureMutableList(list, ArrayList::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code Set<E>}, defaulting to
+     * {@link LinkedHashSet}.
+     *
+     * @param set existing set, or {@code null}
+     * @param <E> element type
+     * @return mutable set ready for appending
+     */
+    public static <E> Set<E> ensureLinkedHashSet(Set<E> set) {
+        if (set == null) {
+            return new LinkedHashSet<>();
+        }
+        if (set instanceof HashSet) {
+            return set;
+        }
+        return ensureMutableSet(set, LinkedHashSet::new);
+    }
+
+    /**
+     * Monomorphic zero-lambda fast path ensuring a mutable {@code Map<K, V>}, defaulting to
+     * {@link LinkedHashMap}.
+     *
+     * @param map existing map, or {@code null}
+     * @param <K> key type
+     * @param <V> value type
+     * @return mutable map ready for insertion
+     */
+    public static <K, V> Map<K, V> ensureLinkedHashMap(Map<K, V> map) {
+        if (map == null) {
+            return new LinkedHashMap<>();
+        }
+        if (map instanceof HashMap) {
+            return map;
+        }
+        return ensureMutableMap(map, LinkedHashMap::new);
+    }
+
     public static boolean isMutableList(List<?> list) {
         return list instanceof ArrayList
             || isPrimitiveList(list)
@@ -207,64 +349,11 @@ public final class ProtoLists {
         }
     }
 
-    public static void ensureIntCapacity(List<Integer> list, int additional) {
-        if (additional <= 0) {
-            return;
-        }
-        if (list instanceof IntArrayList ints) {
-            ints.ensureCapacity(checkedCapacity(ints.size(), additional));
-        }
-    }
-
-    public static void ensureLongCapacity(List<Long> list, int additional) {
-        if (additional <= 0) {
-            return;
-        }
-        if (list instanceof LongArrayList longs) {
-            longs.ensureCapacity(checkedCapacity(longs.size(), additional));
-        }
-    }
-
-    public static void ensureFloatCapacity(List<Float> list, int additional) {
-        if (additional <= 0) {
-            return;
-        }
-        if (list instanceof FloatArrayList floats) {
-            floats.ensureCapacity(checkedCapacity(floats.size(), additional));
-        }
-    }
-
-    public static void ensureDoubleCapacity(List<Double> list, int additional) {
-        if (additional <= 0) {
-            return;
-        }
-        if (list instanceof DoubleArrayList doubles) {
-            doubles.ensureCapacity(checkedCapacity(doubles.size(), additional));
-        }
-    }
-
-    public static void ensureBooleanCapacity(List<Boolean> list, int additional) {
-        if (additional <= 0) {
-            return;
-        }
-        if (list instanceof BooleanArrayList booleans) {
-            booleans.ensureCapacity(checkedCapacity(booleans.size(), additional));
-        }
-    }
-
     private static boolean isPrimitiveList(List<?> list) {
         return list instanceof IntArrayList
             || list instanceof LongArrayList
             || list instanceof FloatArrayList
             || list instanceof DoubleArrayList
             || list instanceof BooleanArrayList;
-    }
-
-    private static int checkedCapacity(int currentSize, int additional) {
-        int target = currentSize + additional;
-        if (target < 0) {
-            throw new OutOfMemoryError("list capacity overflow");
-        }
-        return target;
     }
 }

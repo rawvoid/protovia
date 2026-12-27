@@ -77,6 +77,8 @@ class CodecOptimizationProcessorTest {
                       @ProtoField(number = 16) public int f16;
                       @ProtoField(number = 17) public List<Integer> packedHigh;
                       @ProtoField(number = 18) public Map<String, Integer> mapHigh;
+                      @ProtoField(number = 2047) public int f2047;
+                      @ProtoField(number = 2048) public int f2048;
                       @ProtoOneof({
                         @ProtoOneof.Case(number = 13, of = LowCase.class),
                         @ProtoOneof.Case(number = 20, of = HighCase.class)
@@ -90,10 +92,14 @@ class CodecOptimizationProcessorTest {
         assertTrue(code.contains("writer.writeRawByte(TAG_13);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_14_PACKED);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_15);"));
-        assertTrue(code.contains("writer.writeUInt32NoTag(TAG_16);"));
-        assertTrue(code.contains("writer.writeUInt32NoTag(TAG_17_PACKED);"));
-        assertTrue(code.contains("writer.writeUInt32NoTag(TAG_18);"));
-        assertTrue(code.contains("writer.writeUInt32NoTag(TAG_20);"));
+        assertTrue(code.contains("writer.writeRawShort(TAG_16_LE);"));
+        assertTrue(code.contains("writer.writeRawShort(TAG_17_PACKED_LE);"));
+        assertTrue(code.contains("writer.writeRawShort(TAG_18_LE);"));
+        assertTrue(code.contains("writer.writeRawShort(TAG_20_LE);"));
+        assertTrue(code.contains("TAG_2047_LE"));
+        assertTrue(code.contains("writer.writeRawShort(TAG_2047_LE);"));
+        assertFalse(code.contains("TAG_2048_LE"));
+        assertTrue(code.contains("writer.writeUInt32NoTag(TAG_2048);"));
         // Map inner tags 1 (string -> 10) and 2 (int32 -> 16) must use writeRawByte.
         assertTrue(code.contains("writer.writeRawByte(10);"));
         assertTrue(code.contains("writer.writeRawByte(16);"));
@@ -235,14 +241,14 @@ class CodecOptimizationProcessorTest {
                 """));
         assertThat(compilation).succeededWithoutWarnings();
         String code = generated(compilation, "demo.PackedHolderProtoCodec");
-        assertTrue(code.contains("(_rem & 7) != 0"));
-        assertTrue(code.contains("(_rem & 3) != 0"));
-        assertTrue(code.contains("ProtoLists.ensureDoubleCapacity(_prim, _rem >>> 3)"));
-        assertTrue(code.contains("ProtoLists.ensureIntCapacity(_prim, _rem >>> 2)"));
-        assertTrue(code.contains("ProtoLists.ensureBooleanCapacity(_prim, reader.remaining())"));
+        assertTrue(code.contains("PackedWire.readDouble(reader, _col_1);"));
+        assertTrue(code.contains("PackedWire.readFixed32(reader, _col_2);"));
+        assertTrue(code.contains("PackedWire.readInt64(reader, _col_3);"));
+        assertTrue(code.contains("PackedWire.readInt32(reader, _col_4);"));
+        assertTrue(code.contains("PackedWire.readDouble(reader, _col_5);"));
+        assertTrue(code.contains("PackedWire.readDouble(reader, _builder_6);"));
+        assertTrue(code.contains("PackedWire.readBool(reader, _col_7);"));
         assertFalse(code.contains("ProtoLists.ensureLongCapacity"));
-        assertTrue(code.contains("if (_col_1 instanceof DoubleArrayList _prim)"));
-        assertTrue(code.contains("if (_col_3 instanceof LongArrayList _prim)"));
         // Concrete IntArrayList and DoubleArrayList must NOT emit unconditional instanceof.
         assertFalse(code.contains("_col_4 instanceof IntArrayList"));
         assertFalse(code.contains("_col_5 instanceof DoubleArrayList"));
@@ -288,7 +294,7 @@ class CodecOptimizationProcessorTest {
         String code = generated(compilation, "demo.DetMapsProtoCodec");
         assertTrue(code.contains("ProtoMaps.sortedEntriesArray(f_plain, Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_1)"));
-        assertTrue(code.contains("writer.hasCachedObject() ? writer.takeObject() : ProtoMaps.sortedEntriesArray("));
+        assertTrue(code.contains("Map.Entry<String, Integer>[] _sorted_1 = writer.takeObjectOrNull();"));
         assertTrue(code.contains("ProtoMaps.sortedAdaptedEntries(f_adapted, _k -> KeyAdapter.INSTANCE.toWire(_k), Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_2)"));
         assertTrue(code.contains("_e.wireKey(), _e.value()"));

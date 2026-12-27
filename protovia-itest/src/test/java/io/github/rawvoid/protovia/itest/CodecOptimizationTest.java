@@ -26,32 +26,48 @@ import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.itest.model.Address;
 import io.github.rawvoid.protovia.itest.model.Contact;
+import io.github.rawvoid.protovia.itest.model.CountingBytesVal;
+import io.github.rawvoid.protovia.itest.model.CountingBytesValAdapter;
 import io.github.rawvoid.protovia.itest.model.CountingDeterministicMap;
 import io.github.rawvoid.protovia.itest.model.CountingDeterministicNested;
 import io.github.rawvoid.protovia.itest.model.CountingKey;
 import io.github.rawvoid.protovia.itest.model.CountingKeyAdapter;
 import io.github.rawvoid.protovia.itest.model.CountingSetterPojo;
+import io.github.rawvoid.protovia.itest.model.CountingStringVal;
+import io.github.rawvoid.protovia.itest.model.CountingStringValAdapter;
 import io.github.rawvoid.protovia.itest.model.CountingU64Key;
 import io.github.rawvoid.protovia.itest.model.CountingU64KeyAdapter;
 import io.github.rawvoid.protovia.itest.model.FlatAllFeatures;
+import io.github.rawvoid.protovia.itest.model.LinkedListModel;
+import io.github.rawvoid.protovia.itest.model.MultiEnumOneofEnvelope;
 import io.github.rawvoid.protovia.itest.model.PackedOptModel;
+import io.github.rawvoid.protovia.itest.model.Picker;
 import io.github.rawvoid.protovia.itest.model.SortedByField;
 import io.github.rawvoid.protovia.itest.model.Status;
 import io.github.rawvoid.protovia.itest.model.User;
+import io.github.rawvoid.protovia.itest.model.Wave2AdaptedModel;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojo;
 import io.github.rawvoid.protovia.itest.model.WideSplitRecord;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojoProtoCodec;
 import io.github.rawvoid.protovia.itest.model.WideSplitRecordProtoCodec;
+import io.github.rawvoid.protovia.itest.model.WktAndPackedFixedModel;
+import io.github.rawvoid.protovia.itest.model.WktOneofOnly;
+import io.github.rawvoid.protovia.itest.model.WktOneofWithCacheFields;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
+import io.github.rawvoid.protovia.wire.SizeCache;
 import io.github.rawvoid.protovia.wire.WireType;
+import io.github.rawvoid.protovia.wkt.Int32Value;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -125,7 +141,7 @@ class CodecOptimizationTest {
         assertInstanceOf(FloatArrayList.class, fltDecoded.floats);
         assertEquals(count, backingArrayLength(fltDecoded.floats));
 
-        // 100,000 packed 6-byte varint longs = 600,000 wire bytes -> geometric growth (~163,840), NOT >= 600,000.
+        // 100,000 packed 6-byte varint longs = 600,000 wire bytes -> exact SWAR countPackedVarints capacity 100,000.
         long sixByteValue = 1L << 38;
         ProtoWriter varintPayload = ProtoWriter.growing();
         for (int i = 0; i < count; i++) {
@@ -138,8 +154,7 @@ class CodecOptimizationTest {
         assertEquals(count, varintDecoded.varintLongs.size());
         assertInstanceOf(LongArrayList.class, varintDecoded.varintLongs);
         int capacity = backingArrayLength(varintDecoded.varintLongs);
-        assertTrue(capacity >= count && capacity <= 200_000,
-            "expected geometric backing capacity in [100000, 200000], got " + capacity);
+        assertEquals(count, capacity, "expected exact SWAR backing capacity 100000, got " + capacity);
         assertEquals(sixByteValue + 1234, varintDecoded.varintLongs.get(1234));
     }
 
@@ -491,6 +506,258 @@ class CodecOptimizationTest {
         List<Integer> mergedUnknownNums = readAllFieldNumbers(unknownBytes(merged.unknown()));
         assertFalse(mergedUnknownNums.contains(3));
         assertTrue(mergedUnknownNums.contains(888));
+    }
+
+    @Test
+    void referenceWireAdaptedToWireRunsExactlyOnceAndWorksWithNoopSizeCache() throws Exception {
+        assertTrue(codecNeedsSizeCache(Wave2AdaptedModel.class));
+
+        Wave2AdaptedModel msg = new Wave2AdaptedModel();
+        msg.s = new CountingStringVal("singular-str");
+        msg.b = new CountingBytesVal(new byte[]{1, 2, 3, 4});
+        msg.sList = List.of(new CountingStringVal("l1"), new CountingStringVal("l2"), new CountingStringVal(""));
+        msg.sLinked = new LinkedList<>(List.of(new CountingStringVal("ll1"), new CountingStringVal("ll2")));
+        msg.bList = List.of(new CountingBytesVal(new byte[]{9}), new CountingBytesVal(new byte[0]));
+        msg.choice = new CountingStringVal("oneof-str");
+        msg.entries = new LinkedHashMap<>();
+        msg.entries.put(new CountingStringVal("k1"), new CountingBytesVal(new byte[]{10, 20}));
+        msg.entries.put(new CountingStringVal("k2"), new CountingBytesVal(new byte[]{30}));
+
+        // Expected: STRING = 1 (s) + 3 (sList) + 2 (sLinked) + 1 (choice) + 2 (map keys) = 9
+        //           BYTES  = 1 (b) + 2 (bList) + 2 (map values) = 5
+        CountingStringValAdapter.reset();
+        CountingBytesValAdapter.reset();
+        byte[] encoded = Protovia.toBytes(msg);
+        assertEquals(9, CountingStringValAdapter.toWireCalls(), "STRING toWire must run exactly once per value");
+        assertEquals(5, CountingBytesValAdapter.toWireCalls(), "BYTES toWire must run exactly once per value");
+
+        Wave2AdaptedModel back = Protovia.fromBytes(encoded, Wave2AdaptedModel.class);
+        assertEquals(msg.s, back.s);
+        assertEquals(msg.b, back.b);
+        assertEquals(msg.sList, back.sList);
+        assertEquals(msg.sLinked, back.sLinked);
+        assertEquals(msg.bList, back.bList);
+        assertEquals(msg.choice, back.choice);
+        assertEquals(msg.entries, back.entries);
+
+        // Exercise BYTES oneof case + default empty singular values.
+        Wave2AdaptedModel bytesChoice = new Wave2AdaptedModel();
+        bytesChoice.s = new CountingStringVal("");
+        bytesChoice.b = new CountingBytesVal(new byte[0]);
+        bytesChoice.choice = new CountingBytesVal(new byte[]{7, 8, 9});
+        CountingStringValAdapter.reset();
+        CountingBytesValAdapter.reset();
+        byte[] bytesChoiceWire = Protovia.toBytes(bytesChoice);
+        assertEquals(1, CountingStringValAdapter.toWireCalls());
+        assertEquals(2, CountingBytesValAdapter.toWireCalls());
+        assertEquals(bytesChoice.choice, Protovia.fromBytes(bytesChoiceWire, Wave2AdaptedModel.class).choice);
+
+        // Direct writeTo with SizeCache.NOOP must produce byte-identical wire output.
+        ProtoCodec<Wave2AdaptedModel> codec = Protovia.codec(Wave2AdaptedModel.class);
+        ProtoWriter noopWriter = ProtoWriter.of(codec.computeSize(msg), SizeCache.NOOP);
+        CountingStringValAdapter.reset();
+        CountingBytesValAdapter.reset();
+        codec.writeTo(noopWriter, msg);
+        byte[] directBytes = noopWriter.finish();
+        assertArrayEquals(encoded, directBytes);
+        // With SizeCache.NOOP, writeEntry_8 recomputes sizeOfEntry_8 for each of the 2 map entries.
+        assertEquals(11, CountingStringValAdapter.toWireCalls());
+        assertEquals(7, CountingBytesValAdapter.toWireCalls());
+    }
+
+    @Test
+    void nonRandomAccessLinkedListRoundTripParity() {
+        List<String> strs = List.of("alpha", "beta", "gamma");
+        List<Address> addrs = List.of(new Address("Tokyo", "Shinjuku"), new Address("London", "Baker St"));
+        List<Status> statuses = List.of(Status.ACTIVE, Status.BANNED);
+
+        LinkedListModel withLinked = new LinkedListModel();
+        withLinked.linkedStrings = new LinkedList<>(strs);
+        withLinked.linkedAddresses = new LinkedList<>(addrs);
+        withLinked.linkedStatuses = new LinkedList<>(statuses);
+        withLinked.polyStrings = new LinkedList<>(strs);
+        withLinked.polyAddresses = new LinkedList<>(addrs);
+
+        LinkedListModel withArrayList = new LinkedListModel();
+        withArrayList.linkedStrings = new LinkedList<>(strs);
+        withArrayList.linkedAddresses = new LinkedList<>(addrs);
+        withArrayList.linkedStatuses = new LinkedList<>(statuses);
+        withArrayList.polyStrings = new ArrayList<>(strs);
+        withArrayList.polyAddresses = new ArrayList<>(addrs);
+
+        LinkedListModel withImmutable = new LinkedListModel();
+        withImmutable.linkedStrings = new LinkedList<>(strs);
+        withImmutable.linkedAddresses = new LinkedList<>(addrs);
+        withImmutable.linkedStatuses = new LinkedList<>(statuses);
+        withImmutable.polyStrings = List.of("alpha", "beta", "gamma");
+        withImmutable.polyAddresses = List.of(new Address("Tokyo", "Shinjuku"), new Address("London", "Baker St"));
+
+        byte[] bLinked = Protovia.toBytes(withLinked);
+        byte[] bArray = Protovia.toBytes(withArrayList);
+        byte[] bImm = Protovia.toBytes(withImmutable);
+        assertArrayEquals(bLinked, bArray);
+        assertArrayEquals(bLinked, bImm);
+
+        LinkedListModel back = Protovia.fromBytes(bLinked, LinkedListModel.class);
+        assertInstanceOf(LinkedList.class, back.linkedStrings);
+        assertInstanceOf(LinkedList.class, back.linkedAddresses);
+        assertInstanceOf(LinkedList.class, back.linkedStatuses);
+        assertEquals(strs, back.linkedStrings);
+        assertEquals(addrs, back.linkedAddresses);
+        assertEquals(statuses, back.linkedStatuses);
+        assertEquals(strs, back.polyStrings);
+        assertEquals(addrs, back.polyAddresses);
+
+        // Null element inside LinkedList rejects with ENCODE_ERROR.
+        LinkedListModel bad = new LinkedListModel();
+        bad.linkedAddresses = new LinkedList<>(Arrays.asList(new Address("A", "B"), null));
+        ProtoException ex = assertThrows(ProtoException.class, () -> Protovia.toBytes(bad));
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+    }
+
+    @Test
+    void lazyUnknownFieldsRoundTripMergeAndMultiEnumOneofClearing() {
+        // 1. Clean round-trip with zero unknown fields.
+        MultiEnumOneofEnvelope clean = new MultiEnumOneofEnvelope();
+        clean.choice = new Picker.StatusPick(Status.ACTIVE);
+        MultiEnumOneofEnvelope cleanBack = Protovia.fromBytes(Protovia.toBytes(clean), MultiEnumOneofEnvelope.class);
+        assertEquals(clean.choice, cleanBack.choice);
+        assertTrue(cleanBack.unknownFields.isEmpty());
+
+        // 2. Decode unrecognized enum values across all 4 enum cases plus a genuinely unknown field 999:
+        // each subsequent oneof enum case clears prior sibling enum unknowns (last case 13 wins).
+        ProtoWriter unknownWire = ProtoWriter.growing();
+        unknownWire.writeEnum(10, 99);
+        unknownWire.writeEnum(11, 88);
+        unknownWire.writeEnum(12, 77);
+        unknownWire.writeEnum(13, 66);
+        unknownWire.writeInt32(999, 42);
+        MultiEnumOneofEnvelope decodedUnknown = Protovia.fromBytes(
+            unknownWire.toByteArray(), MultiEnumOneofEnvelope.class);
+        assertEquals(List.of(13, 999), readAllFieldNumbers(unknownBytes(decodedUnknown.unknownFields)));
+
+        // Also seed an envelope carrying stale unknowns for ALL 4 enum cases (10, 11, 12, 13) + 999.
+        MultiEnumOneofEnvelope withUnknown = new MultiEnumOneofEnvelope();
+        withUnknown.unknownFields = UnknownFields.newBuilder()
+            .mergeVarint(WireType.tag(10, WireType.VARINT), 99)
+            .mergeVarint(WireType.tag(11, WireType.VARINT), 88)
+            .mergeVarint(WireType.tag(12, WireType.VARINT), 77)
+            .mergeVarint(WireType.tag(13, WireType.VARINT), 66)
+            .mergeVarint(WireType.tag(999, WireType.VARINT), 42)
+            .build();
+
+        // 3. Merge empty wire payload (no unknown fields) preserves all existing unknown fields.
+        MultiEnumOneofEnvelope afterEmptyMerge = Protovia.mergeFrom(new byte[0], withUnknown);
+        assertEquals(List.of(10, 11, 12, 13, 999),
+            readAllFieldNumbers(unknownBytes(afterEmptyMerge.unknownFields)));
+
+        // 4. Merge known enum case 10 clears ALL oneof enum unknown fields (10, 11, 12, 13), keeps 999.
+        ProtoWriter knownCase10 = ProtoWriter.growing();
+        knownCase10.writeEnum(10, 1); // Status.ACTIVE
+        MultiEnumOneofEnvelope afterKnown = Protovia.mergeFrom(knownCase10.toByteArray(), withUnknown);
+        assertEquals(new Picker.StatusPick(Status.ACTIVE), afterKnown.choice);
+        assertEquals(List.of(999), readAllFieldNumbers(unknownBytes(afterKnown.unknownFields)));
+
+        // 5. Merge unrecognized enum for case 10 clears sibling enum unknowns (11, 12, 13), records 10, keeps 999.
+        ProtoWriter unknownCase10 = ProtoWriter.growing();
+        unknownCase10.writeEnum(10, 123);
+        MultiEnumOneofEnvelope afterUnknown10 = Protovia.mergeFrom(unknownCase10.toByteArray(), withUnknown);
+        List<Integer> remaining = readAllFieldNumbers(unknownBytes(afterUnknown10.unknownFields));
+        assertFalse(remaining.contains(11));
+        assertFalse(remaining.contains(12));
+        assertFalse(remaining.contains(13));
+        assertTrue(remaining.contains(10));
+        assertTrue(remaining.contains(999));
+
+        // 6. Merge non-enum case 16 clears all 4 enum unknown fields (10, 11, 12, 13) and preserves 999.
+        ProtoWriter textCase = ProtoWriter.growing();
+        textCase.writeString(16, "hello");
+        MultiEnumOneofEnvelope afterText = Protovia.mergeFrom(textCase.toByteArray(), withUnknown);
+        assertEquals("hello", afterText.choice);
+        assertEquals(List.of(999), readAllFieldNumbers(unknownBytes(afterText.unknownFields)));
+    }
+
+    @Test
+    void packedFixedWidthAndWktOnlyMessagesSkipSizeCacheAndRoundTrip() throws Exception {
+        assertFalse(codecNeedsSizeCache(WktAndPackedFixedModel.class));
+
+        WktAndPackedFixedModel msg = new WktAndPackedFixedModel();
+        msg.at = Instant.ofEpochSecond(1_700_000_123L, 456_789);
+        msg.wait = Duration.ofSeconds(90, 250_000_000);
+        msg.count = new Int32Value(42);
+        msg.doubleArr = new double[]{-0.0d, 1.25d, Math.PI, Double.NEGATIVE_INFINITY};
+        msg.doubleList = new DoubleArrayList();
+        msg.doubleList.addDouble(2.5d);
+        msg.doubleList.addDouble(-7.75d);
+        msg.floatArr = new float[]{0.5f, -0.0f, 3.5f};
+        msg.boolArr = new boolean[]{true, false, true, true};
+
+        byte[] encoded = Protovia.toBytes(msg);
+        WktAndPackedFixedModel back = Protovia.fromBytes(encoded, WktAndPackedFixedModel.class);
+        assertEquals(msg.at, back.at);
+        assertEquals(msg.wait, back.wait);
+        assertEquals(msg.count, back.count);
+        assertEquals(msg.doubleArr.length, back.doubleArr.length);
+        for (int i = 0; i < msg.doubleArr.length; i++) {
+            assertEquals(Double.doubleToRawLongBits(msg.doubleArr[i]),
+                Double.doubleToRawLongBits(back.doubleArr[i]));
+        }
+        assertEquals(msg.doubleList, back.doubleList);
+        assertEquals(msg.floatArr.length, back.floatArr.length);
+        for (int i = 0; i < msg.floatArr.length; i++) {
+            assertEquals(Float.floatToRawIntBits(msg.floatArr[i]),
+                Float.floatToRawIntBits(back.floatArr[i]));
+        }
+        assertArrayEquals(msg.boolArr, back.boolArr);
+
+        // Ensure direct writeTo with SizeCache.NOOP matches encoded bytes identically.
+        ProtoCodec<WktAndPackedFixedModel> codec = Protovia.codec(WktAndPackedFixedModel.class);
+        ProtoWriter direct = ProtoWriter.of(codec.computeSize(msg), SizeCache.NOOP);
+        codec.writeTo(direct, msg);
+        assertArrayEquals(encoded, direct.finish());
+    }
+
+    @Test
+    void directO1WktOneofKeepsSizeCacheParityAndSkipsCacheWhenAlone() throws Exception {
+        assertTrue(codecNeedsSizeCache(WktOneofWithCacheFields.class));
+        assertFalse(codecNeedsSizeCache(WktOneofOnly.class));
+
+        ProtoCodec<WktOneofWithCacheFields> mixedCodec = Protovia.codec(WktOneofWithCacheFields.class);
+        for (Object choice : List.of(
+            Instant.ofEpochSecond(1_700_000_999L, 123_456),
+            new Int32Value(77),
+            new Int32Value(0))) {
+            WktOneofWithCacheFields msg = new WktOneofWithCacheFields();
+            msg.choice = choice;
+            msg.address = new Address("Berlin", "Unter den Linden");
+            msg.scores = new LinkedHashMap<>();
+            msg.scores.put("a", 10);
+            msg.scores.put("b", 20);
+            msg.nums = List.of(1, 300, -5);
+
+            byte[] encoded = Protovia.toBytes(msg);
+            ProtoWriter direct = ProtoWriter.of(mixedCodec.computeSize(msg), SizeCache.NOOP);
+            mixedCodec.writeTo(direct, msg);
+            assertArrayEquals(encoded, direct.finish());
+
+            WktOneofWithCacheFields back = Protovia.fromBytes(encoded, WktOneofWithCacheFields.class);
+            assertEquals(choice, back.choice);
+            assertEquals(msg.address, back.address);
+            assertEquals(msg.scores, back.scores);
+            assertEquals(msg.nums, back.nums);
+        }
+
+        // Direct O(1)-WKT-only oneof message needs no SizeCache and round-trips both cases cleanly.
+        for (Object choice : List.of(
+            Instant.ofEpochSecond(1_700_001_234L, 500),
+            new Int32Value(0),
+            new Int32Value(-42))) {
+            WktOneofOnly only = new WktOneofOnly();
+            only.choice = choice;
+            byte[] encoded = Protovia.toBytes(only);
+            WktOneofOnly back = Protovia.fromBytes(encoded, WktOneofOnly.class);
+            assertEquals(choice, back.choice);
+        }
     }
 
     private static boolean hasDeclaredMethod(Class<?> type, String name) {

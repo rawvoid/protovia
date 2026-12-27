@@ -928,6 +928,116 @@ class WireFormatTest {
         }
     }
 
+    @Test
+    void enterMessageExitMessageAndAbortMessageManageDepthAndLimits() {
+        // Normal nested read followed by sibling field.
+        byte[] normal = write(w -> {
+            w.writeUInt32NoTag(2);
+            w.writeRawByte(0x08);
+            w.writeRawByte(0x2A);
+            w.writeInt32(2, 99);
+        });
+        ProtoReader r = ProtoReader.of(normal, ProtoLimits.of(1024, 1));
+        int old = r.enterMessage();
+        assertEquals(WireType.tag(1, WireType.VARINT), r.readTag());
+        assertEquals(42, r.readInt32());
+        assertEquals(0, r.readTag());
+        r.exitMessage(old);
+        // Both depth (back to 0) and currentLimit (back to outer end) must be restored.
+        assertEquals(WireType.tag(2, WireType.VARINT), r.readTag());
+        assertEquals(99, r.readInt32());
+        assertEquals(0, r.readTag());
+
+        // Max-depth exceeded throws LIMIT_EXCEEDED without lowering limit or incrementing depth.
+        byte[] depthData = write(w -> {
+            w.writeUInt32NoTag(3);
+            w.writeUInt32NoTag(2);
+            w.writeRawByte(0x08);
+            w.writeRawByte(0x01);
+        });
+        ProtoReader oneDepth = ProtoReader.of(depthData, ProtoLimits.of(1024, 1));
+        int outer = oneDepth.enterMessage();
+        ProtoException depthEx = assertThrows(ProtoException.class, oneDepth::enterMessage);
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, depthEx.kind());
+        assertEquals(2, oneDepth.remaining());
+        assertEquals(WireType.tag(1, WireType.VARINT), oneDepth.readTag());
+        assertEquals(1, oneDepth.readInt32());
+        oneDepth.exitMessage(outer);
+        assertEquals(0, oneDepth.remaining());
+
+        // Unconsumed bytes in exitMessage throws WIRE_FORMAT AND restores depth and currentLimit.
+        byte[] unconsumed = write(w -> {
+            w.writeUInt32NoTag(2);
+            w.writeRawByte(0x08);
+            w.writeRawByte(0x07);
+            w.writeUInt32NoTag(2);
+            w.writeRawByte(0x08);
+            w.writeRawByte(0x08);
+        });
+        ProtoReader ur = ProtoReader.of(unconsumed, ProtoLimits.of(1024, 1));
+        int uOld = ur.enterMessage();
+        assertEquals(WireType.tag(1, WireType.VARINT), ur.readTag());
+        // Intentionally skip reading the varint value byte.
+        ProtoException unconsumedEx = assertThrows(ProtoException.class, () -> ur.exitMessage(uOld));
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, unconsumedEx.kind());
+        // Advance past the 1 unconsumed byte and confirm depth=0 and outer limit restored via a new enterMessage.
+        assertEquals(7, ur.readInt32());
+        int nextOld = ur.enterMessage();
+        assertEquals(WireType.tag(1, WireType.VARINT), ur.readTag());
+        assertEquals(8, ur.readInt32());
+        ur.exitMessage(nextOld);
+        assertEquals(0, ur.remaining());
+
+        // abortMessage restores depth and currentLimit so a sibling nested message succeeds at maxDepth=1.
+        ProtoReader ar = ProtoReader.of(unconsumed, ProtoLimits.of(1024, 1));
+        int aOld = ar.enterMessage();
+        assertEquals(WireType.tag(1, WireType.VARINT), ar.readTag());
+        ar.abortMessage(aOld);
+        assertEquals(7, ar.readInt32());
+        int aNext = ar.enterMessage();
+        assertEquals(WireType.tag(1, WireType.VARINT), ar.readTag());
+        assertEquals(8, ar.readInt32());
+        ar.exitMessage(aNext);
+        assertEquals(0, ar.remaining());
+    }
+
+    @Test
+    void writeRawShortExactOverflowGrowingAndTagParity() {
+        for (int fieldNumber : new int[]{16, 2047}) {
+            for (int wireType = 0; wireType <= 5; wireType++) {
+                int tag = WireType.tag(fieldNumber, wireType);
+                int le2 = ((tag & 0x7F) | 0x80) | ((tag >>> 7) << 8);
+
+                ProtoWriter ref = ProtoWriter.of(2);
+                ref.writeUInt32NoTag(tag);
+                byte[] expected = ref.finish();
+
+                ProtoWriter exact = ProtoWriter.of(2);
+                exact.writeRawShort(le2);
+                assertArrayEquals(expected, exact.finish(), "f=" + fieldNumber + " wt=" + wireType);
+
+                ProtoWriter oneShort = ProtoWriter.of(1);
+                ProtoException ex1 = assertThrows(ProtoException.class, () -> oneShort.writeRawShort(le2));
+                assertEquals(ProtoException.Kind.ENCODE_ERROR, ex1.kind());
+
+                ProtoWriter zeroRoom = ProtoWriter.of(0);
+                ProtoException ex0 = assertThrows(ProtoException.class, () -> zeroRoom.writeRawShort(le2));
+                assertEquals(ProtoException.Kind.ENCODE_ERROR, ex0.kind());
+
+                // Growing writer at pos = 63 forces resize mid-short.
+                ProtoWriter growing = ProtoWriter.growing();
+                for (int i = 0; i < 63; i++) {
+                    growing.writeRawByte(0x33);
+                }
+                growing.writeRawShort(le2);
+                byte[] out = growing.toByteArray();
+                assertEquals(65, out.length);
+                assertEquals(expected[0], out[63]);
+                assertEquals(expected[1], out[64]);
+            }
+        }
+    }
+
     private static byte[] write(WriterOp op) {
         ProtoWriter writer = ProtoWriter.growing();
         op.write(writer);

@@ -91,7 +91,9 @@ final class ImmutableReadEmitter {
         readLoop(b, model, ReadMode.LOCALS);
         finalizeArrayBuilders(b, model, ReadMode.LOCALS, null);
         if (model.unknown != null) {
-            b.addStatement("$T $L = _ub.build()", UNKNOWN_FIELDS, model.unknown.localName());
+            b.addStatement(
+                "$T $L = _ub != null ? _ub.build() : (_existingUnknown != null ? _existingUnknown : $T.EMPTY)",
+                UNKNOWN_FIELDS, model.unknown.localName(), UNKNOWN_FIELDS);
         }
         instantiate(b, model, false);
         return mergeFromSpec(msgType, b.build());
@@ -110,7 +112,8 @@ final class ImmutableReadEmitter {
                 if (model.unknown != null && component.name().equals(model.unknown.name())) {
                     continue;
                 }
-                state.addField(FieldSpec.builder(javaType(component.type()), Names.safeLocal(component.name())).build());
+                state.addField(
+                    FieldSpec.builder(javaType(component.type()), Names.safeLocal(component.name())).build());
             }
         } else {
             for (FieldModel field : model.fields) {
@@ -121,6 +124,7 @@ final class ImmutableReadEmitter {
             state.addField(FieldSpec.builder(arrayBuilderType(field), arrayBuilderVar(field)).build());
         }
         if (model.unknown != null) {
+            state.addField(FieldSpec.builder(UNKNOWN_FIELDS, "_existingUnknown").build());
             state.addField(FieldSpec.builder(UNKNOWN_FIELDS_BUILDER, "_ub").build());
         }
         type.addType(state.build());
@@ -135,8 +139,8 @@ final class ImmutableReadEmitter {
             b.addStatement("_initState_$L(_s, existing)", i);
         }
         if (model.unknown != null) {
-            b.addStatement("_s._ub = $T.newBuilder(existing != null ? $L : null)",
-                UNKNOWN_FIELDS, model.unknown.accessOn("existing"));
+            b.addStatement("_s._existingUnknown = existing != null ? $L : null",
+                model.unknown.accessOn("existing"));
         }
         b.addStatement("int tag");
         b.beginControlFlow("while ((tag = reader.readTag()) != 0)");
@@ -146,6 +150,9 @@ final class ImmutableReadEmitter {
             b.endControlFlow();
         }
         if (model.unknown != null) {
+            b.beginControlFlow("if (_s._ub == null)");
+            b.addStatement("_s._ub = $T.newBuilder(_s._existingUnknown)", UNKNOWN_FIELDS);
+            b.endControlFlow();
             b.addStatement("_s._ub.merge(reader)");
         } else {
             b.addStatement("reader.skipField()");
@@ -155,7 +162,10 @@ final class ImmutableReadEmitter {
             b.addStatement("_finalizeArrays_$L(_s)", i);
         }
         if (model.unknown != null) {
-            b.addStatement("$T $L = _s._ub.build()", UNKNOWN_FIELDS, model.unknown.localName());
+            b.addStatement(
+                "$T $L = _s._ub != null ? _s._ub.build() "
+                    + ": (_s._existingUnknown != null ? _s._existingUnknown : $T.EMPTY)",
+                UNKNOWN_FIELDS, model.unknown.localName(), UNKNOWN_FIELDS);
         }
         instantiate(b, model, true);
         type.addMethod(mergeFromSpec(msgType, b.build()));
@@ -311,7 +321,8 @@ final class ImmutableReadEmitter {
                 }
                 b.addStatement("return builder.$L()", build);
             }
-            case Instantiation.Mutable() -> throw new IllegalStateException("locals path requires a constructor, factory, or builder");
+            case Instantiation.Mutable() ->
+                throw new IllegalStateException("locals path requires a constructor, factory, or builder");
         }
     }
 
@@ -335,8 +346,8 @@ final class ImmutableReadEmitter {
         String local = Names.safeLocal(component.name());
         String fromExisting = "existing." + component.name() + "()";
         if (model.unknown != null && component.name().equals(model.unknown.name())) {
-            b.addStatement("$T _ub = $T.newBuilder(existing != null ? $L : null)",
-                UNKNOWN_FIELDS_BUILDER, UNKNOWN_FIELDS, fromExisting);
+            b.addStatement("$T _existingUnknown = existing != null ? $L : null", UNKNOWN_FIELDS, fromExisting);
+            b.addStatement("$T _ub = null", UNKNOWN_FIELDS_BUILDER);
             return;
         }
         FieldModel field = component.field();
@@ -366,7 +377,8 @@ final class ImmutableReadEmitter {
     }
 
     private static void unknownLocalInit(CodeBlock.Builder b, MessageModel model) {
-        b.addStatement("$T _ub = $T.newBuilder(existing != null ? $L : null)",
-            UNKNOWN_FIELDS_BUILDER, UNKNOWN_FIELDS, model.unknown.accessOn("existing"));
+        b.addStatement("$T _existingUnknown = existing != null ? $L : null",
+            UNKNOWN_FIELDS, model.unknown.accessOn("existing"));
+        b.addStatement("$T _ub = null", UNKNOWN_FIELDS_BUILDER);
     }
 }
