@@ -30,7 +30,6 @@ import java.util.Arrays;
 final class JsonStrings {
 
     static final byte[] EMPTY_BYTES = new byte[0];
-    private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
     static final int FNV1A_OFFSET_BASIS = 0x811c9dc5;
     static final int FNV1A_PRIME = 0x01000193;
@@ -73,136 +72,8 @@ final class JsonStrings {
     private JsonStrings() {
     }
 
-    /**
-     * Encodes {@code json} strictly to UTF-8, enforcing {@code maxMessageSize} before allocation
-     * and rejecting unpaired UTF-16 surrogates with {@link ProtoException.Kind#WIRE_FORMAT}.
-     */
-    static byte[] encodeUtf8Strict(String json, int maxMessageSize) {
-        int len = json.length();
-        if (len > maxMessageSize) {
-            throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
-        }
-        if (len > MAX_ARRAY_SIZE) {
-            throw ProtoException.limitExceeded(
-                "JSON input exceeds max array capacity " + MAX_ARRAY_SIZE);
-        }
-        if (len == 0) {
-            return EMPTY_BYTES;
-        }
-        int firstNonAscii = 0;
-        while (firstNonAscii + 4 <= len
-            && ((json.charAt(firstNonAscii)
-                | json.charAt(firstNonAscii + 1)
-                | json.charAt(firstNonAscii + 2)
-                | json.charAt(firstNonAscii + 3)) & 0xFF80) == 0) {
-            firstNonAscii += 4;
-        }
-        while (firstNonAscii < len && json.charAt(firstNonAscii) < 0x80) {
-            firstNonAscii++;
-        }
-        if (firstNonAscii == len) {
-            return json.getBytes(StandardCharsets.ISO_8859_1);
-        }
-
-        boolean checkLimitInLoop = (long) len * 3L > Math.min(maxMessageSize, MAX_ARRAY_SIZE);
-
-        // Single counting pass validating surrogates and running UTF-8 byte budget.
-        long utf8Len = firstNonAscii;
-        int i = firstNonAscii;
-        while (i < len) {
-            while (i + 4 <= len
-                && ((json.charAt(i)
-                    | json.charAt(i + 1)
-                    | json.charAt(i + 2)
-                    | json.charAt(i + 3)) & 0xFF80) == 0) {
-                i += 4;
-                utf8Len += 4L;
-            }
-            if (checkLimitInLoop && utf8Len > maxMessageSize) {
-                throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
-            }
-            if (i >= len) {
-                break;
-            }
-            char c = json.charAt(i);
-            if (c < 0x80) {
-                utf8Len += 1L;
-            } else if (c >= 0x800 && !Character.isSurrogate(c)) {
-                utf8Len += 3L;
-            } else if (c < 0x800) {
-                utf8Len += 2L;
-            } else if (Character.isHighSurrogate(c)
-                && i + 1 < len
-                && Character.isLowSurrogate(json.charAt(i + 1))) {
-                utf8Len += 4L;
-                i++;
-            } else {
-                throw ProtoException.wireFormat(
-                    "unpaired UTF-16 surrogate in JSON input at char " + i);
-            }
-            if (checkLimitInLoop && utf8Len > maxMessageSize) {
-                throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
-            }
-            i++;
-        }
-
-        if (utf8Len > MAX_ARRAY_SIZE) {
-            throw ProtoException.limitExceeded(
-                "JSON input exceeds max array capacity " + MAX_ARRAY_SIZE);
-        }
-        byte[] out = new byte[(int) utf8Len];
-        int p = 0;
-        while (p + 4 <= firstNonAscii) {
-            out[p] = (byte) json.charAt(p);
-            out[p + 1] = (byte) json.charAt(p + 1);
-            out[p + 2] = (byte) json.charAt(p + 2);
-            out[p + 3] = (byte) json.charAt(p + 3);
-            p += 4;
-        }
-        while (p < firstNonAscii) {
-            out[p] = (byte) json.charAt(p);
-            p++;
-        }
-        i = firstNonAscii;
-        while (i < len) {
-            while (i + 4 <= len) {
-                char c0 = json.charAt(i);
-                char c1 = json.charAt(i + 1);
-                char c2 = json.charAt(i + 2);
-                char c3 = json.charAt(i + 3);
-                if (((c0 | c1 | c2 | c3) & 0xFF80) != 0) {
-                    break;
-                }
-                out[p] = (byte) c0;
-                out[p + 1] = (byte) c1;
-                out[p + 2] = (byte) c2;
-                out[p + 3] = (byte) c3;
-                p += 4;
-                i += 4;
-            }
-            if (i >= len) {
-                break;
-            }
-            char c = json.charAt(i);
-            if (c < 0x80) {
-                out[p++] = (byte) c;
-            } else if (c >= 0x800 && !Character.isSurrogate(c)) {
-                out[p++] = (byte) (0xE0 | (c >>> 12));
-                out[p++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
-                out[p++] = (byte) (0x80 | (c & 0x3F));
-            } else if (c < 0x800) {
-                out[p++] = (byte) (0xC0 | (c >>> 6));
-                out[p++] = (byte) (0x80 | (c & 0x3F));
-            } else {
-                int cp = Character.toCodePoint(c, json.charAt(++i));
-                out[p++] = (byte) (0xF0 | (cp >>> 18));
-                out[p++] = (byte) (0x80 | ((cp >>> 12) & 0x3F));
-                out[p++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
-                out[p++] = (byte) (0x80 | (cp & 0x3F));
-            }
-            i++;
-        }
-        return out;
+    static int hexValue(int asciiChar) {
+        return HEX_VALUES[asciiChar];
     }
 
     /**
@@ -273,31 +144,6 @@ final class JsonStrings {
             return (4 << 24) | cp;
         }
         throw invalidUtf8(pos - baseOffset);
-    }
-
-    /**
-     * Decodes one multi-byte UTF-8 sequence starting at {@code pos} (where {@code buf[pos] < 0})
-     * from a buffer already guaranteed valid RFC 3629 UTF-8 by {@link #encodeUtf8Strict}.
-     *
-     * @return packed {@code (seqLen << 24) | codePoint}
-     */
-    static int decodeTrustedUtf8Char(byte[] buf, int pos) {
-        int b0 = buf[pos] & 0xFF;
-        if (b0 >= 0xE0 && b0 < 0xF0) {
-            int cp = ((b0 & 0x0F) << 12)
-                | ((buf[pos + 1] & 0x3F) << 6)
-                | (buf[pos + 2] & 0x3F);
-            return (3 << 24) | cp;
-        }
-        if (b0 < 0xE0) {
-            int cp = ((b0 & 0x1F) << 6) | (buf[pos + 1] & 0x3F);
-            return (2 << 24) | cp;
-        }
-        int cp = ((b0 & 0x07) << 18)
-            | ((buf[pos + 1] & 0x3F) << 12)
-            | ((buf[pos + 2] & 0x3F) << 6)
-            | (buf[pos + 3] & 0x3F);
-        return (4 << 24) | cp;
     }
 
     /**

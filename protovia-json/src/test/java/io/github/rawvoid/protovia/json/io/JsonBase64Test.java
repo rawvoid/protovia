@@ -147,7 +147,10 @@ class JsonBase64Test {
             "123", "null"                                     // non-string
         };
         for (String json : invalid) {
-            assertWireFormat(() -> JsonReader.of(json).readBytes(), json);
+            assertWireFormat(() -> JsonReader.of(json).readBytes(), "str: " + json);
+            assertWireFormat(
+                () -> JsonReader.of(json.getBytes(StandardCharsets.UTF_8)).readBytes(),
+                "utf8: " + json);
         }
     }
 

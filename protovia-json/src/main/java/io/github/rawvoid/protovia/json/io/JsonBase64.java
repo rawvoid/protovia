@@ -142,7 +142,84 @@ final class JsonBase64 {
         return dstPos;
     }
 
+    static int encode(byte[] src, int offset, int length, char[] dst, int dstPos) {
+        int p = offset;
+        int end = offset + length;
+        int fullEnd = offset + (length / 3) * 3;
+        while (p < fullEnd) {
+            int triple = ((src[p] & 0xFF) << 16)
+                | ((src[p + 1] & 0xFF) << 8)
+                | (src[p + 2] & 0xFF);
+            p += 3;
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 18) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 12) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 6) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[triple & 0x3F];
+        }
+        int tail = end - p;
+        if (tail == 1) {
+            int b0 = src[p] & 0xFF;
+            dst[dstPos++] = (char) ENCODE_TABLE[b0 >>> 2];
+            dst[dstPos++] = (char) ENCODE_TABLE[(b0 & 0x03) << 4];
+            dst[dstPos++] = '=';
+            dst[dstPos++] = '=';
+        } else if (tail == 2) {
+            int b0 = src[p] & 0xFF;
+            int b1 = src[p + 1] & 0xFF;
+            dst[dstPos++] = (char) ENCODE_TABLE[b0 >>> 2];
+            dst[dstPos++] = (char) ENCODE_TABLE[((b0 & 0x03) << 4) | (b1 >>> 4)];
+            dst[dstPos++] = (char) ENCODE_TABLE[(b1 & 0x0F) << 2];
+            dst[dstPos++] = '=';
+        }
+        return dstPos;
+    }
+
+    static int encode(ByteBuffer src, char[] dst, int dstPos) {
+        if (src.hasArray()) {
+            return encode(
+                src.array(),
+                src.arrayOffset() + src.position(),
+                src.remaining(),
+                dst,
+                dstPos);
+        }
+        int p = src.position();
+        int end = src.limit();
+        int length = end - p;
+        int fullEnd = p + (length / 3) * 3;
+        while (p < fullEnd) {
+            int triple = ((src.get(p) & 0xFF) << 16)
+                | ((src.get(p + 1) & 0xFF) << 8)
+                | (src.get(p + 2) & 0xFF);
+            p += 3;
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 18) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 12) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[(triple >>> 6) & 0x3F];
+            dst[dstPos++] = (char) ENCODE_TABLE[triple & 0x3F];
+        }
+        int tail = end - p;
+        if (tail == 1) {
+            int b0 = src.get(p) & 0xFF;
+            dst[dstPos++] = (char) ENCODE_TABLE[b0 >>> 2];
+            dst[dstPos++] = (char) ENCODE_TABLE[(b0 & 0x03) << 4];
+            dst[dstPos++] = '=';
+            dst[dstPos++] = '=';
+        } else if (tail == 2) {
+            int b0 = src.get(p) & 0xFF;
+            int b1 = src.get(p + 1) & 0xFF;
+            dst[dstPos++] = (char) ENCODE_TABLE[b0 >>> 2];
+            dst[dstPos++] = (char) ENCODE_TABLE[((b0 & 0x03) << 4) | (b1 >>> 4)];
+            dst[dstPos++] = (char) ENCODE_TABLE[(b1 & 0x0F) << 2];
+            dst[dstPos++] = '=';
+        }
+        return dstPos;
+    }
+
     static byte[] decode(byte[] buf, int start, int end, int errorPos) {
+        return decode(buf, start, end, null, errorPos);
+    }
+
+    static byte[] decode(byte[] buf, int start, int end, String errSrc, int errPos) {
         int len = end - start;
         if (len == 0) {
             return JsonStrings.EMPTY_BYTES;
@@ -155,14 +232,14 @@ final class JsonBase64 {
                 pad = 2;
             }
             if ((len & 3) != 0) {
-                throw ProtoException.wireFormat("invalid Base64 padding at byte " + errorPos);
+                throw ProtoException.wireFormat("invalid Base64 padding at byte " + errByte(errSrc, errPos));
             }
         }
 
         int dataLen = len - pad;
         int rem = dataLen & 3;
         if (rem == 1) {
-            throw ProtoException.wireFormat("invalid Base64 length at byte " + errorPos);
+            throw ProtoException.wireFormat("invalid Base64 length at byte " + errByte(errSrc, errPos));
         }
 
         int outLen = (dataLen >>> 2) * 3 + (rem == 0 ? 0 : rem - 1);
@@ -180,7 +257,7 @@ final class JsonBase64 {
             p += 4;
             int or = d0 | d1 | d2 | d3;
             if (or < 0) {
-                throw ProtoException.wireFormat("invalid Base64 character at byte " + errorPos);
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(errSrc, errPos));
             }
             flags |= or;
             int triple = ((d0 & 0x3F) << 18)
@@ -197,13 +274,13 @@ final class JsonBase64 {
             int d1 = DECODE_TABLE[buf[p + 1] & 0xFF];
             int or = d0 | d1;
             if (or < 0) {
-                throw ProtoException.wireFormat("invalid Base64 character at byte " + errorPos);
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(errSrc, errPos));
             }
             flags |= or;
             int v1 = d1 & 0x3F;
             if ((v1 & 0x0F) != 0) {
                 throw ProtoException.wireFormat(
-                    "non-zero Base64 trailing pad bits at byte " + errorPos);
+                    "non-zero Base64 trailing pad bits at byte " + errByte(errSrc, errPos));
             }
             out[outPos] = (byte) (((d0 & 0x3F) << 2) | (v1 >>> 4));
         } else if (rem == 3) {
@@ -212,14 +289,14 @@ final class JsonBase64 {
             int d2 = DECODE_TABLE[buf[p + 2] & 0xFF];
             int or = d0 | d1 | d2;
             if (or < 0) {
-                throw ProtoException.wireFormat("invalid Base64 character at byte " + errorPos);
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(errSrc, errPos));
             }
             flags |= or;
             int v1 = d1 & 0x3F;
             int v2 = d2 & 0x3F;
             if ((v2 & 0x03) != 0) {
                 throw ProtoException.wireFormat(
-                    "non-zero Base64 trailing pad bits at byte " + errorPos);
+                    "non-zero Base64 trailing pad bits at byte " + errByte(errSrc, errPos));
             }
             out[outPos++] = (byte) (((d0 & 0x3F) << 2) | (v1 >>> 4));
             out[outPos] = (byte) (((v1 & 0x0F) << 4) | (v2 >>> 2));
@@ -227,8 +304,114 @@ final class JsonBase64 {
 
         if ((flags & BOTH_ALPHABETS) == BOTH_ALPHABETS) {
             throw ProtoException.wireFormat(
-                "mixed standard and URL-safe Base64 alphabets at byte " + errorPos);
+                "mixed standard and URL-safe Base64 alphabets at byte " + errByte(errSrc, errPos));
         }
         return out;
+    }
+
+    static byte[] decode(String s, int start, int end, int errPos) {
+        int len = end - start;
+        if (len == 0) {
+            return JsonStrings.EMPTY_BYTES;
+        }
+        int pad = 0;
+        if (s.charAt(end - 1) == '=') {
+            pad = 1;
+            if (len >= 2 && s.charAt(end - 2) == '=') {
+                pad = 2;
+            }
+            if ((len & 3) != 0) {
+                throw ProtoException.wireFormat("invalid Base64 padding at byte " + errByte(s, errPos));
+            }
+        }
+        int dataLen = len - pad;
+        int rem = dataLen & 3;
+        if (rem == 1) {
+            throw ProtoException.wireFormat("invalid Base64 length at byte " + errByte(s, errPos));
+        }
+        int outLen = (dataLen >>> 2) * 3 + (rem == 0 ? 0 : rem - 1);
+        byte[] out = new byte[outLen];
+        int outPos = 0;
+        int flags = 0;
+        int p = start;
+        int fullEnd = start + (dataLen & ~3);
+        while (p < fullEnd) {
+            char c0 = s.charAt(p);
+            char c1 = s.charAt(p + 1);
+            char c2 = s.charAt(p + 2);
+            char c3 = s.charAt(p + 3);
+            p += 4;
+            if ((c0 | c1 | c2 | c3) >= 128) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            int d0 = DECODE_TABLE[c0];
+            int d1 = DECODE_TABLE[c1];
+            int d2 = DECODE_TABLE[c2];
+            int d3 = DECODE_TABLE[c3];
+            int or = d0 | d1 | d2 | d3;
+            if (or < 0) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            flags |= or;
+            int triple = ((d0 & 0x3F) << 18)
+                | ((d1 & 0x3F) << 12)
+                | ((d2 & 0x3F) << 6)
+                | (d3 & 0x3F);
+            out[outPos++] = (byte) (triple >>> 16);
+            out[outPos++] = (byte) (triple >>> 8);
+            out[outPos++] = (byte) triple;
+        }
+        if (rem == 2) {
+            char c0 = s.charAt(p);
+            char c1 = s.charAt(p + 1);
+            if ((c0 | c1) >= 128) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            int d0 = DECODE_TABLE[c0];
+            int d1 = DECODE_TABLE[c1];
+            int or = d0 | d1;
+            if (or < 0) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            flags |= or;
+            int v1 = d1 & 0x3F;
+            if ((v1 & 0x0F) != 0) {
+                throw ProtoException.wireFormat(
+                    "non-zero Base64 trailing pad bits at byte " + errByte(s, errPos));
+            }
+            out[outPos] = (byte) (((d0 & 0x3F) << 2) | (v1 >>> 4));
+        } else if (rem == 3) {
+            char c0 = s.charAt(p);
+            char c1 = s.charAt(p + 1);
+            char c2 = s.charAt(p + 2);
+            if ((c0 | c1 | c2) >= 128) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            int d0 = DECODE_TABLE[c0];
+            int d1 = DECODE_TABLE[c1];
+            int d2 = DECODE_TABLE[c2];
+            int or = d0 | d1 | d2;
+            if (or < 0) {
+                throw ProtoException.wireFormat("invalid Base64 character at byte " + errByte(s, errPos));
+            }
+            flags |= or;
+            int v1 = d1 & 0x3F;
+            int v2 = d2 & 0x3F;
+            if ((v2 & 0x03) != 0) {
+                throw ProtoException.wireFormat(
+                    "non-zero Base64 trailing pad bits at byte " + errByte(s, errPos));
+            }
+            out[outPos++] = (byte) (((d0 & 0x3F) << 2) | (v1 >>> 4));
+            out[outPos] = (byte) (((v1 & 0x0F) << 4) | (v2 >>> 2));
+        }
+        if ((flags & BOTH_ALPHABETS) == BOTH_ALPHABETS) {
+            throw ProtoException.wireFormat(
+                "mixed standard and URL-safe Base64 alphabets at byte " + errByte(s, errPos));
+        }
+        return out;
+    }
+
+    private static long errByte(String errSrc, int errPos) {
+        return errSrc == null ? errPos : JsonCharStrings.utf8ByteOffset(errSrc, errPos);
     }
 }
