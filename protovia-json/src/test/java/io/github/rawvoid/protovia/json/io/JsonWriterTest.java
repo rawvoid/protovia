@@ -24,6 +24,7 @@ import org.junit.jupiter.api.function.Executable;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
@@ -789,7 +790,301 @@ class JsonWriterTest {
         assertEquals(expectedObj.toString(), wObj.toJsonString());
     }
 
+    @Test
+    void compactFastPathWriteStringAndExactMaxMessageSizeBoundaries() throws Exception {
+        // Root writeString("") exact boundary: 2 bytes.
+        JsonWriter rootEmpty = JsonWriter.of(JsonOptions.builder().limits(2, 10).build());
+        rootEmpty.writeString("");
+        assertEquals("\"\"", rootEmpty.toJsonString());
+        assertEquals(2, rootEmpty.size());
+        assertLimitExceeded(() -> JsonWriter.of(JsonOptions.builder().limits(1, 10).build()).writeString(""));
+
+        // Object writeString(""): value-exact (7B) and full-container-exact (8B) boundaries.
+        JsonWriter objValExact = JsonWriter.of(JsonOptions.builder().limits(7, 10).build());
+        objValExact.beginObject();
+        objValExact.writeFieldName("a");
+        objValExact.writeString("");
+        assertEquals(7, objValExact.size());
+        assertLimitExceeded(objValExact::endObject);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(6, 10).build());
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeString("");
+        });
+        JsonWriter objFull = JsonWriter.of(JsonOptions.builder().limits(8, 10).build());
+        objFull.beginObject();
+        objFull.writeFieldName("a");
+        objFull.writeString("");
+        objFull.endObject();
+        assertEquals("{\"a\":\"\"}", objFull.toJsonString());
+
+        // Empty array writeString(""): value-exact (3B) and full-container-exact (4B).
+        JsonWriter arrEmptyValExact = JsonWriter.of(JsonOptions.builder().limits(3, 10).build());
+        arrEmptyValExact.beginArray();
+        arrEmptyValExact.writeString("");
+        assertEquals(3, arrEmptyValExact.size());
+        assertLimitExceeded(arrEmptyValExact::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(2, 10).build());
+            w.beginArray();
+            w.writeString("");
+        });
+        JsonWriter arrEmptyFull = JsonWriter.of(JsonOptions.builder().limits(4, 10).build());
+        arrEmptyFull.beginArray();
+        arrEmptyFull.writeString("");
+        arrEmptyFull.endArray();
+        assertEquals("[\"\"]", arrEmptyFull.toJsonString());
+
+        // Non-empty array writeString(""): value-exact (7B including ',') and full-container-exact (8B).
+        JsonWriter arrNonEmptyValExact = JsonWriter.of(JsonOptions.builder().limits(7, 10).build());
+        arrNonEmptyValExact.beginArray();
+        arrNonEmptyValExact.writeString("x");
+        arrNonEmptyValExact.writeString("");
+        assertEquals(7, arrNonEmptyValExact.size());
+        assertLimitExceeded(arrNonEmptyValExact::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(6, 10).build());
+            w.beginArray();
+            w.writeString("x");
+            w.writeString("");
+        });
+        JsonWriter arrNonEmptyFull = JsonWriter.of(JsonOptions.builder().limits(8, 10).build());
+        arrNonEmptyFull.beginArray();
+        arrNonEmptyFull.writeString("x");
+        arrNonEmptyFull.writeString("");
+        arrNonEmptyFull.endArray();
+        assertEquals("[\"x\",\"\"]", arrNonEmptyFull.toJsonString());
+
+        // Mid-string escape and non-ASCII inside compact object, empty array, and non-empty array
+        // produce no duplicate comma or quote.
+        JsonWriter objMid = JsonWriter.of();
+        objMid.beginObject();
+        objMid.writeFieldName("e");
+        objMid.writeString("abc\ndef");
+        objMid.writeFieldName("u");
+        objMid.writeString("abc中def");
+        objMid.writeFieldName("s");
+        objMid.writeString("plain");
+        objMid.writeFieldName("empty");
+        objMid.writeString("");
+        objMid.endObject();
+        assertEquals("{\"e\":\"abc\\ndef\",\"u\":\"abc中def\",\"s\":\"plain\",\"empty\":\"\"}", objMid.toJsonString());
+        assertUtf8Parity(objMid, "compact object mid-string escape & non-ASCII");
+
+        JsonWriter arrEsc = JsonWriter.of();
+        arrEsc.beginArray();
+        arrEsc.writeString("abc\ndef");
+        arrEsc.writeString("abc中def");
+        arrEsc.writeString("plain");
+        arrEsc.writeString("");
+        arrEsc.endArray();
+        assertEquals("[\"abc\\ndef\",\"abc中def\",\"plain\",\"\"]", arrEsc.toJsonString());
+        assertUtf8Parity(arrEsc, "compact array mid-string escape first & non-ASCII second");
+
+        JsonWriter arrCjkFirst = JsonWriter.of();
+        arrCjkFirst.beginArray();
+        arrCjkFirst.writeString("abc中def");
+        arrCjkFirst.writeString("abc\ndef");
+        arrCjkFirst.endArray();
+        assertEquals("[\"abc中def\",\"abc\\ndef\"]", arrCjkFirst.toJsonString());
+        assertUtf8Parity(arrCjkFirst, "compact array mid-string non-ASCII first & escape second");
+
+        // Mid-string unpaired surrogate throws ENCODE_ERROR without transitioning container state.
+        Field stateBitsField = JsonWriter.class.getDeclaredField("stateBits");
+        stateBitsField.setAccessible(true);
+
+        JsonWriter badObj = JsonWriter.of();
+        badObj.beginObject();
+        badObj.writeFieldName("a");
+        long objStateBefore = (long) stateBitsField.get(badObj);
+        assertEncodeError(() -> badObj.writeString("abc\uD800"));
+        assertEquals(objStateBefore, (long) stateBitsField.get(badObj));
+        assertThrows(IllegalStateException.class, badObj::endObject);
+
+        JsonWriter badArrEmpty = JsonWriter.of();
+        badArrEmpty.beginArray();
+        long arrEmptyStateBefore = (long) stateBitsField.get(badArrEmpty);
+        assertEncodeError(() -> badArrEmpty.writeString("abc\uD800"));
+        assertEquals(arrEmptyStateBefore, (long) stateBitsField.get(badArrEmpty));
+
+        JsonWriter badArrNonEmpty = JsonWriter.of();
+        badArrNonEmpty.beginArray();
+        badArrNonEmpty.writeInt32(1);
+        long arrNonEmptyStateBefore = (long) stateBitsField.get(badArrNonEmpty);
+        assertEncodeError(() -> badArrNonEmpty.writeString("abc\uD800"));
+        assertEquals(arrNonEmptyStateBefore, (long) stateBitsField.get(badArrNonEmpty));
+    }
+
+    @Test
+    void compactFastPathWriteBoolAndExactMaxMessageSizeBoundaries() {
+        // Ample headroom exercises the compact fast path in object, empty array, and non-empty array.
+        JsonWriter obj = JsonWriter.of();
+        obj.beginObject();
+        obj.writeFieldName("t");
+        obj.writeBool(true);
+        obj.writeFieldName("f");
+        obj.writeBool(false);
+        obj.endObject();
+        assertEquals("{\"t\":true,\"f\":false}", obj.toJsonString());
+
+        JsonWriter arr1 = JsonWriter.of();
+        arr1.beginArray();
+        arr1.writeBool(true);
+        arr1.writeBool(false);
+        arr1.endArray();
+        assertEquals("[true,false]", arr1.toJsonString());
+
+        JsonWriter arr2 = JsonWriter.of();
+        arr2.beginArray();
+        arr2.writeBool(false);
+        arr2.writeBool(true);
+        arr2.endArray();
+        assertEquals("[false,true]", arr2.toJsonString());
+
+        // Object exact boundaries: true (4B) and false (5B).
+        assertWriteBoolObjectBoundary(true, 9, 10);
+        assertWriteBoolObjectBoundary(false, 10, 11);
+
+        // Empty array exact boundaries: true (4B) and false (5B).
+        assertWriteBoolEmptyArrayBoundary(true, 5, 6);
+        assertWriteBoolEmptyArrayBoundary(false, 6, 7);
+
+        // Non-empty array exact boundaries: ,true (5B) and ,false (6B).
+        assertWriteBoolNonEmptyArrayBoundary(true, 7, 8);
+        assertWriteBoolNonEmptyArrayBoundary(false, 8, 9);
+    }
+
+    @Test
+    void decodeTrackedUtf8ToStringSwar8ByteBoundariesAndCatalogPayload() {
+        // Pure ASCII lengths 0..32 standalone and paired with non-ASCII sibling to force
+        // decodeTrackedUtf8ToString on the pure-ASCII prefix.
+        for (int len = 0; len <= 32; len++) {
+            String ascii = "a".repeat(len);
+            JsonWriter wPure = JsonWriter.of();
+            wPure.writeString(ascii);
+            assertUtf8Parity(wPure, "pure ascii len=" + len);
+            assertEquals("\"" + ascii + "\"", wPure.toJsonString());
+
+            JsonWriter wTracked = JsonWriter.of();
+            wTracked.beginArray();
+            wTracked.writeString(ascii);
+            wTracked.writeString("é");
+            wTracked.endArray();
+            assertUtf8Parity(wTracked, "tracked ascii len=" + len);
+            assertEquals("[\"" + ascii + "\",\"é\"]", wTracked.toJsonString());
+        }
+
+        // Non-ASCII (é, 中, 😀) at every byte lane 0..7 across blocks 0, 8, 16.
+        String[] nonAscii = {"é", "中", "😀"};
+        int[] blocks = {0, 8, 16};
+        for (int block : blocks) {
+            for (int lane = 0; lane < 8; lane++) {
+                int prefixLen = block + lane;
+                String prefix = "a".repeat(prefixLen);
+                String tail = "z".repeat(12);
+                for (String ch : nonAscii) {
+                    String s = prefix + ch + tail;
+                    JsonWriter w = JsonWriter.of();
+                    w.writeString(s);
+                    assertUtf8Parity(w, "swar lane=" + lane + " block=" + block + " ch=" + ch);
+                    assertEquals("\"" + s + "\"", w.toJsonString());
+                }
+            }
+        }
+
+        // ~32 KiB payload: ~99.8% ASCII + ~0.2% CJK/Emoji (NestedCatalogBatch20 shape).
+        JsonWriter wCatalog = JsonWriter.of();
+        wCatalog.beginObject();
+        wCatalog.writeFieldName("items");
+        wCatalog.beginArray();
+        String asciiBody = "catalog-item-description-ascii-0123456789-".repeat(3); // 126 bytes
+        for (int i = 0; i < 220; i++) {
+            wCatalog.beginObject();
+            wCatalog.writeFieldName("id");
+            wCatalog.writeInt32(i);
+            wCatalog.writeFieldName("desc");
+            if (i == 50) {
+                wCatalog.writeString(asciiBody + "中文" + asciiBody);
+            } else if (i == 150) {
+                wCatalog.writeString(asciiBody + "😀" + asciiBody);
+            } else {
+                wCatalog.writeString(asciiBody);
+            }
+            wCatalog.endObject();
+        }
+        wCatalog.endArray();
+        wCatalog.endObject();
+        assertTrue(wCatalog.size() >= 30_000 && wCatalog.size() <= 40_000, "size=" + wCatalog.size());
+        assertEquals(
+            new String(wCatalog.toUtf8Bytes(), StandardCharsets.UTF_8),
+            wCatalog.toJsonString());
+    }
+
     // ---- Helpers ----
+
+    private static void assertWriteBoolObjectBoundary(boolean value, int valExact, int fullExact) {
+        String expected = "{\"a\":" + value + "}";
+        JsonWriter wVal = JsonWriter.of(JsonOptions.builder().limits(valExact, 10).build());
+        wVal.beginObject();
+        wVal.writeFieldName("a");
+        wVal.writeBool(value);
+        assertEquals(valExact, wVal.size());
+        assertLimitExceeded(wVal::endObject);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(valExact - 1, 10).build());
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeBool(value);
+        });
+        JsonWriter wFull = JsonWriter.of(JsonOptions.builder().limits(fullExact, 10).build());
+        wFull.beginObject();
+        wFull.writeFieldName("a");
+        wFull.writeBool(value);
+        wFull.endObject();
+        assertEquals(expected, wFull.toJsonString());
+    }
+
+    private static void assertWriteBoolEmptyArrayBoundary(boolean value, int valExact, int fullExact) {
+        String expected = "[" + value + "]";
+        JsonWriter wVal = JsonWriter.of(JsonOptions.builder().limits(valExact, 10).build());
+        wVal.beginArray();
+        wVal.writeBool(value);
+        assertEquals(valExact, wVal.size());
+        assertLimitExceeded(wVal::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(valExact - 1, 10).build());
+            w.beginArray();
+            w.writeBool(value);
+        });
+        JsonWriter wFull = JsonWriter.of(JsonOptions.builder().limits(fullExact, 10).build());
+        wFull.beginArray();
+        wFull.writeBool(value);
+        wFull.endArray();
+        assertEquals(expected, wFull.toJsonString());
+    }
+
+    private static void assertWriteBoolNonEmptyArrayBoundary(boolean value, int valExact, int fullExact) {
+        String expected = "[1," + value + "]";
+        JsonWriter wVal = JsonWriter.of(JsonOptions.builder().limits(valExact, 10).build());
+        wVal.beginArray();
+        wVal.writeInt32(1);
+        wVal.writeBool(value);
+        assertEquals(valExact, wVal.size());
+        assertLimitExceeded(wVal::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(valExact - 1, 10).build());
+            w.beginArray();
+            w.writeInt32(1);
+            w.writeBool(value);
+        });
+        JsonWriter wFull = JsonWriter.of(JsonOptions.builder().limits(fullExact, 10).build());
+        wFull.beginArray();
+        wFull.writeInt32(1);
+        wFull.writeBool(value);
+        wFull.endArray();
+        assertEquals(expected, wFull.toJsonString());
+    }
 
     private static String writeInt32Array(int maxMessageSize, int... values) {
         JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(maxMessageSize, 10).build());

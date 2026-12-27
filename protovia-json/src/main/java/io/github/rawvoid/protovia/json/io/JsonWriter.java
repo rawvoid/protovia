@@ -22,7 +22,10 @@ import io.github.rawvoid.protovia.json.JsonOptions;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
@@ -41,6 +44,8 @@ public final class JsonWriter {
 
     private static final int INITIAL_BUF_CAPACITY = 256;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+    private static final VarHandle LONG_LE =
+        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private static final byte STATE_OBJECT_EMPTY = 1;
     private static final byte STATE_OBJECT_VALUE = 2;
@@ -628,6 +633,44 @@ public final class JsonWriter {
      * @param value boolean value
      */
     public void writeBool(boolean value) {
+        int p = this.pos;
+        byte[] b = this.buf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && b.length - p >= 6
+            && maxMessageSize - p >= 6) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    b[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                if (value) {
+                    b[p++] = 't';
+                    b[p++] = 'r';
+                    b[p++] = 'u';
+                    b[p++] = 'e';
+                } else {
+                    b[p++] = 'f';
+                    b[p++] = 'a';
+                    b[p++] = 'l';
+                    b[p++] = 's';
+                    b[p++] = 'e';
+                }
+                this.pos = p;
+                return;
+            }
+        }
+        writeBoolSlow(value);
+    }
+
+    private void writeBoolSlow(boolean value) {
         beforeScalarValue();
         writeAsciiLiteral(value ? TRUE_BYTES : FALSE_BYTES);
         finishValue();
@@ -641,6 +684,51 @@ public final class JsonWriter {
      */
     public void writeString(String value) {
         Objects.requireNonNull(value, "value");
+        int len = value.length();
+        int p = this.pos;
+        byte[] b = this.buf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && len <= b.length - p - 3
+            && len <= maxMessageSize - p - 3) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    b[p++] = ',';
+                }
+                b[p++] = '"';
+                int i = 0;
+                while (i < len) {
+                    char c = value.charAt(i);
+                    if ((char) (c - 0x20) < 0x60 && c != '"' && c != '\\') {
+                        b[p++] = (byte) c;
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                if (i == len) {
+                    b[p++] = '"';
+                    this.pos = p;
+                } else {
+                    this.pos = p;
+                    writeQuotedStringSlow(value, i, 1);
+                }
+                if (state != STATE_ARRAY_NONEMPTY) {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                return;
+            }
+        }
+        writeStringSlow(value);
+    }
+
+    private void writeStringSlow(String value) {
         beforeScalarValue();
         writeQuotedString(value, 1);
         finishValue();
@@ -792,6 +880,33 @@ public final class JsonWriter {
         int i = 0;
         int out = 0;
         while (i < len) {
+            while (i <= len - 8 && out <= charLen - 8) {
+                long w = (long) LONG_LE.get(src, i);
+                long mask = w & 0x8080_8080_8080_8080L;
+                if (mask == 0L) {
+                    chars[out]     = (char) (w & 0x7FL);
+                    chars[out + 1] = (char) ((w >>> 8) & 0x7FL);
+                    chars[out + 2] = (char) ((w >>> 16) & 0x7FL);
+                    chars[out + 3] = (char) ((w >>> 24) & 0x7FL);
+                    chars[out + 4] = (char) ((w >>> 32) & 0x7FL);
+                    chars[out + 5] = (char) ((w >>> 40) & 0x7FL);
+                    chars[out + 6] = (char) ((w >>> 48) & 0x7FL);
+                    chars[out + 7] = (char) ((w >>> 56) & 0x7FL);
+                    i += 8;
+                    out += 8;
+                    continue;
+                }
+                int ascii = Long.numberOfTrailingZeros(mask) >>> 3;
+                for (int k = 0; k < ascii; k++) {
+                    chars[out + k] = (char) src[i + k];
+                }
+                i += ascii;
+                out += ascii;
+                break;
+            }
+            if (i >= len) {
+                break;
+            }
             byte b = src[i];
             if (b >= 0) {
                 if (out >= charLen) {

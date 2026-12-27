@@ -114,16 +114,49 @@ public abstract class JsonCodec<T> {
 
     /**
      * Returns an O(1) initial UTF-8 buffer capacity hint for encoding {@code value}.
-     * High-level encoding operations clamp the returned value to {@code [64, 65536]}.
+     * High-level encoding operations clamp the returned value to {@code [64, 262144]}.
      *
-     * <p>The default implementation returns {@code 256}. Compile-time generated codecs override
-     * this with a lightweight O(1) estimate based on field lengths and collection sizes.
+     * <p>The default implementation delegates to {@link #estimateJsonSize(Object, int)} with
+     * depth {@code 0}. Compile-time generated codecs override {@link #estimateJsonSize(Object, int)}
+     * with a lightweight bounded estimate based on field lengths, collection sizes, and nested
+     * messages.
      *
      * @param value message to encode; must not be {@code null}
      * @return estimated encoded UTF-8 byte length (hint only; need not be exact)
      */
     protected int estimateJsonSize(T value) {
+        return estimateJsonSize(value, 0);
+    }
+
+    /**
+     * Returns an initial UTF-8 buffer capacity hint for encoding {@code value} at nesting
+     * {@code depth}.
+     *
+     * <p>The default implementation returns {@code 256}. Compile-time generated codecs override
+     * this method with a bounded estimate based on field lengths, collection sizes, and nested
+     * messages.
+     *
+     * @param value message to encode; must not be {@code null}
+     * @param depth current nesting depth ({@code 0} at top level)
+     * @return estimated encoded UTF-8 byte length (hint only; need not be exact)
+     */
+    protected int estimateJsonSize(T value, int depth) {
         return 256;
+    }
+
+    /**
+     * Delegates to {@code codec.estimateJsonSize(value, depth)} without receiver-type restrictions
+     * across packages for compile-time generated nested size estimation.
+     *
+     * @param codec target message codec
+     * @param value non-null message instance
+     * @param depth current nesting depth
+     * @param <U>   message type
+     * @return estimated encoded UTF-8 byte length
+     * @implNote Generated-code SPI used by {@code XxxJsonCodec} subclasses.
+     */
+    protected static <U> int estimateNestedJsonSize(JsonCodec<U> codec, U value, int depth) {
+        return codec.estimateJsonSize(value, depth);
     }
 
     /**

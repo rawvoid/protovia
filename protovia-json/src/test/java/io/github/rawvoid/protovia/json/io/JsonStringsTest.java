@@ -363,6 +363,68 @@ class JsonStringsTest {
     }
 
     @Test
+    void encodeUtf8StrictLongAsciiSpansWithSingleNonAsciiChar() {
+        int totalLen = 1024;
+        String pureAscii = "a".repeat(totalLen);
+        assertArrayEquals(utf8(pureAscii), JsonStrings.encodeUtf8Strict(pureAscii, 4096));
+
+        int[] positions = {
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+            510, 511, 512, 513, 514,
+            1012, 1015, 1019, 1020, 1021, 1022, 1023
+        };
+        for (String ch : new String[]{"中", "😀"}) {
+            for (int pos : positions) {
+                String s = "a".repeat(pos) + ch + "b".repeat(totalLen - pos - 1);
+                assertArrayEquals(
+                    utf8(s),
+                    JsonStrings.encodeUtf8Strict(s, 4096),
+                    "ch=" + ch + " pos=" + pos);
+            }
+        }
+    }
+
+    @Test
+    void encodeUtf8StrictLimitExceededVsWireFormatPrecedenceAtAsciiRunBoundary() {
+        // '中' (3B) + 4-char ASCII run "abcd" (4B) + unpaired high surrogate '\uD800' (at char 5).
+        // len == 6, utf8Len == 7 after the 4-char ASCII run (passes initial len <= max check at max=6).
+        String oneRun = "中" + "abcd" + "\uD800";
+        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(oneRun, 6), "oneRun max=6");
+        ProtoException oneRunWire = assertThrows(
+            ProtoException.class,
+            () -> JsonStrings.encodeUtf8Strict(oneRun, 7),
+            "oneRun max=7");
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, oneRunWire.kind());
+        assertTrue(oneRunWire.getMessage().contains("at char 5"), oneRunWire.getMessage());
+
+        // Two 4-char ASCII runs before unpaired low surrogate: len == 10, utf8Len == 11 after "abcdefgh".
+        String twoRuns = "中" + "abcdefgh" + "\uDC00";
+        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(twoRuns, 10), "twoRuns max=10");
+        ProtoException twoRunsWire = assertThrows(
+            ProtoException.class,
+            () -> JsonStrings.encodeUtf8Strict(twoRuns, 11),
+            "twoRuns max=11");
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, twoRunsWire.kind());
+        assertTrue(twoRunsWire.getMessage().contains("at char 9"), twoRunsWire.getMessage());
+
+        // Non-4-aligned ASCII tail ('e') after 4-char run: len == 7, utf8Len == 7 after "abcd", 8 after 'e'.
+        String tailRun = "中" + "abcde" + "\uD800";
+        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(tailRun, 7), "tailRun max=7");
+        ProtoException tailRunWire = assertThrows(
+            ProtoException.class,
+            () -> JsonStrings.encodeUtf8Strict(tailRun, 8),
+            "tailRun max=8");
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, tailRunWire.kind());
+        assertTrue(tailRunWire.getMessage().contains("at char 6"), tailRunWire.getMessage());
+
+        // Exact end of string after 4-char ASCII run: len == 5, utf8Len == 7 at i == len.
+        // Proves checkLimitInLoop runs before `if (i >= len) break;`.
+        String exactEndRun = "中" + "abcd";
+        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(exactEndRun, 6), "exactEndRun max=6");
+        assertArrayEquals(utf8(exactEndRun), JsonStrings.encodeUtf8Strict(exactEndRun, 7), "exactEndRun max=7");
+    }
+
+    @Test
     void decodeUtf8CharAndTrustedParityAndRejections() {
         int[] boundaryCodePoints = {
             0x0080, 0x00E9, 0x07FF,
