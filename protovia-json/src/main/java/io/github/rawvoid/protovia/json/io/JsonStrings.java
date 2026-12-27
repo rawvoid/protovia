@@ -108,7 +108,22 @@ final class JsonStrings {
 
         // Single counting pass validating surrogates and running UTF-8 byte budget.
         long utf8Len = firstNonAscii;
-        for (int i = firstNonAscii; i < len; i++) {
+        int i = firstNonAscii;
+        while (i < len) {
+            while (i + 4 <= len
+                && ((json.charAt(i)
+                    | json.charAt(i + 1)
+                    | json.charAt(i + 2)
+                    | json.charAt(i + 3)) & 0xFF80) == 0) {
+                i += 4;
+                utf8Len += 4L;
+            }
+            if (checkLimitInLoop && utf8Len > maxMessageSize) {
+                throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
+            }
+            if (i >= len) {
+                break;
+            }
             char c = json.charAt(i);
             if (c < 0x80) {
                 utf8Len += 1L;
@@ -128,6 +143,7 @@ final class JsonStrings {
             if (checkLimitInLoop && utf8Len > maxMessageSize) {
                 throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
             }
+            i++;
         }
 
         if (utf8Len > MAX_ARRAY_SIZE) {
@@ -135,11 +151,38 @@ final class JsonStrings {
                 "JSON input exceeds max array capacity " + MAX_ARRAY_SIZE);
         }
         byte[] out = new byte[(int) utf8Len];
-        for (int i = 0; i < firstNonAscii; i++) {
-            out[i] = (byte) json.charAt(i);
+        int p = 0;
+        while (p + 4 <= firstNonAscii) {
+            out[p] = (byte) json.charAt(p);
+            out[p + 1] = (byte) json.charAt(p + 1);
+            out[p + 2] = (byte) json.charAt(p + 2);
+            out[p + 3] = (byte) json.charAt(p + 3);
+            p += 4;
         }
-        int p = firstNonAscii;
-        for (int i = firstNonAscii; i < len; i++) {
+        while (p < firstNonAscii) {
+            out[p] = (byte) json.charAt(p);
+            p++;
+        }
+        i = firstNonAscii;
+        while (i < len) {
+            while (i + 4 <= len) {
+                char c0 = json.charAt(i);
+                char c1 = json.charAt(i + 1);
+                char c2 = json.charAt(i + 2);
+                char c3 = json.charAt(i + 3);
+                if (((c0 | c1 | c2 | c3) & 0xFF80) != 0) {
+                    break;
+                }
+                out[p] = (byte) c0;
+                out[p + 1] = (byte) c1;
+                out[p + 2] = (byte) c2;
+                out[p + 3] = (byte) c3;
+                p += 4;
+                i += 4;
+            }
+            if (i >= len) {
+                break;
+            }
             char c = json.charAt(i);
             if (c < 0x80) {
                 out[p++] = (byte) c;
@@ -157,6 +200,7 @@ final class JsonStrings {
                 out[p++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
                 out[p++] = (byte) (0x80 | (cp & 0x3F));
             }
+            i++;
         }
         return out;
     }

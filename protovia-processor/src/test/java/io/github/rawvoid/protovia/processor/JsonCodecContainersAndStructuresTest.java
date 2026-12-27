@@ -1949,7 +1949,7 @@ class JsonCodecContainersAndStructuresTest {
         // 1. All empty / null values.
         Object empty = bundle.newInstance("demo.SizedAllTypes");
         int emptyEst = (int) estimateMethod.invoke(codec, empty);
-        assertTrue(emptyEst >= 0 && emptyEst <= 65_536, "unexpected empty estimate: " + emptyEst);
+        assertTrue(emptyEst >= 0 && emptyEst <= 262_144, "unexpected empty estimate: " + emptyEst);
         String emptyJson = codec.toJson(empty);
         byte[] emptyBytes = codec.toUtf8Bytes(empty);
         assertEquals("{}", emptyJson);
@@ -1983,7 +1983,7 @@ class JsonCodecContainersAndStructuresTest {
         setField(empties, "boxedInts", List.of());
         setField(empties, "scores", Map.of());
         int emptiesEst = (int) estimateMethod.invoke(codec, empties);
-        assertTrue(emptiesEst >= 0 && emptiesEst <= 65_536, "unexpected empties estimate: " + emptiesEst);
+        assertTrue(emptiesEst >= 0 && emptiesEst <= 262_144, "unexpected empties estimate: " + emptiesEst);
         assertEquals("{}", codec.toJson(empties));
         assertTrue(incDefCodec.toJson(empties).contains("\"raw\":\"\""));
         assertEquals(incDefCodec.toJson(empties), new String(incDefCodec.toUtf8Bytes(empties), StandardCharsets.UTF_8));
@@ -2016,7 +2016,7 @@ class JsonCodecContainersAndStructuresTest {
         setField(full, "choice", "picked");
 
         int fullEst = (int) estimateMethod.invoke(codec, full);
-        assertTrue(fullEst > emptyEst && fullEst <= 65_536, "unexpected full estimate: " + fullEst);
+        assertTrue(fullEst > emptyEst && fullEst <= 262_144, "unexpected full estimate: " + fullEst);
         String fullJson = codec.toJson(full);
         byte[] fullBytes = codec.toUtf8Bytes(full);
         assertEquals(fullJson, new String(fullBytes, StandardCharsets.UTF_8));
@@ -2050,10 +2050,10 @@ class JsonCodecContainersAndStructuresTest {
 
         // 3. Huge String (both ASCII and multi-byte leading char): estimate never overflows negative or throws.
         Object hugeAscii = bundle.newInstance("demo.SizedAllTypes");
-        String bigAscii = "a".repeat(100_000);
+        String bigAscii = "a".repeat(300_000);
         setField(hugeAscii, "optStr", Optional.of(bigAscii));
         int hugeAsciiEst = (int) estimateMethod.invoke(codec, hugeAscii);
-        assertEquals(65_536, hugeAsciiEst);
+        assertEquals(262_144, hugeAsciiEst);
         String hugeAsciiJson = codec.toJson(hugeAscii);
         byte[] hugeAsciiBytes = codec.toUtf8Bytes(hugeAscii);
         assertEquals(hugeAsciiJson, new String(hugeAsciiBytes, StandardCharsets.UTF_8));
@@ -2061,10 +2061,10 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals(Optional.of(bigAscii), getField(codec.fromUtf8Bytes(hugeAsciiBytes), "optStr"));
 
         Object hugeCjk = bundle.newInstance("demo.SizedAllTypes");
-        String bigCjk = "你".repeat(30_000);
+        String bigCjk = "你".repeat(100_000);
         setField(hugeCjk, "optStr", Optional.of(bigCjk));
         int hugeCjkEst = (int) estimateMethod.invoke(codec, hugeCjk);
-        assertEquals(65_536, hugeCjkEst);
+        assertEquals(262_144, hugeCjkEst);
         String hugeCjkJson = codec.toJson(hugeCjk);
         byte[] hugeCjkBytes = codec.toUtf8Bytes(hugeCjk);
         assertEquals(hugeCjkJson, new String(hugeCjkBytes, StandardCharsets.UTF_8));
@@ -2236,13 +2236,27 @@ class JsonCodecContainersAndStructuresTest {
                 public class String {
                   @ProtoField(number = 1) public Optional<java.lang.String> optText;
                 }
+                """),
+            src("demo.shadowint.Integer", """
+                package demo.shadowint;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class Integer {
+                  @ProtoField(number = 1) public String text;
+                  @ProtoField(number = 2) public Integer child;
+                }
                 """));
 
         String mathSrc = bundle.generatedSource("demo.shadowmath.MathJsonCodec");
-        assertTrue(mathSrc.contains("java.lang.Math.min(_est, 65536L)"), mathSrc);
+        assertTrue(mathSrc.contains("java.lang.Math.min(_est, 262144L)"), mathSrc);
 
         String stringSrc = bundle.generatedSource("demo.shadowstring.StringJsonCodec");
         assertTrue(stringSrc.contains("java.lang.String _s = f_optText.orElse(null)"), stringSrc);
+
+        String intSrc = bundle.generatedSource("demo.shadowint.IntegerJsonCodec");
+        assertTrue(intSrc.contains("java.lang.Integer.compareUnsigned("), intSrc);
 
         JsonCodec<Object> mathCodec = bundle.jsonCodec("demo.shadowmath.MathJsonCodec");
         Object mathMsg = bundle.newInstance("demo.shadowmath.Math");
@@ -2259,6 +2273,338 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals("{\"optText\":\"world-😀\"}", stringJson);
         assertEquals(Optional.of("world-😀"), getField(stringCodec.fromJson(stringJson), "optText"));
         assertEquals(Optional.of("world-😀"), getField(stringCodec.fromUtf8Bytes(stringCodec.toUtf8Bytes(stringMsg)), "optText"));
+
+        JsonCodec<Object> intCodec = bundle.jsonCodec("demo.shadowint.IntegerJsonCodec");
+        Object intChild = bundle.newInstance("demo.shadowint.Integer");
+        setField(intChild, "text", "leaf");
+        Object intMsg = bundle.newInstance("demo.shadowint.Integer");
+        setField(intMsg, "text", "root");
+        setField(intMsg, "child", intChild);
+        String intJson = intCodec.toJson(intMsg);
+        assertEquals("{\"text\":\"root\",\"child\":{\"text\":\"leaf\"}}", intJson);
+        assertEquals("leaf", getField(getField(intCodec.fromJson(intJson), "child"), "text"));
+        assertEquals("leaf", getField(getField(intCodec.fromUtf8Bytes(intCodec.toUtf8Bytes(intMsg)), "child"), "text"));
+    }
+
+    @Test
+    void crossPackageNestedEstimateJsonSizeUsesBridge() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("pkgb.Inner", """
+                package pkgb;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class Inner {
+                  @ProtoField(number = 1) public int id;
+                  @ProtoField(number = 2) public String payload;
+                }
+                """),
+            src("pkga.Outer", """
+                package pkga;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+                import pkgb.Inner;
+
+                @ProtoMessage
+                public class Outer {
+                  @ProtoField(number = 1) public Inner single;
+                  @ProtoField(number = 2) public List<Inner> items;
+                }
+                """));
+
+        String genSrc = bundle.generatedSource("pkga.OuterJsonCodec");
+        assertTrue(genSrc.contains("JsonCodec.estimateNestedJsonSize("), genSrc);
+
+        JsonCodec<Object> codec = bundle.jsonCodec("pkga.OuterJsonCodec");
+        Method estimate1 = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class);
+        Method estimate2 = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class, int.class);
+        estimate1.setAccessible(true);
+        estimate2.setAccessible(true);
+
+        Object emptyOuter = bundle.newInstance("pkga.Outer");
+        int emptyEst = (int) estimate1.invoke(codec, emptyOuter);
+        assertTrue(emptyEst >= 0 && emptyEst < 256, "emptyEst=" + emptyEst);
+
+        Object largeInner = bundle.newInstance("pkgb.Inner");
+        setField(largeInner, "id", 7);
+        setField(largeInner, "payload", "x".repeat(2000));
+
+        Object singleOuter = bundle.newInstance("pkga.Outer");
+        setField(singleOuter, "single", largeInner);
+        int singleEst = (int) estimate2.invoke(codec, singleOuter, 0);
+        assertTrue(singleEst > 256 && singleEst <= 262_144, "singleEst=" + singleEst);
+
+        Object listOuter = bundle.newInstance("pkga.Outer");
+        setField(listOuter, "items", List.of(largeInner, largeInner));
+        int listEst = (int) estimate2.invoke(codec, listOuter, 0);
+        assertTrue(listEst > singleEst && listEst <= 262_144, "listEst=" + listEst);
+
+        Object fullOuter = bundle.newInstance("pkga.Outer");
+        setField(fullOuter, "single", largeInner);
+        setField(fullOuter, "items", List.of(largeInner));
+        String json = codec.toJson(fullOuter);
+        byte[] bytes = codec.toUtf8Bytes(fullOuter);
+        assertEquals(json, new String(bytes, StandardCharsets.UTF_8));
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(bytes))) {
+            assertEquals("x".repeat(2000), getField(getField(decoded, "single"), "payload"));
+            @SuppressWarnings("unchecked")
+            List<Object> decodedItems = (List<Object>) getField(decoded, "items");
+            assertEquals(1, decodedItems.size());
+            assertEquals(7, getField(decodedItems.get(0), "id"));
+        }
+    }
+
+    @Test
+    void cyclicSelfRecursiveEstimateJsonSizeTerminatesAtMaxDepth() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.Node", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+
+                @ProtoMessage
+                public class Node {
+                  @ProtoField(number = 1) public String name;
+                  @ProtoField(number = 2) public Node next;
+                  @ProtoField(number = 3) public List<Node> children;
+                }
+                """));
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.NodeJsonCodec");
+        Method estimate1 = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class);
+        Method estimate2 = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class, int.class);
+        estimate1.setAccessible(true);
+        estimate2.setAccessible(true);
+
+        // Self-cycle through both singular and repeated fields terminates cleanly.
+        Object cyclic = bundle.newInstance("demo.Node");
+        setField(cyclic, "name", "self-loop");
+        setField(cyclic, "next", cyclic);
+        setField(cyclic, "children", List.of(cyclic));
+        int cyclicEst1 = (int) estimate1.invoke(codec, cyclic);
+        int cyclicEst2 = (int) estimate2.invoke(codec, cyclic, 0);
+        assertTrue(cyclicEst1 > 0 && cyclicEst1 <= 262_144, "cyclicEst1=" + cyclicEst1);
+        assertEquals(cyclicEst1, cyclicEst2);
+
+        // Negative depths are rejected as >= MAX_ESTIMATE_DEPTH via Integer.compareUnsigned(depth, 3) < 0.
+        int cyclicEstAtLimit = (int) estimate2.invoke(codec, cyclic, 3);
+        int cyclicEstNegOne = (int) estimate2.invoke(codec, cyclic, -1);
+        int cyclicEstMinValue = (int) estimate2.invoke(codec, cyclic, Integer.MIN_VALUE);
+        assertTrue(cyclicEstAtLimit > 0 && cyclicEstAtLimit < cyclicEst1,
+            "cyclicEstAtLimit=" + cyclicEstAtLimit + " cyclicEst1=" + cyclicEst1);
+        assertEquals(cyclicEstAtLimit, cyclicEstNegOne);
+        assertEquals(cyclicEstAtLimit, cyclicEstMinValue);
+
+        // Deep acyclic chain of length 20 terminates in estimateJsonSize and round-trips cleanly.
+        Object head = null;
+        for (int i = 19; i >= 0; i--) {
+            Object n = bundle.newInstance("demo.Node");
+            setField(n, "name", "n" + i);
+            setField(n, "next", head);
+            head = n;
+        }
+        int chainEst = (int) estimate1.invoke(codec, head);
+        assertTrue(chainEst > 0 && chainEst <= 262_144, "chainEst=" + chainEst);
+        Object decoded = codec.fromJson(codec.toJson(head));
+        Object cur = decoded;
+        for (int i = 0; i < 20; i++) {
+            assertEquals("n" + i, getField(cur, "name"));
+            cur = getField(cur, "next");
+        }
+        assertNull(cur);
+    }
+
+    @Test
+    void repeatedSubMessageWithNullElementDoesNotNpeInEstimate() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.SubItem", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class SubItem {
+                  @ProtoField(number = 1) public String value;
+                }
+                """),
+            src("demo.SubHolder", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+
+                @ProtoMessage
+                public class SubHolder {
+                  @ProtoField(number = 1) public List<SubItem> items;
+                  @ProtoField(number = 2) public SubItem[] itemArr;
+                }
+                """));
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.SubHolderJsonCodec");
+        Method estimate = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class);
+        estimate.setAccessible(true);
+
+        Object nullListHolder = bundle.newInstance("demo.SubHolder");
+        setField(nullListHolder, "items", new ArrayList<>(Arrays.asList((Object) null)));
+        int listEst = (int) estimate.invoke(codec, nullListHolder);
+        assertTrue(listEst > 0 && listEst <= 262_144, "listEst=" + listEst);
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullListHolder));
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toUtf8Bytes(nullListHolder));
+
+        Object nullArrHolder = bundle.newInstance("demo.SubHolder");
+        Object arr = java.lang.reflect.Array.newInstance(bundle.loadClass("demo.SubItem"), 1);
+        setField(nullArrHolder, "itemArr", arr);
+        int arrEst = (int) estimate.invoke(codec, nullArrHolder);
+        assertTrue(arrEst > 0 && arrEst <= 262_144, "arrEst=" + arrEst);
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullArrHolder));
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toUtf8Bytes(nullArrHolder));
+    }
+
+    @Test
+    void optionalSubMessageEstimateAndRoundTrip() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.OptSub", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+                @ProtoMessage
+                public class OptSub {
+                  @ProtoField(number = 1) public String body;
+                }
+                """),
+            src("demo.OptHolder", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Optional;
+
+                @ProtoMessage
+                public class OptHolder {
+                  @ProtoField(number = 1) public Optional<OptSub> optSub;
+                }
+                """));
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.OptHolderJsonCodec");
+        Method estimate = JsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class);
+        estimate.setAccessible(true);
+
+        Object emptyHolder = bundle.newInstance("demo.OptHolder");
+        setField(emptyHolder, "optSub", Optional.empty());
+        int emptyEst = (int) estimate.invoke(codec, emptyHolder);
+        assertEquals("{}", codec.toJson(emptyHolder));
+        assertNull(getField(codec.fromJson("{}"), "optSub"));
+
+        Object nullHolder = bundle.newInstance("demo.OptHolder");
+        assertEquals("{}", codec.toJson(nullHolder));
+        assertEquals(emptyEst, (int) estimate.invoke(codec, nullHolder));
+
+        Object largeSub = bundle.newInstance("demo.OptSub");
+        setField(largeSub, "body", "z".repeat(1500));
+        Object presentHolder = bundle.newInstance("demo.OptHolder");
+        setField(presentHolder, "optSub", Optional.of(largeSub));
+        int presentEst = (int) estimate.invoke(codec, presentHolder);
+        assertTrue(presentEst > 256 && presentEst > emptyEst && presentEst <= 262_144,
+            "presentEst=" + presentEst + ", emptyEst=" + emptyEst);
+
+        String json = codec.toJson(presentHolder);
+        byte[] bytes = codec.toUtf8Bytes(presentHolder);
+        assertEquals(json, new String(bytes, StandardCharsets.UTF_8));
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(bytes))) {
+            @SuppressWarnings("unchecked")
+            Optional<Object> decodedOpt = (Optional<Object>) getField(decoded, "optSub");
+            assertTrue(decodedOpt.isPresent());
+            assertEquals("z".repeat(1500), getField(decodedOpt.get(), "body"));
+        }
+    }
+
+    @Test
+    void eightyMessagesAndFortyRepeatedMessagesUnsplitBytecodeLimits() throws Exception {
+        StringBuilder subSb = new StringBuilder("""
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
+            @ProtoMessage
+            public class SubMessage {
+              @ProtoField(number = 1) public String name;
+            }
+            """);
+
+        StringBuilder eightyMsgSb = new StringBuilder();
+        eightyMsgSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\n")
+            .append("public class EightyMessages {\n");
+        for (int i = 1; i <= 80; i++) {
+            eightyMsgSb.append("  @ProtoField(number = ").append(i).append(") public SubMessage m").append(i).append(";\n");
+        }
+        eightyMsgSb.append("}\n");
+
+        StringBuilder fortyRepSb = new StringBuilder();
+        fortyRepSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("import java.util.List;\n")
+            .append("@ProtoMessage\n")
+            .append("public class FortyRepeatedMessages {\n");
+        for (int i = 1; i <= 40; i++) {
+            fortyRepSb.append("  @ProtoField(number = ").append(i).append(") public List<SubMessage> r").append(i).append(";\n");
+        }
+        fortyRepSb.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.SubMessage", subSb.toString()),
+            src("demo.EightyMessages", eightyMsgSb.toString()),
+            src("demo.FortyRepeatedMessages", fortyRepSb.toString()));
+
+        for (String simple : List.of("EightyMessages", "FortyRepeatedMessages")) {
+            String codecFqcn = "demo." + simple + "JsonCodec";
+            String classPath = "demo/" + simple + "JsonCodec.class";
+            String genSrc = bundle.generatedSource(codecFqcn);
+            assertFalse(genSrc.contains("_writeTo_0"), simple + " should stay unsplit:\n" + genSrc);
+
+            Map<String, Integer> lengths = assertAllMethodsUnderLimit(bundle.compilation(), classPath);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "estimateJsonSize(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+        }
+
+        Object subFirst = bundle.newInstance("demo.SubMessage");
+        setField(subFirst, "name", "first");
+        Object subLast = bundle.newInstance("demo.SubMessage");
+        setField(subLast, "name", "last");
+
+        JsonCodec<Object> eightyCodec = bundle.jsonCodec("demo.EightyMessagesJsonCodec");
+        Object eighty = bundle.newInstance("demo.EightyMessages");
+        setField(eighty, "m1", subFirst);
+        setField(eighty, "m80", subLast);
+        Object eightyDecoded = eightyCodec.fromUtf8Bytes(eightyCodec.toUtf8Bytes(eighty));
+        assertEquals("first", getField(getField(eightyDecoded, "m1"), "name"));
+        assertNull(getField(eightyDecoded, "m2"));
+        assertEquals("last", getField(getField(eightyDecoded, "m80"), "name"));
+
+        JsonCodec<Object> fortyCodec = bundle.jsonCodec("demo.FortyRepeatedMessagesJsonCodec");
+        Object forty = bundle.newInstance("demo.FortyRepeatedMessages");
+        setField(forty, "r1", List.of(subFirst));
+        setField(forty, "r40", List.of(subLast));
+        Object fortyDecoded = fortyCodec.fromUtf8Bytes(fortyCodec.toUtf8Bytes(forty));
+        @SuppressWarnings("unchecked")
+        List<Object> r1 = (List<Object>) getField(fortyDecoded, "r1");
+        @SuppressWarnings("unchecked")
+        List<Object> r40 = (List<Object>) getField(fortyDecoded, "r40");
+        assertEquals("first", getField(r1.get(0), "name"));
+        assertEquals(List.of(), getField(fortyDecoded, "r2"));
+        assertEquals("last", getField(r40.get(0), "name"));
     }
 
     // ---- Shared source fixtures ----

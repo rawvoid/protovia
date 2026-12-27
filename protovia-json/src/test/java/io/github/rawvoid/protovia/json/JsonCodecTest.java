@@ -527,8 +527,10 @@ public class JsonCodecTest {
         String expectedJson = "{\"itemName\":\"ok\",\"count\":1}";
         byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
 
-        // Default estimateJsonSize(T) returns 256.
+        // Default estimateJsonSize(T) and estimateJsonSize(T, depth) return 256.
         assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item));
+        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item, 0));
+        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item, 5));
         JsonCodec<SampleItem> minimal = new JsonCodec<>() {
             @Override
             public Class<SampleItem> type() {
@@ -546,6 +548,7 @@ public class JsonCodecTest {
             }
         };
         assertEquals(256, minimal.estimateJsonSize(item));
+        assertEquals(256, minimal.estimateJsonSize(item, 3));
 
         Field bufField = JsonWriter.class.getDeclaredField("buf");
         bufField.setAccessible(true);
@@ -585,13 +588,13 @@ public class JsonCodecTest {
             }
         };
 
-        int[] rawEstimates = {-100, Integer.MIN_VALUE, 0, 1, 63, 1024, 100_000, Integer.MAX_VALUE};
+        int[] rawEstimates = {-100, Integer.MIN_VALUE, 0, 1, 63, 1024, 100_000, 300_000, Integer.MAX_VALUE};
         JsonOptions nonDefaultOpts = JsonOptions.DEFAULT.withIgnoringUnknownFields(true);
         JsonCodec<SampleItem> wrapped = hinted.withOptions(nonDefaultOpts);
         assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
 
         for (int rawEstimate : rawEstimates) {
-            int expectedHint = Math.clamp(rawEstimate, 64, 65_536);
+            int expectedHint = Math.clamp(rawEstimate, 64, 262_144);
             configuredEstimate.set(rawEstimate);
 
             // ConfiguredJsonCodec forwards estimateJsonSize directly to its delegate.
@@ -647,6 +650,95 @@ public class JsonCodecTest {
                 assertThrows(ProtoException.class, () -> tooTight.toUtf8Bytes(item)).kind());
             assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
                 assertThrows(ProtoException.class, () -> tooTight.write(new ByteArrayOutputStream(), item)).kind());
+        }
+    }
+
+    @Test
+    void estimateJsonSizeTwoArgForwardingAndNestedBridge() {
+        SampleItem item = new SampleItem("nested", 3);
+        String expectedJson = "{\"itemName\":\"nested\",\"count\":3}";
+        byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
+
+        AtomicInteger callCount = new AtomicInteger();
+        AtomicReference<SampleItem> seenValue = new AtomicReference<>();
+        AtomicInteger seenDepth = new AtomicInteger(-1);
+        JsonCodec<SampleItem> depthAware = new JsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            protected int estimateJsonSize(SampleItem value, int depth) {
+                callCount.incrementAndGet();
+                seenValue.set(value);
+                seenDepth.set(depth);
+                return 100 + depth * 10;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+
+        JsonCodec<SampleItem> wrapped = depthAware.withOptions(JsonOptions.DEFAULT.withIgnoringUnknownFields(true));
+        assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
+
+        for (JsonCodec<SampleItem> target : List.of(depthAware, wrapped)) {
+            // 1-arg estimateJsonSize delegates to 2-arg with depth 0.
+            callCount.set(0);
+            seenValue.set(null);
+            seenDepth.set(-1);
+            assertEquals(100, target.estimateJsonSize(item));
+            assertEquals(1, callCount.get());
+            assertSame(item, seenValue.get());
+            assertEquals(0, seenDepth.get());
+
+            // High-level encode paths call 2-arg with depth 0.
+            callCount.set(0);
+            seenDepth.set(-1);
+            assertEquals(expectedJson, target.toJson(item));
+            assertEquals(1, callCount.get());
+            assertEquals(0, seenDepth.get());
+
+            callCount.set(0);
+            seenDepth.set(-1);
+            assertArrayEquals(expectedUtf8, target.toUtf8Bytes(item));
+            assertEquals(1, callCount.get());
+            assertEquals(0, seenDepth.get());
+
+            callCount.set(0);
+            seenDepth.set(-1);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            assertDoesNotThrow(() -> target.write(out, item));
+            assertArrayEquals(expectedUtf8, out.toByteArray());
+            assertEquals(1, callCount.get());
+            assertEquals(0, seenDepth.get());
+
+            // 2-arg estimateJsonSize and estimateNestedJsonSize forward exact depth directly.
+            for (int depth : new int[]{0, 1, 3, 7}) {
+                callCount.set(0);
+                seenValue.set(null);
+                seenDepth.set(-1);
+                assertEquals(100 + depth * 10, target.estimateJsonSize(item, depth));
+                assertEquals(1, callCount.get());
+                assertSame(item, seenValue.get());
+                assertEquals(depth, seenDepth.get());
+
+                callCount.set(0);
+                seenValue.set(null);
+                seenDepth.set(-1);
+                assertEquals(100 + depth * 10, JsonCodec.estimateNestedJsonSize(target, item, depth));
+                assertEquals(1, callCount.get());
+                assertSame(item, seenValue.get());
+                assertEquals(depth, seenDepth.get());
+            }
         }
     }
 

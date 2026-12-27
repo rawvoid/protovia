@@ -22,6 +22,7 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
@@ -35,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_OPTIONS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OBJECTS;
@@ -51,7 +53,7 @@ import static io.github.rawvoid.protovia.processor.model.Names.enumJsonWrite;
 import static io.github.rawvoid.protovia.processor.model.Names.jsonMapWrite;
 
 /**
- * Emits {@code writeTo(JsonWriter, T)}, {@code estimateJsonSize(T)}, and chunked write helpers
+ * Emits {@code writeTo(JsonWriter, T)}, {@code estimateJsonSize(T, int)}, and chunked write helpers
  * for generated JSON codecs.
  *
  * @author Rawvoid
@@ -60,7 +62,8 @@ final class JsonWriteEmitter {
 
     private static final int DEFAULT_SIZE_ESTIMATE = 256;
     private static final long MIN_SIZE_ESTIMATE = 64L;
-    private static final long MAX_SIZE_ESTIMATE = 65_536L;
+    private static final long MAX_SIZE_ESTIMATE = 262_144L;
+    private static final int MAX_ESTIMATE_DEPTH = 3;
     private static final ClassName BYTE_BUFFER = ClassName.get(ByteBuffer.class);
 
     private JsonWriteEmitter() {
@@ -589,8 +592,8 @@ final class JsonWriteEmitter {
         }
         return switch (field.protoType) {
             case BOOL -> CodeBlock.of("$L", expr);
-            case FLOAT -> CodeBlock.of("Float.floatToRawIntBits($L) != 0", expr);
-            case DOUBLE -> CodeBlock.of("Double.doubleToRawLongBits($L) != 0L", expr);
+            case FLOAT -> CodeBlock.of("$T.floatToRawIntBits($L) != 0", Float.class, expr);
+            case DOUBLE -> CodeBlock.of("$T.doubleToRawLongBits($L) != 0L", Double.class, expr);
             case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> CodeBlock.of("$L != 0L", expr);
             case INT32, UINT32, SINT32, FIXED32, SFIXED32 -> CodeBlock.of("$L != 0", expr);
             case STRING -> CodeBlock.of("!$L.isEmpty()", expr);
@@ -673,11 +676,16 @@ final class JsonWriteEmitter {
                 }
                 case ENUM -> base += keyOverhead + 16L;
                 case MESSAGE -> {
-                    long msgEst = plan.fieldAdapter(field) != null ? 16L : messageEstimate(field);
+                    boolean adapted = plan.fieldAdapter(field) != null;
                     if (split) {
+                        long msgEst = adapted ? 16L : messageEstimate(field);
                         base += keyOverhead + msgEst;
+                    } else if (!adapted && field.wellKnownType == null) {
+                        hasDynamic = true;
+                        emitEstimateNestedMessage(dynamic, field, keyOverhead);
                     } else {
                         hasDynamic = true;
+                        long msgEst = adapted ? 16L : messageEstimate(field);
                         emitEstimateMessage(dynamic, field, keyOverhead + msgEst);
                     }
                 }
@@ -686,10 +694,18 @@ final class JsonWriteEmitter {
                         base += keyOverhead + 16L;
                     } else {
                         hasDynamic = true;
-                        long elemFactor = plan.elementAdapter(field) != null
-                            ? 16L
-                            : repeatedElemFactor(field.element);
-                        emitEstimateRepeated(dynamic, field, keyOverhead + 2L, elemFactor);
+                        boolean adapted = plan.elementAdapter(field) != null;
+                        if (!adapted
+                            && field.element.kind == FieldKind.MESSAGE
+                            && field.element.wellKnownType == null
+                            && (field.array || field.collectionKind == CollectionKind.LIST)) {
+                            emitEstimateRepeatedMessage(dynamic, field, keyOverhead + 2L);
+                        } else {
+                            long elemFactor = adapted
+                                ? 16L
+                                : repeatedElemFactor(field.element);
+                            emitEstimateRepeated(dynamic, field, keyOverhead + 2L, elemFactor);
+                        }
                     }
                 }
                 case MAP -> {
@@ -714,6 +730,7 @@ final class JsonWriteEmitter {
                 .addModifiers(Modifier.PROTECTED)
                 .returns(TypeName.INT)
                 .addParameter(msgType, "value")
+                .addParameter(TypeName.INT, "depth")
                 .addStatement("return $L", clamped)
                 .build());
             return;
@@ -722,6 +739,9 @@ final class JsonWriteEmitter {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("long _est = $LL", base);
         body.add(dynamic.build());
+        body.beginControlFlow("if (depth == 0)");
+        body.addStatement("_est += _est >>> 3");
+        body.endControlFlow();
         body.addStatement("return (int) $T.min(_est, $LL)", Math.class, MAX_SIZE_ESTIMATE);
 
         type.addMethod(MethodSpec.methodBuilder("estimateJsonSize")
@@ -729,6 +749,7 @@ final class JsonWriteEmitter {
             .addModifiers(Modifier.PROTECTED)
             .returns(TypeName.INT)
             .addParameter(msgType, "value")
+            .addParameter(TypeName.INT, "depth")
             .addCode(body.build())
             .build());
     }
@@ -798,6 +819,25 @@ final class JsonWriteEmitter {
         }
     }
 
+    private static void emitEstimateNestedMessage(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
+        String f = field.localName;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        if (field.javaOptional) {
+            b.beginControlFlow("if ($L != null)", f);
+            b.addStatement("$T _m = $L.orElse(null)", ClassName.get(field.messageType), f);
+            b.beginControlFlow("if (_m != null)");
+            b.addStatement("_est += $LL + ($T.compareUnsigned(depth, $L) < 0 ? $T.estimateNestedJsonSize($L, _m, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, JSON_CODEC, jsonCodecInstance(field));
+            b.endControlFlow();
+            b.endControlFlow();
+        } else {
+            b.beginControlFlow("if ($L != null)", f);
+            b.addStatement("_est += $LL + ($T.compareUnsigned(depth, $L) < 0 ? $T.estimateNestedJsonSize($L, $L, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, JSON_CODEC, jsonCodecInstance(field), f);
+            b.endControlFlow();
+        }
+    }
+
     private static void emitEstimateMessage(CodeBlock.Builder b, FieldModel field, long presentBytes) {
         if (field.javaOptional) {
             String f = field.localName;
@@ -810,6 +850,30 @@ final class JsonWriteEmitter {
             b.addStatement("_est += $LL", presentBytes);
             b.endControlFlow();
         }
+    }
+
+    private static void emitEstimateRepeatedMessage(CodeBlock.Builder b, FieldModel field, long fixed) {
+        String f = field.localName;
+        FieldModel element = field.element;
+        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        b.beginControlFlow("if ($L != null)", f);
+        if (field.array) {
+            b.addStatement("int _n = $L.length", f);
+        } else {
+            b.addStatement("int _n = $L.size()", f);
+        }
+        b.beginControlFlow("if (_n != 0)");
+        b.addStatement("$T _first = $T.compareUnsigned(depth, $L) < 0 ? $L : null",
+            ClassName.get(element.messageType),
+            Integer.class,
+            MAX_ESTIMATE_DEPTH,
+            field.array ? f + "[0]" : f + ".get(0)");
+        b.addStatement("long _elem = _first != null ? (long) $T.estimateNestedJsonSize($L, _first, depth + 1) + 1L : 33L",
+            JSON_CODEC,
+            jsonCodecInstance(element));
+        b.addStatement("_est += $LL + (long) _n * _elem", fixed);
+        b.endControlFlow();
+        b.endControlFlow();
     }
 
     private static void emitEstimateRepeated(
@@ -842,8 +906,8 @@ final class JsonWriteEmitter {
     private static long scalarAvgBytes(ProtoType protoType) {
         return switch (protoType) {
             case BOOL, INT32, UINT32, SINT32, FIXED32, SFIXED32 -> 6L;
-            case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> 12L;
-            case FLOAT, DOUBLE -> 10L;
+            case INT64, UINT64, SINT64, FIXED64, SFIXED64, DOUBLE -> 12L;
+            case FLOAT -> 10L;
             default -> throw new IllegalStateException("unexpected fixed scalar protoType: " + protoType);
         };
     }
