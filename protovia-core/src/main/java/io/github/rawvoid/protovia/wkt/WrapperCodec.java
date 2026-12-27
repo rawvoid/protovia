@@ -105,12 +105,17 @@ final class WrapperCodec {
         @Override
         public DoubleValue mergeFrom(ProtoReader reader, DoubleValue existing) {
             DoubleValue result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 9) {
-                    result = new DoubleValue(reader.readDouble());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(9)) {
+                result = new DoubleValue(reader.readDouble());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 9) {
+                        result = new DoubleValue(reader.readDouble());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -153,12 +158,17 @@ final class WrapperCodec {
         @Override
         public FloatValue mergeFrom(ProtoReader reader, FloatValue existing) {
             FloatValue result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 13) {
-                    result = new FloatValue(reader.readFloat());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(13)) {
+                result = new FloatValue(reader.readFloat());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 13) {
+                        result = new FloatValue(reader.readFloat());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -202,12 +212,17 @@ final class WrapperCodec {
         @Override
         public Int64Value mergeFrom(ProtoReader reader, Int64Value existing) {
             Int64Value result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 8) {
-                    result = new Int64Value(reader.readInt64());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(8)) {
+                result = new Int64Value(reader.readInt64());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        result = new Int64Value(reader.readInt64());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -251,12 +266,17 @@ final class WrapperCodec {
         @Override
         public UInt64Value mergeFrom(ProtoReader reader, UInt64Value existing) {
             UInt64Value result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 8) {
-                    result = new UInt64Value(reader.readUInt64());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(8)) {
+                result = new UInt64Value(reader.readUInt64());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        result = new UInt64Value(reader.readUInt64());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -300,12 +320,17 @@ final class WrapperCodec {
         @Override
         public Int32Value mergeFrom(ProtoReader reader, Int32Value existing) {
             Int32Value result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 8) {
-                    result = new Int32Value(reader.readInt32());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(8)) {
+                result = new Int32Value(reader.readInt32());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        result = new Int32Value(reader.readInt32());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -349,12 +374,17 @@ final class WrapperCodec {
         @Override
         public UInt32Value mergeFrom(ProtoReader reader, UInt32Value existing) {
             UInt32Value result = existing != null ? existing : ZERO;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 8) {
-                    result = new UInt32Value(reader.readUInt32());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(8)) {
+                result = new UInt32Value(reader.readUInt32());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        result = new UInt32Value(reader.readUInt32());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -397,12 +427,17 @@ final class WrapperCodec {
         @Override
         public BoolValue mergeFrom(ProtoReader reader, BoolValue existing) {
             BoolValue result = existing != null ? existing : FALSE;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 8) {
-                    result = reader.readBool() ? TRUE : FALSE;
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(8)) {
+                result = reader.readBool() ? TRUE : FALSE;
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 8) {
+                        result = reader.readBool() ? TRUE : FALSE;
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -450,12 +485,17 @@ final class WrapperCodec {
         @Override
         public StringValue mergeFrom(ProtoReader reader, StringValue existing) {
             StringValue result = existing != null ? existing : EMPTY;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 10) {
-                    result = new StringValue(reader.readString());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(10)) {
+                result = new StringValue(reader.readString());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 10) {
+                        result = new StringValue(reader.readString());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;
@@ -499,12 +539,17 @@ final class WrapperCodec {
         @Override
         public BytesValue mergeFrom(ProtoReader reader, BytesValue existing) {
             BytesValue result = existing != null ? existing : EMPTY;
-            int tag;
-            while ((tag = reader.readTag()) != 0) {
-                if (tag == 10) {
-                    result = new BytesValue(reader.readBytes());
-                } else {
-                    reader.skipField();
+            if (reader.matchTag1(10)) {
+                result = new BytesValue(reader.readBytes());
+            }
+            if (reader.remaining() > 0) {
+                int tag;
+                while ((tag = reader.readTag()) != 0) {
+                    if (tag == 10) {
+                        result = new BytesValue(reader.readBytes());
+                    } else {
+                        reader.skipField();
+                    }
                 }
             }
             return result;

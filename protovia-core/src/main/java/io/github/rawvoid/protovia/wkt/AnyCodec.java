@@ -83,12 +83,20 @@ public final class AnyCodec extends ProtoCodec<ProtoAny> {
     public ProtoAny mergeFrom(ProtoReader reader, ProtoAny existing) {
         String typeUrl = existing != null ? existing.typeUrl() : "";
         byte[] value = existing != null ? existing.value() : EMPTY;
-        int tag;
-        while ((tag = reader.readTag()) != 0) {
-            switch (tag) {
-                case 10 -> typeUrl = reader.readString();
-                case 18 -> value = reader.readBytes();
-                default -> reader.skipField();
+        if (reader.matchTag1(10)) {
+            typeUrl = reader.readString();
+        }
+        if (reader.matchTag1(18)) {
+            value = reader.readBytes();
+        }
+        if (reader.remaining() > 0) {
+            int tag;
+            while ((tag = reader.readTag()) != 0) {
+                switch (tag) {
+                    case 10 -> typeUrl = reader.readString();
+                    case 18 -> value = reader.readBytes();
+                    default -> reader.skipField();
+                }
             }
         }
         return new ProtoAny(typeUrl, value);

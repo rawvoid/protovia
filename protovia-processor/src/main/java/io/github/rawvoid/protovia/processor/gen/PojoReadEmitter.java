@@ -23,15 +23,30 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
+import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.Names;
+import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
+import io.github.rawvoid.protovia.wire.WireType;
 
 import javax.lang.model.element.Modifier;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.assign;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.emitMapEntryReadCall;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.ensureMapDirect;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.ensureRepeatedDirect;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readCases;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readEnumField;
 import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readLoop;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readMessage;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readOneofCase;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readPackedSpec;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readScalar;
+import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.repeatedAdd;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS;
@@ -49,7 +64,12 @@ import static io.github.rawvoid.protovia.processor.gen.ReadMode.collectionCacheV
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.arrayBuilderType;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.chunkFields;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.chunkList;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.isOneOrTwoByteTag;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.matchTagExpr;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumNumbers;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.toArray;
+import static io.github.rawvoid.protovia.processor.gen.WireTypes.oneofWire;
+import static io.github.rawvoid.protovia.processor.gen.WireTypes.unpackedWire;
 
 /**
  * Emits {@code mergeFrom} and split helpers for mutable POJO messages.
@@ -65,9 +85,160 @@ final class PojoReadEmitter {
         TypeSpec.Builder type, ClassName codecType, MessageModel model, TypeName msgType, boolean split) {
         if (split) {
             emitPojoSplit(type, codecType, model, msgType);
+        } else if (canSpeculatePojo(model)) {
+            type.addMethod(mergeFromPojoSpeculative(model, msgType));
+            type.addMethod(mergeFallback(model, msgType));
         } else {
             type.addMethod(mergeFromPojo(model, msgType));
         }
+    }
+
+    private record SpecStep(int number, FieldModel field, OneofCaseModel oneofCase) {
+    }
+
+    private static boolean canSpeculatePojo(MessageModel model) {
+        if (model.fields.isEmpty() || !arrayFields(model).isEmpty()) {
+            return false;
+        }
+        for (FieldModel field : model.fields) {
+            if (field.kind == FieldKind.ONEOF) {
+                for (OneofCaseModel c : field.oneofCases) {
+                    if (!isOneOrTwoByteTag(WireType.tag(c.number, oneofWire(c)))) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            int tagValue = field.kind == FieldKind.REPEATED && field.packed && field.packable()
+                ? WireType.tag(field.number, WireType.LEN)
+                : WireType.tag(field.number, unpackedWire(field));
+            if (!isOneOrTwoByteTag(tagValue)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<SpecStep> specSteps(MessageModel model) {
+        List<SpecStep> steps = new ArrayList<>();
+        for (FieldModel field : model.fields) {
+            if (field.kind == FieldKind.ONEOF) {
+                for (OneofCaseModel c : field.oneofCases) {
+                    steps.add(new SpecStep(c.number, field, c));
+                }
+            } else {
+                steps.add(new SpecStep(field.number, field, null));
+            }
+        }
+        steps.sort(Comparator.comparingInt(SpecStep::number));
+        return steps;
+    }
+
+    private static MethodSpec mergeFromPojoSpeculative(MessageModel model, TypeName msgType) {
+        CodeBlock.Builder b = CodeBlock.builder();
+        b.addStatement("$T msg = existing != null ? existing : new $T()", msgType, msgType);
+        initCollectionCaches(b, model);
+        if (model.unknown != null) {
+            unknownLazyInit(b, model);
+        }
+        for (SpecStep step : specSteps(model)) {
+            emitSpecStep(b, step, model);
+        }
+        b.beginControlFlow("if (reader.remaining() > 0)");
+        if (model.unknown != null) {
+            b.addStatement("_ub = _mergeFallback(reader, msg, _existingUnknown, _ub)");
+        } else {
+            b.addStatement("_mergeFallback(reader, msg)");
+        }
+        b.endControlFlow();
+        fillAbsentCollections(b, model);
+        if (model.unknown != null) {
+            unknownLazyStore(b, model);
+        }
+        b.addStatement("return msg");
+        return mergeFromSpec(msgType, b.build());
+    }
+
+    private static void emitSpecStep(CodeBlock.Builder b, SpecStep step, MessageModel model) {
+        FieldModel field = step.field();
+        if (step.oneofCase() != null) {
+            OneofCaseModel c = step.oneofCase();
+            int tagValue = WireType.tag(c.number, oneofWire(c));
+            b.beginControlFlow("if ($L)", matchTagExpr(tagValue, c.tagConstant));
+            readOneofCase(b, field, ReadMode.POJO, model, c, oneofEnumNumbers(field));
+            b.endControlFlow();
+            return;
+        }
+        String tag = Names.tagConstant(field.number);
+        switch (field.kind) {
+            case SCALAR -> {
+                int tagValue = WireType.tag(field.number, unpackedWire(field));
+                b.beginControlFlow("if ($L)", matchTagExpr(tagValue, tag));
+                readScalar(b, field, ReadMode.POJO);
+                b.endControlFlow();
+            }
+            case ENUM -> {
+                int tagValue = WireType.tag(field.number, WireType.VARINT);
+                b.beginControlFlow("if ($L)", matchTagExpr(tagValue, tag));
+                readEnumField(b, field, ReadMode.POJO, model, tag);
+                b.endControlFlow();
+            }
+            case MESSAGE -> {
+                int tagValue = WireType.tag(field.number, WireType.LEN);
+                b.beginControlFlow("if ($L)", matchTagExpr(tagValue, tag));
+                readMessage(b, field, ReadMode.POJO);
+                b.endControlFlow();
+            }
+            case REPEATED -> emitSpecRepeated(b, field, model, tag);
+            case MAP -> {
+                int tagValue = WireType.tag(field.number, WireType.LEN);
+                CodeBlock match = matchTagExpr(tagValue, tag);
+                b.beginControlFlow("if ($L)", match);
+                ensureMapDirect(b, field);
+                b.beginControlFlow("do");
+                emitMapEntryReadCall(b, field, ReadMode.POJO, model);
+                b.endControlFlow("while ($L)", match);
+                b.endControlFlow();
+            }
+            case ONEOF -> throw new IllegalStateException("oneof must be flattened into case steps");
+        }
+    }
+
+    private static void emitSpecRepeated(CodeBlock.Builder b, FieldModel field, MessageModel model, String tag) {
+        if (field.packed && field.packable()) {
+            int tagValue = WireType.tag(field.number, WireType.LEN);
+            b.beginControlFlow("if ($L)", matchTagExpr(tagValue, tag + "_PACKED"));
+            readPackedSpec(b, field, model);
+            b.endControlFlow();
+            return;
+        }
+        int tagValue = WireType.tag(field.number, unpackedWire(field));
+        CodeBlock match = matchTagExpr(tagValue, tag);
+        b.beginControlFlow("if ($L)", match);
+        ensureRepeatedDirect(b, field);
+        b.beginControlFlow("do");
+        repeatedAdd(b, field, ReadMode.POJO, model);
+        b.endControlFlow("while ($L)", match);
+        b.endControlFlow();
+    }
+
+    private static MethodSpec mergeFallback(MessageModel model, TypeName msgType) {
+        CodeBlock.Builder b = CodeBlock.builder();
+        initCollectionCaches(b, model);
+        readLoop(b, model, ReadMode.POJO);
+        if (model.unknown != null) {
+            b.addStatement("return _ub");
+        }
+        MethodSpec.Builder m = MethodSpec.methodBuilder("_mergeFallback")
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+            .returns(model.unknown != null ? UNKNOWN_FIELDS_BUILDER : TypeName.VOID)
+            .addParameter(PROTO_READER, "reader")
+            .addParameter(msgType, "msg");
+        if (model.unknown != null) {
+            m.addParameter(UNKNOWN_FIELDS, "_existingUnknown");
+            m.addParameter(UNKNOWN_FIELDS_BUILDER, "_ub");
+        }
+        return m.addCode(b.build()).build();
     }
 
     private static MethodSpec mergeFromPojo(MessageModel model, TypeName msgType) {

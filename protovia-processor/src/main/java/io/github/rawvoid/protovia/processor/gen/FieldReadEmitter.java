@@ -96,11 +96,7 @@ final class FieldReadEmitter {
         switch (field.kind) {
             case SCALAR -> {
                 b.beginControlFlow("case $L ->", tag);
-                CodeBlock read = readCall(field);
-                if (field.adapterType != null) {
-                    read = fromWire(field, read);
-                }
-                store(b, field, mode, wrapOptional(field, read));
+                readScalar(b, field, mode);
                 b.endControlFlow();
             }
             case ENUM -> {
@@ -117,28 +113,40 @@ final class FieldReadEmitter {
             case MAP -> {
                 b.beginControlFlow("case $L ->", tag);
                 ensureMap(b, field, mode);
-                if (field.mapValue.kind == FieldKind.ENUM && model.unknown != null) {
-                    if (mode.usesLazyUnknown()) {
-                        b.addStatement("$L = $L(reader, $L, $L, $L)",
-                            mode.unknownBuilderRef(),
-                            mapEntryRead(field),
-                            mode.mapVar(field),
-                            mode.unknownBuilderRef(),
-                            mode.existingUnknownRef());
-                    } else {
-                        b.addStatement("$L(reader, $L, $L)",
-                            mapEntryRead(field), mode.mapVar(field), mode.unknownBuilderRef());
-                    }
-                } else {
-                    b.addStatement("$L(reader, $L)", mapEntryRead(field), mode.mapVar(field));
-                }
+                emitMapEntryReadCall(b, field, mode, model);
                 b.endControlFlow();
             }
             case ONEOF -> readOneof(b, field, mode, model);
         }
     }
 
-    private static void readEnumField(
+    static void readScalar(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
+        CodeBlock read = readCall(field);
+        if (field.adapterType != null) {
+            read = fromWire(field, read);
+        }
+        store(b, field, mode, wrapOptional(field, read));
+    }
+
+    static void emitMapEntryReadCall(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
+        if (field.mapValue.kind == FieldKind.ENUM && model.unknown != null) {
+            if (mode.usesLazyUnknown()) {
+                b.addStatement("$L = $L(reader, $L, $L, $L)",
+                    mode.unknownBuilderRef(),
+                    mapEntryRead(field),
+                    mode.mapVar(field),
+                    mode.unknownBuilderRef(),
+                    mode.existingUnknownRef());
+            } else {
+                b.addStatement("$L(reader, $L, $L)",
+                    mapEntryRead(field), mode.mapVar(field), mode.unknownBuilderRef());
+            }
+        } else {
+            b.addStatement("$L(reader, $L)", mapEntryRead(field), mode.mapVar(field));
+        }
+    }
+
+    static void readEnumField(
         CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model, String tag) {
         if (model.unknown == null) {
             CodeBlock decoded = CodeBlock.of("$L(reader.readEnum())", enumFrom(field.enumModel));
@@ -176,35 +184,45 @@ final class FieldReadEmitter {
         List<Integer> enumCaseNumbers = oneofEnumNumbers(field);
         for (OneofCaseModel c : field.oneofCases) {
             b.beginControlFlow("case $L ->", c.tagConstant);
-            if (c.empty()) {
-                b.addStatement("int _old = reader.pushLengthDelimited()");
-                b.beginControlFlow("while (reader.readTag() != 0)");
-                b.addStatement("reader.skipField()");
-                b.endControlFlow();
-                b.addStatement("reader.popLimit(_old)");
-                removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
-                store(b, field, mode, CodeBlock.of("new $T()", oneofCaseType(c)));
-            } else if (c.selfMessage) {
-                readOneofSelfMessage(b, field, mode, c);
-                removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
-            } else if (c.payload.kind == FieldKind.MESSAGE) {
-                readOneofWrappedMessage(b, field, mode, c);
-                removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
-            } else if (c.payload.kind == FieldKind.ENUM) {
-                readOneofEnum(b, field, mode, model, c, enumCaseNumbers);
-            } else {
-                CodeBlock read = readCall(c.payload);
-                if (c.payload.adapterType != null) {
-                    read = fromWire(c.payload, read);
-                }
-                if (c.accessor == null) {
-                    store(b, field, mode, read);
-                } else {
-                    store(b, field, mode, CodeBlock.of("new $T($L)", oneofCaseType(c), read));
-                }
-                removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
-            }
+            readOneofCase(b, field, mode, model, c, enumCaseNumbers);
             b.endControlFlow();
+        }
+    }
+
+    static void readOneofCase(
+        CodeBlock.Builder b,
+        FieldModel field,
+        ReadMode mode,
+        MessageModel model,
+        OneofCaseModel c,
+        List<Integer> enumCaseNumbers) {
+        if (c.empty()) {
+            b.addStatement("int _old = reader.pushLengthDelimited()");
+            b.beginControlFlow("while (reader.readTag() != 0)");
+            b.addStatement("reader.skipField()");
+            b.endControlFlow();
+            b.addStatement("reader.popLimit(_old)");
+            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            store(b, field, mode, CodeBlock.of("new $T()", oneofCaseType(c)));
+        } else if (c.selfMessage) {
+            readOneofSelfMessage(b, field, mode, c);
+            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+        } else if (c.payload.kind == FieldKind.MESSAGE) {
+            readOneofWrappedMessage(b, field, mode, c);
+            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+        } else if (c.payload.kind == FieldKind.ENUM) {
+            readOneofEnum(b, field, mode, model, c, enumCaseNumbers);
+        } else {
+            CodeBlock read = readCall(c.payload);
+            if (c.payload.adapterType != null) {
+                read = fromWire(c.payload, read);
+            }
+            if (c.accessor == null) {
+                store(b, field, mode, read);
+            } else {
+                store(b, field, mode, CodeBlock.of("new $T($L)", oneofCaseType(c), read));
+            }
+            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
         }
     }
 
@@ -303,28 +321,9 @@ final class FieldReadEmitter {
             return;
         }
         if (field.packable()) {
-            int width = packedFixedWidth(field.element);
             b.beginControlFlow("case $L, $L_PACKED ->", tag, tag);
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
-            b.addStatement("int _oldLimit = reader.pushLengthDelimited()");
-            if (width == 8) {
-                b.addStatement("int _rem = reader.remaining()");
-                b.beginControlFlow("if ((_rem & 7) != 0)");
-                b.addStatement("throw $T.truncated(\"packed fixed64 length \" + _rem + \" is not a multiple of 8\")",
-                    PROTO_EXCEPTION);
-                b.endControlFlow();
-            } else if (width == 4) {
-                b.addStatement("int _rem = reader.remaining()");
-                b.beginControlFlow("if ((_rem & 3) != 0)");
-                b.addStatement("throw $T.truncated(\"packed fixed32 length \" + _rem + \" is not a multiple of 4\")",
-                    PROTO_EXCEPTION);
-                b.endControlFlow();
-            }
-            ensureRepeated(b, field, mode);
-            b.beginControlFlow("while (reader.remaining() > 0)");
-            repeatedAdd(b, field, mode, model);
-            b.endControlFlow();
-            b.addStatement("reader.popLimit(_oldLimit)");
+            emitPackedNonWireBody(b, field, mode, model, false);
             b.nextControlFlow("else");
             ensureRepeated(b, field, mode);
             repeatedAdd(b, field, mode, model);
@@ -336,6 +335,49 @@ final class FieldReadEmitter {
             repeatedAdd(b, field, mode, model);
             b.endControlFlow();
         }
+    }
+
+    static void readPackedSpec(CodeBlock.Builder b, FieldModel field, MessageModel model) {
+        if (usesPackedWire(field)) {
+            ensureRepeatedDirect(b, field);
+            b.addStatement("$L", packedWireReadCall(field, ReadMode.POJO.repeatedVar(field)));
+            return;
+        }
+        emitPackedNonWireBody(b, field, ReadMode.POJO, model, true);
+    }
+
+    private static void emitPackedNonWireBody(
+        CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model, boolean directEnsure) {
+        int width = packedFixedWidth(field.element);
+        b.addStatement("int _oldLimit = reader.pushLengthDelimited()");
+        if (width == 8) {
+            b.addStatement("int _rem = reader.remaining()");
+            b.beginControlFlow("if ((_rem & 7) != 0)");
+            b.addStatement("throw $T.truncated(\"packed fixed64 length \" + _rem + \" is not a multiple of 8\")",
+                PROTO_EXCEPTION);
+            b.endControlFlow();
+        } else if (width == 4) {
+            b.addStatement("int _rem = reader.remaining()");
+            b.beginControlFlow("if ((_rem & 3) != 0)");
+            b.addStatement("throw $T.truncated(\"packed fixed32 length \" + _rem + \" is not a multiple of 4\")",
+                PROTO_EXCEPTION);
+            b.endControlFlow();
+        }
+        if (directEnsure) {
+            ensureRepeatedDirect(b, field);
+        } else {
+            ensureRepeated(b, field, mode);
+        }
+        b.beginControlFlow("while (reader.remaining() > 0)");
+        repeatedAdd(b, field, mode, model);
+        b.endControlFlow();
+        b.addStatement("reader.popLimit(_oldLimit)");
+    }
+
+    static void ensureRepeatedDirect(CodeBlock.Builder b, FieldModel field) {
+        String col = collectionCacheVar(field);
+        emitDirectRepeatedEnsure(b, field, col);
+        assign(b, field, "msg", col);
     }
 
     private static void ensureRepeated(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
@@ -354,8 +396,7 @@ final class FieldReadEmitter {
         if (mode.usesColCache()) {
             String col = collectionCacheVar(field);
             b.beginControlFlow("if ($L == null)", col);
-            emitDirectRepeatedEnsure(b, field, col);
-            assign(b, field, "msg", col);
+            ensureRepeatedDirect(b, field);
             b.endControlFlow();
             return;
         }
@@ -395,7 +436,7 @@ final class FieldReadEmitter {
         b.endControlFlow();
     }
 
-    private static void readMessage(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
+    static void readMessage(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         if (field.javaOptional) {
             TypeName msgType = optionalValueType(field);
             String currentExpr = mode.usesLocals() ? mode.localRef(field) : field.accessOn("msg");
@@ -429,7 +470,7 @@ final class FieldReadEmitter {
         b.endControlFlow();
     }
 
-    private static void repeatedAdd(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
+    static void repeatedAdd(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
         if (field.element.kind == FieldKind.ENUM) {
             EnumModel enums = field.element.enumModel;
             if (model.unknown == null) {
@@ -490,6 +531,12 @@ final class FieldReadEmitter {
         }
     }
 
+    static void ensureMapDirect(CodeBlock.Builder b, FieldModel field) {
+        String col = collectionCacheVar(field);
+        emitDirectMapEnsure(b, field, col);
+        assign(b, field, "msg", col);
+    }
+
     private static void ensureMap(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         if (mode.usesLocals()) {
             // Same as a repeated local: the map exists before the first entry is read.
@@ -498,8 +545,7 @@ final class FieldReadEmitter {
         if (mode.usesColCache()) {
             String col = collectionCacheVar(field);
             b.beginControlFlow("if ($L == null)", col);
-            emitDirectMapEnsure(b, field, col);
-            assign(b, field, "msg", col);
+            ensureMapDirect(b, field);
             b.endControlFlow();
             return;
         }

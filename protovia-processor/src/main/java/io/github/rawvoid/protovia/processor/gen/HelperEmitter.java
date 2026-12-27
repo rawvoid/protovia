@@ -290,16 +290,26 @@ final class HelperEmitter {
         } else {
             body.addStatement("int oldLimit = reader.pushLengthDelimited()");
         }
+        int kTag = WireType.tag(1, unpackedWire(key));
+        int vTag = WireType.tag(2, unpackedWire(value));
+        body.beginControlFlow("if (reader.matchTag1($L))", kTag);
+        mapPartAssign(body, key, kLoop, false);
+        body.endControlFlow();
+        body.beginControlFlow("if (reader.matchTag1($L))", vTag);
+        mapPartAssign(body, value, vLoop, true);
+        body.endControlFlow();
+        body.beginControlFlow("if (reader.remaining() > 0)");
         body.addStatement("int tag");
         body.beginControlFlow("while ((tag = reader.readTag()) != 0)");
         body.beginControlFlow("switch (tag)");
-        body.beginControlFlow("case $L ->", WireType.tag(1, unpackedWire(key)));
-        mapPartAssign(body, key, kLoop);
+        body.beginControlFlow("case $L ->", kTag);
+        mapPartAssign(body, key, kLoop, false);
         body.endControlFlow();
-        body.beginControlFlow("case $L ->", WireType.tag(2, unpackedWire(value)));
-        mapPartAssign(body, value, vLoop);
+        body.beginControlFlow("case $L ->", vTag);
+        mapPartAssign(body, value, vLoop, false);
         body.endControlFlow();
         body.addStatement("default -> reader.skipField()");
+        body.endControlFlow();
         body.endControlFlow();
         body.endControlFlow();
         if (value.kind == FieldKind.MESSAGE) {
