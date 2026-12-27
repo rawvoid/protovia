@@ -36,6 +36,8 @@ public final class ProtoReader {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+    private static final VarHandle SHORT_LE =
+        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
     static final VarHandle LONG_LE =
@@ -170,6 +172,42 @@ public final class ProtoReader {
             throw ProtoException.invalidTag(tag);
         }
         return lastTag = tag;
+    }
+
+    /**
+     * Speculatively matches a 1-byte wire tag at the current position without mutating
+     * {@link #lastTag()} or advancing on mismatch.
+     *
+     * @param tag expected 1-byte wire tag value ({@code 8..127})
+     * @return {@code true} if the next byte equals {@code tag} and the reader advanced by 1 byte
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public boolean matchTag1(int tag) {
+        int p = pos;
+        if (p < currentLimit && buffer[p] == (byte) tag) {
+            pos = p + 1;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Speculatively matches a 2-byte varint wire tag in little-endian {@code short} order
+     * at the current position without mutating {@link #lastTag()} or advancing on mismatch.
+     *
+     * @param tagLE little-endian 2-byte varint encoding of the expected tag
+     * @return {@code true} if the next 2 bytes equal {@code tagLE} and the reader advanced by 2 bytes
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public boolean matchTag2(int tagLE) {
+        int p = pos;
+        if (currentLimit - p >= 2 && (short) SHORT_LE.get(buffer, p) == (short) tagLE) {
+            pos = p + 2;
+            return true;
+        }
+        return false;
     }
 
     public int lastTag() {

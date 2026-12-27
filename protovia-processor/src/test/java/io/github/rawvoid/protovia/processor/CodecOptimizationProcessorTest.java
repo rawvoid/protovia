@@ -1110,28 +1110,31 @@ class CodecOptimizationProcessorTest {
 
         String m1 = methodBody(code, "readEntry_1(");
         assertTrue(m1.contains("Item v = null;"), m1);
-        assertTrue(m1.indexOf("if (v == null)") >= 0
-            && m1.indexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);") > m1.indexOf("if (v == null)")
-            && m1.indexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);") < m1.indexOf("reader.popLimit(oldLimit)"),
-            m1);
+        int m1Missing = m1.indexOf("if (v == null)");
+        int m1Read = m1.lastIndexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);");
+        int m1Pop = m1.indexOf("reader.popLimit(oldLimit)");
+        assertTrue(m1Missing >= 0 && m1Read > m1Missing && m1Read < m1Pop, m1);
 
         String m2 = methodBody(code, "readEntry_2(");
         assertTrue(m2.contains("String kWire = \"\";"), m2);
         assertTrue(m2.contains("Item v = null;"), m2);
-        int m2Read = m2.indexOf("ItemProtoCodec.INSTANCE.readFrom(reader);");
+        int m2Missing = m2.indexOf("if (v == null)");
+        int m2Read = m2.lastIndexOf("ItemProtoCodec.INSTANCE.readFrom(reader);");
         int m2Pop = m2.indexOf("reader.popLimit(oldLimit)");
         int m2From = m2.indexOf("UuidString.INSTANCE.fromWire(kWire)");
-        assertTrue(m2Read >= 0 && m2Read < m2Pop && m2Pop < m2From, m2);
+        assertTrue(m2Missing >= 0 && m2Read > m2Missing && m2Read < m2Pop && m2Pop < m2From, m2);
 
         String m3 = methodBody(code, "readEntry_3(");
-        int m3Read = m3.indexOf("TimestampCodec.INSTANCE.readFrom(reader);");
+        int m3Missing = m3.indexOf("if (v == null)");
+        int m3Read = m3.lastIndexOf("TimestampCodec.INSTANCE.readFrom(reader);");
         int m3Pop = m3.indexOf("reader.popLimit(oldLimit)");
-        assertTrue(m3Read >= 0 && m3Read < m3Pop, m3);
+        assertTrue(m3Missing >= 0 && m3Read > m3Missing && m3Read < m3Pop, m3);
 
         String m4 = methodBody(code, "readEntry_4(");
-        int m4Read = m4.indexOf("WrapperCodecs.INT32.readFrom(reader);");
+        int m4Missing = m4.indexOf("if (v == null)");
+        int m4Read = m4.lastIndexOf("WrapperCodecs.INT32.readFrom(reader);");
         int m4Pop = m4.indexOf("reader.popLimit(oldLimit)");
-        assertTrue(m4Read >= 0 && m4Read < m4Pop, m4);
+        assertTrue(m4Missing >= 0 && m4Read > m4Missing && m4Read < m4Pop, m4);
     }
 
     @Test
@@ -1270,6 +1273,152 @@ class CodecOptimizationProcessorTest {
 
         String m5 = methodBody(code, "readEntry_5(");
         assertTrue(m5.contains("int k = 0;"), m5);
+    }
+
+    @Test
+    void speculativePojoAndMapEntryTagMatchingAndEligibility() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.Item", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class Item {
+                      @ProtoField(number = 1) public String name;
+                    }
+                    """),
+                src("demo.Choice", """
+                    package demo;
+                    public sealed interface Choice permits CaseLow, CaseHigh {}
+                    """),
+                src("demo.CaseLow", """
+                    package demo;
+                    public record CaseLow(String s) implements Choice {}
+                    """),
+                src("demo.CaseHigh", """
+                    package demo;
+                    public record CaseHigh(int v) implements Choice {}
+                    """),
+                src("demo.SpecPojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.UnknownFields;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                    import io.github.rawvoid.protovia.annotation.ProtoUnknown;
+                    import java.util.List;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class SpecPojo {
+                      @ProtoField(number = 1) public String f1;
+                      @ProtoOneof({
+                        @ProtoOneof.Case(number = 2, of = CaseLow.class),
+                        @ProtoOneof.Case(number = 10, of = CaseHigh.class)
+                      })
+                      public Choice choice;
+                      @ProtoField(number = 5) public int f5;
+                      @ProtoField(number = 12) public List<Integer> packed;
+                      @ProtoField(number = 14) public Map<String, Integer> scores;
+                      @ProtoField(number = 15) public Map<String, Item> items;
+                      @ProtoField(number = 16) public String f16;
+                      @ProtoField(number = 18, packed = false) public List<Integer> unpackedWide;
+                      @ProtoField(number = 2047) public int f2047;
+                      @ProtoUnknown public UnknownFields unknown;
+                    }
+                    """),
+                src("demo.Field2048Pojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class Field2048Pojo {
+                      @ProtoField(number = 1) public int f1;
+                      @ProtoField(number = 2048) public int f2048;
+                    }
+                    """),
+                src("demo.ArrayPojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class ArrayPojo {
+                      @ProtoField(number = 1) public int f1;
+                      @ProtoField(number = 2) public int[] nums;
+                    }
+                    """),
+                src("demo.Oneof2048Pojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                    @ProtoMessage
+                    public class Oneof2048Pojo {
+                      @ProtoField(number = 1) public int f1;
+                      @ProtoOneof({
+                        @ProtoOneof.Case(number = 2048, of = CaseHigh.class)
+                      })
+                      public Choice choice;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+
+        String spec = generated(compilation, "demo.SpecPojoProtoCodec");
+        String merge = methodBodyFromHeader(spec, "public SpecPojo mergeFrom(");
+        assertTrue(merge.contains("reader.matchTag1("), merge);
+        assertTrue(merge.contains("reader.matchTag2("), merge);
+        assertTrue(merge.contains("if (reader.remaining() > 0)"), merge);
+        assertTrue(merge.contains("_mergeFallback(reader, msg, _existingUnknown, _ub)"), merge);
+        assertTrue(spec.contains("private static UnknownFields.Builder _mergeFallback("), spec);
+
+        assertTrue(spec.contains("TAG_18_LE"), spec);
+        // Interleaved @ProtoOneof cases emitted in ascending order: 1 -> 2 -> 5 -> 10 -> 16 -> 18 -> 2047.
+        int i1 = merge.indexOf("reader.matchTag1(TAG_1)");
+        int i2 = merge.indexOf("reader.matchTag1(TAG_2)");
+        int i5 = merge.indexOf("reader.matchTag1(TAG_5)");
+        int i10 = merge.indexOf("reader.matchTag1(TAG_10)");
+        int i12 = merge.indexOf("reader.matchTag1(TAG_12_PACKED)");
+        int i14 = merge.indexOf("reader.matchTag1(TAG_14)");
+        int i15 = merge.indexOf("reader.matchTag1(TAG_15)");
+        int i16 = merge.indexOf("reader.matchTag2(TAG_16_LE)");
+        int i18 = merge.indexOf("reader.matchTag2(TAG_18_LE)");
+        int i2047 = merge.indexOf("reader.matchTag2(TAG_2047_LE)");
+        assertTrue(i1 >= 0 && i1 < i2 && i2 < i5 && i5 < i10 && i10 < i12
+            && i12 < i14 && i14 < i15 && i15 < i16 && i16 < i18 && i18 < i2047, merge);
+
+        // Map entry readEntry_14 emits matchTag1 fast path + fallback loop.
+        String e14 = methodBody(spec, "readEntry_14(");
+        assertTrue(e14.contains("if (reader.matchTag1(10))"), e14);
+        assertTrue(e14.contains("if (reader.matchTag1(16))"), e14);
+        assertTrue(e14.contains("if (reader.remaining() > 0)"), e14);
+        assertTrue(e14.contains("while ((tag = reader.readTag()) != 0)"), e14);
+
+        // Message-valued readEntry_15 uses fresh readFrom on speculative match and mergeFrom in fallback switch.
+        String e15 = methodBody(spec, "readEntry_15(");
+        int specMsg = e15.indexOf("if (reader.matchTag1(18))");
+        int fallbackLoop = e15.indexOf("while ((tag = reader.readTag()) != 0)");
+        assertTrue(specMsg >= 0 && fallbackLoop > specMsg, e15);
+        assertTrue(e15.substring(specMsg, fallbackLoop).contains("ItemProtoCodec.INSTANCE.readFrom(reader)"), e15);
+        assertTrue(e15.substring(fallbackLoop).contains("ItemProtoCodec.INSTANCE.mergeFrom(reader, v)"), e15);
+
+        // Field 2048, array field, and oneof case 2048 must skip speculation and use standard readTag() switch loop.
+        for (String name : new String[]{"Field2048Pojo", "ArrayPojo", "Oneof2048Pojo"}) {
+            String nonSpec = generated(compilation, "demo." + name + "ProtoCodec");
+            assertFalse(nonSpec.contains("matchTag1("), name + " must not speculate");
+            assertFalse(nonSpec.contains("matchTag2("), name + " must not speculate");
+            assertFalse(nonSpec.contains("_mergeFallback("), name + " must not emit _mergeFallback");
+            assertTrue(nonSpec.contains("while ((tag = reader.readTag()) != 0)"), name + " must use switch loop");
+        }
+    }
+
+    private static String methodBodyFromHeader(String source, String header) {
+        int start = source.indexOf(header);
+        assertTrue(start >= 0, () -> "missing method " + header + " in:\n" + source);
+        int end = source.indexOf("\n    }", start);
+        assertTrue(end > start, () -> "unclosed method " + header);
+        return source.substring(start, end);
     }
 
     private static String methodBody(String source, String signature) {

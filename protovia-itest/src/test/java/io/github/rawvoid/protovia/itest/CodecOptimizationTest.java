@@ -46,6 +46,10 @@ import io.github.rawvoid.protovia.itest.model.SortedByField;
 import io.github.rawvoid.protovia.itest.model.Status;
 import io.github.rawvoid.protovia.itest.model.User;
 import io.github.rawvoid.protovia.itest.model.Wave2AdaptedModel;
+import io.github.rawvoid.protovia.itest.model.Wave3InterleavedOneofPojo;
+import io.github.rawvoid.protovia.itest.model.Wave3InterleavedOneofPojoProtoCodec;
+import io.github.rawvoid.protovia.itest.model.Wave3SpeculativePojo;
+import io.github.rawvoid.protovia.itest.model.Wave3SpeculativePojoProtoCodec;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojo;
 import io.github.rawvoid.protovia.itest.model.WideSplitRecord;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojoProtoCodec;
@@ -758,6 +762,327 @@ class CodecOptimizationTest {
             WktOneofOnly back = Protovia.fromBytes(encoded, WktOneofOnly.class);
             assertEquals(choice, back.choice);
         }
+    }
+
+    @Test
+    void wave3InterleavedOneofSpeculativeAndFallbackOrderings() {
+        assertTrue(hasDeclaredMethod(Wave3InterleavedOneofPojoProtoCodec.class, "_mergeFallback"));
+
+        // Canonical [1, 2, 5, 16]
+        ProtoWriter w1 = ProtoWriter.growing();
+        w1.writeString(1, "alpha");
+        w1.writeString(2, "oneof-text");
+        w1.writeInt32(5, 55);
+        w1.writeString(16, "wide-16");
+        Wave3InterleavedOneofPojo p1 = Protovia.fromBytes(w1.toByteArray(), Wave3InterleavedOneofPojo.class);
+        assertEquals("alpha", p1.f1);
+        assertEquals(new Wave3InterleavedOneofPojo.Text("oneof-text"), p1.choice);
+        assertEquals(55, p1.f5);
+        assertEquals("wide-16", p1.f16);
+        assertTrue(p1.unknown.isEmpty());
+
+        // Canonical [1, 5, 10, 16]
+        ProtoWriter w2 = ProtoWriter.growing();
+        w2.writeString(1, "beta");
+        w2.writeInt32(5, 66);
+        w2.writeInt32(10, 1010);
+        w2.writeString(16, "wide-b");
+        Wave3InterleavedOneofPojo p2 = Protovia.fromBytes(w2.toByteArray(), Wave3InterleavedOneofPojo.class);
+        assertEquals("beta", p2.f1);
+        assertEquals(new Wave3InterleavedOneofPojo.Num(1010), p2.choice);
+        assertEquals(66, p2.f5);
+        assertEquals("wide-b", p2.f16);
+
+        // Duplicate oneof [2, 10] -> 10 wins
+        ProtoWriter dup = ProtoWriter.growing();
+        dup.writeString(2, "first");
+        dup.writeInt32(10, 2020);
+        assertEquals(new Wave3InterleavedOneofPojo.Num(2020),
+            Protovia.fromBytes(dup.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+
+        // Reversed oneof [10, 2] -> 2 wins
+        ProtoWriter rev = ProtoWriter.growing();
+        rev.writeInt32(10, 3030);
+        rev.writeString(2, "second");
+        assertEquals(new Wave3InterleavedOneofPojo.Text("second"),
+            Protovia.fromBytes(rev.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+
+        // Triple oneof [2, 10, 2] -> final 2 wins
+        ProtoWriter tri = ProtoWriter.growing();
+        tri.writeString(2, "one");
+        tri.writeInt32(10, 4040);
+        tri.writeString(2, "three");
+        assertEquals(new Wave3InterleavedOneofPojo.Text("three"),
+            Protovia.fromBytes(tri.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+
+        // Unknown fields interleaved [99, 1, 100, 10, 16] preserved in wire order
+        ProtoWriter unk = ProtoWriter.growing();
+        unk.writeInt32(99, 111);
+        unk.writeString(1, "gamma");
+        unk.writeString(100, "mid");
+        unk.writeInt32(10, 5050);
+        unk.writeString(16, "tail");
+        Wave3InterleavedOneofPojo pu = Protovia.fromBytes(unk.toByteArray(), Wave3InterleavedOneofPojo.class);
+        assertEquals("gamma", pu.f1);
+        assertEquals(new Wave3InterleavedOneofPojo.Num(5050), pu.choice);
+        assertEquals("tail", pu.f16);
+        assertEquals(List.of(99, 100), readAllFieldNumbers(unknownBytes(pu.unknown)));
+        ProtoReader ur = ProtoReader.of(unknownBytes(pu.unknown));
+        assertEquals(WireType.tag(99, WireType.VARINT), ur.readTag());
+        assertEquals(111, ur.readInt32());
+        assertEquals(WireType.tag(100, WireType.LEN), ur.readTag());
+        assertEquals("mid", ur.readString());
+        assertEquals(0, ur.readTag());
+    }
+
+    @Test
+    void wave3SplitRepeatedAndPackedUnpackedMixing() {
+        assertTrue(hasDeclaredMethod(Wave3SpeculativePojoProtoCodec.class, "_mergeFallback"));
+
+        // Split unpacked repeated [tags:"a", bio:"x", tags:"b"] -> ["a", "b"]
+        ProtoWriter splitUnpacked = ProtoWriter.growing();
+        splitUnpacked.writeString(3, "a");
+        splitUnpacked.writeString(4, "x");
+        splitUnpacked.writeString(3, "b");
+        Wave3SpeculativePojo pUnpacked = Protovia.fromBytes(splitUnpacked.toByteArray(), Wave3SpeculativePojo.class);
+        assertEquals(List.of("a", "b"), pUnpacked.tags);
+        assertEquals("x", pUnpacked.bio);
+
+        // Consecutive packed chunks [ranks_packed:[1,2], ranks_packed:[3,4]] -> [1,2,3,4]
+        ProtoWriter consecPacked = ProtoWriter.growing();
+        writePackedInts(consecPacked, 5, 1, 2);
+        writePackedInts(consecPacked, 5, 3, 4);
+        assertEquals(List.of(1, 2, 3, 4),
+            Protovia.fromBytes(consecPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
+
+        // Split packed chunks [ranks_packed:[1,2], bio:"x", ranks_packed:[3,4]] -> [1,2,3,4]
+        ProtoWriter splitPacked = ProtoWriter.growing();
+        writePackedInts(splitPacked, 5, 1, 2);
+        splitPacked.writeString(4, "x");
+        writePackedInts(splitPacked, 5, 3, 4);
+        Wave3SpeculativePojo pSplitPacked = Protovia.fromBytes(splitPacked.toByteArray(), Wave3SpeculativePojo.class);
+        assertEquals(List.of(1, 2, 3, 4), pSplitPacked.ranks);
+        assertEquals("x", pSplitPacked.bio);
+
+        // Unpacked wire elements for packed-by-default field [ranks:10, ranks:20] -> [10, 20]
+        ProtoWriter unpackedForPacked = ProtoWriter.growing();
+        unpackedForPacked.writeInt32(5, 10);
+        unpackedForPacked.writeInt32(5, 20);
+        assertEquals(List.of(10, 20),
+            Protovia.fromBytes(unpackedForPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
+
+        // Mixed unpacked + packed [ranks:10, ranks_packed:[20,30], ranks:40] -> [10, 20, 30, 40]
+        ProtoWriter mixed = ProtoWriter.growing();
+        mixed.writeInt32(5, 10);
+        writePackedInts(mixed, 5, 20, 30);
+        mixed.writeInt32(5, 40);
+        assertEquals(List.of(10, 20, 30, 40),
+            Protovia.fromBytes(mixed.toByteArray(), Wave3SpeculativePojo.class).ranks);
+
+        // 2-byte packed tag split + unpacked mixing on field 17
+        ProtoWriter wide = ProtoWriter.growing();
+        writePackedLongs(wide, 17, 100L, 200L);
+        wide.writeInt64(17, 300L);
+        writePackedLongs(wide, 17, 400L);
+        assertEquals(List.of(100L, 200L, 300L, 400L),
+            Protovia.fromBytes(wide.toByteArray(), Wave3SpeculativePojo.class).wideMetrics);
+    }
+
+    @Test
+    void wave3MapEntryFallbacksAndMessageMerging() {
+        ProtoWriter wire = ProtoWriter.growing();
+        // Reversed [value, key]
+        writeMapEntry(wire, 6, e -> {
+            e.writeInt32(2, 42);
+            e.writeString(1, "rev");
+        });
+        // Omitted key -> ""
+        writeMapEntry(wire, 6, e -> e.writeInt32(2, 7));
+        // Omitted value -> 0
+        writeMapEntry(wire, 6, e -> e.writeString(1, "noval"));
+        // Duplicate key/value within entry (last-wins)
+        writeMapEntry(wire, 6, e -> {
+            e.writeString(1, "a");
+            e.writeString(1, "b");
+            e.writeInt32(2, 1);
+            e.writeInt32(2, 2);
+        });
+        // Unknown fields inside map entry
+        writeMapEntry(wire, 6, e -> {
+            e.writeInt32(99, 777);
+            e.writeInt32(2, 5);
+            e.writeString(100, "skip");
+            e.writeString(1, "unk");
+        });
+        // Split map entries across another field
+        wire.writeString(4, "between");
+        writeMapEntry(wire, 6, e -> {
+            e.writeString(1, "after");
+            e.writeInt32(2, 9);
+        });
+
+        // Message-valued map entries (field 7)
+        ProtoCodec<Address> addrCodec = Protovia.codec(Address.class);
+        // Reversed [value, key]
+        writeMapEntry(wire, 7, e -> {
+            e.writeMessage(2, addrCodec, new Address("Tokyo", "Shibuya"));
+            e.writeString(1, "home");
+        });
+        // Duplicate value tags (must merge!)
+        writeMapEntry(wire, 7, e -> {
+            e.writeString(1, "dup");
+            e.writeMessage(2, addrCodec, new Address("OldCity", null));
+            e.writeMessage(2, addrCodec, new Address(null, "NewStreet"));
+        });
+        // Reversed + duplicate value tags (must merge!)
+        writeMapEntry(wire, 7, e -> {
+            e.writeMessage(2, addrCodec, new Address("First", null));
+            e.writeString(1, "revdup");
+            e.writeMessage(2, addrCodec, new Address(null, "Second"));
+        });
+        // Empty map entry for message map (both key & value omitted)
+        writeMapEntry(wire, 7, e -> { });
+
+        Wave3SpeculativePojo decoded = Protovia.fromBytes(wire.toByteArray(), Wave3SpeculativePojo.class);
+        assertEquals("between", decoded.bio);
+        Map<String, Integer> expectedScores = new LinkedHashMap<>();
+        expectedScores.put("rev", 42);
+        expectedScores.put("", 7);
+        expectedScores.put("noval", 0);
+        expectedScores.put("b", 2);
+        expectedScores.put("unk", 5);
+        expectedScores.put("after", 9);
+        assertEquals(expectedScores, decoded.scores);
+        assertEquals(new Address("Tokyo", "Shibuya"), decoded.places.get("home"));
+        assertEquals(new Address("OldCity", "NewStreet"), decoded.places.get("dup"));
+        assertEquals(new Address("First", "Second"), decoded.places.get("revdup"));
+        assertEquals(new Address(null, null), decoded.places.get(""));
+    }
+
+    @Test
+    void wave3OverlongVarintTagFallsBackCleanly() {
+        // 0x8A 0x00 is overlong varint encoding of tag 10 (field 1 string LEN).
+        // 0x80 0x81 0x00 is overlong varint encoding of tag 128 (field 16 varint).
+        byte[] wire = new byte[]{
+            (byte) 0x8A, 0x00, 0x05, 'h', 'e', 'l', 'l', 'o',
+            (byte) 0x80, (byte) 0x81, 0x00, 0x2A
+        };
+        Wave3SpeculativePojo decoded = Protovia.fromBytes(wire, Wave3SpeculativePojo.class);
+        assertEquals("hello", decoded.title);
+        assertEquals(42L, decoded.wideId);
+        assertTrue(decoded.unknown.isEmpty());
+    }
+
+    @Test
+    void wave3MergeIntoImmutableCollectionsCanonicalAndReversed() {
+        // Canonical wire order merge into immutable List.of / Map.of
+        Wave3SpeculativePojo canonicalTarget = new Wave3SpeculativePojo();
+        canonicalTarget.tags = List.of("old");
+        canonicalTarget.ranks = List.of(1);
+        canonicalTarget.scores = Map.of("old", 1);
+
+        ProtoWriter canonicalWire = ProtoWriter.growing();
+        canonicalWire.writeString(3, "new");
+        writePackedInts(canonicalWire, 5, 2, 3);
+        writeMapEntry(canonicalWire, 6, e -> {
+            e.writeString(1, "new");
+            e.writeInt32(2, 2);
+        });
+        Protovia.mergeFrom(canonicalWire.toByteArray(), canonicalTarget);
+        assertEquals(List.of("old", "new"), canonicalTarget.tags);
+        assertEquals(List.of(1, 2, 3), canonicalTarget.ranks);
+        assertEquals(Map.of("old", 1, "new", 2), canonicalTarget.scores);
+
+        // Reversed wire order merge into immutable List.of / Map.of
+        Wave3SpeculativePojo reversedTarget = new Wave3SpeculativePojo();
+        reversedTarget.tags = List.of("old");
+        reversedTarget.ranks = List.of(1);
+        reversedTarget.scores = Map.of("old", 1);
+
+        ProtoWriter reversedWire = ProtoWriter.growing();
+        writeMapEntry(reversedWire, 6, e -> {
+            e.writeString(1, "new");
+            e.writeInt32(2, 2);
+        });
+        writePackedInts(reversedWire, 5, 2, 3);
+        reversedWire.writeString(3, "new");
+        reversedWire.writeString(1, "rev-title");
+        Protovia.mergeFrom(reversedWire.toByteArray(), reversedTarget);
+        assertEquals("rev-title", reversedTarget.title);
+        assertEquals(List.of("old", "new"), reversedTarget.tags);
+        assertEquals(List.of(1, 2, 3), reversedTarget.ranks);
+        assertEquals(Map.of("old", 1, "new", 2), reversedTarget.scores);
+    }
+
+    @Test
+    void wave3FullOutOfOrderAndReversedDecode() {
+        ProtoCodec<Address> addrCodec = Protovia.codec(Address.class);
+        ProtoWriter rev = ProtoWriter.growing();
+        rev.writeString(200, "unk-first");
+        writePackedLongs(rev, 17, 17L, 18L);
+        rev.writeInt64(16, 1600L);
+        rev.writeMessage(8, addrCodec, new Address("Osaka", "Namba"));
+        writeMapEntry(rev, 7, e -> {
+            e.writeMessage(2, addrCodec, new Address("Kyoto", "Gion"));
+            e.writeString(1, "visit");
+        });
+        writeMapEntry(rev, 6, e -> {
+            e.writeInt32(2, 100);
+            e.writeString(1, "pts");
+        });
+        writePackedInts(rev, 5, 5, 6);
+        rev.writeString(4, "bio-rev");
+        rev.writeString(3, "t2");
+        rev.writeString(3, "t1");
+        rev.writeInt32(2, 22);
+        rev.writeString(1, "title-rev");
+        rev.writeInt32(99, 999);
+
+        Wave3SpeculativePojo decoded = Protovia.fromBytes(rev.toByteArray(), Wave3SpeculativePojo.class);
+        assertEquals("title-rev", decoded.title);
+        assertEquals(22, decoded.count);
+        assertEquals(List.of("t2", "t1"), decoded.tags);
+        assertEquals("bio-rev", decoded.bio);
+        assertEquals(List.of(5, 6), decoded.ranks);
+        assertEquals(Map.of("pts", 100), decoded.scores);
+        assertEquals(Map.of("visit", new Address("Kyoto", "Gion")), decoded.places);
+        assertEquals(new Address("Osaka", "Namba"), decoded.primary);
+        assertEquals(1600L, decoded.wideId);
+        assertEquals(List.of(17L, 18L), decoded.wideMetrics);
+        assertEquals(List.of(200, 99), readAllFieldNumbers(unknownBytes(decoded.unknown)));
+
+        // Merging a reversed update into an existing nested message merges fields cleanly.
+        ProtoWriter patch = ProtoWriter.growing();
+        patch.writeMessage(8, addrCodec, new Address(null, "Umeda"));
+        patch.writeString(1, "title-merged");
+        Protovia.mergeFrom(patch.toByteArray(), decoded);
+        assertEquals("title-merged", decoded.title);
+        assertEquals(new Address("Osaka", "Umeda"), decoded.primary);
+    }
+
+    private static void writePackedInts(ProtoWriter out, int fieldNumber, int... values) {
+        ProtoWriter payload = ProtoWriter.growing();
+        for (int v : values) {
+            payload.writeInt32NoTag(v);
+        }
+        out.writeTag(fieldNumber, WireType.LEN);
+        out.writeBytesNoTag(payload.toByteArray());
+    }
+
+    private static void writePackedLongs(ProtoWriter out, int fieldNumber, long... values) {
+        ProtoWriter payload = ProtoWriter.growing();
+        for (long v : values) {
+            payload.writeUInt64NoTag(v);
+        }
+        out.writeTag(fieldNumber, WireType.LEN);
+        out.writeBytesNoTag(payload.toByteArray());
+    }
+
+    private static void writeMapEntry(ProtoWriter out, int fieldNumber, java.util.function.Consumer<ProtoWriter> body) {
+        ProtoWriter entry = ProtoWriter.growing();
+        body.accept(entry);
+        out.writeTag(fieldNumber, WireType.LEN);
+        out.writeBytesNoTag(entry.toByteArray());
     }
 
     private static boolean hasDeclaredMethod(Class<?> type, String name) {

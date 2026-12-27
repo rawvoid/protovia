@@ -100,12 +100,20 @@ public final class DurationCodec extends ProtoCodec<Duration> {
                 nanos -= 1_000_000_000;
             }
         }
-        int tag;
-        while ((tag = reader.readTag()) != 0) {
-            switch (tag) {
-                case 8 -> seconds = reader.readInt64();
-                case 16 -> nanos = reader.readInt32();
-                default -> reader.skipField();
+        if (reader.matchTag1(8)) {
+            seconds = reader.readInt64();
+        }
+        if (reader.matchTag1(16)) {
+            nanos = reader.readInt32();
+        }
+        if (reader.remaining() > 0) {
+            int tag;
+            while ((tag = reader.readTag()) != 0) {
+                switch (tag) {
+                    case 8 -> seconds = reader.readInt64();
+                    case 16 -> nanos = reader.readInt32();
+                    default -> reader.skipField();
+                }
             }
         }
         if (nanos <= -1_000_000_000 || nanos >= 1_000_000_000) {

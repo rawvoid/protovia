@@ -242,6 +242,186 @@ class WellKnownCodecTest {
         assertEquals("google.protobuf.Duration", DurationCodec.INSTANCE.protoFullName());
     }
 
+    @Test
+    void timestampSpeculativeAndFallbackPaths() {
+        // Canonical [1, 2]
+        byte[] canonical = encodeSecondsAndNanos(100L, 250);
+        assertEquals(Instant.ofEpochSecond(100L, 250), decode(TimestampCodec.INSTANCE, canonical));
+
+        // Omitted field 1, omitted field 2, both omitted
+        Instant base = Instant.ofEpochSecond(50L, 750);
+        assertEquals(Instant.ofEpochSecond(50L, 999),
+            TimestampCodec.INSTANCE.mergeFrom(ProtoReader.of(encodeSecondsAndNanos(0L, 999)), base));
+        assertEquals(Instant.ofEpochSecond(88L, 750),
+            TimestampCodec.INSTANCE.mergeFrom(ProtoReader.of(encodeSecondsAndNanos(88L, 0)), base));
+        assertEquals(base, TimestampCodec.INSTANCE.mergeFrom(ProtoReader.of(new byte[0]), base));
+
+        // Reversed [2, 1]
+        byte[] reversed = concat(encodeSecondsAndNanos(0L, 333), encodeSecondsAndNanos(77L, 0));
+        assertEquals(Instant.ofEpochSecond(77L, 333), decode(TimestampCodec.INSTANCE, reversed));
+        assertEquals(Instant.ofEpochSecond(77L, 333),
+            TimestampCodec.INSTANCE.mergeFrom(ProtoReader.of(reversed), base));
+
+        // Duplicate tags [1, 1] and [2, 2] (last-wins)
+        byte[] dupSec = concat(encodeSecondsAndNanos(10L, 0), encodeSecondsAndNanos(20L, 0));
+        assertEquals(Instant.ofEpochSecond(20L, 0), decode(TimestampCodec.INSTANCE, dupSec));
+        byte[] dupNanos = concat(encodeSecondsAndNanos(0L, 11), encodeSecondsAndNanos(0L, 22));
+        assertEquals(Instant.ofEpochSecond(0L, 22), decode(TimestampCodec.INSTANCE, dupNanos));
+        byte[] dupBoth = concat(
+            encodeSecondsAndNanos(1L, 0),
+            encodeSecondsAndNanos(2L, 0),
+            encodeSecondsAndNanos(0L, 3),
+            encodeSecondsAndNanos(0L, 4));
+        assertEquals(Instant.ofEpochSecond(2L, 4), decode(TimestampCodec.INSTANCE, dupBoth));
+
+        // Interleaved unknown fields [99, 1, 100, 2]
+        byte[] interleaved = concat(
+            encodeUnknownVarint(99, 1),
+            encodeSecondsAndNanos(123L, 0),
+            encodeUnknownString(100, "skip"),
+            encodeSecondsAndNanos(0L, 456));
+        assertEquals(Instant.ofEpochSecond(123L, 456), decode(TimestampCodec.INSTANCE, interleaved));
+
+        // Overlong varint tag 0x88 0x00 for tag 8 (field 1 varint)
+        byte[] overlong = new byte[]{(byte) 0x88, 0x00, 0x2A, (byte) 0x90, 0x00, 0x07};
+        assertEquals(Instant.ofEpochSecond(42L, 7), decode(TimestampCodec.INSTANCE, overlong));
+    }
+
+    @Test
+    void durationSpeculativeAndFallbackPaths() {
+        // Canonical [1, 2]
+        byte[] canonical = encodeSecondsAndNanos(12L, 345);
+        assertEquals(Duration.ofSeconds(12L, 345), decode(DurationCodec.INSTANCE, canonical));
+
+        // Omitted field 1, omitted field 2, both omitted
+        Duration base = Duration.ofSeconds(30L, 500);
+        assertEquals(Duration.ofSeconds(30L, 900),
+            DurationCodec.INSTANCE.mergeFrom(ProtoReader.of(encodeSecondsAndNanos(0L, 900)), base));
+        assertEquals(Duration.ofSeconds(40L, 500),
+            DurationCodec.INSTANCE.mergeFrom(ProtoReader.of(encodeSecondsAndNanos(40L, 0)), base));
+        assertEquals(base, DurationCodec.INSTANCE.mergeFrom(ProtoReader.of(new byte[0]), base));
+
+        // Reversed [2, 1]
+        byte[] reversed = concat(encodeSecondsAndNanos(0L, 222), encodeSecondsAndNanos(55L, 0));
+        assertEquals(Duration.ofSeconds(55L, 222), decode(DurationCodec.INSTANCE, reversed));
+        assertEquals(Duration.ofSeconds(55L, 222),
+            DurationCodec.INSTANCE.mergeFrom(ProtoReader.of(reversed), base));
+
+        // Duplicate tags [1, 1] and [2, 2] (last-wins)
+        byte[] dupSec = concat(encodeSecondsAndNanos(5L, 0), encodeSecondsAndNanos(9L, 0));
+        assertEquals(Duration.ofSeconds(9L, 0), decode(DurationCodec.INSTANCE, dupSec));
+        byte[] dupNanos = concat(encodeSecondsAndNanos(0L, 10), encodeSecondsAndNanos(0L, 20));
+        assertEquals(Duration.ofSeconds(0L, 20), decode(DurationCodec.INSTANCE, dupNanos));
+
+        // Interleaved unknown fields [99, 1, 100, 2]
+        byte[] interleaved = concat(
+            encodeUnknownVarint(99, 7),
+            encodeSecondsAndNanos(15L, 0),
+            encodeUnknownString(100, "x"),
+            encodeSecondsAndNanos(0L, 888));
+        assertEquals(Duration.ofSeconds(15L, 888), decode(DurationCodec.INSTANCE, interleaved));
+
+        // Overlong varint tag 0x88 0x00 for tag 8 and 0x90 0x00 for tag 16
+        byte[] overlong = new byte[]{(byte) 0x88, 0x00, 0x0B, (byte) 0x90, 0x00, 0x09};
+        assertEquals(Duration.ofSeconds(11L, 9), decode(DurationCodec.INSTANCE, overlong));
+    }
+
+    @Test
+    void anySpeculativeAndFallbackPaths() {
+        ProtoAny urlPart = new ProtoAny("type.googleapis.com/A", new byte[0]);
+        ProtoAny valPart = new ProtoAny("", new byte[]{1, 2, 3});
+        ProtoAny base = new ProtoAny("type.googleapis.com/Base", new byte[]{9});
+
+        // Canonical [1, 2]
+        byte[] canonical = encode(AnyCodec.INSTANCE, new ProtoAny("type.googleapis.com/A", new byte[]{1, 2, 3}));
+        assertEquals(new ProtoAny("type.googleapis.com/A", new byte[]{1, 2, 3}), decode(AnyCodec.INSTANCE, canonical));
+
+        // Omitted field 1, omitted field 2
+        assertEquals(new ProtoAny("type.googleapis.com/Base", new byte[]{1, 2, 3}),
+            AnyCodec.INSTANCE.mergeFrom(ProtoReader.of(encode(AnyCodec.INSTANCE, valPart)), base));
+        assertEquals(new ProtoAny("type.googleapis.com/A", new byte[]{9}),
+            AnyCodec.INSTANCE.mergeFrom(ProtoReader.of(encode(AnyCodec.INSTANCE, urlPart)), base));
+
+        // Reversed [2, 1]
+        byte[] reversed = concat(encode(AnyCodec.INSTANCE, valPart), encode(AnyCodec.INSTANCE, urlPart));
+        assertEquals(new ProtoAny("type.googleapis.com/A", new byte[]{1, 2, 3}), decode(AnyCodec.INSTANCE, reversed));
+
+        // Duplicate [1, 1] and [2, 2] (last-wins)
+        byte[] dupUrl = concat(
+            encode(AnyCodec.INSTANCE, new ProtoAny("old", new byte[0])),
+            encode(AnyCodec.INSTANCE, new ProtoAny("new", new byte[0])));
+        assertEquals(new ProtoAny("new", new byte[0]), decode(AnyCodec.INSTANCE, dupUrl));
+        byte[] dupVal = concat(
+            encode(AnyCodec.INSTANCE, new ProtoAny("", new byte[]{1})),
+            encode(AnyCodec.INSTANCE, new ProtoAny("", new byte[]{2, 3})));
+        assertEquals(new ProtoAny("", new byte[]{2, 3}), decode(AnyCodec.INSTANCE, dupVal));
+
+        // Interleaved unknown fields [99, 1, 100, 2]
+        byte[] interleaved = concat(
+            encodeUnknownVarint(99, 42),
+            encode(AnyCodec.INSTANCE, urlPart),
+            encodeUnknownString(100, "mid"),
+            encode(AnyCodec.INSTANCE, valPart));
+        assertEquals(new ProtoAny("type.googleapis.com/A", new byte[]{1, 2, 3}),
+            decode(AnyCodec.INSTANCE, interleaved));
+
+        // Overlong varint tag 0x8A 0x00 for tag 10 (field 1 LEN) and 0x92 0x00 for tag 18 (field 2 LEN)
+        byte[] overlong = new byte[]{
+            (byte) 0x8A, 0x00, 0x02, 'h', 'i',
+            (byte) 0x92, 0x00, 0x02, 0x04, 0x05
+        };
+        assertEquals(new ProtoAny("hi", new byte[]{4, 5}), decode(AnyCodec.INSTANCE, overlong));
+    }
+
+    @Test
+    void allNineWrappersDuplicateInterleavedAndOverlongTags() {
+        assertWrapperFallbacks(WrapperCodecs.DOUBLE, new DoubleValue(1.5D), new DoubleValue(2.5D),
+            new byte[]{(byte) 0x89, 0x00, 0, 0, 0, 0, 0, 0, 0, 0x40}, new DoubleValue(2.0D));
+        assertWrapperFallbacks(WrapperCodecs.FLOAT, new FloatValue(1.5F), new FloatValue(3.5F),
+            new byte[]{(byte) 0x8D, 0x00, 0, 0, 0, 0x40}, new FloatValue(2.0F));
+        assertWrapperFallbacks(WrapperCodecs.INT64, new Int64Value(10L), new Int64Value(20L),
+            new byte[]{(byte) 0x88, 0x00, 0x2A}, new Int64Value(42L));
+        assertWrapperFallbacks(WrapperCodecs.UINT64, new UInt64Value(11L), new UInt64Value(21L),
+            new byte[]{(byte) 0x88, 0x00, 0x2A}, new UInt64Value(42L));
+        assertWrapperFallbacks(WrapperCodecs.INT32, new Int32Value(12), new Int32Value(22),
+            new byte[]{(byte) 0x88, 0x00, 0x2A}, new Int32Value(42));
+        assertWrapperFallbacks(WrapperCodecs.UINT32, new UInt32Value(13), new UInt32Value(23),
+            new byte[]{(byte) 0x88, 0x00, 0x2A}, new UInt32Value(42));
+        assertWrapperFallbacks(WrapperCodecs.BOOL, new BoolValue(false), new BoolValue(true),
+            new byte[]{(byte) 0x88, 0x00, 0x01}, new BoolValue(true));
+        assertWrapperFallbacks(WrapperCodecs.STRING, new StringValue("a"), new StringValue("b"),
+            new byte[]{(byte) 0x8A, 0x00, 0x02, 'o', 'k'}, new StringValue("ok"));
+        assertWrapperFallbacks(WrapperCodecs.BYTES,
+            new BytesValue(new byte[]{1}), new BytesValue(new byte[]{2, 3}),
+            new byte[]{(byte) 0x8A, 0x00, 0x02, 7, 8}, new BytesValue(new byte[]{7, 8}));
+    }
+
+    private static <T> void assertWrapperFallbacks(
+        ProtoCodec<T> codec, T first, T second, byte[] overlongWire, T overlongExpected) {
+        // Duplicate [1, 1] -> last-wins
+        byte[] dup = concat(encode(codec, first), encode(codec, second));
+        assertEquals(second, decode(codec, dup), codec.protoFullName() + " duplicate");
+
+        // Interleaved unknowns [99, 1, 100]
+        byte[] interleaved = concat(encodeUnknownVarint(99, 1), encode(codec, second), encodeUnknownString(100, "z"));
+        assertEquals(second, decode(codec, interleaved), codec.protoFullName() + " interleaved");
+
+        // Overlong varint tag falls back cleanly
+        assertEquals(overlongExpected, decode(codec, overlongWire), codec.protoFullName() + " overlong");
+    }
+
+    private static byte[] encodeUnknownVarint(int fieldNumber, int value) {
+        ProtoWriter w = ProtoWriter.growing();
+        w.writeInt32(fieldNumber, value);
+        return w.toByteArray();
+    }
+
+    private static byte[] encodeUnknownString(int fieldNumber, String value) {
+        ProtoWriter w = ProtoWriter.growing();
+        w.writeString(fieldNumber, value);
+        return w.toByteArray();
+    }
+
     private static <T> byte[] encode(ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         ProtoWriter writer = ProtoWriter.of(size);
