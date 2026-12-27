@@ -21,7 +21,6 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.codec.ProtoAdapter;
 
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -46,7 +45,7 @@ public final class OffsetDateTimeEpochMilliAdapter implements ProtoAdapter<Offse
     @Override
     public Long toWire(OffsetDateTime value) {
         try {
-            return value.toInstant().toEpochMilli();
+            return LocalDateTimeEpochMilliAdapter.toEpochMilli(value.toEpochSecond(), value.getNano());
         } catch (ArithmeticException e) {
             throw ProtoException.encodeError("OffsetDateTime out of int64 epoch milliseconds range: " + value, e);
         }
@@ -54,6 +53,6 @@ public final class OffsetDateTimeEpochMilliAdapter implements ProtoAdapter<Offse
 
     @Override
     public OffsetDateTime fromWire(Long wire) {
-        return Instant.ofEpochMilli(wire).atOffset(ZoneOffset.UTC);
+        return OffsetDateTime.of(LocalDateTimeEpochMilliAdapter.fromEpochMilliUtc(wire), ZoneOffset.UTC);
     }
 }

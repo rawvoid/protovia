@@ -69,11 +69,20 @@ public final class IntArrayList extends AbstractPrimitiveList<Integer> {
      * @param value primitive element
      */
     public void addInt(int value) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, grow(values.length, size + 1));
-        }
-        values[size++] = value;
         modCount++;
+        addInt(value, values, size);
+    }
+
+    private void addInt(int value, int[] arr, int s) {
+        if (s == arr.length) {
+            arr = growAndGet();
+        }
+        arr[s] = value;
+        size = s + 1;
+    }
+
+    private int[] growAndGet() {
+        return values = Arrays.copyOf(values, grow(values.length, size + 1));
     }
 
     /**

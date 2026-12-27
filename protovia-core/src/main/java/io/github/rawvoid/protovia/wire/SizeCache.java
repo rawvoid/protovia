@@ -58,14 +58,21 @@ public final class SizeCache {
     }
 
     public int reserve() {
+        int[] s = slots;
+        int p = writePos;
+        if (s == null || p == s.length) {
+            return growAndReserve();
+        }
+        writePos = p + 1;
+        return p;
+    }
+
+    private int growAndReserve() {
         if (noop) {
             return -1;
         }
-        if (slots == null) {
-            slots = new int[INITIAL_CAPACITY];
-        } else if (writePos == slots.length) {
-            slots = Arrays.copyOf(slots, growCapacity(slots.length));
-        }
+        int[] s = slots;
+        slots = s == null ? new int[INITIAL_CAPACITY] : Arrays.copyOf(s, growCapacity(s.length));
         return writePos++;
     }
 
@@ -80,7 +87,7 @@ public final class SizeCache {
     }
 
     public boolean hasNext() {
-        return !noop && readPos < writePos;
+        return readPos < writePos;
     }
 
     public int take() {
@@ -91,19 +98,30 @@ public final class SizeCache {
     }
 
     public void pushObject(Object value) {
+        pushObject(value, objects, objWritePos);
+    }
+
+    private void pushObject(Object value, Object[] objs, int p) {
+        if (objs == null || p == objs.length) {
+            growAndPushObject(value);
+            return;
+        }
+        objs[p] = value;
+        objWritePos = p + 1;
+    }
+
+    private void growAndPushObject(Object value) {
         if (noop) {
             return;
         }
-        if (objects == null) {
-            objects = new Object[INITIAL_CAPACITY];
-        } else if (objWritePos == objects.length) {
-            objects = Arrays.copyOf(objects, growCapacity(objects.length));
-        }
-        objects[objWritePos++] = value;
+        Object[] objs = objects;
+        objs = objs == null ? new Object[INITIAL_CAPACITY] : Arrays.copyOf(objs, growCapacity(objs.length));
+        objects = objs;
+        objs[objWritePos++] = value;
     }
 
     public boolean hasNextObject() {
-        return !noop && objReadPos < objWritePos;
+        return objReadPos < objWritePos;
     }
 
     public Object takeObject() {

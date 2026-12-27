@@ -59,6 +59,41 @@ class SizeCacheTest {
         SizeCache.NOOP.pushObject("ignored");
         assertFalse(SizeCache.NOOP.hasNextObject());
         assertThrows(IllegalStateException.class, SizeCache.NOOP::takeObject);
+
+        assertEquals(-1, SizeCache.NOOP.reserve());
+        SizeCache.NOOP.set(-1, 99);
+        assertFalse(SizeCache.NOOP.hasNext());
+    }
+
+    @Test
+    void slotsAndObjectsGrowAcross8To16To32To64To128() throws Exception {
+        Field slotsField = SizeCache.class.getDeclaredField("slots");
+        slotsField.setAccessible(true);
+        Field objectsField = SizeCache.class.getDeclaredField("objects");
+        objectsField.setAccessible(true);
+
+        SizeCache cache = new SizeCache();
+        for (int i = 0; i < 70; i++) {
+            int slot = cache.reserve();
+            cache.set(slot, i * 3 + 1);
+            cache.pushObject("item-" + i);
+
+            int expectedCap = i < 8 ? 8 : i < 16 ? 16 : i < 32 ? 32 : i < 64 ? 64 : 128;
+            assertEquals(expectedCap, ((int[]) slotsField.get(cache)).length, "slots i=" + i);
+            assertEquals(expectedCap, ((Object[]) objectsField.get(cache)).length, "objects i=" + i);
+        }
+        for (int i = 0; i < 70; i++) {
+            assertTrue(cache.hasNext());
+            assertEquals(i * 3 + 1, cache.take());
+            assertTrue(cache.hasNextObject());
+            assertEquals("item-" + i, cache.takeObject());
+        }
+        Object[] objs = (Object[]) objectsField.get(cache);
+        for (int i = 0; i < 70; i++) {
+            assertNull(objs[i]);
+        }
+        assertFalse(cache.hasNext());
+        assertFalse(cache.hasNextObject());
     }
 
     @Test

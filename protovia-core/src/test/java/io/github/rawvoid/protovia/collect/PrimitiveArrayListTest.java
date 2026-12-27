@@ -381,6 +381,62 @@ class PrimitiveArrayListTest {
         assertEquals(List.of(10, 20), list);
     }
 
+    @Test
+    void allPrimitiveListsGrowAndRejectOutOfBoundsIndices() {
+        IntArrayList ints = new IntArrayList();
+        LongArrayList longs = new LongArrayList();
+        FloatArrayList floats = new FloatArrayList();
+        DoubleArrayList doubles = new DoubleArrayList();
+        BooleanArrayList bools = new BooleanArrayList();
+
+        for (int i = 0; i < 50; i++) {
+            ints.addInt(i);
+            longs.addLong(i * 10L);
+            floats.addFloat(i + 0.5f);
+            doubles.addDouble(i + 0.25d);
+            bools.addBoolean((i & 1) == 0);
+        }
+        assertEquals(50, ints.size());
+        assertEquals(50, longs.size());
+        assertEquals(50, floats.size());
+        assertEquals(50, doubles.size());
+        assertEquals(50, bools.size());
+        for (int i = 0; i < 50; i++) {
+            assertEquals(i, ints.getInt(i));
+            assertEquals(i * 10L, longs.getLong(i));
+            assertEquals(i + 0.5f, floats.getFloat(i));
+            assertEquals(i + 0.25d, doubles.getDouble(i));
+            assertEquals((i & 1) == 0, bools.getBoolean(i));
+        }
+
+        assertBounds(ints, -1);
+        assertBounds(longs, -1L);
+        assertBounds(floats, -1f);
+        assertBounds(doubles, -1d);
+        assertBounds(bools, false);
+
+        assertThrows(IndexOutOfBoundsException.class, () -> ints.getInt(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> ints.getInt(50));
+        assertThrows(IndexOutOfBoundsException.class, () -> longs.getLong(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> longs.getLong(50));
+        assertThrows(IndexOutOfBoundsException.class, () -> floats.getFloat(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> floats.getFloat(50));
+        assertThrows(IndexOutOfBoundsException.class, () -> doubles.getDouble(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> doubles.getDouble(50));
+        assertThrows(IndexOutOfBoundsException.class, () -> bools.getBoolean(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> bools.getBoolean(50));
+    }
+
+    private static <T> void assertBounds(List<T> list, T value) {
+        int size = list.size();
+        assertThrows(IndexOutOfBoundsException.class, () -> list.get(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> list.get(size));
+        assertThrows(IndexOutOfBoundsException.class, () -> list.set(-1, value));
+        assertThrows(IndexOutOfBoundsException.class, () -> list.set(size, value));
+        assertThrows(IndexOutOfBoundsException.class, () -> list.remove(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> list.remove(size));
+    }
+
     private static <T> void assertListContract(List<T> list, T first, T second, T inserted) {
         list.add(first);
         list.add(second);

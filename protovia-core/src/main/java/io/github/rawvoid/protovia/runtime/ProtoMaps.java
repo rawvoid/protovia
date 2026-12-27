@@ -39,6 +39,14 @@ public final class ProtoMaps {
     private static final KeyedEntry<?, ?>[] EMPTY_KEYED_ENTRIES = new KeyedEntry<?, ?>[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static final Comparator<Map.Entry<?, ?>> NATURAL_ENTRY_KEY_COMPARATOR =
+        (a, b) -> ((Comparable) a.getKey()).compareTo(b.getKey());
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static final Comparator<KeyedEntry<?, ?>> NATURAL_KEYED_ENTRY_COMPARATOR =
+        (a, b) -> ((Comparable) a.wireKey()).compareTo(b.wireKey());
+
     private ProtoMaps() {
     }
 
@@ -70,7 +78,11 @@ public final class ProtoMaps {
             }
         }
         if (entries.length >= 2) {
-            Arrays.sort(entries, (a, b) -> byKey.compare(a.getKey(), b.getKey()));
+            if (byKey == Comparator.naturalOrder()) {
+                Arrays.sort(entries, (Comparator) NATURAL_ENTRY_KEY_COMPARATOR);
+            } else {
+                Arrays.sort(entries, new EntryKeyComparator<>(byKey));
+            }
         }
         return entries;
     }
@@ -127,8 +139,26 @@ public final class ProtoMaps {
             entries = Arrays.copyOf(entries, count);
         }
         if (entries.length >= 2) {
-            Arrays.sort(entries, (a, b) -> byWireKey.compare(a.wireKey(), b.wireKey()));
+            if (byWireKey == Comparator.naturalOrder()) {
+                Arrays.sort(entries, (Comparator) NATURAL_KEYED_ENTRY_COMPARATOR);
+            } else {
+                Arrays.sort(entries, new KeyedEntryComparator<>(byWireKey));
+            }
         }
         return entries;
+    }
+
+    private record EntryKeyComparator<K>(Comparator<? super K> byKey) implements Comparator<Map.Entry<K, ?>> {
+        @Override
+        public int compare(Map.Entry<K, ?> a, Map.Entry<K, ?> b) {
+            return byKey.compare(a.getKey(), b.getKey());
+        }
+    }
+
+    private record KeyedEntryComparator<W>(Comparator<? super W> byWireKey) implements Comparator<KeyedEntry<W, ?>> {
+        @Override
+        public int compare(KeyedEntry<W, ?> a, KeyedEntry<W, ?> b) {
+            return byWireKey.compare(a.wireKey(), b.wireKey());
+        }
     }
 }

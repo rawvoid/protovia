@@ -36,6 +36,8 @@ public final class ProtoWriter {
 
     private static final byte[] EMPTY = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+    private static final VarHandle SHORT_LE =
+        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LONG_LE =
@@ -77,6 +79,7 @@ public final class ProtoWriter {
     }
 
     /**
+     * @return {@code true} if another precomputed size is queued
      * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
      *     {@code protovia-core} and {@code protovia-processor} versions.
      */
@@ -85,6 +88,7 @@ public final class ProtoWriter {
     }
 
     /**
+     * @return next precomputed size
      * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
      *     {@code protovia-core} and {@code protovia-processor} versions.
      */
@@ -93,6 +97,7 @@ public final class ProtoWriter {
     }
 
     /**
+     * @return {@code true} if another cached auxiliary object is queued
      * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
      *     {@code protovia-core} and {@code protovia-processor} versions.
      */
@@ -101,6 +106,8 @@ public final class ProtoWriter {
     }
 
     /**
+     * @param <T> expected cached object type
+     * @return next cached auxiliary object
      * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
      *     {@code protovia-core} and {@code protovia-processor} versions.
      */
@@ -119,6 +126,8 @@ public final class ProtoWriter {
 
     /**
      * Returns the exact serialized bytes. Throws if {@code computeSize} and {@code writeTo} disagree.
+     *
+     * @return exact serialized byte array
      */
     public byte[] finish() {
         if (!exact || pos != buffer.length) {
@@ -214,56 +223,142 @@ public final class ProtoWriter {
 
     /**
      * Writes a length-delimited UTF-8 string with no field tag. Encodes directly into the
-     * destination buffer (protobuf-java {@code ArrayEncoder.writeStringNoTag}).
+     * destination buffer with a single-pass ASCII fast path and zero-3rd-pass handling for
+     * medium strings.
+     *
+     * @param value non-null string to encode
      */
     public void writeStringNoTag(String value) {
-        int oldPos = pos;
-        try {
-            int utf16Len = value.length();
-            if (utf16Len <= Integer.MAX_VALUE / Utf8.MAX_BYTES_PER_CHAR) {
-                int maxUtf8 = utf16Len * Utf8.MAX_BYTES_PER_CHAR;
-                int maxLengthVarIntSize = CodedSize.uint32(maxUtf8);
-                int minLengthVarIntSize = CodedSize.uint32(utf16Len);
-                if (minLengthVarIntSize == maxLengthVarIntSize) {
-                    if (!exact) {
-                        int needed;
-                        if (maxUtf8 <= Integer.MAX_VALUE - maxLengthVarIntSize) {
-                            needed = maxLengthVarIntSize + maxUtf8;
-                        } else {
-                            int actual = Utf8.encodedLength(value);
-                            if (actual > Integer.MAX_VALUE - maxLengthVarIntSize) {
-                                throw ProtoException.encodeError("string too large to encode: " + actual);
-                            }
-                            needed = maxLengthVarIntSize + actual;
-                        }
-                        require(needed);
-                    }
-                    int startPos = oldPos + minLengthVarIntSize;
-                    int newPos = Utf8.encode(value, buffer, startPos, buffer.length - startPos);
-                    int length = newPos - startPos;
-                    int p = oldPos;
-                    while ((length & ~0x7F) != 0) {
-                        buffer[p++] = (byte) (length | 0x80);
-                        length >>>= 7;
-                    }
-                    buffer[p] = (byte) length;
-                    pos = newPos;
-                    return;
-                }
-            }
-            int length = Utf8.encodedLength(value);
-            int varIntSize = CodedSize.uint32(length);
-            if (!exact) {
-                if (length > Integer.MAX_VALUE - varIntSize) {
-                    throw ProtoException.encodeError("string too large to encode: " + length);
-                }
-                require(varIntSize + length);
-            }
-            writeUInt32NoTag(length);
-            pos = Utf8.encode(value, buffer, pos, buffer.length - pos);
-        } catch (IndexOutOfBoundsException e) {
-            throw ProtoException.encodeError("write overflow encoding string at " + oldPos + " of " + buffer.length, e);
+        int utf16Len = value.length();
+        if (utf16Len == 0) {
+            writeRawByte(0);
+            return;
         }
+        int oldPos = pos;
+        byte[] buf = buffer;
+        if (utf16Len <= 127 && buf.length - oldPos > utf16Len) {
+            int copied = Utf8.encodeAsciiPrefix(value, utf16Len, buf, oldPos + 1);
+            if (copied == utf16Len) {
+                buf[oldPos] = (byte) utf16Len;
+                pos = oldPos + 1 + utf16Len;
+                return;
+            }
+            writeShortNonAsciiStringNoTag(value, oldPos, copied);
+            return;
+        }
+        if (utf16Len <= 127) {
+            writeShortNonAsciiStringNoTag(value, oldPos, -1);
+        } else {
+            writeLongStringNoTag(value, oldPos);
+        }
+    }
+
+    private void writeShortNonAsciiStringNoTag(String value, int oldPos, int asciiPrefixLen) {
+        int utf16Len = value.length();
+        byte[] oldBuf = buffer;
+        if (!exact) {
+            int maxVarInt = utf16Len <= 42 ? 1 : 2;
+            require(maxVarInt + utf16Len * Utf8.MAX_BYTES_PER_CHAR);
+        } else if (oldBuf.length - oldPos < 1 + utf16Len) {
+            throw ProtoException.encodeError(
+                "write overflow encoding string at " + oldPos + " of " + oldBuf.length);
+        }
+        byte[] buf = buffer;
+        int startPos = oldPos + 1;
+        int newPos;
+        if (asciiPrefixLen >= 0) {
+            if (buf != oldBuf && asciiPrefixLen > 0) {
+                System.arraycopy(oldBuf, startPos, buf, startPos, asciiPrefixLen);
+            }
+            newPos = Utf8.encodeNonAscii(
+                value, asciiPrefixLen, buf, startPos + asciiPrefixLen, buf.length);
+        } else {
+            newPos = Utf8.encodeUnchecked(value, buf, startPos, buf.length - startPos);
+        }
+        int actualLen = newPos - startPos;
+        if (actualLen <= 127) {
+            buf[oldPos] = (byte) actualLen;
+            pos = newPos;
+        } else {
+            shiftMediumString(buf, oldPos, actualLen);
+        }
+    }
+
+    private void shiftMediumString(byte[] buf, int oldPos, int actualLen) {
+        if (actualLen > buf.length - oldPos - 2) {
+            throw ProtoException.encodeError(
+                "write overflow encoding string at " + oldPos + " of " + buf.length);
+        }
+        System.arraycopy(buf, oldPos + 1, buf, oldPos + 2, actualLen);
+        SHORT_LE.set(buf, oldPos,
+            (short) (((actualLen & 0x7F) | 0x80) | ((actualLen >>> 7) << 8)));
+        pos = oldPos + 2 + actualLen;
+    }
+
+    private void writeLongStringNoTag(String value, int oldPos) {
+        int utf16Len = value.length();
+        if (utf16Len <= Integer.MAX_VALUE / Utf8.MAX_BYTES_PER_CHAR) {
+            int maxUtf8 = utf16Len * Utf8.MAX_BYTES_PER_CHAR;
+            int maxVarInt = CodedSize.uint32(maxUtf8);
+            int minVarInt = CodedSize.uint32(utf16Len);
+            if (minVarInt == maxVarInt) {
+                if (!exact) {
+                    int needed = maxUtf8 <= Integer.MAX_VALUE - maxVarInt
+                        ? maxVarInt + maxUtf8
+                        : checkedLengthPlusPrefix(value, maxVarInt);
+                    require(needed);
+                } else if (buffer.length - oldPos < minVarInt + utf16Len) {
+                    throw ProtoException.encodeError(
+                        "write overflow encoding string at " + oldPos + " of " + buffer.length);
+                }
+                byte[] buf = buffer;
+                int startPos = oldPos + minVarInt;
+                int newPos = Utf8.encodeUnchecked(value, buf, startPos, buf.length - startPos);
+                int length = newPos - startPos;
+                if (minVarInt == 2) {
+                    SHORT_LE.set(buf, oldPos,
+                        (short) (((length & 0x7F) | 0x80) | ((length >>> 7) << 8)));
+                } else {
+                    writeBackfillVarint(buf, oldPos, length);
+                }
+                pos = newPos;
+                return;
+            }
+        }
+        writeStringTwoPass(value, oldPos);
+    }
+
+    private static int checkedLengthPlusPrefix(String value, int prefixSize) {
+        int actual = Utf8.encodedLength(value);
+        if (actual > Integer.MAX_VALUE - prefixSize) {
+            throw ProtoException.encodeError("string too large to encode: " + actual);
+        }
+        return prefixSize + actual;
+    }
+
+    private static void writeBackfillVarint(byte[] buf, int p, int length) {
+        while ((length & ~0x7F) != 0) {
+            buf[p++] = (byte) (length | 0x80);
+            length >>>= 7;
+        }
+        buf[p] = (byte) length;
+    }
+
+    private void writeStringTwoPass(String value, int oldPos) {
+        int length = Utf8.encodedLength(value);
+        int varIntSize = CodedSize.uint32(length);
+        if (length > Integer.MAX_VALUE - varIntSize) {
+            throw ProtoException.encodeError("string too large to encode: " + length);
+        }
+        int needed = varIntSize + length;
+        if (!exact) {
+            require(needed);
+        } else if (buffer.length - oldPos < needed) {
+            throw ProtoException.encodeError(
+                "write overflow encoding string at " + oldPos + " of " + buffer.length);
+        }
+        writeUInt32NoTag(length);
+        pos = Utf8.encodeUnchecked(value, buffer, pos, length);
     }
 
     public void writeBytes(int fieldNumber, byte[] value) {
@@ -364,45 +459,119 @@ public final class ProtoWriter {
     }
 
     public void writeUInt32NoTag(int value) {
-        int position = pos;
-        if (!exact && 5 > buffer.length - position) {
-            require(5);
-            position = pos;
+        if ((value & ~0x7F) == 0) {
+            writeRawByte(value);
+            return;
         }
-        try {
-            while (true) {
-                if ((value & ~0x7F) == 0) {
-                    buffer[position++] = (byte) value;
-                    break;
-                }
-                buffer[position++] = (byte) (value | 0x80);
-                value >>>= 7;
+        writeUInt32NoTagSlow(value);
+    }
+
+    private void writeUInt32NoTagSlow(int value) {
+        byte[] buf = buffer;
+        int p = pos;
+        if ((value & ~0x3FFF) == 0 && buf.length - p >= 2) {
+            SHORT_LE.set(buf, p, (short) (((value & 0x7F) | 0x80) | ((value >>> 7) << 8)));
+            pos = p + 2;
+            return;
+        }
+        if (buf.length - p >= 5) {
+            if ((value & ~0x1F_FFFF) == 0) {
+                SHORT_LE.set(buf, p,
+                    (short) (((value & 0x7F) | 0x80) | ((((value >>> 7) & 0x7F) | 0x80) << 8)));
+                buf[p + 2] = (byte) (value >>> 14);
+                pos = p + 3;
+            } else if ((value & ~0x0FFF_FFFF) == 0) {
+                INT_LE.set(buf, p,
+                    ((value & 0x7F) | 0x80)
+                        | ((((value >>> 7) & 0x7F) | 0x80) << 8)
+                        | ((((value >>> 14) & 0x7F) | 0x80) << 16)
+                        | ((value >>> 21) << 24));
+                pos = p + 4;
+            } else {
+                INT_LE.set(buf, p,
+                    ((value & 0x7F) | 0x80)
+                        | ((((value >>> 7) & 0x7F) | 0x80) << 8)
+                        | ((((value >>> 14) & 0x7F) | 0x80) << 16)
+                        | ((((value >>> 21) & 0x7F) | 0x80) << 24));
+                buf[p + 4] = (byte) (value >>> 28);
+                pos = p + 5;
             }
-        } catch (IndexOutOfBoundsException e) {
-            throw ProtoException.encodeError("write overflow: varint32 at " + pos + " of " + buffer.length, e);
+            return;
         }
-        pos = position;
+        writeUInt32NoTagOverflow(value);
+    }
+
+    private void writeUInt32NoTagOverflow(int value) {
+        int needed = CodedSize.uint32(value);
+        require(needed);
+        byte[] buf = buffer;
+        int p = pos;
+        while ((value & ~0x7F) != 0) {
+            buf[p++] = (byte) (value | 0x80);
+            value >>>= 7;
+        }
+        buf[p++] = (byte) value;
+        pos = p;
     }
 
     public void writeUInt64NoTag(long value) {
-        int position = pos;
-        if (!exact && 10 > buffer.length - position) {
-            require(10);
-            position = pos;
+        if ((value & ~0x7FL) == 0L) {
+            writeRawByte((int) value);
+            return;
         }
-        try {
-            while (true) {
-                if ((value & ~0x7FL) == 0L) {
-                    buffer[position++] = (byte) value;
-                    break;
-                }
-                buffer[position++] = (byte) ((int) value | 0x80);
+        writeUInt64NoTagSlow(value);
+    }
+
+    private void writeUInt64NoTagSlow(long value) {
+        if ((value & ~0x0FFF_FFFFL) == 0L) {
+            writeUInt32NoTagSlow((int) value);
+            return;
+        }
+        byte[] buf = buffer;
+        int p = pos;
+        if (buf.length - p >= 10) {
+            writeUInt64NoTagWide(buf, p, value);
+            return;
+        }
+        writeUInt64NoTagOverflow(value);
+    }
+
+    private void writeUInt64NoTagWide(byte[] buf, int p, long value) {
+        int v = (int) value;
+        INT_LE.set(buf, p,
+            ((v & 0x7F) | 0x80)
+                | ((((v >>> 7) & 0x7F) | 0x80) << 8)
+                | ((((v >>> 14) & 0x7F) | 0x80) << 16)
+                | ((((v >>> 21) & 0x7F) | 0x80) << 24));
+        p += 4;
+        value >>>= 28;
+        if ((value & ~0x7FL) == 0L) {
+            buf[p++] = (byte) value;
+        } else if ((value & ~0x3FFFL) == 0L) {
+            int hi = (int) value;
+            SHORT_LE.set(buf, p, (short) (((hi & 0x7F) | 0x80) | ((hi >>> 7) << 8)));
+            p += 2;
+        } else {
+            while ((value & ~0x7FL) != 0L) {
+                buf[p++] = (byte) ((int) value | 0x80);
                 value >>>= 7;
             }
-        } catch (IndexOutOfBoundsException e) {
-            throw ProtoException.encodeError("write overflow: varint64 at " + pos + " of " + buffer.length, e);
+            buf[p++] = (byte) value;
         }
-        pos = position;
+        pos = p;
+    }
+
+    private void writeUInt64NoTagOverflow(long value) {
+        int needed = CodedSize.uint64(value);
+        require(needed);
+        byte[] buf = buffer;
+        int p = pos;
+        while ((value & ~0x7FL) != 0L) {
+            buf[p++] = (byte) ((int) value | 0x80);
+            value >>>= 7;
+        }
+        buf[p++] = (byte) value;
+        pos = p;
     }
 
     public void writeSInt32NoTag(int value) {
@@ -446,9 +615,18 @@ public final class ProtoWriter {
     }
 
     public void writeRawByte(int value) {
-        if (pos == buffer.length) {
-            require(1);
+        byte[] buf = buffer;
+        int p = pos;
+        if (p < buf.length) {
+            buf[p] = (byte) value;
+            pos = p + 1;
+            return;
         }
+        writeRawByteSlow(value);
+    }
+
+    private void writeRawByteSlow(int value) {
+        require(1);
         buffer[pos++] = (byte) value;
     }
 
@@ -494,6 +672,8 @@ public final class ProtoWriter {
 
     /**
      * Scratch writer that may grow. {@link #toByteArray()} returns the written prefix.
+     *
+     * @return growable scratch writer
      */
     public static ProtoWriter growing() {
         return new ProtoWriter(64, false, SizeCache.NOOP);

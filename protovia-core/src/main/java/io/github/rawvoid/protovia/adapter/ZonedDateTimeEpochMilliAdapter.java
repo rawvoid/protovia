@@ -21,7 +21,6 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.codec.ProtoAdapter;
 
-import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 
@@ -46,7 +45,7 @@ public final class ZonedDateTimeEpochMilliAdapter implements ProtoAdapter<ZonedD
     @Override
     public Long toWire(ZonedDateTime value) {
         try {
-            return value.toInstant().toEpochMilli();
+            return LocalDateTimeEpochMilliAdapter.toEpochMilli(value.toEpochSecond(), value.getNano());
         } catch (ArithmeticException e) {
             throw ProtoException.encodeError("ZonedDateTime out of int64 epoch milliseconds range: " + value, e);
         }
@@ -54,6 +53,6 @@ public final class ZonedDateTimeEpochMilliAdapter implements ProtoAdapter<ZonedD
 
     @Override
     public ZonedDateTime fromWire(Long wire) {
-        return Instant.ofEpochMilli(wire).atZone(ZoneOffset.UTC);
+        return ZonedDateTime.of(LocalDateTimeEpochMilliAdapter.fromEpochMilliUtc(wire), ZoneOffset.UTC);
     }
 }
