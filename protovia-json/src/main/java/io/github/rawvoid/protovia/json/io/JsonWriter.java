@@ -31,7 +31,8 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Low-level UTF-8 Proto3 JSON writer. Not thread-safe.
+ * Low-level Proto3 JSON writer emitting UTF-8 bytes or adaptive Latin-1/UTF-16 {@link String}
+ * output. Not thread-safe.
  *
  * <p>Enforces configured {@link ProtoLimits} ({@code maxMessageSize} and {@code maxDepth}) while
  * emitting RFC 8259 JSON with optional pretty-printing (2 spaces per nesting level, {@code ": "}
@@ -43,15 +44,16 @@ import java.util.Objects;
 public final class JsonWriter {
 
     private static final int INITIAL_BUF_CAPACITY = 256;
+    private static final int SMALL_STRING_INITIAL_CAP = 512;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
     private static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
-    private static final byte STATE_OBJECT_EMPTY = 1;
-    private static final byte STATE_OBJECT_VALUE = 2;
-    private static final byte STATE_OBJECT_NONEMPTY = 3;
-    private static final byte STATE_ARRAY_EMPTY = 4;
-    private static final byte STATE_ARRAY_NONEMPTY = 5;
+    static final byte STATE_OBJECT_EMPTY = 1;
+    static final byte STATE_OBJECT_VALUE = 2;
+    static final byte STATE_OBJECT_NONEMPTY = 3;
+    static final byte STATE_ARRAY_EMPTY = 4;
+    static final byte STATE_ARRAY_NONEMPTY = 5;
 
     private static final byte[] TRUE_BYTES = "true".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] FALSE_BYTES = "false".getBytes(StandardCharsets.US_ASCII);
@@ -70,27 +72,42 @@ public final class JsonWriter {
     }
 
     private final JsonOptions options;
-    private final int maxMessageSize;
+    final int maxMessageSize;
+    final int safeCharLimit;
     private final int maxDepth;
-    private final boolean prettyPrint;
+    final boolean prettyPrint;
+    final boolean stringTarget;
+    private final int sizeHint;
 
-    private byte[] buf;
-    private int pos;
+    byte[] buf;
+    char[] cbuf;
+    int pos;
+    int bufLimit;
+    int latin1MaxPos;
     private long stateBits;
     private byte[] overflowStack;
-    private int depth;
+    int depth;
     private boolean rootWritten;
     private String pendingAnyTypeUrl;
-    private int nonAsciiExtraBytes;
     private boolean exactCharCountValid = true;
+    int utf8ExtraBytes;
+    int utf8CountedUpTo;
+    private byte[] numScratch;
 
-    private JsonWriter(JsonOptions options, int initialCapacity) {
+    private JsonWriter(JsonOptions options, int initialCapacity, boolean stringTarget) {
         this.options = options;
         ProtoLimits limits = options.limits();
         this.maxMessageSize = limits.maxMessageSize();
+        this.safeCharLimit = this.maxMessageSize / 3;
         this.maxDepth = limits.maxDepth();
         this.prettyPrint = options.prettyPrint();
-        this.buf = new byte[Math.min(initialCapacity, Math.min(maxMessageSize, MAX_ARRAY_SIZE))];
+        this.stringTarget = stringTarget;
+        int clamped = Math.min(initialCapacity, Math.min(maxMessageSize, MAX_ARRAY_SIZE));
+        this.sizeHint = clamped;
+        int initCap = stringTarget ? Math.min(clamped, SMALL_STRING_INITIAL_CAP) : clamped;
+        this.buf = new byte[initCap];
+        this.bufLimit = initCap;
+        this.latin1MaxPos = this.maxMessageSize;
     }
 
     /**
@@ -99,7 +116,7 @@ public final class JsonWriter {
      * @return new writer
      */
     public static JsonWriter of() {
-        return new JsonWriter(JsonOptions.DEFAULT, INITIAL_BUF_CAPACITY);
+        return new JsonWriter(JsonOptions.DEFAULT, INITIAL_BUF_CAPACITY, false);
     }
 
     /**
@@ -110,7 +127,7 @@ public final class JsonWriter {
      */
     public static JsonWriter of(JsonOptions options) {
         Objects.requireNonNull(options, "options");
-        return new JsonWriter(options, INITIAL_BUF_CAPACITY);
+        return new JsonWriter(options, INITIAL_BUF_CAPACITY, false);
     }
 
     /**
@@ -128,7 +145,29 @@ public final class JsonWriter {
             throw new IllegalArgumentException(
                 "initialCapacity must be non-negative: " + initialCapacity);
         }
-        return new JsonWriter(options, initialCapacity);
+        return new JsonWriter(options, initialCapacity, false);
+    }
+
+    /**
+     * Creates a String-optimized writer with explicit {@code options} and a size hint. Starts in
+     * compact Latin-1 mode and promotes lazily to UTF-16 {@code char[]} on the first character
+     * above {@code U+00FF} (or non-ASCII {@link #writeRawFieldName(byte[])}) while enforcing
+     * {@code options.limits().maxMessageSize()} in UTF-8 bytes.
+     *
+     * @param options         non-null JSON options
+     * @param initialCapacity non-negative output size hint (clamped to
+     *                        {@code options.limits().maxMessageSize()})
+     * @return new String-targeted writer
+     * @throws IllegalArgumentException if {@code initialCapacity < 0}
+     * @implNote SPI used by {@code JsonCodec.toJson(Object)}.
+     */
+    public static JsonWriter forString(JsonOptions options, int initialCapacity) {
+        Objects.requireNonNull(options, "options");
+        if (initialCapacity < 0) {
+            throw new IllegalArgumentException(
+                "initialCapacity must be non-negative: " + initialCapacity);
+        }
+        return new JsonWriter(options, initialCapacity, true);
     }
 
     /**
@@ -149,7 +188,35 @@ public final class JsonWriter {
      * @return number of UTF-8 bytes written so far
      */
     public int size() {
-        return pos;
+        if (!stringTarget) {
+            return pos;
+        }
+        return utf8Size();
+    }
+
+    int utf8Size() {
+        if (cbuf != null) {
+            syncUtf8Count();
+        }
+        return pos + utf8ExtraBytes;
+    }
+
+    void syncUtf8Count() {
+        int counted = this.utf8CountedUpTo;
+        int p = this.pos;
+        if (counted < p) {
+            this.utf8ExtraBytes += (int) JsonCharStrings.countUtf8ExtraBytes(this.cbuf, counted, p);
+            this.utf8CountedUpTo = p;
+        }
+    }
+
+    byte[] numScratch() {
+        byte[] ns = this.numScratch;
+        if (ns == null) {
+            ns = new byte[JsonDoubles.MAX_DOUBLE_BYTES];
+            this.numScratch = ns;
+        }
+        return ns;
     }
 
     // ---- Structure ----
@@ -161,15 +228,20 @@ public final class JsonWriter {
         checkValuePosition();
         if (depth >= maxDepth) {
             throw ProtoException.limitExceeded(
-                "JSON nesting depth exceeds max depth " + maxDepth + " at byte " + pos);
+                "JSON nesting depth exceeds max depth " + maxDepth + " at byte " + currentBytePos());
         }
         String anyTypeUrl = this.pendingAnyTypeUrl;
         this.pendingAnyTypeUrl = null;
 
         writeArrayPrefixIfNeeded();
         finishValue();
-        ensureCapacity(1);
-        buf[pos++] = '{';
+        if (cbuf != null) {
+            ensureCharAsciiCapacity(1);
+            cbuf[pos++] = '{';
+        } else {
+            ensureCapacity(1);
+            buf[pos++] = '{';
+        }
         pushContainer(STATE_OBJECT_EMPTY);
 
         if (anyTypeUrl != null) {
@@ -189,20 +261,21 @@ public final class JsonWriter {
             throw new IllegalStateException("not inside a JSON object");
         }
         byte state = topState();
-        if (state == STATE_OBJECT_EMPTY) {
-            ensureCapacity(1);
-            buf[pos++] = '}';
-            depth--;
-        } else if (state == STATE_OBJECT_NONEMPTY) {
+        if (state == STATE_OBJECT_NONEMPTY) {
             if (prettyPrint) {
                 writeNewlineAndIndent(depth - 1);
             }
-            ensureCapacity(1);
-            buf[pos++] = '}';
-            depth--;
-        } else {
+        } else if (state != STATE_OBJECT_EMPTY) {
             throw new IllegalStateException("cannot call endObject in current state");
         }
+        if (cbuf != null) {
+            ensureCharAsciiCapacity(1);
+            cbuf[pos++] = '}';
+        } else {
+            ensureCapacity(1);
+            buf[pos++] = '}';
+        }
+        depth--;
     }
 
     /**
@@ -213,12 +286,17 @@ public final class JsonWriter {
         checkValuePosition();
         if (depth >= maxDepth) {
             throw ProtoException.limitExceeded(
-                "JSON nesting depth exceeds max depth " + maxDepth + " at byte " + pos);
+                "JSON nesting depth exceeds max depth " + maxDepth + " at byte " + currentBytePos());
         }
         writeArrayPrefixIfNeeded();
         finishValue();
-        ensureCapacity(1);
-        buf[pos++] = '[';
+        if (cbuf != null) {
+            ensureCharAsciiCapacity(1);
+            cbuf[pos++] = '[';
+        } else {
+            ensureCapacity(1);
+            buf[pos++] = '[';
+        }
         pushContainer(STATE_ARRAY_EMPTY);
     }
 
@@ -233,20 +311,21 @@ public final class JsonWriter {
             throw new IllegalStateException("not inside a JSON array");
         }
         byte state = topState();
-        if (state == STATE_ARRAY_EMPTY) {
-            ensureCapacity(1);
-            buf[pos++] = ']';
-            depth--;
-        } else if (state == STATE_ARRAY_NONEMPTY) {
+        if (state == STATE_ARRAY_NONEMPTY) {
             if (prettyPrint) {
                 writeNewlineAndIndent(depth - 1);
             }
-            ensureCapacity(1);
-            buf[pos++] = ']';
-            depth--;
-        } else {
+        } else if (state != STATE_ARRAY_EMPTY) {
             throw new IllegalStateException("cannot call endArray in current state");
         }
+        if (cbuf != null) {
+            ensureCharAsciiCapacity(1);
+            cbuf[pos++] = ']';
+        } else {
+            ensureCapacity(1);
+            buf[pos++] = ']';
+        }
+        depth--;
     }
 
     // ---- Field names ----
@@ -259,7 +338,11 @@ public final class JsonWriter {
     public void writeFieldName(String name) {
         Objects.requireNonNull(name, "name");
         beforeFieldName();
-        writeQuotedString(name, prettyPrint ? 3 : 2);
+        if (cbuf != null) {
+            JsonCharWriterOps.writeQuotedStringChar(this, name, prettyPrint ? 3 : 2);
+        } else {
+            writeQuotedString(name, prettyPrint ? 3 : 2);
+        }
         setTopState(STATE_OBJECT_VALUE);
     }
 
@@ -276,7 +359,29 @@ public final class JsonWriter {
      */
     public void writeRawAsciiFieldName(byte[] encodedKeyColon) {
         Objects.requireNonNull(encodedKeyColon, "encodedKeyColon");
-        writeRawFieldNameCore(encodedKeyColon);
+        if (cbuf != null) {
+            writeRawAsciiFieldNameChar(encodedKeyColon);
+            return;
+        }
+        if (!prettyPrint && pendingAnyTypeUrl == null && depth > 0) {
+            byte state = topState();
+            if (state == STATE_OBJECT_NONEMPTY || state == STATE_OBJECT_EMPTY) {
+                int comma = state == STATE_OBJECT_NONEMPTY ? 1 : 0;
+                int keyLen = encodedKeyColon.length;
+                int p = this.pos;
+                byte[] dst = this.buf;
+                if (keyLen <= bufLimit - p - comma) {
+                    if (comma != 0) {
+                        dst[p++] = ',';
+                    }
+                    System.arraycopy(encodedKeyColon, 0, dst, p, keyLen);
+                    this.pos = p + keyLen;
+                    setTopState(STATE_OBJECT_VALUE);
+                    return;
+                }
+            }
+        }
+        writeRawFieldNameSlow(encodedKeyColon);
     }
 
     /**
@@ -290,18 +395,22 @@ public final class JsonWriter {
      */
     public void writeRawFieldName(byte[] encodedKeyColon) {
         Objects.requireNonNull(encodedKeyColon, "encodedKeyColon");
+        if (stringTarget) {
+            JsonCharWriterOps.writeRawFieldNameString(this, encodedKeyColon);
+            return;
+        }
         exactCharCountValid = false;
         writeRawFieldNameCore(encodedKeyColon);
     }
 
-    private void writeRawFieldNameCore(byte[] encodedKeyColon) {
+    void writeRawFieldNameCore(byte[] encodedKeyColon) {
         if (!prettyPrint && pendingAnyTypeUrl == null && depth > 0) {
             byte state = topState();
             if (state == STATE_OBJECT_NONEMPTY || state == STATE_OBJECT_EMPTY) {
                 int comma = state == STATE_OBJECT_NONEMPTY ? 1 : 0;
                 int keyLen = encodedKeyColon.length;
                 int p = this.pos;
-                if (keyLen <= buf.length - p - comma && keyLen <= maxMessageSize - p - comma) {
+                if (keyLen <= bufLimit - p - comma) {
                     byte[] dst = this.buf;
                     if (comma != 0) {
                         dst[p++] = ',';
@@ -314,6 +423,39 @@ public final class JsonWriter {
             }
         }
         writeRawFieldNameSlow(encodedKeyColon);
+    }
+
+    void writeRawAsciiFieldNameChar(byte[] encodedKeyColon) {
+        if (!prettyPrint && pendingAnyTypeUrl == null && depth > 0) {
+            byte state = topState();
+            if (state == STATE_OBJECT_NONEMPTY || state == STATE_OBJECT_EMPTY) {
+                int comma = state == STATE_OBJECT_NONEMPTY ? 1 : 0;
+                int keyLen = encodedKeyColon.length;
+                int p = this.pos;
+                char[] dst = this.cbuf;
+                if (keyLen <= dst.length - p - comma
+                    && p <= safeCharLimit
+                    && keyLen + comma <= safeCharLimit - p) {
+                    if (comma != 0) {
+                        dst[p++] = ',';
+                    }
+                    int i = 0;
+                    for (; i + 4 <= keyLen; i += 4) {
+                        dst[p + i] = (char) encodedKeyColon[i];
+                        dst[p + i + 1] = (char) encodedKeyColon[i + 1];
+                        dst[p + i + 2] = (char) encodedKeyColon[i + 2];
+                        dst[p + i + 3] = (char) encodedKeyColon[i + 3];
+                    }
+                    for (; i < keyLen; i++) {
+                        dst[p + i] = (char) encodedKeyColon[i];
+                    }
+                    this.pos = p + keyLen;
+                    setTopState(STATE_OBJECT_VALUE);
+                    return;
+                }
+            }
+        }
+        JsonCharWriterOps.writeRawAsciiFieldNameCharSlow(this, encodedKeyColon);
     }
 
     private void writeRawFieldNameSlow(byte[] encodedKeyColon) {
@@ -335,6 +477,10 @@ public final class JsonWriter {
      * @param key signed 32-bit map key
      */
     public void writeFieldNameInt32(int key) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeFieldNameInt32Char(this, key);
+            return;
+        }
         beforeFieldName();
         int len = JsonNumbers.int32Length(key);
         ensureCapacity(len + (prettyPrint ? 4 : 3));
@@ -355,6 +501,10 @@ public final class JsonWriter {
      * @param key unsigned 32-bit map key
      */
     public void writeFieldNameUInt32(int key) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeFieldNameUInt32Char(this, key);
+            return;
+        }
         beforeFieldName();
         int len = JsonNumbers.uint32Length(key);
         ensureCapacity(len + (prettyPrint ? 4 : 3));
@@ -375,6 +525,10 @@ public final class JsonWriter {
      * @param key signed 64-bit map key
      */
     public void writeFieldNameInt64(long key) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeFieldNameInt64Char(this, key);
+            return;
+        }
         beforeFieldName();
         int len = JsonNumbers.int64Length(key);
         ensureCapacity(len + (prettyPrint ? 4 : 3));
@@ -395,6 +549,10 @@ public final class JsonWriter {
      * @param key unsigned 64-bit map key
      */
     public void writeFieldNameUInt64(long key) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeFieldNameUInt64Char(this, key);
+            return;
+        }
         beforeFieldName();
         int len = JsonNumbers.uint64Length(key);
         ensureCapacity(len + (prettyPrint ? 4 : 3));
@@ -425,12 +583,15 @@ public final class JsonWriter {
      * @param value integer value
      */
     public void writeInt32(int value) {
+        if (cbuf != null) {
+            writeInt32Char(value);
+            return;
+        }
         int p = this.pos;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && buf.length - p >= 12
-            && maxMessageSize - p >= 12) {
+            && bufLimit - p >= 12) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_NONEMPTY
@@ -450,6 +611,33 @@ public final class JsonWriter {
         writeInt32Slow(value);
     }
 
+    private void writeInt32Char(int value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && dst.length - p >= 12
+            && p <= safeCharLimit
+            && safeCharLimit - p >= 12) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_NONEMPTY
+                || state == STATE_ARRAY_EMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                this.pos = JsonNumbers.writeInt32(value, dst, p);
+                return;
+            }
+        }
+        JsonCharWriterOps.writeInt32CharSlow(this, value);
+    }
+
     private void writeInt32Slow(int value) {
         int len = JsonNumbers.int32Length(value);
         beforeScalarValueWithCapacity(len);
@@ -463,12 +651,15 @@ public final class JsonWriter {
      * @param value unsigned 32-bit integer value
      */
     public void writeUInt32(int value) {
+        if (cbuf != null) {
+            writeUInt32Char(value);
+            return;
+        }
         int p = this.pos;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && buf.length - p >= 12
-            && maxMessageSize - p >= 12) {
+            && bufLimit - p >= 12) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_NONEMPTY
@@ -488,6 +679,33 @@ public final class JsonWriter {
         writeUInt32Slow(value);
     }
 
+    private void writeUInt32Char(int value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && dst.length - p >= 12
+            && p <= safeCharLimit
+            && safeCharLimit - p >= 12) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_NONEMPTY
+                || state == STATE_ARRAY_EMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                this.pos = JsonNumbers.writeUInt32(value, dst, p);
+                return;
+            }
+        }
+        JsonCharWriterOps.writeUInt32CharSlow(this, value);
+    }
+
     private void writeUInt32Slow(int value) {
         int len = JsonNumbers.uint32Length(value);
         beforeScalarValueWithCapacity(len);
@@ -501,12 +719,15 @@ public final class JsonWriter {
      * @param value signed 64-bit integer value
      */
     public void writeInt64(long value) {
+        if (cbuf != null) {
+            writeInt64Char(value);
+            return;
+        }
         int p = this.pos;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && buf.length - p >= 23
-            && maxMessageSize - p >= 23) {
+            && bufLimit - p >= 23) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_NONEMPTY
@@ -529,6 +750,36 @@ public final class JsonWriter {
         writeInt64Slow(value);
     }
 
+    private void writeInt64Char(long value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && dst.length - p >= 23
+            && p <= safeCharLimit
+            && safeCharLimit - p >= 23) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_NONEMPTY
+                || state == STATE_ARRAY_EMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                dst[p++] = '"';
+                p = JsonNumbers.writeInt64(value, dst, p);
+                dst[p++] = '"';
+                this.pos = p;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeInt64CharSlow(this, value);
+    }
+
     private void writeInt64Slow(long value) {
         int len = JsonNumbers.int64Length(value);
         beforeScalarValueWithCapacity(len + 2);
@@ -547,12 +798,15 @@ public final class JsonWriter {
      * @param value unsigned 64-bit integer value
      */
     public void writeUInt64(long value) {
+        if (cbuf != null) {
+            writeUInt64Char(value);
+            return;
+        }
         int p = this.pos;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && buf.length - p >= 23
-            && maxMessageSize - p >= 23) {
+            && bufLimit - p >= 23) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_NONEMPTY
@@ -575,6 +829,36 @@ public final class JsonWriter {
         writeUInt64Slow(value);
     }
 
+    private void writeUInt64Char(long value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && dst.length - p >= 23
+            && p <= safeCharLimit
+            && safeCharLimit - p >= 23) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_NONEMPTY
+                || state == STATE_ARRAY_EMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                dst[p++] = '"';
+                p = JsonNumbers.writeUInt64(value, dst, p);
+                dst[p++] = '"';
+                this.pos = p;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeUInt64CharSlow(this, value);
+    }
+
     private void writeUInt64Slow(long value) {
         int len = JsonNumbers.uint64Length(value);
         beforeScalarValueWithCapacity(len + 2);
@@ -594,14 +878,17 @@ public final class JsonWriter {
      * @param value float value
      */
     public void writeFloat(float value) {
+        if (cbuf != null) {
+            writeFloatChar(value);
+            return;
+        }
         int p = this.pos;
         byte[] b = this.buf;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
             && Float.isFinite(value)
-            && b.length - p >= JsonDoubles.MAX_FLOAT_BYTES + 1
-            && maxMessageSize - p >= JsonDoubles.MAX_FLOAT_BYTES + 1) {
+            && bufLimit - p >= JsonDoubles.MAX_FLOAT_BYTES + 1) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_EMPTY
@@ -620,6 +907,39 @@ public final class JsonWriter {
         writeFloatSlow(value);
     }
 
+    private void writeFloatChar(float value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && Float.isFinite(value)
+            && dst.length - p >= JsonDoubles.MAX_FLOAT_BYTES + 1
+            && p <= safeCharLimit
+            && safeCharLimit - p >= JsonDoubles.MAX_FLOAT_BYTES + 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                byte[] ns = numScratch();
+                int n = JsonDoubles.writeFloat(value, ns, 0);
+                for (int i = 0; i < n; i++) {
+                    dst[p + i] = (char) ns[i];
+                }
+                this.pos = p + n;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeFloatCharSlow(this, value);
+    }
+
     private void writeFloatSlow(float value) {
         if (!Float.isFinite(value)) {
             beforeScalarValue();
@@ -633,7 +953,7 @@ public final class JsonWriter {
             finishValue();
             return;
         }
-        byte[] tmp = new byte[JsonDoubles.MAX_FLOAT_BYTES];
+        byte[] tmp = numScratch();
         int len = JsonDoubles.writeFloat(value, tmp, 0);
         beforeScalarValueWithCapacity(len);
         System.arraycopy(tmp, 0, this.buf, this.pos, len);
@@ -648,14 +968,17 @@ public final class JsonWriter {
      * @param value double value
      */
     public void writeDouble(double value) {
+        if (cbuf != null) {
+            writeDoubleChar(value);
+            return;
+        }
         int p = this.pos;
         byte[] b = this.buf;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
             && Double.isFinite(value)
-            && b.length - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1
-            && maxMessageSize - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1) {
+            && bufLimit - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_EMPTY
@@ -674,6 +997,39 @@ public final class JsonWriter {
         writeDoubleSlow(value);
     }
 
+    private void writeDoubleChar(double value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && Double.isFinite(value)
+            && dst.length - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1
+            && p <= safeCharLimit
+            && safeCharLimit - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                byte[] ns = numScratch();
+                int n = JsonDoubles.writeDouble(value, ns, 0);
+                for (int i = 0; i < n; i++) {
+                    dst[p + i] = (char) ns[i];
+                }
+                this.pos = p + n;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeDoubleCharSlow(this, value);
+    }
+
     private void writeDoubleSlow(double value) {
         if (!Double.isFinite(value)) {
             beforeScalarValue();
@@ -687,7 +1043,7 @@ public final class JsonWriter {
             finishValue();
             return;
         }
-        byte[] tmp = new byte[JsonDoubles.MAX_DOUBLE_BYTES];
+        byte[] tmp = numScratch();
         int len = JsonDoubles.writeDouble(value, tmp, 0);
         beforeScalarValueWithCapacity(len);
         System.arraycopy(tmp, 0, this.buf, this.pos, len);
@@ -701,13 +1057,16 @@ public final class JsonWriter {
      * @param value boolean value
      */
     public void writeBool(boolean value) {
+        if (cbuf != null) {
+            writeBoolChar(value);
+            return;
+        }
         int p = this.pos;
         byte[] b = this.buf;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && b.length - p >= 6
-            && maxMessageSize - p >= 6) {
+            && bufLimit - p >= 6) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_EMPTY
@@ -738,6 +1097,45 @@ public final class JsonWriter {
         writeBoolSlow(value);
     }
 
+    private void writeBoolChar(boolean value) {
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && dst.length - p >= 6
+            && p <= safeCharLimit
+            && safeCharLimit - p >= 6) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                if (value) {
+                    dst[p++] = 't';
+                    dst[p++] = 'r';
+                    dst[p++] = 'u';
+                    dst[p++] = 'e';
+                } else {
+                    dst[p++] = 'f';
+                    dst[p++] = 'a';
+                    dst[p++] = 'l';
+                    dst[p++] = 's';
+                    dst[p++] = 'e';
+                }
+                this.pos = p;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeBoolCharSlow(this, value);
+    }
+
     private void writeBoolSlow(boolean value) {
         beforeScalarValue();
         writeAsciiLiteral(value ? TRUE_BYTES : FALSE_BYTES);
@@ -752,14 +1150,17 @@ public final class JsonWriter {
      */
     public void writeString(String value) {
         Objects.requireNonNull(value, "value");
+        if (cbuf != null) {
+            writeStringChar(value);
+            return;
+        }
         int len = value.length();
         int p = this.pos;
         byte[] b = this.buf;
         if (!prettyPrint
             && pendingAnyTypeUrl == null
             && depth > 0
-            && len <= b.length - p - 3
-            && len <= maxMessageSize - p - 3) {
+            && len <= bufLimit - p - 3) {
             byte state = topState();
             if (state == STATE_OBJECT_VALUE
                 || state == STATE_ARRAY_EMPTY
@@ -796,6 +1197,63 @@ public final class JsonWriter {
         writeStringSlow(value);
     }
 
+    private void writeStringChar(String value) {
+        int len = value.length();
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && len <= dst.length - p - 3
+            && p <= safeCharLimit
+            && len <= safeCharLimit - p - 3) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                }
+                dst[p++] = '"';
+                if (len < 24) {
+                    int i = 0;
+                    while (i < len) {
+                        char c = value.charAt(i);
+                        if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
+                            dst[p++] = c;
+                            i++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (i == len) {
+                        dst[p++] = '"';
+                        this.pos = p;
+                    } else {
+                        this.pos = p;
+                        JsonCharWriterOps.writeQuotedStringSlowChar(this, value, i, 1);
+                    }
+                } else {
+                    value.getChars(0, len, dst, p);
+                    if (JsonCharStrings.validatePlainJsonChars(dst, p, p + len) >= 0) {
+                        dst[p + len] = '"';
+                        this.pos = p + len + 1;
+                    } else {
+                        this.pos = p;
+                        JsonCharWriterOps.writeQuotedStringSlowChar(this, value, 0, 1);
+                    }
+                }
+                if (state != STATE_ARRAY_NONEMPTY) {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                return;
+            }
+        }
+        JsonCharWriterOps.writeStringCharSlow(this, value);
+    }
+
     private void writeStringSlow(String value) {
         beforeScalarValue();
         writeQuotedString(value, 1);
@@ -823,6 +1281,10 @@ public final class JsonWriter {
     public void writeBytes(byte[] value, int offset, int length) {
         Objects.requireNonNull(value, "value");
         Objects.checkFromIndexSize(offset, length, value.length);
+        if (cbuf != null) {
+            JsonCharWriterOps.writeBytesChar(this, value, offset, length);
+            return;
+        }
         beforeScalarValue();
         long encodedLen = JsonBase64.encodedLength(length) + 2L;
         ensureCapacityLong(encodedLen);
@@ -841,6 +1303,10 @@ public final class JsonWriter {
      */
     public void writeBytes(ByteBuffer value) {
         Objects.requireNonNull(value, "value");
+        if (cbuf != null) {
+            JsonCharWriterOps.writeBytesChar(this, value);
+            return;
+        }
         beforeScalarValue();
         long encodedLen = JsonBase64.encodedLength(value.remaining()) + 2L;
         ensureCapacityLong(encodedLen);
@@ -854,6 +1320,10 @@ public final class JsonWriter {
      * Writes the JSON {@code null} literal.
      */
     public void writeNull() {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeNullChar(this);
+            return;
+        }
         beforeScalarValue();
         writeAsciiLiteral(NULL_BYTES);
         finishValue();
@@ -870,6 +1340,10 @@ public final class JsonWriter {
      */
     public void writeRawQuotedAscii(byte[] quotedBytes) {
         Objects.requireNonNull(quotedBytes, "quotedBytes");
+        if (cbuf != null) {
+            JsonCharWriterOps.writeRawQuotedAsciiChar(this, quotedBytes);
+            return;
+        }
         beforeScalarValue();
         ensureCapacity(quotedBytes.length);
         System.arraycopy(quotedBytes, 0, buf, pos, quotedBytes.length);
@@ -917,6 +1391,9 @@ public final class JsonWriter {
      */
     public byte[] toUtf8Bytes() {
         ensureFinished();
+        if (stringTarget) {
+            return JsonCharWriterOps.toUtf8BytesString(this);
+        }
         return pos == 0 ? JsonStrings.EMPTY_BYTES : Arrays.copyOf(buf, pos);
     }
 
@@ -931,11 +1408,17 @@ public final class JsonWriter {
         if (len == 0) {
             return "";
         }
+        if (cbuf != null) {
+            return new String(cbuf, 0, len);
+        }
+        if (stringTarget) {
+            return new String(buf, 0, len, StandardCharsets.ISO_8859_1);
+        }
         if (exactCharCountValid) {
-            if (nonAsciiExtraBytes == 0) {
+            if (utf8ExtraBytes == 0) {
                 return new String(buf, 0, len, StandardCharsets.ISO_8859_1);
             }
-            return decodeTrackedUtf8ToString(buf, len, len - nonAsciiExtraBytes);
+            return decodeTrackedUtf8ToString(buf, len, len - utf8ExtraBytes);
         }
         return new String(buf, 0, len, StandardCharsets.UTF_8);
     }
@@ -1030,12 +1513,20 @@ public final class JsonWriter {
     public void writeTo(OutputStream out) throws IOException {
         Objects.requireNonNull(out, "out");
         ensureFinished();
+        if (stringTarget) {
+            JsonCharWriterOps.writeToString(this, out);
+            return;
+        }
         if (pos > 0) {
             out.write(buf, 0, pos);
         }
     }
 
     // ---- Internal state & buffer management ----
+
+    private int currentBytePos() {
+        return stringTarget ? utf8Size() : pos;
+    }
 
     private void ensureFinished() {
         if (depth != 0) {
@@ -1061,7 +1552,7 @@ public final class JsonWriter {
         return overflowStack[d - 17];
     }
 
-    private void setTopState(byte state) {
+    void setTopState(byte state) {
         int d = this.depth;
         if (d <= 16) {
             int shift = (d - 1) << 2;
@@ -1084,7 +1575,7 @@ public final class JsonWriter {
         }
     }
 
-    private void beforeScalarValue() {
+    void beforeScalarValue() {
         checkNoPendingAnyForNonObject();
         checkValuePosition();
         writeArrayPrefixIfNeeded();
@@ -1116,6 +1607,32 @@ public final class JsonWriter {
         ensureCapacity(scalarLen);
     }
 
+    void beforeScalarValueWithCharAsciiCapacity(int scalarLen) {
+        checkNoPendingAnyForNonObject();
+        checkValuePosition();
+        if (depth > 0) {
+            byte state = topState();
+            if (state == STATE_ARRAY_EMPTY) {
+                if (prettyPrint) {
+                    JsonCharWriterOps.writeNewlineAndIndentChar(this, depth);
+                }
+                ensureCharAsciiCapacity(scalarLen);
+                return;
+            }
+            if (state == STATE_ARRAY_NONEMPTY) {
+                if (prettyPrint) {
+                    JsonCharWriterOps.writeCommaNewlineAndIndentChar(this, depth);
+                    ensureCharAsciiCapacity(scalarLen);
+                } else {
+                    ensureCharAsciiCapacity(scalarLen + 1);
+                    cbuf[pos++] = ',';
+                }
+                return;
+            }
+        }
+        ensureCharAsciiCapacity(scalarLen);
+    }
+
     private void writeArrayPrefixIfNeeded() {
         if (depth == 0) {
             return;
@@ -1128,6 +1645,9 @@ public final class JsonWriter {
         } else if (state == STATE_ARRAY_NONEMPTY) {
             if (prettyPrint) {
                 writeCommaNewlineAndIndent(depth);
+            } else if (cbuf != null) {
+                ensureCharAsciiCapacity(1);
+                cbuf[pos++] = ',';
             } else {
                 ensureCapacity(1);
                 buf[pos++] = ',';
@@ -1135,7 +1655,7 @@ public final class JsonWriter {
         }
     }
 
-    private void finishValue() {
+    void finishValue() {
         if (depth == 0) {
             rootWritten = true;
             return;
@@ -1148,7 +1668,7 @@ public final class JsonWriter {
         }
     }
 
-    private void beforeFieldName() {
+    void beforeFieldName() {
         if (pendingAnyTypeUrl != null) {
             throw new IllegalStateException("pending Any object was not started before writeFieldName");
         }
@@ -1163,6 +1683,9 @@ public final class JsonWriter {
         } else if (state == STATE_OBJECT_NONEMPTY) {
             if (prettyPrint) {
                 writeCommaNewlineAndIndent(depth);
+            } else if (cbuf != null) {
+                ensureCharAsciiCapacity(1);
+                cbuf[pos++] = ',';
             } else {
                 ensureCapacity(1);
                 buf[pos++] = ',';
@@ -1183,7 +1706,7 @@ public final class JsonWriter {
         int cap = Math.min(maxDepth, MAX_ARRAY_SIZE);
         if (d >= cap) {
             throw ProtoException.limitExceeded(
-                "JSON nesting depth exceeds max stack capacity " + cap + " at byte " + pos);
+                "JSON nesting depth exceeds max stack capacity " + cap + " at byte " + currentBytePos());
         }
         int overflowCap = cap - 16;
         int idx = d - 16;
@@ -1204,6 +1727,10 @@ public final class JsonWriter {
     }
 
     private void writeNewlineAndIndent(int level) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeNewlineAndIndentChar(this, level);
+            return;
+        }
         long spaces = (long) level * 2L;
         ensureCapacityLong(1L + spaces);
         buf[pos++] = '\n';
@@ -1211,6 +1738,10 @@ public final class JsonWriter {
     }
 
     private void writeCommaNewlineAndIndent(int level) {
+        if (cbuf != null) {
+            JsonCharWriterOps.writeCommaNewlineAndIndentChar(this, level);
+            return;
+        }
         long spaces = (long) level * 2L;
         ensureCapacityLong(2L + spaces);
         buf[pos++] = ',';
@@ -1236,9 +1767,9 @@ public final class JsonWriter {
     private void writeQuotedString(String s, int suffixLen) {
         int len = s.length();
         int overhead = 1 + suffixLen;
-        if (maxMessageSize - pos < overhead || len > maxMessageSize - pos - overhead) {
+        if (latin1MaxPos - pos < overhead || len > latin1MaxPos - pos - overhead) {
             throw ProtoException.limitExceeded(
-                "JSON output exceeds max size " + maxMessageSize + " at byte " + pos);
+                "JSON output exceeds max size " + maxMessageSize + " at byte " + currentBytePos());
         }
         ensureCapacity(len + overhead);
         byte[] b = this.buf;
@@ -1272,6 +1803,10 @@ public final class JsonWriter {
     }
 
     private void writeQuotedStringSlow(String s, int i, int suffixLen) {
+        if (stringTarget) {
+            JsonCharWriterOps.writeQuotedStringLatin1OrPromote(this, s, i, suffixLen);
+            return;
+        }
         int len = s.length();
         // Fast chunked path: reserve worst-case 3 B/char + 1 B (for a surrogate pair straddling
         // chunkEnd) + suffixLen when well within maxMessageSize.
@@ -1279,7 +1814,7 @@ public final class JsonWriter {
             int chunkLen = Math.min(256, len - i);
             int chunkEnd = i + chunkLen;
             int budget = chunkLen * 3 + 1 + suffixLen;
-            if (budget > maxMessageSize - this.pos) {
+            if (budget > latin1MaxPos - this.pos) {
                 break;
             }
             ensureCapacity(budget);
@@ -1294,7 +1829,7 @@ public final class JsonWriter {
                     byte esc = JsonStrings.ESCAPE_TABLE[c];
                     if (esc == 'u') {
                         this.pos = dp;
-                        this.nonAsciiExtraBytes += extra;
+                        this.utf8ExtraBytes += extra;
                         ensureCapacity(6);
                         dst = this.buf;
                         dp = this.pos;
@@ -1336,7 +1871,7 @@ public final class JsonWriter {
                 }
             }
             this.pos = dp;
-            this.nonAsciiExtraBytes += extra;
+            this.utf8ExtraBytes += extra;
         }
 
         // Exact per-character fallback when approaching maxMessageSize.
@@ -1373,7 +1908,7 @@ public final class JsonWriter {
                 dst[dp++] = (byte) (0xC0 | (c >>> 6));
                 dst[dp++] = (byte) (0x80 | (c & 0x3F));
                 this.pos = dp;
-                this.nonAsciiExtraBytes += 1;
+                this.utf8ExtraBytes += 1;
             } else if (Character.isSurrogate(c)) {
                 if (Character.isHighSurrogate(c)
                     && i < len
@@ -1387,7 +1922,7 @@ public final class JsonWriter {
                     dst[dp++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
                     dst[dp++] = (byte) (0x80 | (cp & 0x3F));
                     this.pos = dp;
-                    this.nonAsciiExtraBytes += 2;
+                    this.utf8ExtraBytes += 2;
                 } else {
                     throw ProtoException.encodeError(
                         "unpaired UTF-16 surrogate in string at char " + (i - 1));
@@ -1400,7 +1935,7 @@ public final class JsonWriter {
                 dst[dp++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
                 dst[dp++] = (byte) (0x80 | (c & 0x3F));
                 this.pos = dp;
-                this.nonAsciiExtraBytes += 2;
+                this.utf8ExtraBytes += 2;
             }
         }
 
@@ -1417,29 +1952,126 @@ public final class JsonWriter {
         this.pos = dp;
     }
 
-    private void ensureCapacityLong(long needed) {
-        if (needed > (long) (maxMessageSize - pos)) {
+    void promoteToCharBuffer(int extraChars) {
+        int p = this.pos;
+        int cap = Math.min(maxMessageSize, MAX_ARRAY_SIZE);
+        long minCapLong = (long) p + Math.max(extraChars, 0);
+        if (minCapLong > cap) {
             throw ProtoException.limitExceeded(
-                "JSON output exceeds max size " + maxMessageSize + " at byte " + pos);
+                "JSON output exceeds max array capacity " + cap + " at byte " + currentBytePos());
+        }
+        int target = (int) Math.min(Math.max(Math.max((long) sizeHint, minCapLong), INITIAL_BUF_CAPACITY), cap);
+        if (target < p) {
+            target = p;
+        }
+        char[] c = new char[target];
+        byte[] src = this.buf;
+        for (int k = 0; k < p; k++) {
+            c[k] = (char) (src[k] & 0xFF);
+        }
+        this.cbuf = c;
+        this.buf = null;
+        this.bufLimit = 0;
+        this.utf8CountedUpTo = p;
+    }
+
+    void addLatin1ExtraBytes(int extra) {
+        if (extra != 0) {
+            utf8ExtraBytes += extra;
+            latin1MaxPos -= extra;
+            if (bufLimit > latin1MaxPos) {
+                bufLimit = latin1MaxPos;
+            }
+        }
+    }
+
+    void ensureCapacityLong(long needed) {
+        if (needed > (long) (latin1MaxPos - pos)) {
+            throw ProtoException.limitExceeded(
+                "JSON output exceeds max size " + maxMessageSize + " at byte " + currentBytePos());
         }
         ensureCapacity((int) needed);
     }
 
-    private void ensureCapacity(int needed) {
-        if (needed > maxMessageSize - pos) {
-            throw ProtoException.limitExceeded(
-                "JSON output exceeds max size " + maxMessageSize + " at byte " + pos);
-        }
-        if (needed <= buf.length - pos) {
+    void ensureCapacity(int needed) {
+        // Invariant: whenever cbuf == null, bufLimit == Math.min(buf.length, latin1MaxPos),
+        // so needed <= bufLimit - pos guarantees both array bounds and UTF-8 maxMessageSize.
+        if (needed <= bufLimit - pos) {
             return;
         }
+        growBuffer(needed);
+    }
+
+    private void growBuffer(int needed) {
+        if (needed > latin1MaxPos - pos) {
+            throw ProtoException.limitExceeded(
+                "JSON output exceeds max size " + maxMessageSize + " at byte " + currentBytePos());
+        }
         int minCapacity = pos + needed;
-        int cap = Math.min(maxMessageSize, MAX_ARRAY_SIZE);
+        int cap = Math.min(latin1MaxPos, MAX_ARRAY_SIZE);
         if (minCapacity > cap) {
             throw ProtoException.limitExceeded(
-                "JSON output exceeds max array capacity " + cap + " at byte " + pos);
+                "JSON output exceeds max array capacity " + cap + " at byte " + currentBytePos());
         }
         int curLen = buf.length;
+        int newCap;
+        if (stringTarget && curLen < sizeHint) {
+            newCap = Math.min(Math.max(sizeHint, minCapacity), cap);
+        } else {
+            newCap = curLen == 0
+                ? Math.min(INITIAL_BUF_CAPACITY, cap)
+                : (curLen < 65_536 ? curLen << 1 : curLen + (curLen >>> 1));
+            if (newCap < 0 || newCap > cap) {
+                newCap = cap;
+            }
+            if (newCap < minCapacity) {
+                newCap = minCapacity;
+            }
+        }
+        buf = Arrays.copyOf(buf, newCap);
+        bufLimit = newCap;
+    }
+
+    void ensureCharAsciiCapacityLong(long needed) {
+        if (pos > safeCharLimit || needed > (long) (safeCharLimit - pos)) {
+            syncUtf8Count();
+            long curUtf8 = (long) pos + utf8ExtraBytes;
+            if (needed > (long) maxMessageSize - curUtf8) {
+                throw ProtoException.limitExceeded(
+                    "JSON output exceeds max size " + maxMessageSize + " at byte " + curUtf8);
+            }
+        }
+        ensureCharBufferCapacity((int) needed);
+    }
+
+    void ensureCharAsciiCapacity(int needed) {
+        if (pos > safeCharLimit || needed > safeCharLimit - pos) {
+            syncUtf8Count();
+            long curUtf8 = (long) pos + utf8ExtraBytes;
+            if (needed > (long) maxMessageSize - curUtf8) {
+                throw ProtoException.limitExceeded(
+                    "JSON output exceeds max size " + maxMessageSize + " at byte " + curUtf8);
+            }
+        }
+        ensureCharBufferCapacity(needed);
+    }
+
+    void ensureCharBufferCapacity(int needed) {
+        if (needed <= cbuf.length - pos) {
+            return;
+        }
+        growCharBuffer(needed);
+    }
+
+    private void growCharBuffer(int needed) {
+        long minCapLong = (long) pos + needed;
+        int cap = Math.min(maxMessageSize, MAX_ARRAY_SIZE);
+        if (minCapLong > cap) {
+            throw ProtoException.limitExceeded(
+                "JSON output exceeds max array capacity " + cap + " at byte " + currentBytePos());
+        }
+        int minCapacity = (int) minCapLong;
+        int curLen = cbuf.length;
         int newCap = curLen == 0
             ? Math.min(INITIAL_BUF_CAPACITY, cap)
             : (curLen < 65_536 ? curLen << 1 : curLen + (curLen >>> 1));
@@ -1449,6 +2081,6 @@ public final class JsonWriter {
         if (newCap < minCapacity) {
             newCap = minCapacity;
         }
-        buf = Arrays.copyOf(buf, newCap);
+        cbuf = Arrays.copyOf(cbuf, newCap);
     }
 }

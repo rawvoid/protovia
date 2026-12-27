@@ -29,11 +29,13 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Low-level, strict RFC 8259 / Proto3 JSON reader over UTF-8 bytes. Not thread-safe.
+ * Low-level, strict RFC 8259 / Proto3 JSON reader over UTF-8 bytes or UTF-16 {@link String}
+ * inputs. Not thread-safe.
  *
- * <p>Validates UTF-8 strictly across strings, object field names, and skipped values, enforces
- * configured {@link ProtoLimits} ({@code maxMessageSize} and {@code maxDepth}), and performs
- * container skipping iteratively without recursion.
+ * <p>Validates UTF-8 (for byte inputs) and UTF-16 surrogate pairing (for string inputs) strictly
+ * across strings, object field names, and skipped values, enforces configured {@link ProtoLimits}
+ * ({@code maxMessageSize} in UTF-8 bytes and {@code maxDepth}), and performs container skipping
+ * iteratively without recursion.
  *
  * @author Rawvoid
  */
@@ -51,19 +53,19 @@ public final class JsonReader {
     private static final byte ROOT_BEFORE = 0;
     private static final byte ROOT_AFTER = 1;
 
-    private static final byte STATE_OBJECT_START = 1;
-    private static final byte STATE_OBJECT_VALUE = 2;
-    private static final byte STATE_OBJECT_AFTER_VALUE = 3;
-    private static final byte STATE_OBJECT_END = 4;
-    private static final byte STATE_ARRAY_START = 5;
-    private static final byte STATE_ARRAY_VALUE = 6;
-    private static final byte STATE_ARRAY_AFTER_VALUE = 7;
-    private static final byte STATE_ARRAY_END = 8;
+    static final byte STATE_OBJECT_START = 1;
+    static final byte STATE_OBJECT_VALUE = 2;
+    static final byte STATE_OBJECT_AFTER_VALUE = 3;
+    static final byte STATE_OBJECT_END = 4;
+    static final byte STATE_ARRAY_START = 5;
+    static final byte STATE_ARRAY_VALUE = 6;
+    static final byte STATE_ARRAY_AFTER_VALUE = 7;
+    static final byte STATE_ARRAY_END = 8;
 
-    private static final byte SKIP_OBJ_START = 1;
-    private static final byte SKIP_OBJ_NEXT = 2;
-    private static final byte SKIP_ARR_START = 3;
-    private static final byte SKIP_ARR_NEXT = 4;
+    static final byte SKIP_OBJ_START = 1;
+    static final byte SKIP_OBJ_NEXT = 2;
+    static final byte SKIP_ARR_START = 3;
+    static final byte SKIP_ARR_NEXT = 4;
 
     private static final byte[] TRUE_BYTES = "true".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] FALSE_BYTES = "false".getBytes(StandardCharsets.US_ASCII);
@@ -71,47 +73,57 @@ public final class JsonReader {
     private static final int AT_TYPE_HASH = JsonStrings.fnv1a32(AT_TYPE_BYTES, 0, AT_TYPE_BYTES.length);
 
     private final byte[] buf;
+    final String str;
     private final int baseOffset;
-    private final int limit;
+    final int limit;
     private final JsonOptions options;
-    private final int maxDepth;
-    private final boolean utf8Trusted;
+    final int maxDepth;
 
-    private int pos;
+    int pos;
     private byte rootState;
     private long stateBits;
     private byte[] overflowStack;
-    private int depth;
+    int depth;
 
-    private boolean hasActiveField;
-    private byte[] keyBuf;
-    private int keyStart;
-    private int keyEnd;
-    private int keyHash;
+    boolean hasActiveField;
+    byte[] keyBuf;
+    int keyStart;
+    int keyEnd;
+    int keyHash;
 
     // Reusable buffers allocated lazily only when escaped/non-ASCII strings or deep skipped containers occur.
-    private byte[] scratch;
-    private char[] charScratch;
-    private byte[] skipOverflowStack;
+    byte[] scratch;
+    char[] charScratch;
+    byte[] skipOverflowStack;
 
-    // Scratch slice output populated by readQuotedSlice().
-    private byte[] sliceBuf;
-    private int sliceStart;
-    private int sliceEnd;
+    // Scratch slice output populated by readQuotedSlice() / readQuotedSliceStr().
+    byte[] sliceBuf;
+    int sliceStart;
+    int sliceEnd;
 
     // Dynamic stack for Any "@type" ignore scopes (supports arbitrary Any-inside-Any nesting).
-    private int[] ignoreAtTypeDepths;
-    private boolean[] ignoreAtTypeSeen;
-    private int ignoreAtTypeSize;
+    int[] ignoreAtTypeDepths;
+    boolean[] ignoreAtTypeSeen;
+    int ignoreAtTypeSize;
 
-    private JsonReader(byte[] utf8, int offset, int length, JsonOptions options, boolean utf8Trusted) {
+    private JsonReader(byte[] utf8, int offset, int length, JsonOptions options) {
         this.buf = utf8;
+        this.str = null;
         this.baseOffset = offset;
         this.pos = offset;
         this.limit = offset + length;
         this.options = options;
         this.maxDepth = options.limits().maxDepth();
-        this.utf8Trusted = utf8Trusted;
+    }
+
+    private JsonReader(String json, JsonOptions options) {
+        this.buf = null;
+        this.str = json;
+        this.baseOffset = 0;
+        this.pos = 0;
+        this.limit = json.length();
+        this.options = options;
+        this.maxDepth = options.limits().maxDepth();
     }
 
     // ---- Factories ----
@@ -127,9 +139,10 @@ public final class JsonReader {
     }
 
     /**
-     * Creates a reader for {@code json} with explicit {@code options}, strictly encoding to UTF-8
-     * while enforcing {@code options.limits().maxMessageSize()} and rejecting unpaired UTF-16
-     * surrogates.
+     * Creates a reader directly over {@code json} with explicit {@code options}, enforcing
+     * {@code options.limits().maxMessageSize()} in UTF-8 bytes without allocating a UTF-8 copy.
+     * Unpaired UTF-16 surrogates are strictly rejected with {@link ProtoException.Kind#WIRE_FORMAT}
+     * as tokens are read or skipped (symmetric with UTF-8 validation on {@link #of(byte[], JsonOptions)}).
      *
      * @param json    non-null JSON text
      * @param options non-null JSON options
@@ -138,8 +151,15 @@ public final class JsonReader {
     public static JsonReader of(String json, JsonOptions options) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(options, "options");
-        byte[] utf8 = JsonStrings.encodeUtf8Strict(json, options.limits().maxMessageSize());
-        return new JsonReader(utf8, 0, utf8.length, options, true);
+        int len = json.length();
+        int maxMessageSize = options.limits().maxMessageSize();
+        if (len > maxMessageSize) {
+            throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
+        }
+        if ((long) len * 3L > maxMessageSize) {
+            JsonCharStrings.checkUtf8ByteLimit(json, maxMessageSize);
+        }
+        return new JsonReader(json, options);
     }
 
     /**
@@ -194,7 +214,7 @@ public final class JsonReader {
         if (length > maxMessageSize) {
             throw ProtoException.limitExceeded("JSON input exceeds max size " + maxMessageSize);
         }
-        return new JsonReader(utf8, offset, length, options, false);
+        return new JsonReader(utf8, offset, length, options);
     }
 
     // ---- Accessors & SSOT field-name hash ----
@@ -245,6 +265,10 @@ public final class JsonReader {
      * @return next token kind, or {@link JsonToken#EOF} at end of input
      */
     public JsonToken peek() {
+        return buf != null ? peekUtf8() : JsonStringReaderOps.peekStr(this);
+    }
+
+    private JsonToken peekUtf8() {
         int p = pos;
         while (p < limit && JsonNumbers.isWhitespace(buf[p])) {
             p++;
@@ -271,6 +295,10 @@ public final class JsonReader {
      * Consumes the opening <code>'{'</code> of a JSON object and pushes an object container frame.
      */
     public void beginObject() {
+        if (buf == null) {
+            JsonStringReaderOps.beginObjectStr(this);
+            return;
+        }
         ensureValuePosition();
         skipWhitespace();
         if (pos >= limit || buf[pos] != '{') {
@@ -295,6 +323,9 @@ public final class JsonReader {
      * @return {@code true} if another field is present, {@code false} at <code>'}'</code>
      */
     public boolean nextField() {
+        if (buf == null) {
+            return nextFieldStr();
+        }
         if (depth == 0 || ignoreAtTypeSize != 0) {
             return nextFieldSlow();
         }
@@ -328,6 +359,46 @@ public final class JsonReader {
             this.pos = p + 1;
         } else {
             nextFieldColonSlow();
+        }
+        setTopState(STATE_OBJECT_VALUE);
+        hasActiveField = true;
+        return true;
+    }
+
+    private boolean nextFieldStr() {
+        if (depth == 0 || ignoreAtTypeSize != 0) {
+            return JsonStringReaderOps.nextFieldStrSlow(this);
+        }
+        byte state = topState();
+        int p = this.pos;
+        int lim = this.limit;
+        if ((state != STATE_OBJECT_AFTER_VALUE && state != STATE_OBJECT_START) || p >= lim) {
+            return JsonStringReaderOps.nextFieldStrSlow(this);
+        }
+        String s = this.str;
+        char c = s.charAt(p);
+        if (c == '}') {
+            setTopState(STATE_OBJECT_END);
+            hasActiveField = false;
+            return false;
+        }
+        if (state == STATE_OBJECT_AFTER_VALUE) {
+            if (c != ',' || ++p >= lim) {
+                return JsonStringReaderOps.nextFieldStrSlow(this);
+            }
+            c = s.charAt(p);
+        }
+        if (c != '"') {
+            return JsonStringReaderOps.nextFieldStrSlow(this);
+        }
+        hasActiveField = false;
+        this.pos = p;
+        readFieldNameStr();
+        p = this.pos;
+        if (p < lim && s.charAt(p) == ':') {
+            this.pos = p + 1;
+        } else {
+            JsonStringReaderOps.nextFieldColonStrSlow(this);
         }
         setTopState(STATE_OBJECT_VALUE);
         hasActiveField = true;
@@ -425,6 +496,10 @@ public final class JsonReader {
      * Consumes the closing <code>'}'</code> of the current JSON object and pops its container frame.
      */
     public void endObject() {
+        if (buf == null) {
+            JsonStringReaderOps.endObjectStr(this);
+            return;
+        }
         if (depth == 0) {
             throw new IllegalStateException("not inside a JSON object");
         }
@@ -447,6 +522,10 @@ public final class JsonReader {
      * Consumes the opening {@code '['} of a JSON array and pushes an array container frame.
      */
     public void beginArray() {
+        if (buf == null) {
+            JsonStringReaderOps.beginArrayStr(this);
+            return;
+        }
         ensureValuePosition();
         skipWhitespace();
         if (pos >= limit || buf[pos] != '[') {
@@ -469,6 +548,10 @@ public final class JsonReader {
      * @return {@code true} if another element is present, {@code false} at {@code ']'}
      */
     public boolean nextElement() {
+        return buf != null ? nextElementUtf8() : JsonStringReaderOps.nextElementStr(this);
+    }
+
+    private boolean nextElementUtf8() {
         if (depth == 0) {
             throw new IllegalStateException("not inside a JSON array");
         }
@@ -515,6 +598,10 @@ public final class JsonReader {
      * Consumes the closing {@code ']'} of the current JSON array and pops its container frame.
      */
     public void endArray() {
+        if (buf == null) {
+            JsonStringReaderOps.endArrayStr(this);
+            return;
+        }
         if (depth == 0) {
             throw new IllegalStateException("not inside a JSON array");
         }
@@ -540,8 +627,14 @@ public final class JsonReader {
      * @return {@code true} if {@code null} was consumed
      */
     public boolean tryConsumeNull() {
+        if (buf == null) {
+            return tryConsumeNullStr();
+        }
         ensureValuePosition();
         int p = pos;
+        if (p < limit && buf[p] != 'n' && (buf[p] & 0xFF) > ' ') {
+            return false;
+        }
         while (p < limit && JsonNumbers.isWhitespace(buf[p])) {
             p++;
         }
@@ -564,12 +657,52 @@ public final class JsonReader {
         return true;
     }
 
+    private boolean tryConsumeNullStr() {
+        ensureValuePosition();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        char c;
+        if (p < lim && (c = s.charAt(p)) != 'n' && c > ' ') {
+            return false;
+        }
+        while (p < lim && JsonNumbers.isWhitespace(s.charAt(p))) {
+            p++;
+        }
+        if (p >= lim || s.charAt(p) != 'n') {
+            if (p != this.pos) {
+                this.pos = p;
+            }
+            return false;
+        }
+        if (lim - p < 4
+            || s.charAt(p + 1) != 'u'
+            || s.charAt(p + 2) != 'l'
+            || s.charAt(p + 3) != 'l'
+            || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 4)))) {
+            throw ProtoException.wireFormat(
+                "invalid JSON literal at byte " + JsonStringReaderOps.errByte(this, p));
+        }
+        this.pos = p + 4;
+        hasActiveField = false;
+        finishValue();
+        return true;
+    }
+
     /**
      * Skips one complete JSON value (scalar, object, or array) with strict RFC 8259 grammar and
-     * UTF-8 validation. Nested containers are traversed iteratively and bounded by
-     * {@code options().limits().maxDepth()}.
+     * UTF-8 / UTF-16 surrogate validation. Nested containers are traversed iteratively and bounded
+     * by {@code options().limits().maxDepth()}.
      */
     public void skipValue() {
+        if (buf == null) {
+            JsonStringReaderOps.skipValueStr(this);
+            return;
+        }
+        skipValueUtf8();
+    }
+
+    private void skipValueUtf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -696,9 +829,13 @@ public final class JsonReader {
 
     /**
      * Skips trailing RFC 8259 whitespace and verifies that all containers are closed and no
-     * trailing bytes remain.
+     * trailing tokens remain.
      */
     public void ensureEnd() {
+        if (buf == null) {
+            JsonStringReaderOps.ensureEndStr(this);
+            return;
+        }
         if (depth != 0) {
             throw ProtoException.wireFormat(
                 "unclosed JSON container(s), depth=" + depth + " at byte " + byteOffset());
@@ -729,7 +866,35 @@ public final class JsonReader {
     public boolean fieldNameEquals(byte[] expectedUtf8) {
         ensureActiveField();
         Objects.requireNonNull(expectedUtf8, "expectedUtf8");
-        return Arrays.equals(keyBuf, keyStart, keyEnd, expectedUtf8, 0, expectedUtf8.length);
+        byte[] kb = this.keyBuf;
+        if (kb != null) {
+            return Arrays.equals(kb, keyStart, keyEnd, expectedUtf8, 0, expectedUtf8.length);
+        }
+        return fieldNameEqualsStr(expectedUtf8);
+    }
+
+    private boolean fieldNameEqualsStr(byte[] expectedUtf8) {
+        int start = this.keyStart;
+        int len = this.keyEnd - start;
+        if (len != expectedUtf8.length) {
+            return false;
+        }
+        String s = this.str;
+        int i = 0;
+        for (; i + 4 <= len; i += 4) {
+            if (s.charAt(start + i) != expectedUtf8[i]
+                || s.charAt(start + i + 1) != expectedUtf8[i + 1]
+                || s.charAt(start + i + 2) != expectedUtf8[i + 2]
+                || s.charAt(start + i + 3) != expectedUtf8[i + 3]) {
+                return false;
+            }
+        }
+        for (; i < len; i++) {
+            if (s.charAt(start + i) != expectedUtf8[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -739,9 +904,14 @@ public final class JsonReader {
      */
     public String fieldName() {
         ensureActiveField();
-        return keyStart == keyEnd
-            ? ""
-            : new String(keyBuf, keyStart, keyEnd - keyStart, StandardCharsets.UTF_8);
+        if (keyStart == keyEnd) {
+            return "";
+        }
+        byte[] kb = this.keyBuf;
+        if (kb != null) {
+            return new String(kb, keyStart, keyEnd - keyStart, StandardCharsets.UTF_8);
+        }
+        return str.substring(keyStart, keyEnd);
     }
 
     /**
@@ -751,7 +921,13 @@ public final class JsonReader {
      */
     public int fieldNameAsInt32() {
         ensureActiveField();
-        return JsonNumbers.parseMapKeyInt32(keyBuf, keyStart, keyEnd, byteOffset());
+        byte[] kb = this.keyBuf;
+        if (kb == null) {
+            return JsonNumbers.parseMapKeyInt32(str, keyStart, keyEnd, pos);
+        }
+        return buf != null
+            ? JsonNumbers.parseMapKeyInt32(kb, keyStart, keyEnd, byteOffset())
+            : JsonNumbers.parseMapKeyInt32(kb, keyStart, keyEnd, str, pos);
     }
 
     /**
@@ -761,7 +937,13 @@ public final class JsonReader {
      */
     public int fieldNameAsUInt32() {
         ensureActiveField();
-        return JsonNumbers.parseMapKeyUInt32(keyBuf, keyStart, keyEnd, byteOffset());
+        byte[] kb = this.keyBuf;
+        if (kb == null) {
+            return JsonNumbers.parseMapKeyUInt32(str, keyStart, keyEnd, pos);
+        }
+        return buf != null
+            ? JsonNumbers.parseMapKeyUInt32(kb, keyStart, keyEnd, byteOffset())
+            : JsonNumbers.parseMapKeyUInt32(kb, keyStart, keyEnd, str, pos);
     }
 
     /**
@@ -771,7 +953,13 @@ public final class JsonReader {
      */
     public long fieldNameAsInt64() {
         ensureActiveField();
-        return JsonNumbers.parseMapKeyInt64(keyBuf, keyStart, keyEnd, byteOffset());
+        byte[] kb = this.keyBuf;
+        if (kb == null) {
+            return JsonNumbers.parseMapKeyInt64(str, keyStart, keyEnd, pos);
+        }
+        return buf != null
+            ? JsonNumbers.parseMapKeyInt64(kb, keyStart, keyEnd, byteOffset())
+            : JsonNumbers.parseMapKeyInt64(kb, keyStart, keyEnd, str, pos);
     }
 
     /**
@@ -781,7 +969,13 @@ public final class JsonReader {
      */
     public long fieldNameAsUInt64() {
         ensureActiveField();
-        return JsonNumbers.parseMapKeyUInt64(keyBuf, keyStart, keyEnd, byteOffset());
+        byte[] kb = this.keyBuf;
+        if (kb == null) {
+            return JsonNumbers.parseMapKeyUInt64(str, keyStart, keyEnd, pos);
+        }
+        return buf != null
+            ? JsonNumbers.parseMapKeyUInt64(kb, keyStart, keyEnd, byteOffset())
+            : JsonNumbers.parseMapKeyUInt64(kb, keyStart, keyEnd, str, pos);
     }
 
     /**
@@ -793,13 +987,26 @@ public final class JsonReader {
     public boolean fieldNameAsBool() {
         ensureActiveField();
         int len = keyEnd - keyStart;
-        if (len == 4 && Arrays.equals(keyBuf, keyStart, keyEnd, TRUE_BYTES, 0, 4)) {
+        byte[] kb = this.keyBuf;
+        if (kb != null) {
+            if (len == 4 && Arrays.equals(kb, keyStart, keyEnd, TRUE_BYTES, 0, 4)) {
+                return true;
+            }
+            if (len == 5 && Arrays.equals(kb, keyStart, keyEnd, FALSE_BYTES, 0, 5)) {
+                return false;
+            }
+            throw ProtoException.wireFormat(
+                "invalid boolean map key at byte "
+                    + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
+        }
+        if (len == 4 && str.regionMatches(keyStart, "true", 0, 4)) {
             return true;
         }
-        if (len == 5 && Arrays.equals(keyBuf, keyStart, keyEnd, FALSE_BYTES, 0, 5)) {
+        if (len == 5 && str.regionMatches(keyStart, "false", 0, 5)) {
             return false;
         }
-        throw ProtoException.wireFormat("invalid boolean map key at byte " + byteOffset());
+        throw ProtoException.wireFormat(
+            "invalid boolean map key at byte " + JsonStringReaderOps.errByte(this, pos));
     }
 
     // ---- Scalar readers ----
@@ -810,6 +1017,10 @@ public final class JsonReader {
      * @return parsed int32 value
      */
     public int readInt32() {
+        return buf != null ? readInt32Utf8() : readInt32Str();
+    }
+
+    private int readInt32Utf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -855,6 +1066,52 @@ public final class JsonReader {
         return neg ? -val : val;
     }
 
+    private int readInt32Str() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim) {
+            return JsonStringReaderOps.readInt32StrSlow(this);
+        }
+        char c = s.charAt(p);
+        boolean neg = false;
+        if (c == '-') {
+            neg = true;
+            if (++p >= lim) {
+                return JsonStringReaderOps.readInt32StrSlow(this);
+            }
+            c = s.charAt(p);
+        }
+        int val;
+        if (c == '0') {
+            p++;
+            val = 0;
+        } else if (c >= '1' && c <= '9') {
+            val = c - '0';
+            p++;
+            int maxEnd = (lim - p > 8) ? (p + 8) : lim;
+            while (p < maxEnd) {
+                int d = s.charAt(p) - '0';
+                if (d < 0 || d > 9) {
+                    break;
+                }
+                val = val * 10 + d;
+                p++;
+            }
+        } else {
+            return JsonStringReaderOps.readInt32StrSlow(this);
+        }
+        if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
+            return JsonStringReaderOps.readInt32StrSlow(this);
+        }
+        this.pos = p;
+        finishValue();
+        return neg ? -val : val;
+    }
+
     private int readInt32Slow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
@@ -880,6 +1137,10 @@ public final class JsonReader {
      * @return parsed uint32 value
      */
     public int readUInt32() {
+        return buf != null ? readUInt32Utf8() : readUInt32Str();
+    }
+
+    private int readUInt32Utf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -917,6 +1178,44 @@ public final class JsonReader {
         return val;
     }
 
+    private int readUInt32Str() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim) {
+            return JsonStringReaderOps.readUInt32StrSlow(this);
+        }
+        char c = s.charAt(p);
+        int val;
+        if (c == '0') {
+            p++;
+            val = 0;
+        } else if (c >= '1' && c <= '9') {
+            val = c - '0';
+            p++;
+            int maxEnd = (lim - p > 8) ? (p + 8) : lim;
+            while (p < maxEnd) {
+                int d = s.charAt(p) - '0';
+                if (d < 0 || d > 9) {
+                    break;
+                }
+                val = val * 10 + d;
+                p++;
+            }
+        } else {
+            return JsonStringReaderOps.readUInt32StrSlow(this);
+        }
+        if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
+            return JsonStringReaderOps.readUInt32StrSlow(this);
+        }
+        this.pos = p;
+        finishValue();
+        return val;
+    }
+
     private int readUInt32Slow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
@@ -942,6 +1241,10 @@ public final class JsonReader {
      * @return parsed int64 value
      */
     public long readInt64() {
+        return buf != null ? readInt64Utf8() : readInt64Str();
+    }
+
+    private long readInt64Utf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1000,6 +1303,65 @@ public final class JsonReader {
         return neg ? -val : val;
     }
 
+    private long readInt64Str() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim) {
+            return JsonStringReaderOps.readInt64StrSlow(this);
+        }
+        char c = s.charAt(p);
+        boolean quoted = false;
+        if (c == '"') {
+            quoted = true;
+            if (++p >= lim) {
+                return JsonStringReaderOps.readInt64StrSlow(this);
+            }
+            c = s.charAt(p);
+        }
+        boolean neg = false;
+        if (c == '-') {
+            neg = true;
+            if (++p >= lim) {
+                return JsonStringReaderOps.readInt64StrSlow(this);
+            }
+            c = s.charAt(p);
+        }
+        long val;
+        if (c == '0') {
+            p++;
+            val = 0L;
+        } else if (c >= '1' && c <= '9') {
+            val = c - '0';
+            p++;
+            int maxEnd = (lim - p > 17) ? (p + 17) : lim;
+            while (p < maxEnd) {
+                int d = s.charAt(p) - '0';
+                if (d < 0 || d > 9) {
+                    break;
+                }
+                val = val * 10L + d;
+                p++;
+            }
+        } else {
+            return JsonStringReaderOps.readInt64StrSlow(this);
+        }
+        if (quoted) {
+            if (p >= lim || s.charAt(p) != '"') {
+                return JsonStringReaderOps.readInt64StrSlow(this);
+            }
+            p++;
+        } else if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
+            return JsonStringReaderOps.readInt64StrSlow(this);
+        }
+        this.pos = p;
+        finishValue();
+        return neg ? -val : val;
+    }
+
     private long readInt64Slow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
@@ -1025,6 +1387,10 @@ public final class JsonReader {
      * @return parsed uint64 value
      */
     public long readUInt64() {
+        return buf != null ? readUInt64Utf8() : readUInt64Str();
+    }
+
+    private long readUInt64Utf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1075,6 +1441,57 @@ public final class JsonReader {
         return val;
     }
 
+    private long readUInt64Str() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim) {
+            return JsonStringReaderOps.readUInt64StrSlow(this);
+        }
+        char c = s.charAt(p);
+        boolean quoted = false;
+        if (c == '"') {
+            quoted = true;
+            if (++p >= lim) {
+                return JsonStringReaderOps.readUInt64StrSlow(this);
+            }
+            c = s.charAt(p);
+        }
+        long val;
+        if (c == '0') {
+            p++;
+            val = 0L;
+        } else if (c >= '1' && c <= '9') {
+            val = c - '0';
+            p++;
+            int maxEnd = (lim - p > 18) ? (p + 18) : lim;
+            while (p < maxEnd) {
+                int d = s.charAt(p) - '0';
+                if (d < 0 || d > 9) {
+                    break;
+                }
+                val = val * 10L + d;
+                p++;
+            }
+        } else {
+            return JsonStringReaderOps.readUInt64StrSlow(this);
+        }
+        if (quoted) {
+            if (p >= lim || s.charAt(p) != '"') {
+                return JsonStringReaderOps.readUInt64StrSlow(this);
+            }
+            p++;
+        } else if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
+            return JsonStringReaderOps.readUInt64StrSlow(this);
+        }
+        this.pos = p;
+        finishValue();
+        return val;
+    }
+
     private long readUInt64Slow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
@@ -1101,6 +1518,10 @@ public final class JsonReader {
      * @return parsed float value
      */
     public float readFloat() {
+        return buf != null ? readFloatUtf8() : readFloatStr();
+    }
+
+    private float readFloatUtf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1169,6 +1590,75 @@ public final class JsonReader {
         return readFloatSlow();
     }
 
+    private float readFloatStr() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        fast:
+        if (p < lim) {
+            boolean neg = false;
+            if (s.charAt(p) == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break fast;
+                }
+            }
+            int d = (char) (s.charAt(p) - '0');
+            if (d > 9) {
+                break fast;
+            }
+            p++;
+            long sig = d;
+            int dotPos = -1;
+            if (d == 0 && p < lim && s.charAt(p) == '.') {
+                dotPos = p++;
+            }
+            if (d != 0 || dotPos >= 0) {
+                while (p < lim) {
+                    char ch = s.charAt(p);
+                    int dig = (char) (ch - '0');
+                    if (dig <= 9) {
+                        if (sig >= MAX_FAST_SIG) {
+                            break fast;
+                        }
+                        sig = sig * 10L + dig;
+                        p++;
+                    } else if (ch == '.' && dotPos < 0) {
+                        dotPos = p++;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            int fracDigits = 0;
+            if (dotPos >= 0) {
+                fracDigits = p - dotPos - 1;
+                if (fracDigits == 0 || fracDigits > 350) {
+                    break fast;
+                }
+            }
+            if (p < lim) {
+                char next = s.charAt(p);
+                if (!JsonNumbers.isTokenDelimiter(next)) {
+                    if ((next | 0x20) == 'e') {
+                        return JsonStringReaderOps.readFloatWithExpStr(this, p, neg, sig, fracDigits);
+                    }
+                    break fast;
+                }
+            }
+            float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
+            if (Float.isFinite(v)) {
+                this.pos = p;
+                finishValue();
+                return v;
+            }
+        }
+        return JsonStringReaderOps.readFloatStrSlow(this);
+    }
+
     private float readFloatWithExp(int p, boolean neg, long sig, int fracDigits) {
         byte[] b = this.buf;
         int lim = this.limit;
@@ -1235,6 +1725,10 @@ public final class JsonReader {
      * @return parsed double value
      */
     public double readDouble() {
+        return buf != null ? readDoubleUtf8() : readDoubleStr();
+    }
+
+    private double readDoubleUtf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1303,6 +1797,75 @@ public final class JsonReader {
         return readDoubleSlow();
     }
 
+    private double readDoubleStr() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        fast:
+        if (p < lim) {
+            boolean neg = false;
+            if (s.charAt(p) == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break fast;
+                }
+            }
+            int d = (char) (s.charAt(p) - '0');
+            if (d > 9) {
+                break fast;
+            }
+            p++;
+            long sig = d;
+            int dotPos = -1;
+            if (d == 0 && p < lim && s.charAt(p) == '.') {
+                dotPos = p++;
+            }
+            if (d != 0 || dotPos >= 0) {
+                while (p < lim) {
+                    char ch = s.charAt(p);
+                    int dig = (char) (ch - '0');
+                    if (dig <= 9) {
+                        if (sig >= MAX_FAST_SIG) {
+                            break fast;
+                        }
+                        sig = sig * 10L + dig;
+                        p++;
+                    } else if (ch == '.' && dotPos < 0) {
+                        dotPos = p++;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            int fracDigits = 0;
+            if (dotPos >= 0) {
+                fracDigits = p - dotPos - 1;
+                if (fracDigits == 0 || fracDigits > 350) {
+                    break fast;
+                }
+            }
+            if (p < lim) {
+                char next = s.charAt(p);
+                if (!JsonNumbers.isTokenDelimiter(next)) {
+                    if ((next | 0x20) == 'e') {
+                        return JsonStringReaderOps.readDoubleWithExpStr(this, p, neg, sig, fracDigits);
+                    }
+                    break fast;
+                }
+            }
+            double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
+            if (Double.isFinite(v)) {
+                this.pos = p;
+                finishValue();
+                return v;
+            }
+        }
+        return JsonStringReaderOps.readDoubleStrSlow(this);
+    }
+
     private double readDoubleWithExp(int p, boolean neg, long sig, int fracDigits) {
         byte[] b = this.buf;
         int lim = this.limit;
@@ -1368,6 +1931,10 @@ public final class JsonReader {
      * @return parsed boolean value
      */
     public boolean readBool() {
+        return buf != null ? readBoolUtf8() : readBoolStr();
+    }
+
+    private boolean readBoolUtf8() {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1389,12 +1956,39 @@ public final class JsonReader {
         return value;
     }
 
+    private boolean readBoolStr() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        if (pos >= limit) {
+            throw ProtoException.wireFormat(
+                "expected JSON boolean at byte " + JsonStringReaderOps.errByte(this, pos));
+        }
+        char c = str.charAt(pos);
+        boolean value;
+        if (c == 't') {
+            JsonStringReaderOps.skipTrueStr(this);
+            value = true;
+        } else if (c == 'f') {
+            JsonStringReaderOps.skipFalseStr(this);
+            value = false;
+        } else {
+            throw ProtoException.wireFormat(
+                "expected JSON boolean at byte " + JsonStringReaderOps.errByte(this, pos));
+        }
+        finishValue();
+        return value;
+    }
+
     /**
      * Reads a JSON string with strict RFC 8259 escape, surrogate-pair, and UTF-8 validation.
      *
      * @return decoded string
      */
     public String readString() {
+        if (buf == null) {
+            return readStringStr();
+        }
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1418,6 +2012,55 @@ public final class JsonReader {
         return readStringSlow(start, p);
     }
 
+    private String readStringStr() {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim || s.charAt(p) != '"') {
+            throw ProtoException.wireFormat(
+                "expected JSON string at byte " + JsonStringReaderOps.errByte(this, p));
+        }
+        int start = ++p;
+        if (start < lim && s.charAt(start) == '"') {
+            this.pos = start + 1;
+            finishValue();
+            return "";
+        }
+        int fastLim = (lim - start > 24) ? (start + 24) : lim;
+        while (p < fastLim) {
+            char c = s.charAt(p);
+            if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
+                p++;
+            } else if (c == '"') {
+                this.pos = p + 1;
+                finishValue();
+                return s.substring(start, p);
+            } else {
+                break;
+            }
+        }
+        if (p < lim) {
+            char c = s.charAt(p);
+            if (c == '"') {
+                this.pos = p + 1;
+                finishValue();
+                return s.substring(start, p);
+            }
+            if (c != '\\' && c >= 0x20) {
+                int end = s.indexOf('"', p);
+                if (end >= 0 && JsonStringReaderOps.validateChunkedStr(this, s, p, end)) {
+                    this.pos = end + 1;
+                    finishValue();
+                    return s.substring(start, end);
+                }
+            }
+        }
+        return JsonStringReaderOps.readStringStrSlow(this, start, p);
+    }
+
     /**
      * Reads a Base64-encoded JSON string (standard {@code +/} or URL-safe {@code -_} with optional
      * {@code '='} padding).
@@ -1425,6 +2068,9 @@ public final class JsonReader {
      * @return decoded bytes (shared empty array for {@code ""})
      */
     public byte[] readBytes() {
+        if (buf == null) {
+            return JsonStringReaderOps.readBytesStr(this);
+        }
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
@@ -1568,7 +2214,8 @@ public final class JsonReader {
             if (token >= MAX_ARRAY_SIZE) {
                 throw ProtoException.limitExceeded(
                     "Any @type ignore stack exceeds max capacity " + MAX_ARRAY_SIZE
-                        + " at byte " + byteOffset());
+                        + " at byte "
+                        + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
             }
             int newLen = ignoreAtTypeDepths.length << 1;
             if (newLen < 0 || newLen > MAX_ARRAY_SIZE) {
@@ -1609,14 +2256,14 @@ public final class JsonReader {
         }
     }
 
-    private byte topState() {
+    byte topState() {
         if (depth <= 16) {
             return (byte) ((stateBits >>> ((depth - 1) << 2)) & 0xFL);
         }
         return overflowStack[depth - 17];
     }
 
-    private void setTopState(byte state) {
+    void setTopState(byte state) {
         if (depth <= 16) {
             int shift = (depth - 1) << 2;
             stateBits = (stateBits & ~(0xFL << shift)) | ((long) state << shift);
@@ -1625,7 +2272,7 @@ public final class JsonReader {
         }
     }
 
-    private void ensureValuePosition() {
+    void ensureValuePosition() {
         if (depth == 0) {
             if (rootState != ROOT_BEFORE) {
                 throw new IllegalStateException("root JSON value already consumed");
@@ -1638,7 +2285,7 @@ public final class JsonReader {
         }
     }
 
-    private void finishValue() {
+    void finishValue() {
         if (depth == 0) {
             rootState = ROOT_AFTER;
             return;
@@ -1651,7 +2298,7 @@ public final class JsonReader {
         }
     }
 
-    private void pushContainer(byte state) {
+    void pushContainer(byte state) {
         if (depth < 16) {
             int shift = depth << 2;
             stateBits = (stateBits & ~(0xFL << shift)) | ((long) state << shift);
@@ -1666,7 +2313,8 @@ public final class JsonReader {
             if (idx >= cap) {
                 throw ProtoException.limitExceeded(
                     "JSON nesting depth exceeds max stack capacity " + (cap + 16)
-                        + " at byte " + byteOffset());
+                        + " at byte "
+                        + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
             }
             int newLen = overflowStack.length << 1;
             if (newLen < 0 || newLen > cap) {
@@ -1678,7 +2326,7 @@ public final class JsonReader {
         depth++;
     }
 
-    private void pushSkipOverflow(int idx, byte state) {
+    void pushSkipOverflow(int idx, byte state) {
         if (skipOverflowStack == null) {
             skipOverflowStack = new byte[Math.min(INITIAL_STACK_CAPACITY, maxDepth - 16)];
         } else if (idx == skipOverflowStack.length) {
@@ -1686,7 +2334,8 @@ public final class JsonReader {
             if (idx >= cap) {
                 throw ProtoException.limitExceeded(
                     "JSON nesting depth exceeds max stack capacity " + (cap + 16)
-                        + " at byte " + byteOffset());
+                        + " at byte "
+                        + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
             }
             int newLen = skipOverflowStack.length << 1;
             if (newLen < 0 || newLen > cap) {
@@ -1697,10 +2346,14 @@ public final class JsonReader {
         skipOverflowStack[idx] = state;
     }
 
-    private boolean isCurrentKeyAtType() {
-        return keyHash == AT_TYPE_HASH
-            && (keyEnd - keyStart) == 5
-            && Arrays.equals(keyBuf, keyStart, keyEnd, AT_TYPE_BYTES, 0, 5);
+    boolean isCurrentKeyAtType() {
+        if (keyHash != AT_TYPE_HASH || (keyEnd - keyStart) != 5) {
+            return false;
+        }
+        byte[] kb = this.keyBuf;
+        return kb != null
+            ? Arrays.equals(kb, keyStart, keyEnd, AT_TYPE_BYTES, 0, 5)
+            : str.regionMatches(keyStart, "@type", 0, 5);
     }
 
     private void skipWhitespace() {
@@ -1711,6 +2364,13 @@ public final class JsonReader {
                 p++;
             }
             pos = p;
+        }
+    }
+
+    private void skipWhitespaceStr() {
+        int p = pos;
+        if (p < limit && str.charAt(p) <= ' ') {
+            JsonStringReaderOps.skipWhitespaceStr(this);
         }
     }
 
@@ -1823,21 +2483,20 @@ public final class JsonReader {
                         "invalid escape sequence at byte " + (escStart - baseOffset));
                 }
             } else if (b < 0) {
-                int packed = utf8Trusted
-                    ? JsonStrings.decodeTrustedUtf8Char(buf, p)
-                    : JsonStrings.decodeUtf8Char(buf, p, limit, baseOffset);
-                p += packed >>> 24;
-                int cp = packed & 0x00FF_FFFF;
-                if (cp <= 0xFFFF) {
-                    ensureCharScratch(outLen, 1);
-                    out = this.charScratch;
-                    out[outLen++] = (char) cp;
-                } else {
-                    ensureCharScratch(outLen, 2);
-                    out = this.charScratch;
-                    out[outLen++] = Character.highSurrogate(cp);
-                    out[outLen++] = Character.lowSurrogate(cp);
-                }
+                ensureCharScratch(outLen, 2);
+                out = this.charScratch;
+                int maxOut = out.length - 2;
+                do {
+                    int packed = JsonStrings.decodeUtf8Char(buf, p, limit, baseOffset);
+                    p += packed >>> 24;
+                    int cp = packed & 0x00FF_FFFF;
+                    if (cp <= 0xFFFF) {
+                        out[outLen++] = (char) cp;
+                    } else {
+                        out[outLen++] = Character.highSurrogate(cp);
+                        out[outLen++] = Character.lowSurrogate(cp);
+                    }
+                } while (p < limit && buf[p] < 0 && outLen <= maxOut);
             } else {
                 throw ProtoException.wireFormat(
                     "unescaped control character in JSON string at byte " + (p - baseOffset));
@@ -1846,7 +2505,16 @@ public final class JsonReader {
         throw ProtoException.wireFormat("unterminated JSON string at byte " + (p - baseOffset));
     }
 
-    private void ensureCharScratch(int currentLen, int extra) {
+    char[] ensureCharScratchForValidation(int minLen) {
+        char[] cs = this.charScratch;
+        if (cs == null || cs.length < minLen) {
+            cs = new char[Math.max(256, minLen)];
+            this.charScratch = cs;
+        }
+        return cs;
+    }
+
+    void ensureCharScratch(int currentLen, int extra) {
         if (charScratch == null) {
             long minCap = Math.max(INITIAL_SCRATCH_CAPACITY, (long) currentLen + extra);
             if (minCap > MAX_ARRAY_SIZE) {
@@ -1867,6 +2535,34 @@ public final class JsonReader {
             newCap = MAX_ARRAY_SIZE;
         }
         charScratch = Arrays.copyOf(charScratch, (int) newCap);
+    }
+
+    void readFieldNameStr() {
+        String s = this.str;
+        int lim = this.limit;
+        int start = ++pos;
+        int p = start;
+        int h = JsonStrings.FNV1A_OFFSET_BASIS;
+        while (p < lim) {
+            char c = s.charAt(p);
+            if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
+                h ^= c;
+                h *= JsonStrings.FNV1A_PRIME;
+                p++;
+            } else if (c == '"') {
+                this.keyBuf = null;
+                this.keyStart = start;
+                this.keyEnd = p;
+                this.keyHash = h;
+                this.pos = p + 1;
+                return;
+            } else {
+                JsonStringReaderOps.readFieldNameStrSlow(this, start, p);
+                return;
+            }
+        }
+        throw ProtoException.wireFormat(
+            "unterminated JSON field name at byte " + JsonStringReaderOps.errByte(this, p));
     }
 
     private void readFieldNameToken() {
@@ -1916,9 +2612,7 @@ public final class JsonReader {
                 this.keyHash = JsonStrings.fnv1a32(scratch, 0, len);
                 return;
             } else if (b < 0) {
-                int next = utf8Trusted
-                    ? p + (JsonStrings.decodeTrustedUtf8Char(buf, p) >>> 24)
-                    : JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
+                int next = JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
                 for (int i = p; i < next; i++) {
                     h ^= (buf[i] & 0xFF);
                     h *= JsonStrings.FNV1A_PRIME;
@@ -1971,9 +2665,7 @@ public final class JsonReader {
                 return;
             }
             if (b < 0) {
-                p = utf8Trusted
-                    ? p + (JsonStrings.decodeTrustedUtf8Char(buf, p) >>> 24)
-                    : JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
+                p = JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
             } else {
                 throw ProtoException.wireFormat(
                     "unescaped control character in JSON string at byte " + (p - baseOffset));
@@ -2061,9 +2753,7 @@ public final class JsonReader {
                         "invalid escape sequence at byte " + (escStart - baseOffset));
                 }
             } else if (b < 0) {
-                int next = utf8Trusted
-                    ? p + (JsonStrings.decodeTrustedUtf8Char(buf, p) >>> 24)
-                    : JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
+                int next = JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
                 int seqLen = next - p;
                 ensureScratch(outLen, seqLen);
                 System.arraycopy(buf, p, scratch, outLen, seqLen);
@@ -2077,7 +2767,7 @@ public final class JsonReader {
         throw ProtoException.wireFormat("unterminated JSON string at byte " + (p - baseOffset));
     }
 
-    private void ensureScratch(int currentLen, int extra) {
+    void ensureScratch(int currentLen, int extra) {
         if (scratch == null) {
             long minCap = Math.max(INITIAL_SCRATCH_CAPACITY, (long) currentLen + extra);
             if (minCap > MAX_ARRAY_SIZE) {
@@ -2166,9 +2856,7 @@ public final class JsonReader {
                         "invalid escape sequence at byte " + (escStart - baseOffset));
                 }
             } else if (b < 0) {
-                p = utf8Trusted
-                    ? p + (JsonStrings.decodeTrustedUtf8Char(buf, p) >>> 24)
-                    : JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
+                p = JsonStrings.validateUtf8Char(buf, p, limit, baseOffset);
             } else {
                 throw ProtoException.wireFormat(
                     "unescaped control character in JSON string at byte " + (p - baseOffset));

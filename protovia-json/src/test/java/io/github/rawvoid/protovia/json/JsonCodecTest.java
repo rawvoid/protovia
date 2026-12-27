@@ -552,6 +552,8 @@ public class JsonCodecTest {
 
         Field bufField = JsonWriter.class.getDeclaredField("buf");
         bufField.setAccessible(true);
+        Field sizeHintField = JsonWriter.class.getDeclaredField("sizeHint");
+        sizeHintField.setAccessible(true);
 
         // Custom codec overriding estimateJsonSize receives exact value and passes clamped hint
         // across toJson, toUtf8Bytes, and write(OutputStream), both directly and via ConfiguredJsonCodec.
@@ -559,6 +561,7 @@ public class JsonCodecTest {
         AtomicInteger callCount = new AtomicInteger();
         AtomicReference<SampleItem> seenValue = new AtomicReference<>();
         AtomicInteger observedInitialBufLen = new AtomicInteger(-1);
+        AtomicInteger observedSizeHint = new AtomicInteger(-1);
         JsonCodec<SampleItem> hinted = new JsonCodec<>() {
             @Override
             public Class<SampleItem> type() {
@@ -576,6 +579,7 @@ public class JsonCodecTest {
             public void writeTo(JsonWriter writer, SampleItem value) {
                 try {
                     observedInitialBufLen.set(((byte[]) bufField.get(writer)).length);
+                    observedSizeHint.set(sizeHintField.getInt(writer));
                 } catch (IllegalAccessException e) {
                     throw new AssertionError(e);
                 }
@@ -608,36 +612,45 @@ public class JsonCodecTest {
                 callCount.set(0);
                 seenValue.set(null);
                 observedInitialBufLen.set(-1);
+                observedSizeHint.set(-1);
                 assertEquals(expectedJson, target.toJson(item));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
-                assertEquals(expectedHint, observedInitialBufLen.get());
+                // forString uses Small-Start (capped at 512) for the initial Latin-1 byte[] while retaining sizeHint.
+                assertEquals(Math.min(expectedHint, 512), observedInitialBufLen.get());
+                assertEquals(expectedHint, observedSizeHint.get());
 
                 callCount.set(0);
                 seenValue.set(null);
                 observedInitialBufLen.set(-1);
+                observedSizeHint.set(-1);
                 assertArrayEquals(expectedUtf8, target.toUtf8Bytes(item));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
                 assertEquals(expectedHint, observedInitialBufLen.get());
+                assertEquals(expectedHint, observedSizeHint.get());
 
                 callCount.set(0);
                 seenValue.set(null);
                 observedInitialBufLen.set(-1);
+                observedSizeHint.set(-1);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 target.write(out, item);
                 assertArrayEquals(expectedUtf8, out.toByteArray());
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
                 assertEquals(expectedHint, observedInitialBufLen.get());
+                assertEquals(expectedHint, observedSizeHint.get());
             }
 
             // Tight maxMessageSize caps the initial buffer below the clamped hint and enforces limits.
             int tightFittingLimit = expectedUtf8.length + 6;
             JsonCodec<SampleItem> tight = hinted.withOptions(JsonOptions.DEFAULT.withLimits(tightFittingLimit, 16));
             observedInitialBufLen.set(-1);
+            observedSizeHint.set(-1);
             assertEquals(expectedJson, tight.toJson(item));
-            assertEquals(Math.min(expectedHint, tightFittingLimit), observedInitialBufLen.get());
+            assertEquals(Math.min(Math.min(expectedHint, tightFittingLimit), 512), observedInitialBufLen.get());
+            assertEquals(Math.min(expectedHint, tightFittingLimit), observedSizeHint.get());
             assertArrayEquals(expectedUtf8, tight.toUtf8Bytes(item));
             ByteArrayOutputStream tightOut = new ByteArrayOutputStream();
             tight.write(tightOut, item);

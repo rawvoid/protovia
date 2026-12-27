@@ -1342,6 +1342,293 @@ class JsonWriterTest {
         return w.toJsonString();
     }
 
+    // ---- 7. Adaptive String-target writer (forString) parity, limits, and state atomicity ----
+
+    @Test
+    void forStringAdaptiveLatin1AndUtf16ParityAndPrettyPrint() throws Exception {
+        Field cbufField = JsonWriter.class.getDeclaredField("cbuf");
+        cbufField.setAccessible(true);
+
+        // Verify pure Latin-1 stays in byte[] mode and writeTo/toUtf8Bytes transcode faithfully.
+        JsonWriter latin1Only = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+        latin1Only.beginObject();
+        latin1Only.writeFieldName("café");
+        latin1Only.writeString("crème brûlée\u0001é");
+        latin1Only.endObject();
+        assertNull(cbufField.get(latin1Only), "Latin-1 must stay in byte[] mode");
+        assertEquals("{\"café\":\"crème brûlée\\u0001é\"}", latin1Only.toJsonString());
+        assertEquals(utf8(latin1Only.toJsonString()).length, latin1Only.size());
+        ByteArrayOutputStream latin1Out = new ByteArrayOutputStream();
+        latin1Only.writeTo(latin1Out);
+        assertArrayEquals(utf8(latin1Only.toJsonString()), latin1Out.toByteArray());
+
+        for (boolean pretty : new boolean[]{false, true}) {
+            JsonOptions opts = JsonOptions.builder().prettyPrint(pretty).build();
+            JsonWriter utf8W = JsonWriter.of(opts, 16);
+            JsonWriter strW = JsonWriter.forString(opts, 16);
+
+            for (JsonWriter w : new JsonWriter[]{utf8W, strW}) {
+                w.beginObject();
+                // Pure ASCII prefix
+                w.writeRawFieldName(utf8("\"ascii\":"));
+                w.writeString("hello-world-24chars-1234");
+                // Latin-1 via writeFieldName/writeString stays in byte[] before promotion
+                w.writeFieldName("café");
+                w.writeString("crème brûlée");
+                if (w == strW) {
+                    assertNull(cbufField.get(strW), "must stay Latin-1 before CJK");
+                }
+                // Promote to char[] via CJK + Emoji
+                w.writeFieldName("日本語");
+                if (w == strW) {
+                    assertNotNull(cbufField.get(strW), "must promote to char[] on CJK");
+                }
+                w.beginArray();
+                w.writeString("東京🗼🚀\n\t\"\\/\u0001");
+                // >= 24 chars plain, escaped, and chunk-straddling surrogate pair in char[] mode
+                w.writeString("日本語の長いプレーン文字列テスト0123456789😀");
+                w.writeString("a".repeat(30) + "中\n\"\\😀" + "b".repeat(10));
+                w.writeString("中".repeat(255) + "😀" + "\n");
+                w.writeInt32(Integer.MIN_VALUE);
+                w.writeUInt32(-1);
+                w.writeInt64(Long.MIN_VALUE);
+                w.writeUInt64(-1L);
+                w.writeFloat(Float.NaN);
+                w.writeFloat(Float.POSITIVE_INFINITY);
+                w.writeFloat(-3.25f);
+                w.writeDouble(Double.NEGATIVE_INFINITY);
+                w.writeDouble(1.2345678901234567e-120);
+                w.writeBool(true);
+                w.writeBool(false);
+                w.writeNull();
+                w.writeBytes(new byte[]{1, 2, 3, (byte) 0xFF});
+                w.writeBytes(ByteBuffer.wrap(new byte[]{4, 5, 6, 7}));
+                // Direct (non-heap) and read-only ByteBuffer in promoted char[] mode (tail 0, 1, 2)
+                for (int len : new int[]{0, 1, 2, 3, 4, 5, 6}) {
+                    ByteBuffer direct = ByteBuffer.allocateDirect(len);
+                    for (int k = 0; k < len; k++) {
+                        direct.put((byte) (k * 37 + 1));
+                    }
+                    direct.flip();
+                    w.writeBytes(direct);
+                    assertEquals(0, direct.position());
+                    assertEquals(len, direct.limit());
+                }
+                ByteBuffer ro = ByteBuffer.wrap(new byte[]{10, 20, 30, 40, 50}).asReadOnlyBuffer();
+                ro.position(1).limit(5);
+                w.writeBytes(ro);
+                assertEquals(1, ro.position());
+                assertEquals(5, ro.limit());
+                w.writeRawQuotedAscii(utf8("\"RAW_ENUM\""));
+                w.beginObject();
+                w.writeRawFieldName(utf8("\"中文键\":"));
+                w.writeInt32(42);
+                w.writeFieldNameInt32(-7);
+                w.writeInt32(1);
+                w.writeFieldNameUInt32(-1);
+                w.writeInt32(2);
+                w.writeFieldNameInt64(Long.MIN_VALUE);
+                w.writeInt32(3);
+                w.writeFieldNameUInt64(-1L);
+                w.writeInt32(4);
+                w.writeFieldNameBool(true);
+                w.writeBool(false);
+                w.endObject();
+                w.endArray();
+                w.endObject();
+            }
+
+            assertEquals(utf8W.toJsonString(), strW.toJsonString(), "toJsonString pretty=" + pretty);
+            assertArrayEquals(utf8W.toUtf8Bytes(), strW.toUtf8Bytes(), "toUtf8Bytes pretty=" + pretty);
+            assertEquals(utf8W.size(), strW.size(), "size pretty=" + pretty);
+            ByteArrayOutputStream outUtf8 = new ByteArrayOutputStream();
+            ByteArrayOutputStream outStr = new ByteArrayOutputStream();
+            utf8W.writeTo(outUtf8);
+            strW.writeTo(outStr);
+            assertArrayEquals(outUtf8.toByteArray(), outStr.toByteArray(), "writeTo pretty=" + pretty);
+        }
+    }
+
+    @Test
+    void forStringValidationAnySpiAndNoQuadraticLatin1Copies() throws Exception {
+        assertThrows(NullPointerException.class, () -> JsonWriter.forString(null, 64));
+        assertThrows(IllegalArgumentException.class, () -> JsonWriter.forString(JsonOptions.DEFAULT, -1));
+
+        // Any SPI in forString: Latin-1, promoting typeUrl, promoted char[], and ENCODE_ERROR on non-object
+        JsonWriter wAny = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+        wAny.beginArray();
+        wAny.beginAnyObject("type.googleapis.com/Café");
+        wAny.beginObject();
+        wAny.writeFieldName("a");
+        wAny.writeInt32(1);
+        wAny.endObject();
+        wAny.endAnyObject();
+        wAny.beginAnyObject("type.googleapis.com/日本語");
+        wAny.beginObject();
+        wAny.writeFieldName("b");
+        wAny.writeString("😀");
+        wAny.endObject();
+        wAny.endAnyObject();
+        wAny.endArray();
+        assertEquals(
+            "[{\"@type\":\"type.googleapis.com/Café\",\"a\":1},{\"@type\":\"type.googleapis.com/日本語\",\"b\":\"😀\"}]",
+            wAny.toJsonString());
+        assertUtf8Parity(wAny, "forString Any");
+
+        assertEncodeError(() -> {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+            w.beginAnyObject("type.googleapis.com/日本語");
+            w.writeInt32(1);
+        });
+
+        // Regression test (High #1): writing 12,000 Latin-1 strings when buf.length reaches latin1MaxPos
+        // must NOT trigger quadratic Arrays.copyOf shrinks; buf reference stays identical after growth.
+        Field bufField = JsonWriter.class.getDeclaredField("buf");
+        bufField.setAccessible(true);
+        JsonOptions tightOpts = JsonOptions.builder().limits(65_536, 16).build();
+        JsonWriter wBulk = JsonWriter.forString(tightOpts, 65_536);
+        wBulk.beginArray();
+        byte[] grownBuf = null;
+        for (int i = 0; i < 12_000; i++) {
+            wBulk.writeString("é");
+            if (i == 200) {
+                grownBuf = (byte[]) bufField.get(wBulk);
+            } else if (i > 200) {
+                assertSame(grownBuf, bufField.get(wBulk), "buf must not be reallocated on Latin-1 write " + i);
+            }
+        }
+        wBulk.endArray();
+        assertEquals(1 + 12_000 * 5, wBulk.size()); // '[' + 12000 * ('"' + 2B + '"' + ','/']')
+        assertUtf8Parity(wBulk, "bulk Latin-1");
+    }
+
+    @Test
+    void forStringSmallStartZeroAndMaxCapacity() {
+        JsonWriter w0 = JsonWriter.forString(JsonOptions.DEFAULT, 0);
+        w0.beginArray();
+        w0.writeString("abc");
+        w0.writeString("日本語😀");
+        w0.endArray();
+        assertEquals("[\"abc\",\"日本語😀\"]", w0.toJsonString());
+        assertEquals(utf8(w0.toJsonString()).length, w0.size());
+
+        JsonWriter wBig = JsonWriter.forString(JsonOptions.DEFAULT, Integer.MAX_VALUE);
+        wBig.writeString("a".repeat(600) + "中");
+        assertEquals("\"" + "a".repeat(600) + "中\"", wBig.toJsonString());
+        assertEquals(605, wBig.size());
+    }
+
+    @Test
+    void forStringTightUtf8LimitsLatin1AndPromotedCharModes() {
+        // 1. Latin-1 mode: "é" is 2 UTF-8 bytes but 1 byte in Latin-1 buf; latin1MaxPos must track exact UTF-8 bytes!
+        // ["é",12345] -> 1 + 4 + 1 + 5 + 1 = 12 UTF-8 bytes
+        String expectedLatin1 = "[\"é\",12345]";
+        int exactLatin1 = utf8(expectedLatin1).length;
+        JsonWriter okL1 = JsonWriter.forString(JsonOptions.builder().limits(exactLatin1, 10).build(), 64);
+        okL1.beginArray();
+        okL1.writeString("é");
+        assertEquals(5, okL1.size()); // ["é" = 1 + 1 + 2 + 1
+        okL1.writeInt32(12345);
+        okL1.endArray();
+        assertEquals(expectedLatin1, okL1.toJsonString());
+        assertEquals(exactLatin1, okL1.size());
+        assertUtf8Parity(okL1, "latin1 exact");
+
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.forString(JsonOptions.builder().limits(exactLatin1 - 1, 10).build(), 64);
+            w.beginArray();
+            w.writeString("é");
+            w.writeInt32(12345);
+            w.endArray();
+        });
+
+        // Latin-1 prefix followed by every scalar/container/raw writer at exact and exact-1 UTF-8 limits
+        assertForStringExactLimit("[\"é\",true]", w -> { w.beginArray(); w.writeString("é"); w.writeBool(true); w.endArray(); });
+        assertForStringExactLimit("[\"é\",null]", w -> { w.beginArray(); w.writeString("é"); w.writeNull(); w.endArray(); });
+        assertForStringExactLimit("[\"é\",1.5]", w -> { w.beginArray(); w.writeString("é"); w.writeDouble(1.5); w.endArray(); });
+        assertForStringExactLimit("[\"é\",\"AQID\"]", w -> { w.beginArray(); w.writeString("é"); w.writeBytes(new byte[]{1, 2, 3}); w.endArray(); });
+        assertForStringExactLimit("[\"é\",\"ENUM\"]", w -> { w.beginArray(); w.writeString("é"); w.writeRawQuotedAscii(utf8("\"ENUM\"")); w.endArray(); });
+
+        // 2. Promoted char[] mode (CJK + Emoji) at tight UTF-8 limits (forcing exit from safeCharLimit = max/3)
+        assertForStringExactLimit("[\"中\",12345]", w -> { w.beginArray(); w.writeString("中"); w.writeInt32(12345); w.endArray(); });
+        assertForStringExactLimit("[\"😀\",true]", w -> { w.beginArray(); w.writeString("😀"); w.writeBool(true); w.endArray(); });
+        assertForStringExactLimit("[\"中\",null]", w -> { w.beginArray(); w.writeString("中"); w.writeNull(); w.endArray(); });
+        assertForStringExactLimit("[\"中\",3.5]", w -> { w.beginArray(); w.writeString("中"); w.writeFloat(3.5f); w.endArray(); });
+        assertForStringExactLimit("[\"中\",\"-9223372036854775808\"]", w -> { w.beginArray(); w.writeString("中"); w.writeInt64(Long.MIN_VALUE); w.endArray(); });
+        assertForStringExactLimit("[\"中\",\"AQID\"]", w -> { w.beginArray(); w.writeString("中"); w.writeBytes(new byte[]{1, 2, 3}); w.endArray(); });
+        assertForStringExactLimit("[\"中\",\"ENUM\"]", w -> { w.beginArray(); w.writeString("中"); w.writeRawQuotedAscii(utf8("\"ENUM\"")); w.endArray(); });
+        assertForStringExactLimit("{\"中\":\"\\u0001\"}", w -> { w.beginObject(); w.writeFieldName("中"); w.writeString("\u0001"); w.endObject(); });
+        // Mid-string Latin-1 -> char[] promotion in both chunk and exact per-char loops
+        assertForStringExactLimit("[\"éé中\"]", w -> { w.beginArray(); w.writeString("éé中"); w.endArray(); });
+        assertForStringExactLimit("[\"é\\u0001é\"]", w -> { w.beginArray(); w.writeString("é\u0001é"); w.endArray(); });
+        assertForStringExactLimit("[\"é\",\"éaa中\"]", w -> { w.beginArray(); w.writeString("é"); w.writeString("éaa中"); w.endArray(); });
+        // Regression test: control escape \u0001 triggers `i--; break fastChunk;` inside writeQuotedStringSlowChar.
+        // maxMessageSize = 54 => safeCharLimit = 18; after `["中",` pos=5, `"\"\"\"\"\u0001"` has len=5, charBudget=12 <= 18-6
+        // so it enters fastChunk, writes four `\"` (dp=14), then hits `6 > 18 - 14` -> `i--; break fastChunk;`.
+        JsonWriter wFastBreak = JsonWriter.forString(JsonOptions.builder().limits(54, 10).build(), 64);
+        wFastBreak.beginArray();
+        wFastBreak.writeString("中");
+        wFastBreak.writeString("\"\"\"\"\u0001");
+        wFastBreak.endArray();
+        assertEquals("[\"中\",\"\\\"\\\"\\\"\\\"\\u0001\"]", wFastBreak.toJsonString());
+        assertUtf8Parity(wFastBreak, "fastChunk esc=='u' break");
+        assertForStringExactLimit("{\"中文\":\"😀\"}", w -> { w.beginObject(); w.writeRawFieldName(utf8("\"中文\":")); w.writeString("😀"); w.endObject(); });
+    }
+
+    @Test
+    void forStringEncodeErrorPreservesWriterStateAtomicity() throws Exception {
+        Field stateBitsField = JsonWriter.class.getDeclaredField("stateBits");
+        stateBitsField.setAccessible(true);
+
+        // In Latin-1 mode: ENCODE_ERROR does not transition container stateBits.
+        JsonWriter w1 = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+        w1.beginObject();
+        long s1 = (long) stateBitsField.get(w1);
+        assertEncodeError(() -> w1.writeFieldName("bad\uD800"));
+        assertEquals(s1, (long) stateBitsField.get(w1));
+        w1.writeFieldName("ok");
+        long s2 = (long) stateBitsField.get(w1);
+        assertEncodeError(() -> w1.writeString("bad\uDC00"));
+        assertEquals(s2, (long) stateBitsField.get(w1));
+        assertThrows(IllegalStateException.class, w1::endObject);
+
+        // In promoted char[] mode: ENCODE_ERROR does not transition container stateBits.
+        JsonWriter w2 = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+        w2.beginObject();
+        w2.writeFieldName("中");
+        w2.writeString("文");
+        long s3 = (long) stateBitsField.get(w2);
+        assertEncodeError(() -> w2.writeFieldName("bad\uD800"));
+        assertEquals(s3, (long) stateBitsField.get(w2));
+        w2.writeFieldName("ok");
+        long s4 = (long) stateBitsField.get(w2);
+        assertEncodeError(() -> w2.writeString("bad\uD83D"));
+        assertEquals(s4, (long) stateBitsField.get(w2));
+        assertThrows(IllegalStateException.class, w2::endObject);
+
+        // Array empty & non-empty in promoted char[] mode
+        JsonWriter wa = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+        wa.beginArray();
+        wa.writeString("中");
+        long sa = (long) stateBitsField.get(wa);
+        assertEncodeError(() -> wa.writeString("bad\uD83D"));
+        assertEquals(sa, (long) stateBitsField.get(wa));
+    }
+
+    private static void assertForStringExactLimit(String expected, java.util.function.Consumer<JsonWriter> writeAction) {
+        int exact = utf8(expected).length;
+        JsonWriter ok = JsonWriter.forString(JsonOptions.builder().limits(exact, 10).build(), 64);
+        writeAction.accept(ok);
+        assertEquals(expected, ok.toJsonString(), "exact=" + exact + " for " + expected);
+        assertEquals(exact, ok.size(), "size for " + expected);
+        assertUtf8Parity(ok, expected);
+
+        assertLimitExceeded(() -> {
+            JsonWriter tooSmall = JsonWriter.forString(JsonOptions.builder().limits(exact - 1, 10).build(), 64);
+            writeAction.accept(tooSmall);
+        });
+    }
+
     private static void assertUtf8Parity(JsonWriter writer, String label) {
         assertEquals(
             new String(writer.toUtf8Bytes(), StandardCharsets.UTF_8),
