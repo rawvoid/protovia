@@ -1,0 +1,216 @@
+syntax = "proto3";
+
+package bench.synthetic;
+
+option java_package = "io.github.rawvoid.protovia.bench.official.synthetic";
+option java_multiple_files = true;
+
+message RuleBlockA {
+  string fieldA1 = 1;
+  string fieldA2 = 2;
+  string fieldA3 = 3;
+  string fieldA4 = 4;
+  string fieldA5 = 5;
+  string fieldA6 = 6;
+  string fieldA7 = 7;
+}
+
+message RuleBlockB {
+  string fieldB1 = 1;
+  string fieldB2 = 2;
+}
+
+message RuleBlockC {
+  string fieldC1 = 1;
+  string fieldC2 = 2;
+}
+
+message RuleBlockD {
+  string fieldD1 = 1;
+  string fieldD2 = 2;
+}
+
+message PolicyGroup {
+  RuleBlockA blockA = 1;
+  RuleBlockB blockB = 2;
+  RuleBlockC blockC = 3;
+  RuleBlockD blockD = 4;
+  string note = 5;
+}
+
+message SegmentNode {
+  string nodeCode = 1;
+  string codeA = 2;
+  string dateA = 3;
+  string refNo = 4;
+  string timeA = 5;
+  string slotA = 6;
+  string codeB = 7;
+  string dateB = 8;
+  string timeB = 9;
+  string slotB = 10;
+  string grade = 11;
+  string tier = 12;
+  string kind = 13;
+  bool shared = 14;
+  int32 spanA = 15;
+  int32 spanB = 16;
+  string extra = 17;
+  string altCode = 18;
+  string altRef = 19;
+  int32 seqNo = 20;
+}
+
+message CatalogEntry {
+  int32 groupId = 1;
+  string labelText = 2;
+  string codeA = 3;
+  string codeB = 4;
+  string codeC = 5;
+  int32 countA = 6;
+  string unitCode = 7;
+  double amount01 = 8;
+  double amount02 = 9;
+  double amount03 = 10;
+  double amount04 = 11;
+  double amount05 = 12;
+  double amount06 = 13;
+  double amount07 = 14;
+  double amount08 = 15;
+  double amount09 = 16;
+  double amount10 = 17;
+  double amount11 = 18;
+  double amount12 = 19;
+  string modeFlag = 20;
+  bool verified = 21;
+  string tierCode = 22;
+  string payload = 23;
+  string stamp = 24;
+  string channel = 25;
+  string tagCode = 26;
+  string policyCode = 27;
+  int32 batchSize = 28;
+  string recordedAt = 29;
+  string stateA = 30;
+  string stateB = 31;
+  string note0 = 32;
+  string note1 = 33;
+  string note2 = 34;
+  repeated SegmentNode segments = 35;
+  PolicyGroup policy = 36;
+}
+
+message CatalogEnvelope {
+  string tenantCode = 1;
+  int32 groupId = 2;
+  string lookupKey = 3;
+  string stamp = 4;
+  string channel = 5;
+  int32 batchSize = 6;
+  string tagCode = 7;
+  repeated CatalogEntry entries = 8;
+}
+
+enum MetricState {
+  METRIC_STATE_UNKNOWN = 0;
+  METRIC_STATE_OK = 1;
+  METRIC_STATE_WARN = 2;
+  METRIC_STATE_ERROR = 3;
+}
+
+message MetricRecord {
+  int32 seq = 1;
+  int32 nodeCode = 2;
+  float valueF32 = 3;
+  float ratioF32 = 4;
+  float deltaF32 = 5;
+  double p50 = 6;
+  double p95 = 7;
+  double p99 = 8;
+  double mean = 9;
+  bool active = 10;
+  string timestamp = 11;
+  MetricState state = 12;
+  map<string, double> gauges = 13;
+}
+
+message MetricBatch {
+  string batchId = 1;
+  string cluster = 2;
+  repeated MetricRecord records = 3;
+}
+
+message DocumentPayload {
+  string str01 = 1;
+  string str02 = 2;
+  string str03 = 3;
+  string str04 = 4;
+  string str05 = 5;
+  string str06 = 6;
+  string str07 = 7;
+  string str08 = 8;
+  string str09 = 9;
+  string str10 = 10;
+  string str11 = 11;
+  string str12 = 12;
+  string str13 = 13;
+  string str14 = 14;
+  string str15 = 15;
+  string str16 = 16;
+  int32 int01 = 17;
+  int32 int02 = 18;
+  int32 int03 = 19;
+  int32 int04 = 20;
+  int32 int05 = 21;
+  int32 int06 = 22;
+  int32 int07 = 23;
+  int32 int08 = 24;
+  double dbl01 = 25;
+  double dbl02 = 26;
+  double dbl03 = 27;
+  double dbl04 = 28;
+  double dbl05 = 29;
+  double dbl06 = 30;
+  double dbl07 = 31;
+  double dbl08 = 32;
+  bool flag01 = 33;
+  bool flag02 = 34;
+  bool flag03 = 35;
+  bool flag04 = 36;
+  map<string, string> map01 = 37;
+  map<string, string> map02 = 38;
+  map<string, string> map03 = 39;
+  map<string, string> map04 = 40;
+}
+
+message FeedCard {
+  int32 id = 1;
+  string author = 2;
+  string locale = 3;
+  string title = 4;
+  string body = 5;
+  double score = 6;
+  bool pinned = 7;
+  repeated string tags = 8;
+}
+
+message FeedPage {
+  string pageId = 1;
+  string cursor = 2;
+  repeated FeedCard cards = 3;
+}
+
+message NumericPayload {
+  int64 id = 1;
+  uint64 timestampMs = 2;
+  sint64 delta = 3;
+  fixed64 hash = 4;
+  sfixed32 checksum = 5;
+  bool active = 6;
+  bool verified = 7;
+  bytes payload = 8;
+  repeated int32 intSeries = 9;
+  repeated int64 longSeries = 10;
+  repeated double doubleSeries = 11;
+  string label = 12;
+}
