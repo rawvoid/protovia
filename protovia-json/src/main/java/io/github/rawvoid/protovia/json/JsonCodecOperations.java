@@ -48,10 +48,15 @@ final class JsonCodecOperations {
         return JsonWriter.of(options, hint);
     }
 
+    private static <T> JsonWriter newStringWriter(JsonCodec<T> raw, JsonOptions options, T value) {
+        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 262_144);
+        return JsonWriter.forString(options, hint);
+    }
+
     static <T> String toJson(JsonCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
         JsonCodec<T> raw = unwrap(codec);
-        JsonWriter writer = newWriter(raw, codec.options(), value);
+        JsonWriter writer = newStringWriter(raw, codec.options(), value);
         raw.writeTo(writer, value);
         return writer.toJsonString();
     }

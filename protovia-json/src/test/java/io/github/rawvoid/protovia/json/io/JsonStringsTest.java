@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.json.JsonOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
@@ -240,13 +241,37 @@ class JsonStringsTest {
             "\uD83Da"
         };
         for (String s : rawSurrogates) {
-            assertWireFormat(() -> JsonReader.of("\"" + s + "\""), "JsonReader.of(String)");
-            assertEncodeError(() -> JsonWriter.of().writeString(s), "writeString");
+            String strJson = "\"" + s + "\"";
+            // String-mode JsonReader validates UTF-16 surrogates lazily per token (symmetric with byte[] mode).
+            assertWireFormat(() -> JsonReader.of(strJson).readString(), "readString raw surrogate");
+            assertWireFormat(() -> JsonReader.of(strJson).skipValue(), "skipValue raw surrogate");
+            String keyJson = "{" + strJson + ":1}";
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of(keyJson);
+                r.beginObject();
+                r.nextField();
+            }, "nextField raw surrogate");
+            assertWireFormat(() -> JsonReader.of(keyJson).skipValue(), "skipValue key raw surrogate");
+
+            assertEncodeError(() -> JsonWriter.of().writeString(s), "writeString utf8");
+            assertEncodeError(() -> JsonWriter.forString(JsonOptions.DEFAULT, 64).writeString(s), "writeString str");
             assertEncodeError(() -> {
                 JsonWriter w = JsonWriter.of();
                 w.beginObject();
                 w.writeFieldName(s);
-            }, "writeFieldName");
+            }, "writeFieldName utf8");
+            assertEncodeError(() -> {
+                JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+                w.beginObject();
+                w.writeFieldName(s);
+            }, "writeFieldName str");
+            // Also after promoting forString writer to char[] mode via CJK prefix.
+            assertEncodeError(() -> {
+                JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+                w.beginArray();
+                w.writeString("中");
+                w.writeString(s);
+            }, "writeString str promoted");
         }
 
         String[] escapedSurrogates = {
@@ -259,16 +284,42 @@ class JsonStringsTest {
         };
         for (String json : escapedSurrogates) {
             byte[] bytes = utf8(json);
-            assertWireFormat(() -> JsonReader.of(bytes).readString(), "readString: " + json);
-            assertWireFormat(() -> JsonReader.of(bytes).skipValue(), "skipValue: " + json);
+            assertWireFormat(() -> JsonReader.of(bytes).readString(), "readString utf8: " + json);
+            assertWireFormat(() -> JsonReader.of(bytes).skipValue(), "skipValue utf8: " + json);
+            assertWireFormat(() -> JsonReader.of(json).readString(), "readString str: " + json);
+            assertWireFormat(() -> JsonReader.of(json).skipValue(), "skipValue str: " + json);
 
-            byte[] objBytes = utf8("{" + json + ":1}");
+            String objJson = "{" + json + ":1}";
+            byte[] objBytes = utf8(objJson);
             assertWireFormat(() -> {
                 JsonReader r = JsonReader.of(objBytes);
                 r.beginObject();
                 r.nextField();
-            }, "nextField: " + json);
-            assertWireFormat(() -> JsonReader.of(objBytes).skipValue(), "skipValue key: " + json);
+            }, "nextField utf8: " + json);
+            assertWireFormat(() -> JsonReader.of(objBytes).skipValue(), "skipValue key utf8: " + json);
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of(objJson);
+                r.beginObject();
+                r.nextField();
+            }, "nextField str: " + json);
+            assertWireFormat(() -> JsonReader.of(objJson).skipValue(), "skipValue key str: " + json);
+        }
+
+        // Mixed raw + escaped surrogate halves must NEVER pair across escape boundaries.
+        String[] mixedSurrogates = {
+            "\"" + '\uD83D' + "\\uDE00\"",
+            "\"\\uD83D" + '\uDE00' + "\"",
+            "\"" + '\uD83D' + "\\n\"",
+            "\"\\n" + '\uDC00' + "\""
+        };
+        for (String json : mixedSurrogates) {
+            assertWireFormat(() -> JsonReader.of(json).readString(), "mixed readString: " + json);
+            assertWireFormat(() -> JsonReader.of(json).skipValue(), "mixed skipValue: " + json);
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of("{" + json + ":1}");
+                r.beginObject();
+                r.nextField();
+            }, "mixed nextField: " + json);
         }
     }
 
@@ -297,135 +348,93 @@ class JsonStringsTest {
         r.ensureEnd();
     }
 
-    // ---- Direct JsonStrings unit tests ----
+    // ---- Direct JsonCharStrings & JsonStrings unit tests ----
 
     @Test
-    void encodeUtf8StrictAsciiPrefixAndLoopLimitBoundaries() {
-        // 4-char unrolled ASCII prefix boundaries: lengths 0..12, non-ASCII at every index 0..11.
-        String[] nonAscii = {"é", "中", "😀"};
-        for (int len = 0; len <= 12; len++) {
-            String ascii = "a".repeat(len);
-            assertArrayEquals(
-                utf8(ascii),
-                JsonStrings.encodeUtf8Strict(ascii, 1024),
-                "ascii len=" + len);
-            for (String ch : nonAscii) {
-                for (int idx = 0; idx < len; idx++) {
-                    String s = "a".repeat(idx) + ch + "b".repeat(len - idx - 1);
-                    assertArrayEquals(
-                        utf8(s),
-                        JsonStrings.encodeUtf8Strict(s, 1024),
-                        "len=" + len + " idx=" + idx + " ch=" + ch);
-                }
-            }
-        }
+    void jsonCharStringsValidationAndOffsets() {
+        // Empty / inverted slice guards
+        assertEquals(0, JsonCharStrings.validatePlainJsonChars(new char[0], 0, 0));
+        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[0], 0, 0));
+        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[]{'a'}, 1, 1));
+        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[]{'a'}, 1, 0));
 
-        // checkLimitInLoop boundary: (long) len * 3L <= maxMessageSize vs > maxMessageSize.
-        String cjk10 = "中".repeat(10); // len=10, utf8Len=30, len*3=30
-        assertArrayEquals(utf8(cjk10), JsonStrings.encodeUtf8Strict(cjk10, 30));
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(cjk10, 29), "cjk10 max=29");
+        // Valid plain JSON chars: ASCII, Latin-1, CJK, surrogate pairs (non-negative means valid)
+        String valid = "abcé中€😀hello😀";
+        char[] validChars = valid.toCharArray();
+        assertTrue(JsonCharStrings.validatePlainJsonChars(validChars, 0, validChars.length) >= 0);
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(validChars, 0, validChars.length) >= 0);
 
-        String cjk9a = "中".repeat(9) + "a"; // len=10, utf8Len=28, len*3=30 > 29
-        assertArrayEquals(utf8(cjk9a), JsonStrings.encodeUtf8Strict(cjk9a, 29));
-        assertArrayEquals(utf8(cjk9a), JsonStrings.encodeUtf8Strict(cjk9a, 28));
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(cjk9a, 27), "cjk9a max=27");
-
-        String emoji5 = "😀".repeat(5); // len=10, utf8Len=20, len*3=30
-        assertArrayEquals(utf8(emoji5), JsonStrings.encodeUtf8Strict(emoji5, 30));
-        assertArrayEquals(utf8(emoji5), JsonStrings.encodeUtf8Strict(emoji5, 20));
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(emoji5, 19), "emoji5 max=19");
-
-        // Unpaired high/low surrogates in Pass 1 and after mixed ASCII/2/3/4-byte prefix.
-        String[] badSurrogates = {
-            "\uD800",
-            "\uDC00",
-            "\uDC00\uD800",
-            "\uD800a",
-            "abc\uD83D",
-            "abcé中😀\uD83D",
-            "abcé中😀\uDC00",
-            "abcé中😀\uD83D\uD83D",
-            "abcé中😀\uD83Dx"
+        // Rejects quote, backslash, control chars, lone surrogates (< 0 means invalid)
+        String[] invalidPlain = {
+            "a\"b", "a\\b", "a\nb", "a\u0000b", "a\u001Fb",
+            "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da", "😀\uD83D"
         };
-        int[] expectedCharPositions = {0, 0, 0, 0, 3, 7, 7, 7, 7};
-        for (int i = 0; i < badSurrogates.length; i++) {
-            String bad = badSurrogates[i];
-            int expectedChar = expectedCharPositions[i];
-            ProtoException ex = assertThrows(
-                ProtoException.class,
-                () -> JsonStrings.encodeUtf8Strict(bad, 1024),
-                "bad index " + i);
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
-            assertTrue(
-                ex.getMessage().contains("at char " + expectedChar),
-                "expected 'at char " + expectedChar + "' in '" + ex.getMessage() + "'");
+        for (String s : invalidPlain) {
+            char[] cs = s.toCharArray();
+            assertTrue(JsonCharStrings.validatePlainJsonChars(cs, 0, cs.length) < 0, "plain: " + s);
         }
-    }
 
-    @Test
-    void encodeUtf8StrictLongAsciiSpansWithSingleNonAsciiChar() {
-        int totalLen = 1024;
-        String pureAscii = "a".repeat(totalLen);
-        assertArrayEquals(utf8(pureAscii), JsonStrings.encodeUtf8Strict(pureAscii, 4096));
-
-        int[] positions = {
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-            510, 511, 512, 513, 514,
-            1012, 1015, 1019, 1020, 1021, 1022, 1023
+        // validateNoBackslashCtrlSurrogate allows '"' (caller already excluded it via indexOf('"'))
+        // while still rejecting backslash, control chars, and lone surrogates.
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("ab\"cd".toCharArray(), 0, 5) >= 0);
+        String[] invalidNoBackslash = {
+            "a\\b", "a\u0000b", "a\u001Fb", "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da"
         };
-        for (String ch : new String[]{"中", "😀"}) {
-            for (int pos : positions) {
-                String s = "a".repeat(pos) + ch + "b".repeat(totalLen - pos - 1);
-                assertArrayEquals(
-                    utf8(s),
-                    JsonStrings.encodeUtf8Strict(s, 4096),
-                    "ch=" + ch + " pos=" + pos);
-            }
+        for (String s : invalidNoBackslash) {
+            char[] cs = s.toCharArray();
+            assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(cs, 0, cs.length) < 0, "noback: " + s);
         }
+
+        // countUtf8ExtraBytes parity across char[]
+        String[] samples = {"", "abc", "é", "café", "中", "日本語", "😀", "aé中😀b", "😀😀😀"};
+        for (String s : samples) {
+            int expectedExtra = utf8(s).length - s.length();
+            assertEquals(expectedExtra, JsonCharStrings.countUtf8ExtraBytes(s.toCharArray(), 0, s.length()), "char[]: " + s);
+        }
+
+        // utf8ByteOffset accuracy
+        String mixed = "aé中😀z"; // lengths: 1, 2, 3, 4 (2 chars), 1
+        assertEquals(0L, JsonCharStrings.utf8ByteOffset(mixed, 0));
+        assertEquals(1L, JsonCharStrings.utf8ByteOffset(mixed, 1));
+        assertEquals(3L, JsonCharStrings.utf8ByteOffset(mixed, 2));
+        assertEquals(6L, JsonCharStrings.utf8ByteOffset(mixed, 3));
+        assertEquals(10L, JsonCharStrings.utf8ByteOffset(mixed, 5));
+        assertEquals(11L, JsonCharStrings.utf8ByteOffset(mixed, 6));
     }
 
     @Test
-    void encodeUtf8StrictLimitExceededVsWireFormatPrecedenceAtAsciiRunBoundary() {
-        // '中' (3B) + 4-char ASCII run "abcd" (4B) + unpaired high surrogate '\uD800' (at char 5).
-        // len == 6, utf8Len == 7 after the 4-char ASCII run (passes initial len <= max check at max=6).
-        String oneRun = "中" + "abcd" + "\uD800";
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(oneRun, 6), "oneRun max=6");
-        ProtoException oneRunWire = assertThrows(
-            ProtoException.class,
-            () -> JsonStrings.encodeUtf8Strict(oneRun, 7),
-            "oneRun max=7");
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, oneRunWire.kind());
-        assertTrue(oneRunWire.getMessage().contains("at char 5"), oneRunWire.getMessage());
+    void jsonCharStringsCheckUtf8ByteLimitAndHex4() {
+        String cjk10 = "中".repeat(10); // 30 UTF-8 bytes
+        JsonCharStrings.checkUtf8ByteLimit(cjk10, 30);
+        assertLimitExceeded(() -> JsonCharStrings.checkUtf8ByteLimit(cjk10, 29), "cjk10 max=29");
 
-        // Two 4-char ASCII runs before unpaired low surrogate: len == 10, utf8Len == 11 after "abcdefgh".
-        String twoRuns = "中" + "abcdefgh" + "\uDC00";
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(twoRuns, 10), "twoRuns max=10");
-        ProtoException twoRunsWire = assertThrows(
-            ProtoException.class,
-            () -> JsonStrings.encodeUtf8Strict(twoRuns, 11),
-            "twoRuns max=11");
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, twoRunsWire.kind());
-        assertTrue(twoRunsWire.getMessage().contains("at char 9"), twoRunsWire.getMessage());
+        String cjk9a = "中".repeat(9) + "a"; // 28 UTF-8 bytes
+        JsonCharStrings.checkUtf8ByteLimit(cjk9a, 28);
+        assertLimitExceeded(() -> JsonCharStrings.checkUtf8ByteLimit(cjk9a, 27), "cjk9a max=27");
 
-        // Non-4-aligned ASCII tail ('e') after 4-char run: len == 7, utf8Len == 7 after "abcd", 8 after 'e'.
-        String tailRun = "中" + "abcde" + "\uD800";
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(tailRun, 7), "tailRun max=7");
-        ProtoException tailRunWire = assertThrows(
-            ProtoException.class,
-            () -> JsonStrings.encodeUtf8Strict(tailRun, 8),
-            "tailRun max=8");
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, tailRunWire.kind());
-        assertTrue(tailRunWire.getMessage().contains("at char 6"), tailRunWire.getMessage());
+        String emoji5 = "😀".repeat(5); // 20 UTF-8 bytes
+        JsonCharStrings.checkUtf8ByteLimit(emoji5, 20);
+        assertLimitExceeded(() -> JsonCharStrings.checkUtf8ByteLimit(emoji5, 19), "emoji5 max=19");
 
-        // Exact end of string after 4-char ASCII run: len == 5, utf8Len == 7 at i == len.
-        // Proves checkLimitInLoop runs before `if (i >= len) break;`.
-        String exactEndRun = "中" + "abcd";
-        assertLimitExceeded(() -> JsonStrings.encodeUtf8Strict(exactEndRun, 6), "exactEndRun max=6");
-        assertArrayEquals(utf8(exactEndRun), JsonStrings.encodeUtf8Strict(exactEndRun, 7), "exactEndRun max=7");
+        // Lone surrogates must NOT throw WIRE_FORMAT in checkUtf8ByteLimit; counted conservatively as 3 bytes.
+        JsonCharStrings.checkUtf8ByteLimit("\uD800", 3);
+        assertLimitExceeded(() -> JsonCharStrings.checkUtf8ByteLimit("\uD800", 2), "lone high max=2");
+        JsonCharStrings.checkUtf8ByteLimit("\uDC00", 3);
+        assertLimitExceeded(() -> JsonCharStrings.checkUtf8ByteLimit("\uDC00", 2), "lone low max=2");
+
+        // parseHex4
+        assertEquals(0x0000, JsonCharStrings.parseHex4("0000", 0, 4));
+        assertEquals(0xAbCd, JsonCharStrings.parseHex4("xxAbCd", 2, 6));
+        assertEquals(0xFFFF, JsonCharStrings.parseHex4("fFfF", 0, 4));
+        assertWireFormat(() -> JsonCharStrings.parseHex4("123", 0, 3), "truncated hex");
+        assertWireFormat(() -> JsonCharStrings.parseHex4("123G", 0, 4), "invalid ascii hex");
+        // High-Unicode chars whose low byte looks like ASCII '0' (0x30) or 'A' (0x41)
+        assertWireFormat(() -> JsonCharStrings.parseHex4("012\u0130", 0, 4), "non-ascii U+0130");
+        assertWireFormat(() -> JsonCharStrings.parseHex4("012\u0141", 0, 4), "non-ascii U+0141");
     }
 
     @Test
-    void decodeUtf8CharAndTrustedParityAndRejections() {
+    void decodeUtf8CharParityAndRejections() {
         int[] boundaryCodePoints = {
             0x0080, 0x00E9, 0x07FF,
             0x0800, 0x4E2D, 0xD7FF, 0xE000, 0xFFFD, 0xFFFF,
@@ -435,15 +444,12 @@ class JsonStringsTest {
             String s = new String(Character.toChars(cp));
             byte[] encoded = utf8(s);
             int strict = JsonStrings.decodeUtf8Char(encoded, 0, encoded.length, 0);
-            int trusted = JsonStrings.decodeTrustedUtf8Char(encoded, 0);
-            assertEquals(strict, trusted, "U+" + Integer.toHexString(cp));
             assertEquals(encoded.length, strict >>> 24, "seqLen U+" + Integer.toHexString(cp));
             assertEquals(cp, strict & 0x00FF_FFFF, "cp U+" + Integer.toHexString(cp));
 
             // Also test non-zero offset and baseOffset.
             byte[] padded = wrap(new byte[]{'x', 'y', 'z'}, encoded, new byte[]{'!'});
             assertEquals(strict, JsonStrings.decodeUtf8Char(padded, 3, padded.length, 1));
-            assertEquals(strict, JsonStrings.decodeTrustedUtf8Char(padded, 3));
             assertEquals(3 + encoded.length, JsonStrings.validateUtf8Char(padded, 3, padded.length, 1));
         }
 

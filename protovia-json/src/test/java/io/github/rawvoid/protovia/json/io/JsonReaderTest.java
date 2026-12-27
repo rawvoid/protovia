@@ -1646,6 +1646,231 @@ class JsonReaderTest {
         }
     }
 
+    // ---- 10. String-mode native reader boundaries, parity, and adversarial cases ----
+
+    @Test
+    void stringModeInline24AndCross512ChunkBoundaries() {
+        // Lengths 0..30 (covering exact 23/24/25 inline-24 boundary)
+        for (int len = 0; len <= 30; len++) {
+            String ascii = "a".repeat(len);
+            assertEquals(ascii, JsonReader.of("\"" + ascii + "\"").readString(), "ascii len=" + len);
+            String cjk = "中".repeat(len);
+            assertEquals(cjk, JsonReader.of("\"" + cjk + "\"").readString(), "cjk len=" + len);
+            // Surrogate pair straddling index 23..24 when len == 23
+            String withEmoji = "a".repeat(len) + "😀";
+            assertEquals(withEmoji, JsonReader.of("\"" + withEmoji + "\"").readString(), "emoji at " + len);
+            // Escape at exact index 23 / 24 / 25
+            String withEsc = "a".repeat(len) + "\\n" + "b";
+            assertEquals("a".repeat(len) + "\nb", JsonReader.of("\"" + withEsc + "\"").readString(), "esc at " + len);
+            // Unterminated string at length 24
+            assertWireFormat(() -> JsonReader.of("\"" + ascii).readString(), "unterminated len=" + len);
+            // Control char and lone surrogate right at index len
+            assertWireFormat(() -> JsonReader.of("\"" + ascii + "\u0001\"").readString(), "ctrl at " + len);
+            assertWireFormat(() -> JsonReader.of("\"" + ascii + "\uD800\"").readString(), "lone high at " + len);
+            assertWireFormat(() -> JsonReader.of("\"" + ascii + "\uDC00\"").readString(), "lone low at " + len);
+        }
+
+        // Cross-512 validation chunk boundaries (510..514 and 1022..1026)
+        int[] chunkIndices = {510, 511, 512, 513, 514, 1022, 1023, 1024, 1025};
+        for (int idx : chunkIndices) {
+            String validEmoji = "a".repeat(idx) + "😀" + "b".repeat(20);
+            String jsonValid = "\"" + validEmoji + "\"";
+            assertEquals(validEmoji, JsonReader.of(jsonValid).readString(), "chunk emoji @" + idx);
+            JsonReader skipValid = JsonReader.of(jsonValid);
+            skipValid.skipValue();
+            skipValid.ensureEnd();
+
+            String validCjk = "a".repeat(idx) + "中文日本語" + "b".repeat(20);
+            assertEquals(validCjk, JsonReader.of("\"" + validCjk + "\"").readString(), "chunk cjk @" + idx);
+
+            String loneHigh = "\"" + "a".repeat(idx) + "\uD83D" + "b".repeat(20) + "\"";
+            assertWireFormat(() -> JsonReader.of(loneHigh).readString(), "chunk loneHigh read @" + idx);
+            assertWireFormat(() -> JsonReader.of(loneHigh).skipValue(), "chunk loneHigh skip @" + idx);
+
+            String loneLow = "\"" + "a".repeat(idx) + "\uDC00" + "b".repeat(20) + "\"";
+            assertWireFormat(() -> JsonReader.of(loneLow).readString(), "chunk loneLow read @" + idx);
+            assertWireFormat(() -> JsonReader.of(loneLow).skipValue(), "chunk loneLow skip @" + idx);
+
+            String ctrl = "\"" + "a".repeat(idx) + "\u0007" + "b".repeat(20) + "\"";
+            assertWireFormat(() -> JsonReader.of(ctrl).readString(), "chunk ctrl read @" + idx);
+            assertWireFormat(() -> JsonReader.of(ctrl).skipValue(), "chunk ctrl skip @" + idx);
+
+            String escaped = "\"" + "a".repeat(idx) + "\\t" + "b".repeat(20) + "\"";
+            assertEquals("a".repeat(idx) + "\t" + "b".repeat(20), JsonReader.of(escaped).readString(), "chunk esc @" + idx);
+        }
+    }
+
+    @Test
+    void stringModeRejectsHighUnicodeCharTableCollisions() {
+        // Characters whose low 8 bits collide with JSON whitespace/delimiters/digits/base64/hex
+        char[] collisions = {'\u0120', '\u0109', '\u010A', '\u010D', '\u012C', '\u015D', '\u017D', '\u0130', '\u0141', '\uFEFF'};
+        for (char c : collisions) {
+            String label = "U+" + String.format("%04X", (int) c);
+            assertWireFormat(() -> JsonReader.of(c + "{}").peek(), "ws peek " + label);
+            assertWireFormat(() -> JsonReader.of("1" + c).readInt32(), "num delim " + label);
+            assertWireFormat(() -> JsonReader.of("1" + c).skipValue(), "num skip delim " + label);
+            assertWireFormat(() -> JsonReader.of("true" + c).readBool(), "bool delim " + label);
+            assertWireFormat(() -> JsonReader.of("\"\\u000" + c + "\"").readString(), "hex " + label);
+            assertWireFormat(() -> JsonReader.of("\"AA" + c + "=\"").readBytes(), "base64 " + label);
+        }
+    }
+
+    @Test
+    void stringModeAllFieldNameMethodsAndAtTypeAndByteOffsets() {
+        String json = """
+            {
+              "@type": "type.googleapis.com/demo.Msg",
+              "\\u0040type": "ignored",
+              "-42": 1,
+              "4294967295": 2,
+              "-9223372036854775808": 3,
+              "18446744073709551615": 4,
+              "true": 5,
+              "false": 6,
+              "日本語キー": "値😀",
+              "a\\nb": "escapedKey"
+            }""";
+        JsonReader r = JsonReader.of(json);
+        r.beginObject();
+
+        assertTrue(r.nextField());
+        assertTrue(r.isCurrentKeyAtType());
+        assertTrue(r.fieldNameEquals(utf8("@type")));
+        assertEquals("@type", r.fieldName());
+        assertEquals("type.googleapis.com/demo.Msg", r.readString());
+
+        assertTrue(r.nextField());
+        assertTrue(r.isCurrentKeyAtType());
+        assertEquals("@type", r.fieldName());
+        assertEquals("ignored", r.readString());
+
+        assertTrue(r.nextField());
+        assertEquals(-42, r.fieldNameAsInt32());
+        assertEquals(1, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(-1, r.fieldNameAsUInt32());
+        assertEquals(2, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(Long.MIN_VALUE, r.fieldNameAsInt64());
+        assertEquals(3, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertEquals(-1L, r.fieldNameAsUInt64());
+        assertEquals(4, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertTrue(r.fieldNameAsBool());
+        assertEquals(5, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertFalse(r.fieldNameAsBool());
+        assertEquals(6, r.readInt32());
+
+        assertTrue(r.nextField());
+        assertTrue(r.fieldNameEquals(utf8("日本語キー")));
+        assertEquals(JsonReader.hashFieldName("日本語キー"), r.fieldNameHash());
+        assertEquals("日本語キー", r.fieldName());
+        assertEquals("値😀", r.readString());
+
+        assertTrue(r.nextField());
+        assertTrue(r.fieldNameEquals(utf8("a\nb")));
+        assertEquals("a\nb", r.fieldName());
+        assertEquals("escapedKey", r.readString());
+
+        assertFalse(r.nextField());
+        r.endObject();
+        r.ensureEnd();
+
+        // Exact UTF-8 byte offsets after multi-byte non-ASCII prefixes (parity with byte[] mode)
+        String badAfterUnicode = "{\"中😀é\":invalid}";
+        // '{' (1) + '"' (1) + '中' (3) + '😀' (4) + 'é' (2) + '"' (1) + ':' (1) = 13
+        ProtoException exBytes = assertThrows(ProtoException.class, () -> {
+            JsonReader rb = JsonReader.of(utf8(badAfterUnicode));
+            rb.beginObject();
+            assertTrue(rb.nextField());
+            rb.readInt32();
+        });
+        ProtoException exStr = assertThrows(ProtoException.class, () -> {
+            JsonReader rs = JsonReader.of(badAfterUnicode);
+            rs.beginObject();
+            assertTrue(rs.nextField());
+            rs.readInt32();
+        });
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, exStr.kind());
+        assertTrue(exBytes.getMessage().contains("at byte 13"), exBytes.getMessage());
+        assertTrue(exStr.getMessage().contains("at byte 13"), exStr.getMessage());
+
+        // String-mode maxMessageSize UTF-8 byte enforcement and Option 2 lone-surrogate limit precedence
+        String cjkJson = "\"中中中\""; // 2 + 9 = 11 UTF-8 bytes
+        assertEquals("中中中", JsonReader.of(cjkJson, JsonOptions.builder().limits(11, 10).build()).readString());
+        assertLimitExceeded(() -> JsonReader.of(cjkJson, JsonOptions.builder().limits(10, 10).build()));
+
+        // Lone surrogate exceeding maxMessageSize -> LIMIT_EXCEEDED (not WIRE_FORMAT)
+        String loneOverLimit = "\"\uD800\uD800\""; // 2 + 6 = 8 conservative UTF-8 bytes
+        assertLimitExceeded(() -> JsonReader.of(loneOverLimit, JsonOptions.builder().limits(7, 10).build()));
+        assertWireFormat(() -> JsonReader.of(loneOverLimit, JsonOptions.builder().limits(8, 10).build()).readString());
+
+        // readBytes with escapes in String mode
+        assertArrayEquals(utf8("Hello"), JsonReader.of("\"\\u0053GVsbG8=\"").readBytes());
+    }
+
+    @Test
+    void utf8AndStringModeParityOnGrammarSkipAndAnyScoping() {
+        // Ensure byte[] mode keeps full regression coverage alongside String mode on grammar, skipValue, and mark/rewind.
+        String[] badGrammar = {"[,]", "[1,,2]", "{,}", "{\"a\":1,,\"b\":2}", "{\"a\":}", "{\"a\":1,}", "[1,]", "\u000B{}", "{}\u000C"};
+        for (String bad : badGrammar) {
+            byte[] bytes = utf8(bad);
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of(bad);
+                r.skipValue();
+                r.ensureEnd();
+            }, "str bad: " + bad);
+            assertWireFormat(() -> {
+                JsonReader r = JsonReader.of(bytes);
+                r.skipValue();
+                r.ensureEnd();
+            }, "utf8 bad: " + bad);
+        }
+
+        // mark / rewind / pushIgnoreAtType / popIgnoreAtType parity on both String and byte[] modes
+        String anyJson = "{\"a\":1,\"@type\":\"type.googleapis.com/Demo\",\"nested\":{\"@type\":\"inner\",\"x\":[1,true,null,\"中😀\"]},\"b\":\"ok\"}";
+        for (JsonReader r : new JsonReader[]{JsonReader.of(anyJson), JsonReader.of(utf8(anyJson))}) {
+            JsonReader.Mark m = r.mark();
+            r.beginObject();
+            String typeUrl = null;
+            while (r.nextField()) {
+                if (r.isCurrentKeyAtType()) {
+                    typeUrl = r.readString();
+                } else {
+                    r.skipValue();
+                }
+            }
+            r.endObject();
+            assertEquals("type.googleapis.com/Demo", typeUrl);
+
+            r.rewindTo(m);
+            int token = r.pushIgnoreAtTypeForNextObject();
+            r.beginObject();
+            int seen = 0;
+            while (r.nextField()) {
+                seen++;
+                if (r.fieldNameEquals(utf8("a"))) {
+                    assertEquals(1, r.readInt32());
+                } else if (r.fieldNameEquals(utf8("b"))) {
+                    assertEquals("ok", r.readString());
+                } else {
+                    r.skipValue();
+                }
+            }
+            r.endObject();
+            r.popIgnoreAtType(token);
+            r.ensureEnd();
+            assertEquals(3, seen);
+        }
+    }
+
     // ---- Helpers ----
 
     private static void assertSlicedWireFormatAtByte(
