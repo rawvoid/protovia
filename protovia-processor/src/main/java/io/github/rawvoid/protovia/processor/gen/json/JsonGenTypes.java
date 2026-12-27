@@ -40,6 +40,7 @@ final class JsonGenTypes {
     static final ClassName JSON_CODEC = ClassName.get("io.github.rawvoid.protovia.json", "JsonCodec");
     static final ClassName JSON_WRITER = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonWriter");
     static final ClassName JSON_READER = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonReader");
+    static final ClassName JSON_TOKEN = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonToken");
     static final ClassName JSON_OPTIONS = ClassName.get("io.github.rawvoid.protovia.json", "JsonOptions");
     static final ClassName PROTO_EXCEPTION = ClassName.get("io.github.rawvoid.protovia", "ProtoException");
     static final ClassName UNKNOWN_FIELDS = ClassName.get("io.github.rawvoid.protovia", "UnknownFields");

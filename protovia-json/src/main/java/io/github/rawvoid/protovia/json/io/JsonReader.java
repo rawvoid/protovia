@@ -86,6 +86,7 @@ public final class JsonReader {
     int depth;
 
     boolean hasActiveField;
+    boolean keyAscii;
     byte[] keyBuf;
     int keyStart;
     int keyEnd;
@@ -96,10 +97,12 @@ public final class JsonReader {
     char[] charScratch;
     byte[] skipOverflowStack;
 
-    // Scratch slice output populated by readQuotedSlice() / readQuotedSliceStr().
+    // Scratch slice output populated by readQuotedSlice() / readQuotedSliceStr() / tryReadStringSlice().
+    boolean hasActiveSlice;
     byte[] sliceBuf;
     int sliceStart;
     int sliceEnd;
+    int sliceHash;
 
     // Dynamic stack for Any "@type" ignore scopes (supports arbitrary Any-inside-Any nesting).
     int[] ignoreAtTypeDepths;
@@ -340,6 +343,7 @@ public final class JsonReader {
         if (c == '}') {
             setTopState(STATE_OBJECT_END);
             hasActiveField = false;
+            hasActiveSlice = false;
             return false;
         }
         if (state == STATE_OBJECT_AFTER_VALUE) {
@@ -352,6 +356,7 @@ public final class JsonReader {
             return nextFieldSlow();
         }
         hasActiveField = false;
+        hasActiveSlice = false;
         this.pos = p;
         readFieldNameToken();
         p = this.pos;
@@ -380,6 +385,7 @@ public final class JsonReader {
         if (c == '}') {
             setTopState(STATE_OBJECT_END);
             hasActiveField = false;
+            hasActiveSlice = false;
             return false;
         }
         if (state == STATE_OBJECT_AFTER_VALUE) {
@@ -392,6 +398,7 @@ public final class JsonReader {
             return JsonStringReaderOps.nextFieldStrSlow(this);
         }
         hasActiveField = false;
+        hasActiveSlice = false;
         this.pos = p;
         readFieldNameStr();
         p = this.pos;
@@ -412,12 +419,14 @@ public final class JsonReader {
         byte state = topState();
         if (state == STATE_OBJECT_END) {
             hasActiveField = false;
+            hasActiveSlice = false;
             return false;
         }
         if (state != STATE_OBJECT_START && state != STATE_OBJECT_AFTER_VALUE) {
             throw new IllegalStateException("cannot read next field in current state");
         }
         hasActiveField = false;
+        hasActiveSlice = false;
         boolean ignoreAtType = ignoreAtTypeSize > 0
             && ignoreAtTypeDepths[ignoreAtTypeSize - 1] == depth;
 
@@ -515,6 +524,7 @@ public final class JsonReader {
         }
         pos++;
         hasActiveField = false;
+        hasActiveSlice = false;
         depth--;
     }
 
@@ -557,11 +567,13 @@ public final class JsonReader {
         }
         byte state = topState();
         if (state == STATE_ARRAY_END) {
+            hasActiveSlice = false;
             return false;
         }
         if (state != STATE_ARRAY_START && state != STATE_ARRAY_AFTER_VALUE) {
             throw new IllegalStateException("cannot read next array element in current state");
         }
+        hasActiveSlice = false;
         if (pos < limit && JsonNumbers.isWhitespace(buf[pos])) {
             skipWhitespace();
         }
@@ -616,6 +628,7 @@ public final class JsonReader {
             throw ProtoException.wireFormat("expected ']' at byte " + byteOffset());
         }
         pos++;
+        hasActiveSlice = false;
         depth--;
     }
 
@@ -687,6 +700,375 @@ public final class JsonReader {
         hasActiveField = false;
         finishValue();
         return true;
+    }
+
+    /**
+     * Speculatively matches the next compact JSON object field against a pre-encoded
+     * {@code "\"name\":"} UTF-8 literal and checks for a JSON {@code null} value in one step.
+     *
+     * <p>Return values:
+     * <ul>
+     *   <li>{@code 1}: matched and positioned at a non-null value ({@code STATE_OBJECT_VALUE});
+     *       the caller must immediately read the field value.</li>
+     *   <li>{@code 0}: matched and consumed an explicit JSON {@code null} value
+     *       ({@code STATE_OBJECT_AFTER_VALUE}); the caller must not read a value.</li>
+     *   <li>{@code -1}: not matched (different field key, closing {@code '}'}, whitespace,
+     *       non-ASCII key in String mode, active {@code @type}-ignore scope, invalid container
+     *       state, unexpected token, or EOF); reader position and state are unchanged and the
+     *       caller should fall back to {@link #nextField()}.</li>
+     * </ul>
+     *
+     * @param keyUtf8 non-null pre-encoded UTF-8 bytes of {@code "\"name\":"}
+     * @return {@code 1} (matched, non-null), {@code 0} (matched, null consumed), or
+     *     {@code -1} (not matched)
+     * @implNote Generated-code SPI; callers must supply valid pre-encoded {@code "\"name\":"}
+     *     UTF-8 literals (valid RFC 8259 syntax with no trailing whitespace). Does not populate
+     *     {@link #fieldName()} state.
+     */
+    public int tryMatchField(byte[] keyUtf8) {
+        Objects.requireNonNull(keyUtf8, "keyUtf8");
+        return buf != null
+            ? tryMatchFieldUtf8(keyUtf8)
+            : tryMatchFieldStr(keyUtf8);
+    }
+
+    private int tryMatchFieldUtf8(byte[] key) {
+        if (depth == 0 || ignoreAtTypeSize != 0) {
+            return -1;
+        }
+        byte state = topState();
+        int p = this.pos;
+        int lim = this.limit;
+        if (p >= lim) {
+            return -1;
+        }
+        byte[] b = this.buf;
+        if (state == STATE_OBJECT_AFTER_VALUE) {
+            if (b[p] != ',' || ++p >= lim) {
+                return -1;
+            }
+        } else if (state != STATE_OBJECT_START) {
+            return -1;
+        }
+        int len = key.length;
+        if (len < 3 || len > lim - p || b[p] != '"' || b[p + 1] != key[1]
+            || key[len - 1] != ':' || key[len - 2] != '"'
+            || !Arrays.equals(b, p, p + len, key, 0, len)) {
+            return -1;
+        }
+        p += len;
+        if (p < lim) {
+            byte next = b[p];
+            if (next == 'n' || (next & 0xFF) <= ' ') {
+                return tryMatchFieldAfterColonSlow(p);
+            }
+        }
+        this.pos = p;
+        this.hasActiveField = false;
+        this.hasActiveSlice = false;
+        setTopState(STATE_OBJECT_VALUE);
+        return 1;
+    }
+
+    private int tryMatchFieldStr(byte[] key) {
+        if (depth == 0 || ignoreAtTypeSize != 0) {
+            return -1;
+        }
+        byte state = topState();
+        int p = this.pos;
+        int lim = this.limit;
+        if (p >= lim) {
+            return -1;
+        }
+        String s = this.str;
+        if (state == STATE_OBJECT_AFTER_VALUE) {
+            if (s.charAt(p) != ',' || ++p >= lim) {
+                return -1;
+            }
+        } else if (state != STATE_OBJECT_START) {
+            return -1;
+        }
+        int len = key.length;
+        if (len < 3 || len > lim - p || s.charAt(p) != '"' || key[0] != '"'
+            || key[len - 1] != ':' || key[len - 2] != '"') {
+            return -1;
+        }
+        for (int i = 1; i < len; i++) {
+            if (s.charAt(p + i) != key[i]) {
+                return -1;
+            }
+        }
+        p += len;
+        if (p < lim) {
+            char next = s.charAt(p);
+            if (next == 'n' || next <= ' ') {
+                return JsonStringReaderOps.tryMatchFieldAfterColonStrSlow(this, p);
+            }
+        }
+        this.pos = p;
+        this.hasActiveField = false;
+        this.hasActiveSlice = false;
+        setTopState(STATE_OBJECT_VALUE);
+        return 1;
+    }
+
+    private int tryMatchFieldAfterColonSlow(int p) {
+        this.hasActiveField = false;
+        this.hasActiveSlice = false;
+        byte[] b = this.buf;
+        int lim = this.limit;
+        while (p < lim && JsonNumbers.isWhitespace(b[p])) {
+            p++;
+        }
+        if (p < lim && b[p] == 'n') {
+            if (lim - p < 4
+                || b[p + 1] != 'u'
+                || b[p + 2] != 'l'
+                || b[p + 3] != 'l'
+                || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(b[p + 4]))) {
+                throw ProtoException.wireFormat(
+                    "invalid JSON literal at byte " + (p - baseOffset));
+            }
+            this.pos = p + 4;
+            setTopState(STATE_OBJECT_AFTER_VALUE);
+            return 0;
+        }
+        this.pos = p;
+        setTopState(STATE_OBJECT_VALUE);
+        return 1;
+    }
+
+    /**
+     * Speculatively consumes the closing {@code '}'} of the current JSON object and pops its
+     * container frame when the next byte/character is immediately {@code '}'} (no leading
+     * whitespace). Leaves reader position and state unchanged and returns {@code false} otherwise.
+     *
+     * @return {@code true} if {@code '}'} was consumed and the object frame popped
+     * @implNote Generated-code SPI.
+     */
+    public boolean tryEndObject() {
+        if (depth == 0) {
+            return false;
+        }
+        int p = this.pos;
+        if (p >= this.limit) {
+            return false;
+        }
+        if (buf != null ? buf[p] != '}' : str.charAt(p) != '}') {
+            return false;
+        }
+        byte state = topState();
+        if (state != STATE_OBJECT_START
+            && state != STATE_OBJECT_AFTER_VALUE
+            && state != STATE_OBJECT_END) {
+            return false;
+        }
+        this.pos = p + 1;
+        this.hasActiveField = false;
+        this.hasActiveSlice = false;
+        this.depth--;
+        return true;
+    }
+
+    /**
+     * If the next token in the current value position is a JSON string, consumes and validates it
+     * into the reader's internal string-slice state without allocating a {@link String} and
+     * returns {@code true}; otherwise skips leading RFC 8259 whitespace and returns {@code false}
+     * without consuming the next token.
+     *
+     * <p>The active slice remains valid only until the next reader operation that advances or
+     * rewinds the reader.
+     *
+     * @return {@code true} if a JSON string value was consumed into the active string slice
+     * @implNote Generated-code SPI for zero-allocation enum JSON decoding.
+     */
+    public boolean tryReadStringSlice() {
+        return buf != null ? tryReadStringSliceUtf8() : tryReadStringSliceStr();
+    }
+
+    private boolean tryReadStringSliceUtf8() {
+        ensureValuePosition();
+        skipWhitespace();
+        hasActiveSlice = false;
+        byte[] b = this.buf;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim || b[p] != '"') {
+            return false;
+        }
+        hasActiveField = false;
+        int start = ++p;
+        int h = JsonStrings.FNV1A_OFFSET_BASIS;
+        while (p < lim) {
+            byte ch = b[p];
+            if (ch >= 0x20 && ch != '"' && ch != '\\') {
+                h ^= ch;
+                h *= JsonStrings.FNV1A_PRIME;
+                p++;
+            } else if (ch == '"') {
+                this.sliceBuf = b;
+                this.sliceStart = start;
+                this.sliceEnd = p;
+                this.sliceHash = h;
+                this.hasActiveSlice = true;
+                this.pos = p + 1;
+                finishValue();
+                return true;
+            } else {
+                return tryReadStringSliceSlow(start, p, h);
+            }
+        }
+        throw ProtoException.wireFormat("unterminated JSON string at byte " + (p - baseOffset));
+    }
+
+    private boolean tryReadStringSliceStr() {
+        ensureValuePosition();
+        skipWhitespaceStr();
+        hasActiveSlice = false;
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim || s.charAt(p) != '"') {
+            return false;
+        }
+        hasActiveField = false;
+        int start = ++p;
+        int h = JsonStrings.FNV1A_OFFSET_BASIS;
+        while (p < lim) {
+            char c = s.charAt(p);
+            if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\') {
+                h ^= c;
+                h *= JsonStrings.FNV1A_PRIME;
+                p++;
+            } else if (c == '"') {
+                this.sliceBuf = null;
+                this.sliceStart = start;
+                this.sliceEnd = p;
+                this.sliceHash = h;
+                this.hasActiveSlice = true;
+                this.pos = p + 1;
+                finishValue();
+                return true;
+            } else {
+                return JsonStringReaderOps.tryReadStringSliceStrSlow(this, start, p);
+            }
+        }
+        throw ProtoException.wireFormat(
+            "unterminated JSON string at byte " + JsonStringReaderOps.errByte(this, p));
+    }
+
+    private boolean tryReadStringSliceSlow(int start, int p, int h) {
+        byte[] b = this.buf;
+        int lim = this.limit;
+        while (p < lim) {
+            byte ch = b[p];
+            if (ch >= 0x20 && ch != '"' && ch != '\\') {
+                h ^= ch;
+                h *= JsonStrings.FNV1A_PRIME;
+                p++;
+            } else if (ch == '"') {
+                this.sliceBuf = b;
+                this.sliceStart = start;
+                this.sliceEnd = p;
+                this.sliceHash = h;
+                this.hasActiveSlice = true;
+                this.pos = p + 1;
+                finishValue();
+                return true;
+            } else if (ch == '\\') {
+                int len = unescapeToScratch(start, p);
+                this.sliceBuf = scratch;
+                this.sliceStart = 0;
+                this.sliceEnd = len;
+                this.sliceHash = JsonStrings.fnv1a32(scratch, 0, len);
+                this.hasActiveSlice = true;
+                finishValue();
+                return true;
+            } else if (ch < 0) {
+                int next = JsonStrings.validateUtf8Char(b, p, lim, baseOffset);
+                for (int i = p; i < next; i++) {
+                    h ^= (b[i] & 0xFF);
+                    h *= JsonStrings.FNV1A_PRIME;
+                }
+                p = next;
+            } else {
+                throw ProtoException.wireFormat(
+                    "unescaped control character in JSON string at byte " + (p - baseOffset));
+            }
+        }
+        throw ProtoException.wireFormat("unterminated JSON string at byte " + (p - baseOffset));
+    }
+
+    /**
+     * @return FNV-1a 32-bit hash of the active string slice's unescaped UTF-8 bytes
+     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
+     */
+    public int stringSliceHash() {
+        ensureActiveSlice();
+        return sliceHash;
+    }
+
+    /**
+     * Checks whether the active string slice equals the unquoted interior of {@code quotedUtf8}
+     * ({@code quotedUtf8[1 .. quotedUtf8.length - 1)}).
+     *
+     * @param quotedUtf8 non-null pre-encoded quoted UTF-8 literal ({@code "\"value\""})
+     * @return {@code true} if equal
+     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
+     */
+    public boolean stringSliceEqualsQuoted(byte[] quotedUtf8) {
+        ensureActiveSlice();
+        Objects.requireNonNull(quotedUtf8, "quotedUtf8");
+        int qLen = quotedUtf8.length;
+        if (qLen < 2) {
+            return false;
+        }
+        byte[] sb = this.sliceBuf;
+        if (sb != null) {
+            return Arrays.equals(sb, sliceStart, sliceEnd, quotedUtf8, 1, qLen - 1);
+        }
+        return stringSliceEqualsQuotedStr(quotedUtf8, qLen - 2);
+    }
+
+    private boolean stringSliceEqualsQuotedStr(byte[] quotedUtf8, int expectedLen) {
+        int start = this.sliceStart;
+        if (this.sliceEnd - start != expectedLen) {
+            return false;
+        }
+        String s = this.str;
+        int i = 0;
+        for (; i + 4 <= expectedLen; i += 4) {
+            if (s.charAt(start + i) != quotedUtf8[1 + i]
+                || s.charAt(start + i + 1) != quotedUtf8[2 + i]
+                || s.charAt(start + i + 2) != quotedUtf8[3 + i]
+                || s.charAt(start + i + 3) != quotedUtf8[4 + i]) {
+                return false;
+            }
+        }
+        for (; i < expectedLen; i++) {
+            if (s.charAt(start + i) != quotedUtf8[1 + i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Materializes the active string slice as a {@link String}.
+     *
+     * @return decoded string slice
+     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
+     */
+    public String stringSlice() {
+        ensureActiveSlice();
+        if (sliceStart == sliceEnd) {
+            return "";
+        }
+        byte[] sb = this.sliceBuf;
+        if (sb != null) {
+            return new String(sb, sliceStart, sliceEnd - sliceStart, StandardCharsets.UTF_8);
+        }
+        return str.substring(sliceStart, sliceEnd);
     }
 
     /**
@@ -841,6 +1223,7 @@ public final class JsonReader {
                 "unclosed JSON container(s), depth=" + depth + " at byte " + byteOffset());
         }
         skipWhitespace();
+        hasActiveSlice = false;
         if (pos != limit) {
             throw ProtoException.wireFormat(
                 "trailing content after JSON value at byte " + byteOffset());
@@ -909,7 +1292,9 @@ public final class JsonReader {
         }
         byte[] kb = this.keyBuf;
         if (kb != null) {
-            return new String(kb, keyStart, keyEnd - keyStart, StandardCharsets.UTF_8);
+            return new String(
+                kb, keyStart, keyEnd - keyStart,
+                keyAscii ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8);
         }
         return str.substring(keyStart, keyEnd);
     }
@@ -2196,6 +2581,7 @@ public final class JsonReader {
             }
         }
         this.hasActiveField = false;
+        this.hasActiveSlice = false;
     }
 
     /**
@@ -2253,6 +2639,12 @@ public final class JsonReader {
     private void ensureActiveField() {
         if (!hasActiveField) {
             throw new IllegalStateException("no active object field");
+        }
+    }
+
+    private void ensureActiveSlice() {
+        if (!hasActiveSlice) {
+            throw new IllegalStateException("no active string slice");
         }
     }
 
@@ -2577,6 +2969,7 @@ public final class JsonReader {
                 p++;
             } else if (b == '"') {
                 this.keyBuf = buf;
+                this.keyAscii = true;
                 this.keyStart = start;
                 this.keyEnd = p;
                 this.keyHash = h;
@@ -2599,6 +2992,7 @@ public final class JsonReader {
                 p++;
             } else if (b == '"') {
                 this.keyBuf = buf;
+                this.keyAscii = false;
                 this.keyStart = start;
                 this.keyEnd = p;
                 this.keyHash = h;
@@ -2607,6 +3001,7 @@ public final class JsonReader {
             } else if (b == '\\') {
                 int len = unescapeToScratch(start, p);
                 this.keyBuf = scratch;
+                this.keyAscii = false;
                 this.keyStart = 0;
                 this.keyEnd = len;
                 this.keyHash = JsonStrings.fnv1a32(scratch, 0, len);
@@ -2627,6 +3022,7 @@ public final class JsonReader {
     }
 
     private void readQuotedSlice() {
+        this.hasActiveSlice = false;
         int start = ++pos; // skip opening '"'
         int p = scanPlainAscii(start);
         if (p < limit && buf[p] == '"') {
@@ -2679,6 +3075,7 @@ public final class JsonReader {
      * {@link #scratch} as valid UTF-8, advancing {@link #pos} past the closing quote.
      */
     private int unescapeToScratch(int start, int firstEscape) {
+        this.hasActiveSlice = false;
         int prefixLen = firstEscape - start;
         ensureScratch(0, prefixLen);
         if (prefixLen > 0) {
