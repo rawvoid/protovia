@@ -1038,6 +1038,126 @@ class WireFormatTest {
         }
     }
 
+    @Test
+    void matchTag1BoundariesMismatchAndEof() {
+        // Seed non-zero lastTag via an initial readTag() so we can prove matchTag1 never mutates it.
+        ProtoReader seeded = reader(bytes(0x08, 0x7F, 0x10));
+        assertEquals(8, seeded.readTag());
+        assertEquals(1, seeded.position());
+        assertEquals(8, seeded.lastTag());
+
+        // Match advances pos by 1 and preserves lastTag.
+        assertTrue(seeded.matchTag1(127));
+        assertEquals(2, seeded.position());
+        assertEquals(8, seeded.lastTag());
+
+        // Mismatch returns false without changing pos or lastTag.
+        assertFalse(seeded.matchTag1(8));
+        assertEquals(2, seeded.position());
+        assertEquals(8, seeded.lastTag());
+
+        // Match second tag (16).
+        assertTrue(seeded.matchTag1(16));
+        assertEquals(3, seeded.position());
+        assertEquals(8, seeded.lastTag());
+
+        // EOF returns false without changing pos or lastTag.
+        assertFalse(seeded.matchTag1(16));
+        assertEquals(3, seeded.position());
+        assertEquals(8, seeded.lastTag());
+
+        // Empty buffer EOF returns false.
+        ProtoReader empty = reader(new byte[0]);
+        assertFalse(empty.matchTag1(8));
+        assertEquals(0, empty.position());
+        assertEquals(0, empty.lastTag());
+
+        // Boundary sweep for all valid 1-byte tags 8..127.
+        for (int tag = 8; tag <= 127; tag++) {
+            ProtoReader r = reader(bytes(tag));
+            assertTrue(r.matchTag1(tag), "tag=" + tag);
+            assertEquals(1, r.position());
+            assertEquals(0, r.lastTag());
+            assertFalse(r.matchTag1(tag), "eof tag=" + tag);
+        }
+
+        // Multi-byte continuation byte (>= 0x80) never matches a positive 1-byte tag.
+        for (byte[] multi : new byte[][]{bytes(0x80), bytes(0x88, 0x00), bytes(0xFF, 0x01)}) {
+            ProtoReader r = reader(multi);
+            assertFalse(r.matchTag1(8), toHex(multi));
+            assertFalse(r.matchTag1(127), toHex(multi));
+            assertEquals(0, r.position());
+            assertEquals(0, r.lastTag());
+        }
+
+        // Sliced buffer respects currentLimit, not backing array length.
+        byte[] backing = bytes(0x08, 0x10);
+        ProtoReader sliced = ProtoReader.of(backing, 0, 1);
+        assertTrue(sliced.matchTag1(8));
+        assertFalse(sliced.matchTag1(16));
+        assertEquals(1, sliced.position());
+    }
+
+    @Test
+    void matchTag2BoundariesMismatchAndEof() {
+        for (int fieldNumber : new int[]{16, 2047}) {
+            for (int wireType = 0; wireType <= 5; wireType++) {
+                int tag = WireType.tag(fieldNumber, wireType);
+                int tagLE = ((tag & 0x7F) | 0x80) | ((tag >>> 7) << 8);
+                int b0 = tagLE & 0xFF;
+                int b1 = (tagLE >>> 8) & 0xFF;
+
+                // Seed lastTag with a leading tag 8 byte.
+                ProtoReader r = reader(bytes(0x08, b0, b1));
+                assertEquals(8, r.readTag());
+                assertEquals(1, r.position());
+                assertEquals(8, r.lastTag());
+
+                // Mismatch (different second byte) leaves pos and lastTag unchanged.
+                assertFalse(r.matchTag2(tagLE ^ 0x0100), "f=" + fieldNumber + " wt=" + wireType);
+                assertEquals(1, r.position());
+                assertEquals(8, r.lastTag());
+
+                // Match advances pos by 2 and leaves lastTag unchanged.
+                assertTrue(r.matchTag2(tagLE), "f=" + fieldNumber + " wt=" + wireType);
+                assertEquals(3, r.position());
+                assertEquals(8, r.lastTag());
+
+                // 0 bytes remaining returns false.
+                assertFalse(r.matchTag2(tagLE));
+                assertEquals(3, r.position());
+                assertEquals(8, r.lastTag());
+
+                // 1 byte remaining at EOF (currentLimit - p == 1) returns false without OOB.
+                ProtoReader oneLeft = reader(bytes(b0));
+                assertFalse(oneLeft.matchTag2(tagLE), "1-byte EOF f=" + fieldNumber + " wt=" + wireType);
+                assertEquals(0, oneLeft.position());
+                assertEquals(0, oneLeft.lastTag());
+
+                // Sliced buffer with currentLimit - p == 1 where backing[currentLimit] matches b1.
+                ProtoReader sliced = ProtoReader.of(bytes(0x08, b0, b1), 0, 2);
+                assertEquals(8, sliced.readTag());
+                assertEquals(1, sliced.position());
+                assertFalse(sliced.matchTag2(tagLE), "sliced 1-byte EOF f=" + fieldNumber + " wt=" + wireType);
+                assertEquals(1, sliced.position());
+                assertEquals(8, sliced.lastTag());
+            }
+        }
+
+        // 0 bytes remaining on empty buffer.
+        ProtoReader empty = reader(new byte[0]);
+        int tag16LE = ((128 & 0x7F) | 0x80) | ((128 >>> 7) << 8);
+        assertFalse(empty.matchTag2(tag16LE));
+        assertEquals(0, empty.position());
+        assertEquals(0, empty.lastTag());
+
+        // Mismatch when first byte differs or input is a 3-byte tag sequence.
+        ProtoReader threeByte = reader(bytes(0x80, 0x80, 0x01));
+        assertFalse(threeByte.matchTag2(tag16LE));
+        assertEquals(0, threeByte.position());
+        assertEquals(0, threeByte.lastTag());
+    }
+
     private static byte[] write(WriterOp op) {
         ProtoWriter writer = ProtoWriter.growing();
         op.write(writer);

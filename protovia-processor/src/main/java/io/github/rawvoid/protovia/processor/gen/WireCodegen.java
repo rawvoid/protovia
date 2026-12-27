@@ -74,12 +74,26 @@ final class WireCodegen {
         return model.unknown != null && (shouldSplit(model) || countUnknownEnumExclusions(model) > 0);
     }
 
+    static boolean isOneOrTwoByteTag(int tagValue) {
+        return (tagValue & ~0x3FFF) == 0;
+    }
+
     static boolean isTwoByteTag(int tagValue) {
         return (tagValue & ~0x7F) != 0 && (tagValue & ~0x3FFF) == 0;
     }
 
     static int encodeTwoByteVarintLe(int tagValue) {
         return ((tagValue & 0x7F) | 0x80) | ((tagValue >>> 7) << 8);
+    }
+
+    static CodeBlock matchTagExpr(int tagValue, String tagConst) {
+        if ((tagValue & ~0x7F) == 0) {
+            return CodeBlock.of("reader.matchTag1($L)", tagConst);
+        }
+        if ((tagValue & ~0x3FFF) == 0) {
+            return CodeBlock.of("reader.matchTag2($L_LE)", tagConst);
+        }
+        throw new IllegalStateException("tag exceeds 2 bytes: " + tagValue);
     }
 
     static boolean cachesMessageSize(FieldModel field) {
@@ -449,9 +463,18 @@ final class WireCodegen {
 
     static void emitReadMessageFresh(
         CodeBlock.Builder b, FieldModel field, TypeName valueType, String resultVar) {
-        CodeBlock codec = codecInstance(field);
         b.addStatement("int _old = reader.enterMessage()");
         b.addStatement("$T $L", valueType, resultVar);
+        emitReadMessageFreshBody(b, field, resultVar);
+    }
+
+    static void emitReadMessageFreshAssign(CodeBlock.Builder b, FieldModel field, String resultVar) {
+        b.addStatement("int _old = reader.enterMessage()");
+        emitReadMessageFreshBody(b, field, resultVar);
+    }
+
+    private static void emitReadMessageFreshBody(CodeBlock.Builder b, FieldModel field, String resultVar) {
+        CodeBlock codec = codecInstance(field);
         b.beginControlFlow("try");
         b.addStatement("$L = $L.readFrom(reader)", resultVar, codec);
         b.nextControlFlow("catch ($T _t)", Throwable.class);
@@ -873,9 +896,13 @@ final class WireCodegen {
         b.endControlFlow();
     }
 
-    static void mapPartAssign(CodeBlock.Builder b, FieldModel part, String var) {
+    static void mapPartAssign(CodeBlock.Builder b, FieldModel part, String var, boolean freshMessage) {
         if (part.kind == FieldKind.MESSAGE) {
-            emitReadMessageMerge(b, part, boxedType(part), var, var);
+            if (freshMessage) {
+                emitReadMessageFreshAssign(b, part, var);
+            } else {
+                emitReadMessageMerge(b, part, boxedType(part), var, var);
+            }
             return;
         }
         if (part.kind == FieldKind.ENUM) {
