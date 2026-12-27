@@ -35,24 +35,36 @@ final class GenTypes {
     static final ClassName UNKNOWN_FIELDS = ClassName.get("io.github.rawvoid.protovia", "UnknownFields");
     static final ClassName UNKNOWN_FIELDS_BUILDER = UNKNOWN_FIELDS.nestedClass("Builder");
     static final ClassName PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia.codec", "ProtoCodec");
-    static final ClassName GENERATED_PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia.codec", "GeneratedProtoCodec");
+    static final ClassName GENERATED_PROTO_CODEC =
+        ClassName.get("io.github.rawvoid.protovia.codec", "GeneratedProtoCodec");
     static final ClassName GENERATED = ClassName.get("io.github.rawvoid.protovia.runtime", "Generated");
-    static final ClassName UNKNOWN_FIELDS_SUPPORT = ClassName.get("io.github.rawvoid.protovia.runtime", "UnknownFieldsSupport");
+    static final ClassName UNKNOWN_FIELDS_SUPPORT =
+        ClassName.get("io.github.rawvoid.protovia.runtime", "UnknownFieldsSupport");
     static final ClassName CODED_SIZE = ClassName.get("io.github.rawvoid.protovia.wire", "CodedSize");
+    static final ClassName PACKED_WIRE = ClassName.get("io.github.rawvoid.protovia.wire", "PackedWire");
     static final ClassName PROTO_READER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoReader");
     static final ClassName PROTO_WRITER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoWriter");
     static final ClassName PROTO_MAPS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoMaps");
     static final ClassName PROTO_MAPS_KEYED_ENTRY = PROTO_MAPS.nestedClass("KeyedEntry");
     static final ClassName SIZE_CACHE = ClassName.get("io.github.rawvoid.protovia.wire", "SizeCache");
     static final ClassName COMPARATOR = ClassName.get("java.util", "Comparator");
+    static final ClassName RANDOM_ACCESS = ClassName.get("java.util", "RandomAccess");
     static final ClassName WIRE_TYPE = ClassName.get("io.github.rawvoid.protovia.wire", "WireType");
     static final ClassName PROTO_LISTS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoLists");
     private static final String COLLECT_PACKAGE = "io.github.rawvoid.protovia.collect";
     static final ClassName OPTIONAL = ClassName.get("java.util", "Optional");
     static final ClassName MAP = ClassName.get("java.util", "Map");
     static final ClassName MAP_ENTRY = MAP.nestedClass("Entry");
+    static final ClassName LIST = ClassName.get("java.util", "List");
+    static final ClassName SET = ClassName.get("java.util", "Set");
     static final ClassName ARRAY_LIST = ClassName.get("java.util", "ArrayList");
+    static final ClassName LINKED_LIST = ClassName.get("java.util", "LinkedList");
+    static final ClassName HASH_MAP = ClassName.get("java.util", "HashMap");
+    static final ClassName LINKED_HASH_MAP = ClassName.get("java.util", "LinkedHashMap");
+    static final ClassName HASH_SET = ClassName.get("java.util", "HashSet");
+    static final ClassName LINKED_HASH_SET = ClassName.get("java.util", "LinkedHashSet");
     static final ClassName BYTE_BUFFER = ClassName.get("java.nio", "ByteBuffer");
+    static final TypeName INT_ARRAY = com.palantir.javapoet.ArrayTypeName.of(TypeName.INT);
 
     private GenTypes() {
     }
@@ -78,6 +90,10 @@ final class GenTypes {
 
     static TypeName javaType(TypeMirror type) {
         return TypeName.get(type);
+    }
+
+    static TypeName rawTypeName(TypeName name) {
+        return name instanceof ParameterizedTypeName p ? p.rawType() : name;
     }
 
     static TypeName optionalValueType(FieldModel field) {

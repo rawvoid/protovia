@@ -36,17 +36,17 @@ public final class ProtoWriter {
 
     private static final byte[] EMPTY = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
-    private static final VarHandle SHORT_LE =
+    static final VarHandle SHORT_LE =
         MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle INT_LE =
+    static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle LONG_LE =
+    static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final boolean exact;
     private SizeCache sizes;
-    private byte[] buffer;
-    private int pos;
+    byte[] buffer;
+    int pos;
 
     /**
      * Creates an exact-size writer. {@link #finish()} requires that every allocated byte is written.
@@ -97,6 +97,17 @@ public final class ProtoWriter {
     }
 
     /**
+     * Returns the next precomputed size, or {@code -1} if no cached size is queued.
+     *
+     * @return next precomputed size, or {@code -1} when exhausted
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
+    public int takeSizeOrNegative() {
+        return sizes.takeOrNegative();
+    }
+
+    /**
      * @return {@code true} if another cached auxiliary object is queued
      * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
      *     {@code protovia-core} and {@code protovia-processor} versions.
@@ -114,6 +125,19 @@ public final class ProtoWriter {
     @SuppressWarnings("unchecked")
     public <T> T takeObject() {
         return (T) sizes.takeObject();
+    }
+
+    /**
+     * Returns the next cached auxiliary object, or {@code null} if none is queued.
+     *
+     * @param <T> expected cached object type
+     * @return next cached auxiliary object, or {@code null} when exhausted
+     * @implNote Generated-code SPI backed by {@link SizeCache}; requires matching
+     *     {@code protovia-core} and {@code protovia-processor} versions.
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T takeObjectOrNull() {
+        return (T) sizes.takeObjectOrNull();
     }
 
     public int position() {
@@ -466,7 +490,7 @@ public final class ProtoWriter {
         writeUInt32NoTagSlow(value);
     }
 
-    private void writeUInt32NoTagSlow(int value) {
+    void writeUInt32NoTagSlow(int value) {
         byte[] buf = buffer;
         int p = pos;
         if ((value & ~0x3FFF) == 0 && buf.length - p >= 2) {
@@ -522,7 +546,7 @@ public final class ProtoWriter {
         writeUInt64NoTagSlow(value);
     }
 
-    private void writeUInt64NoTagSlow(long value) {
+    void writeUInt64NoTagSlow(long value) {
         if ((value & ~0x0FFF_FFFFL) == 0L) {
             writeUInt32NoTagSlow((int) value);
             return;
@@ -630,6 +654,32 @@ public final class ProtoWriter {
         buffer[pos++] = (byte) value;
     }
 
+    /**
+     * Writes two pre-encoded little-endian bytes (such as a 2-byte varint field tag).
+     *
+     * @param le2Bytes two bytes packed in little-endian order: low byte in bits {@code 0..7},
+     *                 high byte in bits {@code 8..15}
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public void writeRawShort(int le2Bytes) {
+        byte[] buf = buffer;
+        int p = pos;
+        if (buf.length - p >= 2) {
+            SHORT_LE.set(buf, p, (short) le2Bytes);
+            pos = p + 2;
+            return;
+        }
+        writeRawShortSlow(le2Bytes);
+    }
+
+    private void writeRawShortSlow(int le2Bytes) {
+        require(2);
+        int p = pos;
+        SHORT_LE.set(buffer, p, (short) le2Bytes);
+        pos = p + 2;
+    }
+
     public void writeRawBytes(byte[] value, int offset, int length) {
         Objects.requireNonNull(value, "value");
         Objects.checkFromIndexSize(offset, length, value.length);
@@ -647,7 +697,7 @@ public final class ProtoWriter {
         pos += length;
     }
 
-    private void require(int n) {
+    void require(int n) {
         if (n < 0) {
             throw ProtoException.encodeError("negative write size: " + n);
         }

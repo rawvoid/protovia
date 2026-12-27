@@ -189,7 +189,7 @@ class AdapterDiscoveryProcessorTest {
             .contentsAsUtf8String()
             .contains("vWire = new byte[0];");
         int popLimitIdx = source.indexOf("reader.popLimit(oldLimit)");
-        int lazyIdx = source.indexOf("if (vWire == null)");
+        int lazyIdx = source.indexOf("if (vWire == null)", popLimitIdx);
         int fromWireIdx = source.lastIndexOf("UuidBytes.INSTANCE.fromWire(vWire)");
         if (!(popLimitIdx >= 0 && popLimitIdx < lazyIdx && lazyIdx < fromWireIdx)) {
             throw new AssertionError("expected popLimit < lazy init < fromWire:\n" + source);

@@ -36,17 +36,17 @@ public final class ProtoReader {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
-    private static final VarHandle INT_LE =
+    static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle LONG_LE =
+    static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
-    private final byte[] buffer;
+    final byte[] buffer;
     private final ProtoLimits limits;
     private final int maxMessageSize;
     private final int maxDepth;
-    private int pos;
-    private int currentLimit;
+    int pos;
+    int currentLimit;
     private int lastTag;
     private int depth;
     private char[] charScratch;
@@ -401,9 +401,65 @@ public final class ProtoReader {
      */
     public void popLimit(int oldLimit) {
         if (pos != currentLimit) {
-            throw ProtoException.wireFormat("nested message was not fully consumed");
+            throwNotFullyConsumed();
         }
         currentLimit = oldLimit;
+    }
+
+    /**
+     * Consumes a nested message length prefix, checks nesting depth, and restricts subsequent
+     * reads to the nested span. Every successful call must be paired with either
+     * {@link #exitMessage(int)} on normal completion or {@link #abortMessage(int)} on failure.
+     *
+     * @return previous limit, to pass to {@link #exitMessage(int)} or {@link #abortMessage(int)}
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public int enterMessage() {
+        int length = readRawVarint32();
+        if (depth >= maxDepth) {
+            throwMaxDepth();
+        }
+        int old = pushLimit(length);
+        depth++;
+        return old;
+    }
+
+    /**
+     * Completes a nested message read opened by {@link #enterMessage()}, restoring {@code oldLimit}
+     * and decrementing nesting depth. Throws if the nested span was not fully consumed.
+     *
+     * @param oldLimit value returned by {@link #enterMessage()}
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public void exitMessage(int oldLimit) {
+        int end = currentLimit;
+        currentLimit = oldLimit;
+        depth--;
+        if (pos != end) {
+            throwNotFullyConsumed();
+        }
+    }
+
+    /**
+     * Restores {@code oldLimit} and decrements nesting depth after a nested message read fails.
+     *
+     * @param oldLimit value returned by {@link #enterMessage()}
+     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
+     *     {@code protovia-core} must come from matching versions.
+     */
+    public void abortMessage(int oldLimit) {
+        depth--;
+        currentLimit = oldLimit;
+    }
+
+    private static void throwNotFullyConsumed() {
+        throw ProtoException.wireFormat("nested message was not fully consumed");
+    }
+
+    private void throwMaxDepth() {
+        throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
     }
 
     public int position() {
@@ -435,20 +491,16 @@ public final class ProtoReader {
      */
     public <T> T readMessage(ProtoCodec<T> codec, T existing) {
         Objects.requireNonNull(codec, "codec");
-        int length = readRawVarint32();
-        if (depth >= maxDepth) {
-            throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
-        }
-        int old = pushLimit(length);
-        depth++;
+        int old = enterMessage();
+        T value;
         try {
-            T value = existing == null ? codec.readFrom(this) : codec.mergeFrom(this, existing);
-            popLimit(old);
-            return value;
-        } finally {
-            depth--;
-            currentLimit = old;
+            value = existing == null ? codec.readFrom(this) : codec.mergeFrom(this, existing);
+        } catch (Throwable t) {
+            abortMessage(old);
+            throw t;
         }
+        exitMessage(old);
+        return value;
     }
 
     /**
@@ -475,7 +527,7 @@ public final class ProtoReader {
         return readRawVarint32Slow();
     }
 
-    private int readRawVarint32Slow() {
+    int readRawVarint32Slow() {
         int tempPos = pos;
         int limit = currentLimit;
         byte[] buf = buffer;
@@ -525,7 +577,7 @@ public final class ProtoReader {
         return readRawVarint64Slow();
     }
 
-    private long readRawVarint64Slow() {
+    long readRawVarint64Slow() {
         int tempPos = pos;
         if (currentLimit - tempPos < 10) {
             return readRawVarint64SlowPath();
@@ -630,7 +682,7 @@ public final class ProtoReader {
 
     private void skipGroup(int fieldNumber) {
         if (depth >= maxDepth) {
-            throw ProtoException.limitExceeded("message nesting exceeds max depth " + maxDepth);
+            throwMaxDepth();
         }
         depth++;
         try {

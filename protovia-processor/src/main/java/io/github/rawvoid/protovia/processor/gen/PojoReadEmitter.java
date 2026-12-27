@@ -76,13 +76,13 @@ final class PojoReadEmitter {
         initCollectionCaches(b, model);
         initArrayBuilders(b, model);
         if (model.unknown != null) {
-            unknownInit(b, model);
+            unknownLazyInit(b, model);
         }
         readLoop(b, model, ReadMode.POJO);
         finalizeArrayBuilders(b, model, ReadMode.POJO, "msg");
         fillAbsentCollections(b, model);
         if (model.unknown != null) {
-            unknownStore(b, model);
+            unknownLazyStore(b, model);
         }
         b.addStatement("return msg");
         return mergeFromSpec(msgType, b.build());
@@ -238,17 +238,34 @@ final class PojoReadEmitter {
         }
     }
 
+    private static void unknownLazyInit(CodeBlock.Builder b, MessageModel model) {
+        b.addStatement("$T _existingUnknown = $L", UNKNOWN_FIELDS, model.unknown.accessOn("msg"));
+        b.addStatement("$T _ub = null", UNKNOWN_FIELDS_BUILDER);
+    }
+
+    private static void unknownLazyStore(CodeBlock.Builder b, MessageModel model) {
+        MessageModel.UnknownField u = model.unknown;
+        b.beginControlFlow("if (_ub != null)");
+        storeUnknown(b, u, CodeBlock.of("_ub.build()"));
+        b.nextControlFlow("else if (_existingUnknown == null)");
+        storeUnknown(b, u, CodeBlock.of("$T.EMPTY", UNKNOWN_FIELDS));
+        b.endControlFlow();
+    }
+
     private static void unknownInit(CodeBlock.Builder b, MessageModel model) {
         b.addStatement("$T _ub = $T.newBuilder($L)",
             UNKNOWN_FIELDS_BUILDER, UNKNOWN_FIELDS, model.unknown.accessOn("msg"));
     }
 
     private static void unknownStore(CodeBlock.Builder b, MessageModel model) {
-        MessageModel.UnknownField u = model.unknown;
+        storeUnknown(b, model.unknown, CodeBlock.of("_ub.build()"));
+    }
+
+    private static void storeUnknown(CodeBlock.Builder b, MessageModel.UnknownField u, CodeBlock expr) {
         if (u.accessKind() == AccessKind.FIELD) {
-            b.addStatement("$L = _ub.build()", u.accessOn("msg"));
+            b.addStatement("$L = $L", u.accessOn("msg"), expr);
         } else {
-            b.addStatement("msg.$L(_ub.build())", u.setterName());
+            b.addStatement("msg.$L($L)", u.setterName(), expr);
         }
     }
 }

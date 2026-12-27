@@ -18,12 +18,15 @@ package io.github.rawvoid.protovia.processor.gen;
 
 import com.palantir.javapoet.*;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
+import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import java.util.ArrayList;
@@ -57,6 +60,130 @@ final class WireCodegen {
             }
         }
         return false;
+    }
+
+    static boolean shouldSplitRead(MessageModel model) {
+        return shouldSplit(model) || (model.record && model.recordComponents.size() > SPLIT_THRESHOLD);
+    }
+
+    static boolean usesLazyUnknown(MessageModel model) {
+        return model.unknown != null && (model.instantiation.usesLocals() || !shouldSplitRead(model));
+    }
+
+    static boolean outlineUnknown(MessageModel model) {
+        return model.unknown != null && (shouldSplit(model) || countUnknownEnumExclusions(model) > 0);
+    }
+
+    static boolean isTwoByteTag(int tagValue) {
+        return (tagValue & ~0x7F) != 0 && (tagValue & ~0x3FFF) == 0;
+    }
+
+    static int encodeTwoByteVarintLe(int tagValue) {
+        return ((tagValue & 0x7F) | 0x80) | ((tagValue >>> 7) << 8);
+    }
+
+    static boolean cachesMessageSize(FieldModel field) {
+        if (field.wellKnownType == null) {
+            return true;
+        }
+        return field.wellKnownType == WellKnownType.STRING_VALUE
+            || field.wellKnownType == WellKnownType.ANY;
+    }
+
+    static boolean cachesPackedSize(FieldModel field) {
+        return packedFixedWidth(field.element) == 0;
+    }
+
+    static boolean cachesAdaptedWire(FieldModel field) {
+        return field.adapterType != null
+            && (field.protoType == ProtoType.STRING || field.protoType == ProtoType.BYTES);
+    }
+
+    static boolean usesPackedWire(FieldModel field) {
+        if (field.kind != FieldKind.REPEATED || !field.packable()) {
+            return false;
+        }
+        FieldModel el = field.element;
+        if (el.kind != FieldKind.SCALAR || el.adapterType != null) {
+            return false;
+        }
+        return !field.array || el.primitive;
+    }
+
+    static boolean isConcretePrimitiveList(FieldModel field) {
+        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
+        return spec != null && !field.array && javaType(field).equals(primitiveListType(spec));
+    }
+
+    static String packedWireSuffix(ProtoType protoType) {
+        return switch (protoType) {
+            case INT32 -> "Int32";
+            case UINT32 -> "UInt32";
+            case SINT32 -> "SInt32";
+            case FIXED32 -> "Fixed32";
+            case SFIXED32 -> "SFixed32";
+            case FLOAT -> "Float";
+            case INT64 -> "Int64";
+            case UINT64 -> "UInt64";
+            case SINT64 -> "SInt64";
+            case FIXED64 -> "Fixed64";
+            case SFIXED64 -> "SFixed64";
+            case DOUBLE -> "Double";
+            case BOOL -> "Bool";
+            default -> throw new IllegalStateException("non-packable proto type: " + protoType);
+        };
+    }
+
+    static CodeBlock packedFixedLengthExpr(FieldModel field, String var) {
+        int width = packedFixedWidth(field.element);
+        String count = field.array ? var + ".length" : var + ".size()";
+        return switch (width) {
+            case 1 -> CodeBlock.of("$L", count);
+            case 4 -> CodeBlock.of("$L << 2", count);
+            case 8 -> CodeBlock.of("$L << 3", count);
+            default -> throw new IllegalStateException("expected fixed packed width for " + field.name);
+        };
+    }
+
+    static CodeBlock packedWireSizeCall(FieldModel field, String var) {
+        if (field.array || isConcretePrimitiveList(field)) {
+            if (packedFixedWidth(field.element) > 0) {
+                return packedFixedLengthExpr(field, var);
+            }
+            return CodeBlock.of("$T.size$L($L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), var);
+        }
+        return CodeBlock.of("$T.size$L($L, $S)",
+            PACKED_WIRE, packedWireSuffix(field.element.protoType), var, field.name);
+    }
+
+    static CodeBlock packedWireWriteCall(FieldModel field, String var) {
+        if (field.array || isConcretePrimitiveList(field)) {
+            return CodeBlock.of("$T.write$L(writer, $L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), var);
+        }
+        return CodeBlock.of("$T.write$L(writer, $L, $S)",
+            PACKED_WIRE, packedWireSuffix(field.element.protoType), var, field.name);
+    }
+
+    static CodeBlock packedWireReadCall(FieldModel field, String target) {
+        return CodeBlock.of("$T.read$L(reader, $L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), target);
+    }
+
+    static List<Integer> oneofEnumNumbers(FieldModel field) {
+        List<Integer> numbers = new ArrayList<>();
+        for (OneofCaseModel c : field.oneofCases) {
+            if (c.payload != null && c.payload.kind == FieldKind.ENUM) {
+                numbers.add(c.number);
+            }
+        }
+        return numbers;
+    }
+
+    static String oneofEnumConstName(int firstCaseNumber) {
+        return "_ONEOF_ENUMS_" + firstCaseNumber;
+    }
+
+    static String oneofEnumExcludedConstName(int firstCaseNumber, int excludedCaseNumber) {
+        return "_ONEOF_ENUMS_" + firstCaseNumber + "_EX_" + excludedCaseNumber;
     }
 
     static List<List<FieldModel>> chunkFields(List<FieldModel> fields) {
@@ -154,13 +281,27 @@ final class WireCodegen {
         return "_wire_" + field.number;
     }
 
-    static void assignToWire(CodeBlock.Builder b, FieldModel field, String javaValue) {
-        assignToWire(b, field, javaValue, wireLocal(field));
-    }
-
     static void assignToWire(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
         b.addStatement("$T $L = $L.toWire($L)",
             wireLocalType(field), wireVar, adapterInstance(field), javaValue);
+    }
+
+    static void assignToWireForSize(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
+        assignToWire(b, field, javaValue, wireVar);
+        if (cachesAdaptedWire(field)) {
+            b.addStatement("cache.pushObject($L)", wireVar);
+        }
+    }
+
+    static void assignToWireForWrite(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
+        if (cachesAdaptedWire(field)) {
+            b.addStatement("$T $L = writer.takeObjectOrNull()", wireLocalType(field), wireVar);
+            b.beginControlFlow("if ($L == null)", wireVar);
+            b.addStatement("$L = $L.toWire($L)", wireVar, adapterInstance(field), javaValue);
+            b.endControlFlow();
+        } else {
+            assignToWire(b, field, javaValue, wireVar);
+        }
     }
 
     static String adaptedValue(CodeBlock.Builder b, FieldModel field, String javaValue, String wireName) {
@@ -168,6 +309,22 @@ final class WireCodegen {
             return javaValue;
         }
         assignToWire(b, field, javaValue, wireName);
+        return wireName;
+    }
+
+    static String adaptedValueForSize(CodeBlock.Builder b, FieldModel field, String javaValue, String wireName) {
+        if (field.adapterType == null) {
+            return javaValue;
+        }
+        assignToWireForSize(b, field, javaValue, wireName);
+        return wireName;
+    }
+
+    static String adaptedValueForWrite(CodeBlock.Builder b, FieldModel field, String javaValue, String wireName) {
+        if (field.adapterType == null) {
+            return javaValue;
+        }
+        assignToWireForWrite(b, field, javaValue, wireName);
         return wireName;
     }
 
@@ -193,8 +350,10 @@ final class WireCodegen {
                 b.addStatement("$T $L = $L", arrayType, sorted, sortCall);
                 b.addStatement("cache.pushObject($L)", sorted);
             } else {
-                b.addStatement("$T $L = writer.hasCachedObject() ? writer.takeObject() : $L",
-                    arrayType, sorted, sortCall);
+                b.addStatement("$T $L = writer.takeObjectOrNull()", arrayType, sorted);
+                b.beginControlFlow("if ($L == null)", sorted);
+                b.addStatement("$L = $L", sorted, sortCall);
+                b.endControlFlow();
             }
             b.beginControlFlow("for ($T _e : $L)", entryType, sorted);
         } else {
@@ -207,8 +366,10 @@ final class WireCodegen {
                 b.addStatement("$T $L = $L", arrayType, sorted, sortCall);
                 b.addStatement("cache.pushObject($L)", sorted);
             } else {
-                b.addStatement("$T $L = writer.hasCachedObject() ? writer.takeObject() : $L",
-                    arrayType, sorted, sortCall);
+                b.addStatement("$T $L = writer.takeObjectOrNull()", arrayType, sorted);
+                b.beginControlFlow("if ($L == null)", sorted);
+                b.addStatement("$L = $L", sorted, sortCall);
+                b.endControlFlow();
             }
             b.beginControlFlow("for ($T _e : $L)", entryType, sorted);
         }
@@ -260,17 +421,137 @@ final class WireCodegen {
     static void writeTag(CodeBlock.Builder b, int tagValue, Object tagExpr) {
         if ((tagValue & ~0x7F) == 0) {
             b.addStatement("writer.writeRawByte($L)", tagExpr);
+        } else if ((tagValue & ~0x3FFF) == 0) {
+            if (tagExpr instanceof String name) {
+                b.addStatement("writer.writeRawShort($L_LE)", name);
+            } else {
+                b.addStatement("writer.writeRawShort($L)", encodeTwoByteVarintLe(tagValue));
+            }
         } else {
             b.addStatement("writer.writeUInt32NoTag($L)", tagExpr);
         }
     }
 
-    static void writeCachedMessage(CodeBlock.Builder b, FieldModel field, String value, String sizeLocal) {
+    static void writeMessagePayload(CodeBlock.Builder b, FieldModel field, String value, String sizeLocal) {
         CodeBlock codec = codecInstance(field);
-        b.addStatement("int $L = writer.hasCachedSize() ? writer.takeSize() : $L.computeSize($L)",
-            sizeLocal, codec, value);
+        if (!cachesMessageSize(field)) {
+            b.addStatement("writer.writeUInt32NoTag($L.computeSize($L))", codec, value);
+            b.addStatement("$L.writeTo(writer, $L)", codec, value);
+            return;
+        }
+        b.addStatement("int $L = writer.takeSizeOrNegative()", sizeLocal);
+        b.beginControlFlow("if ($L < 0)", sizeLocal);
+        b.addStatement("$L = $L.computeSize($L)", sizeLocal, codec, value);
+        b.endControlFlow();
         b.addStatement("writer.writeUInt32NoTag($L)", sizeLocal);
         b.addStatement("$L.writeTo(writer, $L)", codec, value);
+    }
+
+    static void emitReadMessageFresh(
+        CodeBlock.Builder b, FieldModel field, TypeName valueType, String resultVar) {
+        CodeBlock codec = codecInstance(field);
+        b.addStatement("int _old = reader.enterMessage()");
+        b.addStatement("$T $L", valueType, resultVar);
+        b.beginControlFlow("try");
+        b.addStatement("$L = $L.readFrom(reader)", resultVar, codec);
+        b.nextControlFlow("catch ($T _t)", Throwable.class);
+        b.addStatement("reader.abortMessage(_old)");
+        b.addStatement("throw _t");
+        b.endControlFlow();
+        b.addStatement("reader.exitMessage(_old)");
+    }
+
+    static void emitReadMessageMerge(
+        CodeBlock.Builder b, FieldModel field, TypeName valueType, String currentVar, String resultVar) {
+        CodeBlock codec = codecInstance(field);
+        b.addStatement("int _old = reader.enterMessage()");
+        if (!currentVar.equals(resultVar)) {
+            b.addStatement("$T $L", valueType, resultVar);
+        }
+        b.beginControlFlow("try");
+        b.addStatement("$L = $L == null ? $L.readFrom(reader) : $L.mergeFrom(reader, $L)",
+            resultVar, currentVar, codec, codec, currentVar);
+        b.nextControlFlow("catch ($T _t)", Throwable.class);
+        b.addStatement("reader.abortMessage(_old)");
+        b.addStatement("throw _t");
+        b.endControlFlow();
+        b.addStatement("reader.exitMessage(_old)");
+    }
+
+    static boolean isKnownRandomAccessList(FieldModel field) {
+        if (field.collectionKind != CollectionKind.LIST || field.array) {
+            return false;
+        }
+        TypeName raw = rawTypeName(javaType(field));
+        if (ARRAY_LIST.equals(raw)) {
+            return true;
+        }
+        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
+        return spec != null && primitiveListType(spec).equals(raw);
+    }
+
+    static boolean isKnownNonRandomAccessList(FieldModel field) {
+        return field.collectionKind == CollectionKind.LIST
+            && !field.array
+            && LINKED_LIST.equals(rawTypeName(javaType(field)));
+    }
+
+    static boolean needsRandomAccessDispatch(FieldModel field) {
+        return field.kind == FieldKind.REPEATED
+            && field.collectionKind == CollectionKind.LIST
+            && !field.array
+            && !(field.packed && field.packable())
+            && !isKnownRandomAccessList(field)
+            && !isKnownNonRandomAccessList(field);
+    }
+
+    static boolean listSizeFallbackNeedsCache(FieldModel field) {
+        return (field.element.kind == FieldKind.MESSAGE && cachesMessageSize(field.element))
+            || (field.element.kind == FieldKind.SCALAR && cachesAdaptedWire(field.element));
+    }
+
+    static String unpackedListSizeHelper(FieldModel field) {
+        return "_sizeList_" + field.number;
+    }
+
+    static String unpackedListWriteHelper(FieldModel field) {
+        return "_writeList_" + field.number;
+    }
+
+    static void emitUnpackedElementSize(CodeBlock.Builder b, FieldModel field) {
+        nullElementCheck(b, field.element, "item", field.name);
+        if (field.element.kind == FieldKind.ENUM) {
+            b.addStatement("size += $L",
+                enumSizeCall(field.number, CodeBlock.of("$L(item)", enumNumberOf(field.element.enumModel))));
+        } else if (field.element.kind == FieldKind.MESSAGE) {
+            if (cachesMessageSize(field.element)) {
+                b.addStatement("int itemSlot = cache.reserve()");
+                b.addStatement("int itemSize = $L", computeNestedSize(field.element, "item"));
+                b.addStatement("cache.set(itemSlot, itemSize)");
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, "itemSize"));
+            } else {
+                b.addStatement("size += $L",
+                    lengthDelimitedSizeCall(field.number, computeNestedSize(field.element, "item")));
+            }
+        } else {
+            String value = adaptedValueForSize(b, field.element, "item", "itemWire");
+            b.addStatement("size += $L", sizeCall(field.element, field.number, value));
+        }
+    }
+
+    static void emitUnpackedElementWrite(CodeBlock.Builder b, FieldModel field, int tagValue, String tag) {
+        nullElementCheck(b, field.element, "item", field.name);
+        if (field.element.kind == FieldKind.ENUM) {
+            writeTag(b, tagValue, tag);
+            b.addStatement("writer.writeInt32NoTag($L(item))", enumNumberOf(field.element.enumModel));
+        } else if (field.element.kind == FieldKind.MESSAGE) {
+            writeTag(b, tagValue, tag);
+            writeMessagePayload(b, field.element, "item", "itemSize");
+        } else {
+            String value = adaptedValueForWrite(b, field.element, "item", "itemWire");
+            writeTag(b, tagValue, tag);
+            b.addStatement("$L", writeNoTag("writer", field.element, value));
+        }
     }
 
     static void nullElementCheck(CodeBlock.Builder b, FieldModel element, String var, String fieldName) {
@@ -308,20 +589,29 @@ final class WireCodegen {
     }
 
     static CodeBlock sizeCall(FieldModel field, int number, String value) {
+        int tagSize = CodedSize.tag(number);
         return switch (field.protoType) {
-            case INT32 -> CodeBlock.of("$T.int32($L, $L)", CODED_SIZE, number, value);
-            case UINT32 -> CodeBlock.of("$T.uint32($L, $L)", CODED_SIZE, number, value);
-            case SINT32 -> CodeBlock.of("$T.sint32($L, $L)", CODED_SIZE, number, value);
-            case INT64 -> CodeBlock.of("$T.int64($L, $L)", CODED_SIZE, number, value);
-            case UINT64 -> CodeBlock.of("$T.uint64($L, $L)", CODED_SIZE, number, value);
-            case SINT64 -> CodeBlock.of("$T.sint64($L, $L)", CODED_SIZE, number, value);
-            case BOOL -> CodeBlock.of("$T.bool($L, $L)", CODED_SIZE, number, value);
-            case FIXED32, SFIXED32, FLOAT -> CodeBlock.of("$T.fixed32($L)", CODED_SIZE, number);
-            case FIXED64, SFIXED64, DOUBLE -> CodeBlock.of("$T.fixed64($L)", CODED_SIZE, number);
-            case STRING -> CodeBlock.of("$T.string($L, $L)", CODED_SIZE, number, value);
-            case BYTES -> CodeBlock.of("$T.bytes($L, $L)", CODED_SIZE, number, value);
-            default -> CodeBlock.of("$T.int32($L, $L)", CODED_SIZE, number, value);
+            case INT32 -> CodeBlock.of("$L + $T.int32($L)", tagSize, CODED_SIZE, value);
+            case UINT32 -> CodeBlock.of("$L + $T.uint32($L)", tagSize, CODED_SIZE, value);
+            case SINT32 -> CodeBlock.of("$L + $T.sint32($L)", tagSize, CODED_SIZE, value);
+            case INT64 -> CodeBlock.of("$L + $T.int64($L)", tagSize, CODED_SIZE, value);
+            case UINT64 -> CodeBlock.of("$L + $T.uint64($L)", tagSize, CODED_SIZE, value);
+            case SINT64 -> CodeBlock.of("$L + $T.sint64($L)", tagSize, CODED_SIZE, value);
+            case BOOL -> CodeBlock.of("$L", tagSize + 1);
+            case FIXED32, SFIXED32, FLOAT -> CodeBlock.of("$L", tagSize + 4);
+            case FIXED64, SFIXED64, DOUBLE -> CodeBlock.of("$L", tagSize + 8);
+            case STRING -> CodeBlock.of("$L + $T.stringNoTag($L)", tagSize, CODED_SIZE, value);
+            case BYTES -> CodeBlock.of("$L + $T.bytesNoTag($L)", tagSize, CODED_SIZE, value);
+            default -> CodeBlock.of("$L + $T.int32($L)", tagSize, CODED_SIZE, value);
         };
+    }
+
+    static CodeBlock enumSizeCall(int number, CodeBlock numExpr) {
+        return CodeBlock.of("$L + $T.int32($L)", CodedSize.tag(number), CODED_SIZE, numExpr);
+    }
+
+    static CodeBlock lengthDelimitedSizeCall(int number, Object dataSizeExpr) {
+        return CodeBlock.of("$L + $T.lengthDelimitedNoTag($L)", CodedSize.tag(number), CODED_SIZE, dataSizeExpr);
     }
 
     static CodeBlock sizeNoTag(FieldModel field, String value) {
@@ -395,16 +685,6 @@ final class WireCodegen {
         return wrapOptional(field, CodeBlock.of("$L", expr));
     }
 
-    static CodeBlock mapReadExpr(FieldModel part, String var) {
-        if (part.kind == FieldKind.MESSAGE) {
-            return CodeBlock.of("reader.readMessage($L, $L)", codecInstance(part), var);
-        }
-        if (part.kind == FieldKind.ENUM) {
-            return CodeBlock.of("$L(reader.readEnum())", enumFrom(part.enumModel));
-        }
-        return readCall(part);
-    }
-
     static CodeBlock mapMissingDefault(FieldModel part) {
         if (part.kind == FieldKind.MESSAGE) {
             throw new IllegalStateException("message map default must decode from exhausted ProtoReader");
@@ -427,6 +707,20 @@ final class WireCodegen {
     }
 
     static CodeBlock collectionEnsure(String container, FieldModel field) {
+        TypeName raw = rawTypeName(javaType(field));
+        ClassName impl = implType(field);
+        if (field.collectionKind == CollectionKind.LIST && LIST.equals(raw) && !field.array) {
+            PrimitiveListSpec spec = PrimitiveListSpec.of(field);
+            if (spec != null) {
+                return CodeBlock.of("$T.$L($L)", PROTO_LISTS, primitiveEnsureMethod(spec), container);
+            }
+            if (ARRAY_LIST.equals(impl)) {
+                return CodeBlock.of("$T.ensureArrayList($L)", PROTO_LISTS, container);
+            }
+        }
+        if (field.collectionKind == CollectionKind.SET && SET.equals(raw) && LINKED_HASH_SET.equals(impl)) {
+            return CodeBlock.of("$T.ensureLinkedHashSet($L)", PROTO_LISTS, container);
+        }
         CodeBlock ctor = implConstructorRef(field);
         return switch (field.collectionKind) {
             case SET -> CodeBlock.of("$T.ensureMutableSet($L, $L)", PROTO_LISTS, container, ctor);
@@ -439,7 +733,32 @@ final class WireCodegen {
     }
 
     static CodeBlock mapEnsure(String container, FieldModel field) {
+        if (MAP.equals(rawTypeName(javaType(field))) && LINKED_HASH_MAP.equals(implType(field))) {
+            return CodeBlock.of("$T.ensureLinkedHashMap($L)", PROTO_LISTS, container);
+        }
         return CodeBlock.of("$T.ensureMutableMap($L, $L)", PROTO_LISTS, container, implConstructorRef(field));
+    }
+
+    static boolean usesMonomorphicEnsure(FieldModel field) {
+        TypeName raw = rawTypeName(javaType(field));
+        ClassName impl = implType(field);
+        if (field.kind == FieldKind.MAP) {
+            return MAP.equals(raw) && LINKED_HASH_MAP.equals(impl);
+        }
+        if (field.collectionKind == CollectionKind.LIST && LIST.equals(raw) && !field.array) {
+            return PrimitiveListSpec.of(field) != null || ARRAY_LIST.equals(impl);
+        }
+        return field.collectionKind == CollectionKind.SET && SET.equals(raw) && LINKED_HASH_SET.equals(impl);
+    }
+
+    private static String primitiveEnsureMethod(PrimitiveListSpec spec) {
+        return switch (spec) {
+            case INT -> "ensureIntList";
+            case LONG -> "ensureLongList";
+            case FLOAT -> "ensureFloatList";
+            case DOUBLE -> "ensureDoubleList";
+            case BOOLEAN -> "ensureBooleanList";
+        };
     }
 
     static TypeName arrayBuilderType(FieldModel field) {
@@ -468,45 +787,6 @@ final class WireCodegen {
 
     static void packedElements(CodeBlock.Builder b, FieldModel field, boolean write) {
         String list = write ? field.localName : "values";
-        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
-        int width = packedFixedWidth(field.element);
-        if (spec != null && !field.array && javaType(field).equals(primitiveListType(spec))) {
-            if (write || width == 0) {
-                primitivePackedLoop(b, field, spec, list, write);
-            }
-            return;
-        }
-        if (spec != null && !field.array && (write || width == 0)) {
-            String prim = "_prim_" + field.number;
-            b.beginControlFlow("if ($L instanceof $T $L)", list, primitiveListType(spec), prim);
-            primitivePackedLoop(b, field, spec, prim, write);
-            b.nextControlFlow("else");
-            boxedPackedLoop(b, field, list, write);
-            b.endControlFlow();
-            return;
-        }
-        if (spec != null && !field.array && !write && width > 0) {
-            b.beginControlFlow("if (!($L instanceof $T))", list, primitiveListType(spec));
-            boxedPackedLoop(b, field, list, false);
-            b.endControlFlow();
-            return;
-        }
-        boxedPackedLoop(b, field, list, write);
-    }
-
-    private static void primitivePackedLoop(
-        CodeBlock.Builder b, FieldModel field, PrimitiveListSpec spec, String prim, boolean write) {
-        b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", prim);
-        String access = prim + "." + spec.get() + "(_i)";
-        if (write) {
-            b.addStatement("$L", writeNoTag("writer", field.element, access));
-        } else {
-            b.addStatement("packed += $L", sizeNoTag(field.element, access));
-        }
-        b.endControlFlow();
-    }
-
-    private static void boxedPackedLoop(CodeBlock.Builder b, FieldModel field, String list, boolean write) {
         b.beginControlFlow("for ($T item : $L)", javaType(field.element), list);
         nullElementCheck(b, field.element, "item", field.name);
         String value = adaptedValue(b, field.element, "item", "itemWire");
@@ -530,16 +810,21 @@ final class WireCodegen {
     static void mapEntrySizeAdd(
         CodeBlock.Builder b, FieldModel part, String var, int number, String sizeVar, boolean preAdapted) {
         if (part.kind == FieldKind.MESSAGE) {
-            b.addStatement("int $LSlot = cache.reserve()", var);
-            b.addStatement("int $LSize = $L", var, computeNestedSize(part, var));
-            b.addStatement("cache.set($LSlot, $LSize)", var, var);
-            b.addStatement("$L += $T.message($L, $LSize)", sizeVar, CODED_SIZE, number, var);
+            if (cachesMessageSize(part)) {
+                b.addStatement("int $LSlot = cache.reserve()", var);
+                b.addStatement("int $LSize = $L", var, computeNestedSize(part, var));
+                b.addStatement("cache.set($LSlot, $LSize)", var, var);
+                b.addStatement("$L += $L", sizeVar, lengthDelimitedSizeCall(number, var + "Size"));
+            } else {
+                b.addStatement("$L += $L", sizeVar,
+                    lengthDelimitedSizeCall(number, computeNestedSize(part, var)));
+            }
             return;
         }
         if (part.kind == FieldKind.ENUM) {
             b.addStatement("int $LN = $L($L)", var, enumNumberOf(part.enumModel), var);
             b.beginControlFlow("if ($LN != 0)", var);
-            b.addStatement("$L += $T.enumValue($L, $LN)", sizeVar, CODED_SIZE, number, var);
+            b.addStatement("$L += $L", sizeVar, enumSizeCall(number, CodeBlock.of("$LN", var)));
             b.endControlFlow();
             return;
         }
@@ -548,7 +833,7 @@ final class WireCodegen {
             b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, sizeValue));
         } else if (part.adapterType != null) {
             sizeValue = var + "Wire";
-            assignToWire(b, part, var, sizeValue);
+            assignToWireForSize(b, part, var, sizeValue);
             b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, sizeValue));
         } else {
             b.beginControlFlow("if ($L)", mapDefaultSkip(part, var));
@@ -562,7 +847,7 @@ final class WireCodegen {
         int tag = WireType.tag(number, unpackedWire(part));
         if (part.kind == FieldKind.MESSAGE) {
             writeTag(b, tag, tag);
-            writeCachedMessage(b, part, var, var + "Size");
+            writeMessagePayload(b, part, var, var + "Size");
             return;
         }
         if (part.kind == FieldKind.ENUM) {
@@ -578,7 +863,7 @@ final class WireCodegen {
             b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, writeValue));
         } else if (part.adapterType != null) {
             writeValue = var + "Wire";
-            assignToWire(b, part, var, writeValue);
+            assignToWireForWrite(b, part, var, writeValue);
             b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, writeValue));
         } else {
             b.beginControlFlow("if ($L)", mapDefaultSkip(part, var));
@@ -589,6 +874,10 @@ final class WireCodegen {
     }
 
     static void mapPartAssign(CodeBlock.Builder b, FieldModel part, String var) {
+        if (part.kind == FieldKind.MESSAGE) {
+            emitReadMessageMerge(b, part, boxedType(part), var, var);
+            return;
+        }
         if (part.kind == FieldKind.ENUM) {
             b.addStatement("int $LN = reader.readEnum()", var);
             b.addStatement("$T $LE = $L($LN)", enumType(part.enumModel), var, enumFrom(part.enumModel), var);
@@ -605,7 +894,7 @@ final class WireCodegen {
             b.endControlFlow();
             return;
         }
-        b.addStatement("$L = $L", var, mapReadExpr(part, var));
+        b.addStatement("$L = $L", var, readCall(part));
     }
 
     static void emitUnknown(CodeBlock.Builder b, MessageModel model, boolean computeSize) {

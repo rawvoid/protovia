@@ -18,6 +18,8 @@ package io.github.rawvoid.protovia.wire;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -85,6 +87,54 @@ class CodedSizeTest {
         assertEquals(1, CodedSize.int32(0));
         assertEquals(1, CodedSize.int32(127));
         assertEquals(2, CodedSize.int32(128));
+    }
+
+    @Test
+    void noTagLengthDelimitedStringAndBytesMatchWriterOutput() {
+        for (int len : new int[]{0, 1, 127, 128, 16_383, 16_384, 100_000}) {
+            assertEquals(referenceUint32(len) + len, CodedSize.lengthDelimitedNoTag(len), "len=" + len);
+        }
+
+        String[] strings = {
+            "",
+            "a",
+            "héllo 世界 𝄞",
+            "x".repeat(127),
+            "x".repeat(128),
+            "中".repeat(60)
+        };
+        for (String s : strings) {
+            ProtoWriter w = ProtoWriter.growing();
+            w.writeStringNoTag(s);
+            assertEquals(w.toByteArray().length, CodedSize.stringNoTag(s), "len=" + s.length());
+        }
+
+        for (int len : new int[]{0, 1, 127, 128, 256}) {
+            byte[] data = new byte[len];
+            ProtoWriter w = ProtoWriter.growing();
+            w.writeBytesNoTag(data);
+            assertEquals(w.toByteArray().length, CodedSize.bytesNoTag(data), "bytes len=" + len);
+        }
+
+        // Heap, sliced heap, direct, read-only, and empty ByteBuffers preserve position and limit.
+        byte[] backing = new byte[160];
+        ByteBuffer heap = ByteBuffer.wrap(backing);
+        ByteBuffer slicedHeap = ByteBuffer.wrap(backing).position(10).limit(150).slice();
+        slicedHeap.position(2).limit(132);
+        ByteBuffer direct = ByteBuffer.allocateDirect(140);
+        direct.position(5).limit(135);
+        ByteBuffer readOnly = ByteBuffer.wrap(backing).position(4).limit(12).asReadOnlyBuffer();
+        ByteBuffer empty = ByteBuffer.allocateDirect(8);
+        empty.position(3).limit(3);
+
+        for (ByteBuffer buf : new ByteBuffer[]{heap, slicedHeap, direct, readOnly, empty}) {
+            int pos = buf.position();
+            int lim = buf.limit();
+            int rem = buf.remaining();
+            assertEquals(referenceUint32(rem) + rem, CodedSize.bytesNoTag(buf));
+            assertEquals(pos, buf.position());
+            assertEquals(lim, buf.limit());
+        }
     }
 
     private static int referenceUint32(int value) {

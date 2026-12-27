@@ -21,10 +21,21 @@ import io.github.rawvoid.protovia.processor.model.*;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import javax.lang.model.element.Modifier;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED_PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.GenTypes.INT_ARRAY;
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.messageType;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.cachesAdaptedWire;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.cachesMessageSize;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.cachesPackedSize;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.encodeTwoByteVarintLe;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.isTwoByteTag;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumConstName;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumExcludedConstName;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumNumbers;
 import static io.github.rawvoid.protovia.processor.gen.WireTypes.oneofWire;
 import static io.github.rawvoid.protovia.processor.gen.WireTypes.unpackedWire;
 
@@ -53,6 +64,7 @@ public final class CodecGenerator {
             .build());
 
         emitTags(type, model);
+        emitOneofEnumExclusionConstants(type, model);
 
         type.addMethod(MethodSpec.methodBuilder("type")
             .addAnnotation(Override.class)
@@ -90,22 +102,38 @@ public final class CodecGenerator {
     static boolean needsSizeCache(MessageModel model) {
         for (FieldModel field : model.fields) {
             switch (field.kind) {
-                case MESSAGE, MAP -> {
+                case MESSAGE -> {
+                    if (cachesMessageSize(field)) {
+                        return true;
+                    }
+                }
+                case MAP -> {
                     return true;
                 }
                 case REPEATED -> {
-                    if ((field.packed && field.packable()) || field.element.kind == FieldKind.MESSAGE) {
+                    if ((field.packed && field.packable() && cachesPackedSize(field))
+                        || (field.element.kind == FieldKind.MESSAGE && cachesMessageSize(field.element))
+                        || (field.element.kind == FieldKind.SCALAR && cachesAdaptedWire(field.element))) {
                         return true;
                     }
                 }
                 case ONEOF -> {
                     for (OneofCaseModel c : field.oneofCases) {
-                        if (!c.empty() && (c.selfMessage || c.payload.kind == FieldKind.MESSAGE)) {
+                        if (c.empty()) {
+                            continue;
+                        }
+                        if ((c.payload.kind == FieldKind.MESSAGE && cachesMessageSize(c.payload))
+                            || (c.payload.kind == FieldKind.SCALAR && cachesAdaptedWire(c.payload))) {
                             return true;
                         }
                     }
                 }
-                case SCALAR, ENUM -> {
+                case SCALAR -> {
+                    if (cachesAdaptedWire(field)) {
+                        return true;
+                    }
+                }
+                case ENUM -> {
                 }
             }
         }
@@ -126,16 +154,60 @@ public final class CodecGenerator {
         for (FieldModel field : model.fields) {
             if (field.kind == FieldKind.ONEOF) {
                 for (OneofCaseModel c : field.oneofCases) {
-                    type.addField(tagField(c.tagConstant, WireType.tag(c.number, oneofWire(c))));
+                    int tagVal = WireType.tag(c.number, oneofWire(c));
+                    type.addField(tagField(c.tagConstant, tagVal));
+                    if (isTwoByteTag(tagVal)) {
+                        type.addField(tagField(c.tagConstant + "_LE", encodeTwoByteVarintLe(tagVal)));
+                    }
                 }
                 continue;
             }
             String tag = Names.tagConstant(field.number);
-            type.addField(tagField(tag, WireType.tag(field.number, unpackedWire(field))));
+            int unpackedTag = WireType.tag(field.number, unpackedWire(field));
+            type.addField(tagField(tag, unpackedTag));
+            boolean writesPacked = field.kind == FieldKind.REPEATED && field.packed && field.packable();
+            if (!writesPacked && isTwoByteTag(unpackedTag)) {
+                type.addField(tagField(tag + "_LE", encodeTwoByteVarintLe(unpackedTag)));
+            }
             if (field.kind == FieldKind.REPEATED && field.packable()) {
-                type.addField(tagField(tag + "_PACKED", WireType.tag(field.number, WireType.LEN)));
+                int packedTag = WireType.tag(field.number, WireType.LEN);
+                type.addField(tagField(tag + "_PACKED", packedTag));
+                if (writesPacked && isTwoByteTag(packedTag)) {
+                    type.addField(tagField(tag + "_PACKED_LE", encodeTwoByteVarintLe(packedTag)));
+                }
             }
         }
+    }
+
+    private static void emitOneofEnumExclusionConstants(TypeSpec.Builder type, MessageModel model) {
+        if (model.unknown == null) {
+            return;
+        }
+        for (FieldModel field : model.fields) {
+            if (field.kind != FieldKind.ONEOF) {
+                continue;
+            }
+            List<Integer> enumNums = oneofEnumNumbers(field);
+            if (enumNums.size() < 2) {
+                continue;
+            }
+            int first = enumNums.getFirst();
+            type.addField(intArrayConst(oneofEnumConstName(first), enumNums));
+            if (enumNums.size() >= 3) {
+                for (int excluded : enumNums) {
+                    List<Integer> others = enumNums.stream().filter(n -> n != excluded).toList();
+                    type.addField(intArrayConst(oneofEnumExcludedConstName(first, excluded), others));
+                }
+            }
+        }
+    }
+
+    private static FieldSpec intArrayConst(String name, List<Integer> values) {
+        String init = values.stream().map(String::valueOf).collect(Collectors.joining(", "));
+        return FieldSpec.builder(INT_ARRAY, name)
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
+            .initializer("{ $L }", init)
+            .build();
     }
 
     private static FieldSpec tagField(String name, int value) {
