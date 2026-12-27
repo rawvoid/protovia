@@ -1021,7 +1021,243 @@ class JsonWriterTest {
             wCatalog.toJsonString());
     }
 
+    @Test
+    void writeFloatAndDoubleExactMaxMessageSizeBoundaries() {
+        float maxLenFloat = Float.intBitsToFloat(0xaedbe701); // -1.00000015E-10 (15 bytes)
+        assertEquals("-1.00000015E-10", Float.toString(maxLenFloat));
+        assertEquals(JsonDoubles.MAX_FLOAT_BYTES, Float.toString(maxLenFloat).length());
+
+        double maxLenDouble = -Double.MIN_NORMAL; // -2.2250738585072014E-308 (24 bytes)
+        assertEquals("-2.2250738585072014E-308", Double.toString(maxLenDouble));
+        assertEquals(JsonDoubles.MAX_DOUBLE_BYTES, Double.toString(maxLenDouble).length());
+
+        // Float finite values & quoted specials across top-level, object, empty array, non-empty array.
+        assertFloatBoundaries(1.5f, "1.5");
+        assertFloatBoundaries(-0.0f, "-0.0");
+        assertFloatBoundaries(maxLenFloat, "-1.00000015E-10");
+        assertFloatBoundaries(Float.NaN, "\"NaN\"");
+        assertFloatBoundaries(Float.POSITIVE_INFINITY, "\"Infinity\"");
+        assertFloatBoundaries(Float.NEGATIVE_INFINITY, "\"-Infinity\"");
+
+        // Double finite values & quoted specials across top-level, object, empty array, non-empty array.
+        assertDoubleBoundaries(1.5d, "1.5");
+        assertDoubleBoundaries(-0.0d, "-0.0");
+        assertDoubleBoundaries(maxLenDouble, "-2.2250738585072014E-308");
+        assertDoubleBoundaries(Double.NaN, "\"NaN\"");
+        assertDoubleBoundaries(Double.POSITIVE_INFINITY, "\"Infinity\"");
+        assertDoubleBoundaries(Double.NEGATIVE_INFINITY, "\"-Infinity\"");
+
+        // Explicit fast-path headroom (MAX + 1) vs slow-path staging headroom (MAX) inside array.
+        // Prefix "[1" is 2 bytes; comma + value needs 1 + len bytes.
+        JsonWriter fFast = JsonWriter.of(JsonOptions.builder().limits(2 + 16, 10).build(), 2 + 16);
+        fFast.beginArray();
+        fFast.writeInt32(1);
+        fFast.writeFloat(maxLenFloat); // headroom 16 >= MAX_FLOAT_BYTES + 1 -> fast path
+        assertEquals(18, fFast.size());
+        assertLimitExceeded(fFast::endArray);
+
+        float len14Float = Math.abs(maxLenFloat); // 1.00000015E-10 (14 bytes)
+        assertEquals(14, Float.toString(len14Float).length());
+        JsonWriter fSlow = JsonWriter.of(JsonOptions.builder().limits(2 + 15, 10).build(), 2 + 15);
+        fSlow.beginArray();
+        fSlow.writeInt32(1);
+        fSlow.writeFloat(len14Float); // headroom 15 < 16 -> slow-path byte[15] staging, exact fit
+        assertEquals(17, fSlow.size());
+        assertLimitExceeded(fSlow::endArray);
+
+        JsonWriter fSlowOverflow = JsonWriter.of(JsonOptions.builder().limits(2 + 15, 10).build(), 2 + 15);
+        fSlowOverflow.beginArray();
+        fSlowOverflow.writeInt32(1);
+        assertLimitExceeded(() -> fSlowOverflow.writeFloat(maxLenFloat)); // needs 16 > 15
+
+        JsonWriter dFast = JsonWriter.of(JsonOptions.builder().limits(2 + 25, 10).build(), 2 + 25);
+        dFast.beginArray();
+        dFast.writeInt32(1);
+        dFast.writeDouble(maxLenDouble); // headroom 25 >= MAX_DOUBLE_BYTES + 1 -> fast path
+        assertEquals(27, dFast.size());
+        assertLimitExceeded(dFast::endArray);
+
+        double len23Double = -Double.MAX_VALUE; // -1.7976931348623157E308 (23 bytes)
+        assertEquals(23, Double.toString(len23Double).length());
+        JsonWriter dSlow = JsonWriter.of(JsonOptions.builder().limits(2 + 24, 10).build(), 2 + 24);
+        dSlow.beginArray();
+        dSlow.writeInt32(1);
+        dSlow.writeDouble(len23Double); // headroom 24 < 25 -> slow-path byte[24] staging, exact fit
+        assertEquals(26, dSlow.size());
+        assertLimitExceeded(dSlow::endArray);
+
+        JsonWriter dSlowOverflow = JsonWriter.of(JsonOptions.builder().limits(2 + 24, 10).build(), 2 + 24);
+        dSlowOverflow.beginArray();
+        dSlowOverflow.writeInt32(1);
+        assertLimitExceeded(() -> dSlowOverflow.writeDouble(maxLenDouble)); // needs 25 > 24
+
+        // Ample headroom fast path produces exact bytes inside object, empty array, and non-empty array.
+        JsonWriter fastMix = JsonWriter.of();
+        fastMix.beginObject();
+        fastMix.writeFieldName("f");
+        fastMix.writeFloat(maxLenFloat);
+        fastMix.writeFieldName("d");
+        fastMix.writeDouble(maxLenDouble);
+        fastMix.writeFieldName("arr");
+        fastMix.beginArray();
+        fastMix.writeFloat(-0.0f);
+        fastMix.writeDouble(-0.0d);
+        fastMix.writeFloat(Float.NaN);
+        fastMix.writeDouble(Double.POSITIVE_INFINITY);
+        fastMix.writeDouble(Double.NEGATIVE_INFINITY);
+        fastMix.endArray();
+        fastMix.endObject();
+        assertEquals(
+            "{\"f\":-1.00000015E-10,\"d\":-2.2250738585072014E-308,"
+                + "\"arr\":[-0.0,-0.0,\"NaN\",\"Infinity\",\"-Infinity\"]}",
+            fastMix.toJsonString());
+    }
+
     // ---- Helpers ----
+
+    private static void assertFloatBoundaries(float value, String expected) {
+        int len = expected.length();
+        // Top-level exact & -1, with tight initial capacities.
+        for (int cap : new int[]{0, 1, len}) {
+            JsonWriter wTop = JsonWriter.of(JsonOptions.builder().limits(len, 10).build(), cap);
+            wTop.writeFloat(value);
+            assertEquals(expected, wTop.toJsonString());
+            assertEquals(len, wTop.size());
+        }
+        assertLimitExceeded(() -> JsonWriter.of(JsonOptions.builder().limits(len - 1, 10).build()).writeFloat(value));
+
+        // Object: {"a":<val>} -> value-exact (5 + len), container-exact (6 + len).
+        int objValExact = 5 + len;
+        JsonWriter wObjVal = JsonWriter.of(JsonOptions.builder().limits(objValExact, 10).build());
+        wObjVal.beginObject();
+        wObjVal.writeFieldName("a");
+        wObjVal.writeFloat(value);
+        assertEquals(objValExact, wObjVal.size());
+        assertLimitExceeded(wObjVal::endObject);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(objValExact - 1, 10).build());
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeFloat(value);
+        });
+        JsonWriter wObjFull = JsonWriter.of(JsonOptions.builder().limits(objValExact + 1, 10).build());
+        wObjFull.beginObject();
+        wObjFull.writeFieldName("a");
+        wObjFull.writeFloat(value);
+        wObjFull.endObject();
+        assertEquals("{\"a\":" + expected + "}", wObjFull.toJsonString());
+
+        // Empty array: [<val>] -> value-exact (1 + len), container-exact (2 + len).
+        int arrEmptyValExact = 1 + len;
+        JsonWriter wArrEmpty = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact, 10).build());
+        wArrEmpty.beginArray();
+        wArrEmpty.writeFloat(value);
+        assertEquals(arrEmptyValExact, wArrEmpty.size());
+        assertLimitExceeded(wArrEmpty::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact - 1, 10).build());
+            w.beginArray();
+            w.writeFloat(value);
+        });
+        JsonWriter wArrEmptyFull = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact + 1, 10).build());
+        wArrEmptyFull.beginArray();
+        wArrEmptyFull.writeFloat(value);
+        wArrEmptyFull.endArray();
+        assertEquals("[" + expected + "]", wArrEmptyFull.toJsonString());
+
+        // Non-empty array (with preceding comma): [1,<val>] -> value-exact (3 + len), container-exact (4 + len).
+        int arrNonEmptyValExact = 3 + len;
+        JsonWriter wArrNonEmpty = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact, 10).build());
+        wArrNonEmpty.beginArray();
+        wArrNonEmpty.writeInt32(1);
+        wArrNonEmpty.writeFloat(value);
+        assertEquals(arrNonEmptyValExact, wArrNonEmpty.size());
+        assertLimitExceeded(wArrNonEmpty::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact - 1, 10).build());
+            w.beginArray();
+            w.writeInt32(1);
+            w.writeFloat(value);
+        });
+        JsonWriter wArrNonEmptyFull = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact + 1, 10).build());
+        wArrNonEmptyFull.beginArray();
+        wArrNonEmptyFull.writeInt32(1);
+        wArrNonEmptyFull.writeFloat(value);
+        wArrNonEmptyFull.endArray();
+        assertEquals("[1," + expected + "]", wArrNonEmptyFull.toJsonString());
+    }
+
+    private static void assertDoubleBoundaries(double value, String expected) {
+        int len = expected.length();
+        // Top-level exact & -1, with tight initial capacities.
+        for (int cap : new int[]{0, 1, len}) {
+            JsonWriter wTop = JsonWriter.of(JsonOptions.builder().limits(len, 10).build(), cap);
+            wTop.writeDouble(value);
+            assertEquals(expected, wTop.toJsonString());
+            assertEquals(len, wTop.size());
+        }
+        assertLimitExceeded(() -> JsonWriter.of(JsonOptions.builder().limits(len - 1, 10).build()).writeDouble(value));
+
+        // Object: {"a":<val>} -> value-exact (5 + len), container-exact (6 + len).
+        int objValExact = 5 + len;
+        JsonWriter wObjVal = JsonWriter.of(JsonOptions.builder().limits(objValExact, 10).build());
+        wObjVal.beginObject();
+        wObjVal.writeFieldName("a");
+        wObjVal.writeDouble(value);
+        assertEquals(objValExact, wObjVal.size());
+        assertLimitExceeded(wObjVal::endObject);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(objValExact - 1, 10).build());
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeDouble(value);
+        });
+        JsonWriter wObjFull = JsonWriter.of(JsonOptions.builder().limits(objValExact + 1, 10).build());
+        wObjFull.beginObject();
+        wObjFull.writeFieldName("a");
+        wObjFull.writeDouble(value);
+        wObjFull.endObject();
+        assertEquals("{\"a\":" + expected + "}", wObjFull.toJsonString());
+
+        // Empty array: [<val>] -> value-exact (1 + len), container-exact (2 + len).
+        int arrEmptyValExact = 1 + len;
+        JsonWriter wArrEmpty = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact, 10).build());
+        wArrEmpty.beginArray();
+        wArrEmpty.writeDouble(value);
+        assertEquals(arrEmptyValExact, wArrEmpty.size());
+        assertLimitExceeded(wArrEmpty::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact - 1, 10).build());
+            w.beginArray();
+            w.writeDouble(value);
+        });
+        JsonWriter wArrEmptyFull = JsonWriter.of(JsonOptions.builder().limits(arrEmptyValExact + 1, 10).build());
+        wArrEmptyFull.beginArray();
+        wArrEmptyFull.writeDouble(value);
+        wArrEmptyFull.endArray();
+        assertEquals("[" + expected + "]", wArrEmptyFull.toJsonString());
+
+        // Non-empty array (with preceding comma): [1,<val>] -> value-exact (3 + len), container-exact (4 + len).
+        int arrNonEmptyValExact = 3 + len;
+        JsonWriter wArrNonEmpty = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact, 10).build());
+        wArrNonEmpty.beginArray();
+        wArrNonEmpty.writeInt32(1);
+        wArrNonEmpty.writeDouble(value);
+        assertEquals(arrNonEmptyValExact, wArrNonEmpty.size());
+        assertLimitExceeded(wArrNonEmpty::endArray);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact - 1, 10).build());
+            w.beginArray();
+            w.writeInt32(1);
+            w.writeDouble(value);
+        });
+        JsonWriter wArrNonEmptyFull = JsonWriter.of(JsonOptions.builder().limits(arrNonEmptyValExact + 1, 10).build());
+        wArrNonEmptyFull.beginArray();
+        wArrNonEmptyFull.writeInt32(1);
+        wArrNonEmptyFull.writeDouble(value);
+        wArrNonEmptyFull.endArray();
+        assertEquals("[1," + expected + "]", wArrNonEmptyFull.toJsonString());
+    }
 
     private static void assertWriteBoolObjectBoundary(boolean value, int valExact, int fullExact) {
         String expected = "{\"a\":" + value + "}";
