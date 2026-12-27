@@ -63,11 +63,20 @@ public final class LongArrayList extends AbstractPrimitiveList<Long> {
     }
 
     public void addLong(long value) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, grow(values.length, size + 1));
-        }
-        values[size++] = value;
         modCount++;
+        addLong(value, values, size);
+    }
+
+    private void addLong(long value, long[] arr, int s) {
+        if (s == arr.length) {
+            arr = growAndGet();
+        }
+        arr[s] = value;
+        size = s + 1;
+    }
+
+    private long[] growAndGet() {
+        return values = Arrays.copyOf(values, grow(values.length, size + 1));
     }
 
     public long getLong(int index) {

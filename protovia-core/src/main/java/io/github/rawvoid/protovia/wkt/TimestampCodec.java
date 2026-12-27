@@ -66,16 +66,18 @@ public final class TimestampCodec extends ProtoCodec<Instant> {
         long seconds = value.getEpochSecond();
         int nanos = value.getNano();
         if (seconds != 0L) {
-            writer.writeInt64(1, seconds);
+            writer.writeRawByte(8);
+            writer.writeUInt64NoTag(seconds);
         }
         if (nanos != 0) {
-            writer.writeInt32(2, nanos);
+            writer.writeRawByte(16);
+            writer.writeInt32NoTag(nanos);
         }
     }
 
     @Override
     public Instant readFrom(ProtoReader reader) {
-        return mergeFrom(reader, Instant.EPOCH);
+        return mergeFrom(reader, null);
     }
 
     @Override

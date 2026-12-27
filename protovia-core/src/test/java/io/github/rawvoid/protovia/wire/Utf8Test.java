@@ -179,4 +179,267 @@ class Utf8Test {
         assertEquals(WireType.tag(1, WireType.LEN), r.readTag());
         assertEquals("x?y", r.readString());
     }
+
+    @Test
+    void writeStringNoTagLengthAndBufferBoundaries() {
+        String mixed43Cross128 = "a".repeat(20) + "é".repeat(10) + "中".repeat(13); // 20 + 20 + 39 = 79B
+        String mixed43Over128 = "中".repeat(43); // 43 chars -> 129B (crosses 127->128 shift)
+        String exact126AsciiPlus2B = "a".repeat(126) + "é"; // 127 chars -> 128B (shift!)
+        String cjk127 = "中".repeat(127); // 127 chars -> 381B (shift!)
+        String mixed320 = ("hello世界é😀" + "0123456789").repeat(16); // >300 chars, mixed 1/2/3/4B
+        String boundary5461 = "a".repeat(5460) + "中"; // max utf16Len where minVarInt == maxVarInt == 2
+        String boundary5462 = "a".repeat(5461) + "é"; // minVarInt (2) != maxVarInt (3) fallback
+        String[] samples = {
+            "",
+            "a",
+            "é",
+            "中",
+            "a".repeat(42),
+            "中".repeat(42),
+            "a".repeat(43),
+            mixed43Cross128,
+            mixed43Over128,
+            "a".repeat(127),
+            exact126AsciiPlus2B,
+            cjk127,
+            "a".repeat(128),
+            mixed320,
+            boundary5461,
+            boundary5462
+        };
+        for (String s : samples) {
+            byte[] expectedUtf8 = s.getBytes(StandardCharsets.UTF_8);
+            int prefixLen = CodedSize.uint32(expectedUtf8.length);
+            int exactSize = prefixLen + expectedUtf8.length;
+
+            // Exact-size buffer succeeds and matches getBytes byte-for-byte
+            ProtoWriter exact = ProtoWriter.of(exactSize);
+            exact.writeStringNoTag(s);
+            byte[] encoded = exact.finish();
+            assertEquals(exactSize, encoded.length, "len=" + s.length());
+            assertArrayEquals(expectedUtf8, java.util.Arrays.copyOfRange(encoded, prefixLen, encoded.length));
+            ProtoReader r = ProtoReader.of(encoded);
+            assertEquals(s, r.readString());
+            assertEquals(0, r.remaining());
+
+            // 1-byte-too-small buffer throws ProtoException(ENCODE_ERROR), never raw IOOBE
+            ProtoWriter oneShort = ProtoWriter.of(exactSize - 1);
+            ProtoException ex = assertThrows(ProtoException.class, () -> oneShort.writeStringNoTag(s),
+                "utf16Len=" + s.length() + ", utf8Len=" + expectedUtf8.length);
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+
+            // Growing buffer resizing mid-string preserves leading bytes and encodes identically
+            for (int pad : new int[]{0, 17, 50, 63}) {
+                ProtoWriter growing = ProtoWriter.growing();
+                for (int i = 0; i < pad; i++) {
+                    growing.writeRawByte(0x5A);
+                }
+                growing.writeStringNoTag(s);
+                byte[] out = growing.toByteArray();
+                assertEquals(pad + exactSize, out.length);
+                for (int i = 0; i < pad; i++) {
+                    assertEquals((byte) 0x5A, out[i]);
+                }
+                assertArrayEquals(encoded, java.util.Arrays.copyOfRange(out, pad, out.length));
+            }
+        }
+    }
+
+    @Test
+    void writeStringNoTagMediumShiftOneByteShortThrowsEncodeError() {
+        // Explicit check for [43..127] when actualLen >= 128: ProtoWriter.of(actualLen + 1)
+        // fits the UTF-8 payload after the 1-byte placeholder, then fails shifting to 2-byte prefix.
+        String[] shiftSamples = {
+            "a".repeat(42) + "中".repeat(43), // 85 chars -> 171B
+            "中".repeat(43),                  // 43 chars -> 129B
+            "a".repeat(126) + "é",            // 127 chars -> 128B
+            "中".repeat(127),                 // 127 chars -> 381B
+            "a".repeat(60) + "😀".repeat(20)  // 100 chars -> 140B
+        };
+        for (String s : shiftSamples) {
+            byte[] utf8 = s.getBytes(StandardCharsets.UTF_8);
+            assertTrue(s.length() >= 43 && s.length() <= 127);
+            assertTrue(utf8.length >= 128);
+
+            ProtoWriter tooShort = ProtoWriter.of(utf8.length + 1);
+            ProtoException ex = assertThrows(ProtoException.class, () -> tooShort.writeStringNoTag(s));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+
+            ProtoWriter exact = ProtoWriter.of(utf8.length + 2);
+            exact.writeStringNoTag(s);
+            byte[] out = exact.finish();
+            assertEquals(s, ProtoReader.of(out).readString());
+            assertArrayEquals(utf8, java.util.Arrays.copyOfRange(out, 2, out.length));
+        }
+    }
+
+    @Test
+    void encodeSurrogatesAndExactEndBoundaries() {
+        String[] surrogateSamples = {
+            "\uD800",                 // unpaired high
+            "\uDC00",                 // unpaired low
+            "\uDFFF",                 // unpaired low max
+            "\uDC00\uD800",           // reversed surrogate pair
+            "abc\uD800",              // trailing high surrogate
+            "a\uD83D\uDE00\uD800b",   // valid pair followed by unpaired high
+            "a\uD83D\uDE00\uDC00b"    // valid pair followed by unpaired low
+        };
+        for (String s : surrogateSamples) {
+            byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+            assertEquals(expected.length, Utf8.encodedLength(s));
+
+            byte[] out = new byte[expected.length];
+            assertEquals(expected.length, Utf8.encode(s, out, 0, out.length));
+            assertArrayEquals(expected, out);
+
+            ProtoWriter w = ProtoWriter.of(CodedSize.uint32(expected.length) + expected.length);
+            w.writeStringNoTag(s);
+            byte[] wire = w.finish();
+            assertArrayEquals(expected, java.util.Arrays.copyOfRange(wire, 1, wire.length));
+        }
+
+        // Valid surrogate pair at limit - 4 succeeds; at limit - 3 throws ENCODE_ERROR
+        String pair = "\uD83D\uDE00"; // 😀 (4 bytes)
+        byte[] pairBytes = pair.getBytes(StandardCharsets.UTF_8);
+        assertEquals(4, pairBytes.length);
+        byte[] ok4 = new byte[4];
+        assertEquals(4, Utf8.encode(pair, ok4, 0, 4));
+        assertArrayEquals(pairBytes, ok4);
+        ProtoException short3 = assertThrows(ProtoException.class, () -> Utf8.encode(pair, new byte[3], 0, 3));
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, short3.kind());
+
+        // 2-, 3-, and 4-byte chars at exact buffer end vs 1 byte short (with non-ASCII prefix to enter tail loop)
+        String[] tailCases = {"éé", "中中", "é\uD83D\uDE00", "中\uD83D\uDE00", "中é"};
+        for (String s : tailCases) {
+            byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+            byte[] exact = new byte[expected.length];
+            assertEquals(expected.length, Utf8.encode(s, exact, 0, exact.length));
+            assertArrayEquals(expected, exact);
+
+            ProtoException ex = assertThrows(ProtoException.class,
+                () -> Utf8.encode(s, new byte[expected.length - 1], 0, expected.length - 1));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+        }
+
+        // Trailing unpaired high surrogate at limit - 1 fits as 1-byte '?'
+        byte[] trailOut = new byte[3];
+        assertEquals(3, Utf8.encode("é\uD800", trailOut, 0, 3));
+        assertArrayEquals("é\uD800".getBytes(StandardCharsets.UTF_8), trailOut);
+    }
+
+    @Test
+    void readerReadStringReusesAndGrowsCharScratchAndValidatesBoundaries() {
+        String shortAscii = "hello";
+        String smallCjk = "你好世界";
+        String longMixed = ("ascii-0123456789-" + "éñü-" + "汉字测试-" + "😀𝄞-").repeat(8); // > 256 bytes
+        assertTrue(longMixed.getBytes(StandardCharsets.UTF_8).length > 256);
+        String tailAscii = "back-to-ascii-again!";
+        String boundaryCodepoints = "\u0080\u07FF\u0800\uD7FF\uE000\uFFFD\uFFFF\uD800\uDC00\uDBFF\uDFFF";
+
+        ProtoWriter w = ProtoWriter.growing();
+        w.writeStringNoTag(shortAscii);
+        w.writeStringNoTag(smallCjk);
+        w.writeStringNoTag("");
+        w.writeStringNoTag(longMixed);
+        w.writeStringNoTag(boundaryCodepoints);
+        w.writeStringNoTag(tailAscii);
+        byte[] stream = w.toByteArray();
+
+        ProtoReader r = ProtoReader.of(stream);
+        assertEquals(shortAscii, r.readString());
+        assertEquals(smallCjk, r.readString());
+        assertEquals("", r.readString());
+        assertEquals(longMixed, r.readString());
+        assertEquals(boundaryCodepoints, r.readString());
+        assertEquals(tailAscii, r.readString());
+        assertEquals(0, r.remaining());
+    }
+
+    @Test
+    void readerReadStringStrictRfc3629AtOffsetZeroAndAfterAsciiPrefix() {
+        byte[][] invalidSequences = {
+            // Overlong 2-, 3-, 4-byte
+            {(byte) 0xC0, (byte) 0x80},
+            {(byte) 0xC1, (byte) 0xBF},
+            {(byte) 0xE0, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xE0, (byte) 0x9F, (byte) 0xBF},
+            {(byte) 0xF0, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF},
+            // UTF-16 surrogates
+            {(byte) 0xED, (byte) 0xA0, (byte) 0x80},
+            {(byte) 0xED, (byte) 0xBF, (byte) 0xBF},
+            // > U+10FFFF
+            {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80},
+            // Lone continuation bytes
+            {(byte) 0x80},
+            {(byte) 0xBF},
+            // Invalid leading bytes C0, C1, F5..FF
+            {(byte) 0xC0},
+            {(byte) 0xC1},
+            {(byte) 0xF5, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF6},
+            {(byte) 0xF7},
+            {(byte) 0xF8},
+            {(byte) 0xFC},
+            {(byte) 0xFE},
+            {(byte) 0xFF},
+            // Truncated 2-, 3-, 4-byte tails
+            {(byte) 0xC2},
+            {(byte) 0xE2},
+            {(byte) 0xE2, (byte) 0x82},
+            {(byte) 0xF0},
+            {(byte) 0xF0, (byte) 0x9F},
+            {(byte) 0xF0, (byte) 0x9F, (byte) 0x98},
+            // Bad continuation byte mid-sequence (both < 0x80 and > 0xBF)
+            {(byte) 0xC2, 0x7F},
+            {(byte) 0xC2, (byte) 0xC0},
+            {(byte) 0xE2, 0x28, (byte) 0x80},
+            {(byte) 0xE2, (byte) 0x82, 0x28},
+            {(byte) 0xE2, (byte) 0x82, (byte) 0xC0},
+            {(byte) 0xF0, (byte) 0x9F, 0x28, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x9F, (byte) 0x98, 0x28},
+            {(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0xC0}
+        };
+        byte[] asciiPrefix12 = "0123456789ab".getBytes(StandardCharsets.US_ASCII); // 12B (< 32B JDK path)
+        byte[] asciiPrefix40 = "0123456789abcdef0123456789abcdef01234567".getBytes(StandardCharsets.US_ASCII); // 40B
+        byte[][] prefixes = {new byte[0], asciiPrefix12, asciiPrefix40};
+        byte[] fffd = {(byte) 0xEF, (byte) 0xBF, (byte) 0xBD};
+
+        // Valid literal U+FFFD on both < 32B and >= 32B paths
+        for (byte[] prefix : prefixes) {
+            byte[] valid = new byte[prefix.length + fffd.length];
+            System.arraycopy(prefix, 0, valid, 0, prefix.length);
+            System.arraycopy(fffd, 0, valid, prefix.length, fffd.length);
+            String expected = new String(prefix, StandardCharsets.US_ASCII) + "\uFFFD";
+
+            ProtoWriter w = ProtoWriter.growing();
+            w.writeUInt32NoTag(valid.length);
+            w.writeRawBytes(valid, 0, valid.length);
+            ProtoReader r = ProtoReader.of(w.toByteArray());
+            assertEquals(expected, r.readString());
+            assertEquals(0, r.remaining());
+            assertEquals(expected, Utf8.decode(valid, 0, valid.length));
+        }
+
+        for (byte[] seq : invalidSequences) {
+            for (byte[] prefix : prefixes) {
+                byte[] input = new byte[prefix.length + seq.length];
+                System.arraycopy(prefix, 0, input, 0, prefix.length);
+                System.arraycopy(seq, 0, input, prefix.length, seq.length);
+
+                int lenPrefixSize = CodedSize.uint32(input.length);
+                ProtoWriter w = ProtoWriter.growing();
+                w.writeUInt32NoTag(input.length);
+                w.writeRawBytes(input, 0, input.length);
+                ProtoReader r = ProtoReader.of(w.toByteArray());
+                ProtoException ex = assertThrows(ProtoException.class, r::readString);
+                assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+                assertEquals(lenPrefixSize, r.position());
+
+                // Direct Utf8.decode rejects both < 32B and >= 32B invalid sequences
+                ProtoException exDirect = assertThrows(ProtoException.class, () -> Utf8.decode(input, 0, input.length));
+                assertEquals(ProtoException.Kind.WIRE_FORMAT, exDirect.kind());
+            }
+        }
+    }
 }

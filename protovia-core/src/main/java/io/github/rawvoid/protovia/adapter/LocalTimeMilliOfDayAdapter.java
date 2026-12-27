@@ -22,7 +22,6 @@ import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.codec.ProtoAdapter;
 
 import java.time.LocalTime;
-import java.time.temporal.ChronoField;
 
 /**
  * Opt-in {@link LocalTime} as proto3 {@code int32} millisecond of day (0 to 86,399,999).
@@ -44,7 +43,7 @@ public final class LocalTimeMilliOfDayAdapter implements ProtoAdapter<LocalTime,
 
     @Override
     public Integer toWire(LocalTime value) {
-        return value.get(ChronoField.MILLI_OF_DAY);
+        return (int) (value.toNanoOfDay() / 1_000_000L);
     }
 
     @Override

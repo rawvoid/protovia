@@ -63,6 +63,16 @@ class ProtoMapsTest {
         assertEquals("a", arr[0].getKey());
         assertEquals("b", arr[1].getKey());
         assertEquals("c", arr[2].getKey());
+
+        Map.Entry<String, Integer>[] reversed = ProtoMaps.sortedEntriesArray(map, Comparator.reverseOrder());
+        assertEquals(List.of("c", "b", "a"), keys(List.of(reversed)));
+
+        Map<String, Integer> mixedCase = new LinkedHashMap<>();
+        mixedCase.put("b", 1);
+        mixedCase.put("A", 2);
+        mixedCase.put("c", 3);
+        Map.Entry<String, Integer>[] ci = ProtoMaps.sortedEntriesArray(mixedCase, String.CASE_INSENSITIVE_ORDER);
+        assertEquals(List.of("A", "b", "c"), keys(List.of(ci)));
     }
 
     @Test
@@ -109,6 +119,16 @@ class ProtoMapsTest {
         for (int i = 0; i < 10; i++) {
             assertEquals(String.format("%02d", i + 1), sorted[i].wireKey());
             assertEquals("v" + (i + 1), sorted[i].value());
+        }
+
+        ProtoMaps.KeyedEntry<String, String>[] reversed = ProtoMaps.sortedAdaptedEntries(
+            map,
+            k -> String.format("%02d", k),
+            Comparator.reverseOrder());
+        assertEquals(10, reversed.length);
+        for (int i = 0; i < 10; i++) {
+            assertEquals(String.format("%02d", 10 - i), reversed[i].wireKey());
+            assertEquals("v" + (10 - i), reversed[i].value());
         }
     }
 

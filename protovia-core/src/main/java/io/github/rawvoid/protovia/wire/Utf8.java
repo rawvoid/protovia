@@ -18,16 +18,19 @@ package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Objects;
 
 /**
  * UTF-8 encode/decode matching official {@code protobuf-java}:
- * encoding uses ASCII fast paths and direct writes into the output buffer (replacing unpaired
- * surrogates with ASCII {@code '?'}, matching {@link String#getBytes(java.nio.charset.Charset)});
- * decoding uses the {@code protobuf-java} 4.36 {@code ServerProcessor} pattern via JDK UTF-8
- * decoding plus {@code U+FFFD} round-trip validation.
+ * encoding uses tight ASCII fast paths and direct writes into the output buffer
+ * (replacing unpaired surrogates with ASCII {@code '?'}, matching
+ * {@link String#getBytes(java.nio.charset.Charset)});
+ * decoding uses JDK UTF-8 SIMD decoding for short strings and an 8-byte SWAR ASCII fast path
+ * plus a single-pass strict RFC 3629 UTF-8 decoder for longer strings.
  *
  * @author Rawvoid
  */
@@ -38,6 +41,9 @@ public final class Utf8 {
      */
     public static final int MAX_BYTES_PER_CHAR = 3;
 
+    private static final VarHandle LONG_LE =
+        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+
     private Utf8() {
     }
 
@@ -45,129 +51,326 @@ public final class Utf8 {
      * Byte length of {@code value} encoded as UTF-8. Unpaired surrogates are replaced with ASCII
      * {@code '?'} ({@code 0x3F}, 1 byte), matching {@code String.getBytes(StandardCharsets.UTF_8)}
      * and official {@code protobuf-java} (not {@code U+FFFD}).
+     *
+     * @param value non-null string to measure
+     * @return exact UTF-8 byte length
      */
     public static int encodedLength(String value) {
-        int utf16Length = value.length();
-        int utf8Length = utf16Length;
-        int i = 0;
-        while (i < utf16Length && value.charAt(i) < 0x80) {
-            i++;
-        }
-        for (; i < utf16Length; i++) {
-            char c = value.charAt(i);
-            if (c < 0x800) {
-                utf8Length += (0x7F - c) >>> 31;
-            } else {
-                int extra = encodedLengthGeneral(value, i);
-                if (extra < 0) {
-                    return value.getBytes(StandardCharsets.UTF_8).length;
-                }
-                utf8Length += extra;
-                break;
+        return encodedLength(value, value.length());
+    }
+
+    private static int encodedLength(String value, int n) {
+        for (int i = 0; i < n; i++) {
+            if (value.charAt(i) > 0x7F) {
+                return encodedLengthNonAscii(value, i, n);
             }
         }
-        if (utf8Length < utf16Length) {
-            throw ProtoException.encodeError("UTF-8 length does not fit in int: " + (utf8Length + (1L << 32)));
-        }
-        return utf8Length;
+        return n;
     }
 
     /**
      * Encodes {@code in} into {@code out[offset..offset+length)}.
      *
+     * @param in     non-null string to encode
+     * @param out    non-null destination byte array
+     * @param offset start offset in {@code out}
+     * @param length maximum bytes available in {@code out}
      * @return the offset immediately after the last written byte
      */
     public static int encode(String in, byte[] out, int offset, int length) {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(out, "out");
         Objects.checkFromIndexSize(offset, length, out.length);
-        int utf16Length = in.length();
-        int j = offset;
-        int i = 0;
-        int limit = offset + length;
-        for (char c; i < utf16Length && i + j < limit && (c = in.charAt(i)) < 0x80; i++) {
-            out[j + i] = (byte) c;
-        }
-        if (i == utf16Length) {
-            return j + utf16Length;
-        }
-        j += i;
-        for (; i < utf16Length; i++) {
-            char c = in.charAt(i);
-            if (c < 0x80 && j < limit) {
-                out[j++] = (byte) c;
-            } else if (c < 0x800 && j <= limit - 2) {
-                out[j++] = (byte) (0xC0 | (c >>> 6));
-                out[j++] = (byte) (0x80 | (0x3F & c));
-            } else if ((c < Character.MIN_SURROGATE || Character.MAX_SURROGATE < c) && j <= limit - 3) {
-                out[j++] = (byte) (0xE0 | (c >>> 12));
-                out[j++] = (byte) (0x80 | (0x3F & (c >>> 6)));
-                out[j++] = (byte) (0x80 | (0x3F & c));
-            } else if (j <= limit - 4) {
-                char low;
-                if (i + 1 == in.length() || !Character.isSurrogatePair(c, low = in.charAt(++i))) {
-                    return encodeNaive(in, out, offset, length);
-                }
-                int codePoint = Character.toCodePoint(c, low);
-                out[j++] = (byte) (0xF0 | (codePoint >>> 18));
-                out[j++] = (byte) (0x80 | (0x3F & (codePoint >>> 12)));
-                out[j++] = (byte) (0x80 | (0x3F & (codePoint >>> 6)));
-                out[j++] = (byte) (0x80 | (0x3F & codePoint));
-            } else {
-                if (Character.isSurrogate(c) && (i + 1 == in.length() || !Character.isSurrogatePair(c, in.charAt(i + 1)))) {
-                    return encodeNaive(in, out, offset, length);
-                }
-                throw ProtoException.encodeError("Not enough space in output buffer to encode UTF-8 string");
-            }
-        }
-        return j;
+        return encodeUnchecked(in, out, offset, length);
     }
 
+    /**
+     * Decodes a strictly validated RFC 3629 UTF-8 byte slice into a {@link String}.
+     *
+     * @param bytes  non-null source byte array
+     * @param offset start offset in {@code bytes}
+     * @param length byte count to decode
+     * @return decoded string
+     */
     public static String decode(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
         Objects.checkFromIndexSize(offset, length, bytes.length);
         if (length == 0) {
             return "";
         }
-        String s = new String(bytes, offset, length, StandardCharsets.UTF_8);
-        if (s.indexOf('\uFFFD') < 0) {
+        if (length < 32) {
+            String s = new String(bytes, offset, length, StandardCharsets.UTF_8);
+            if (s.indexOf('\uFFFD') < 0) {
+                return s;
+            }
+            decodeNonAscii(bytes, offset, length, 0, new char[length]);
             return s;
         }
-        byte[] reencoded = s.getBytes(StandardCharsets.UTF_8);
-        if (Arrays.equals(reencoded, 0, reencoded.length, bytes, offset, offset + length)) {
-            return s;
-        }
-        throw invalidUtf8();
+        return decodeLong(bytes, offset, length);
     }
 
-    private static int encodedLengthGeneral(String string, int start) {
-        int utf16Length = string.length();
-        int extra = 0;
-        for (int i = start; i < utf16Length; i++) {
-            char c = string.charAt(i);
-            if (c < 0x800) {
-                extra += (0x7F - c) >>> 31;
+    private static String decodeLong(byte[] bytes, int offset, int length) {
+        int asciiPrefixLen = scanAsciiPrefix(bytes, offset, length);
+        if (asciiPrefixLen == length) {
+            return new String(bytes, offset, length, StandardCharsets.ISO_8859_1);
+        }
+        char[] out = new char[length];
+        int outLen = decodeNonAscii(bytes, offset, length, asciiPrefixLen, out);
+        return new String(out, 0, outLen);
+    }
+
+    static int encodeUnchecked(String in, byte[] out, int offset, int length) {
+        int utf16Length = in.length();
+        int copied = encodeAsciiPrefix(in, Math.min(utf16Length, length), out, offset);
+        if (copied == utf16Length) {
+            return offset + copied;
+        }
+        return encodeNonAscii(in, copied, out, offset + copied, offset + length);
+    }
+
+    static int encodeAsciiPrefix(String in, int limit, byte[] out, int j) {
+        int i = 0;
+        for (char c; i < limit && (c = in.charAt(i)) <= 0x7F; i++, j++) {
+            out[j] = (byte) c;
+        }
+        return i;
+    }
+
+    static int encodeNonAscii(String in, int start, byte[] out, int j, int limit) {
+        int utf16Length = in.length();
+        int i = start;
+        int fastLimit = limit - 4;
+        while (i < utf16Length && j <= fastLimit) {
+            char c = in.charAt(i++);
+            if (c < 0x80) {
+                out[j++] = (byte) c;
+            } else if (c < 0x800) {
+                out[j++] = (byte) (0xC0 | (c >>> 6));
+                out[j++] = (byte) (0x80 | (0x3F & c));
+            } else if ((c & 0xF800) != 0xD800) {
+                out[j++] = (byte) (0xE0 | (c >>> 12));
+                out[j++] = (byte) (0x80 | (0x3F & (c >>> 6)));
+                out[j++] = (byte) (0x80 | (0x3F & c));
+            } else if (Character.isHighSurrogate(c)
+                && i < utf16Length
+                && Character.isLowSurrogate(in.charAt(i))) {
+                j = writeSurrogatePair(c, in.charAt(i++), out, j);
             } else {
-                extra += 2;
-                if (Character.MIN_SURROGATE <= c && c <= Character.MAX_SURROGATE) {
-                    int cp = Character.codePointAt(string, i);
-                    if (cp < Character.MIN_SUPPLEMENTARY_CODE_POINT) {
-                        return -1;
-                    }
-                    i++;
-                }
+                out[j++] = '?';
             }
         }
-        return extra;
+        return i < utf16Length ? encodeNonAsciiTail(in, i, utf16Length, out, j, limit) : j;
     }
 
-    private static int encodeNaive(String in, byte[] out, int offset, int length) {
-        byte[] bytes = in.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > length) {
-            throw ProtoException.encodeError("Not enough space in output buffer to encode UTF-8 string");
+    private static int encodeNonAsciiTail(
+        String in, int i, int utf16Length, byte[] out, int j, int limit) {
+        while (i < utf16Length) {
+            char c = in.charAt(i++);
+            if (c < 0x80) {
+                if (j >= limit) {
+                    throw encodeOverflow();
+                }
+                out[j++] = (byte) c;
+            } else if (c < 0x800) {
+                if (limit - j < 2) {
+                    throw encodeOverflow();
+                }
+                out[j++] = (byte) (0xC0 | (c >>> 6));
+                out[j++] = (byte) (0x80 | (0x3F & c));
+            } else if ((c & 0xF800) != 0xD800) {
+                if (limit - j < 3) {
+                    throw encodeOverflow();
+                }
+                out[j++] = (byte) (0xE0 | (c >>> 12));
+                out[j++] = (byte) (0x80 | (0x3F & (c >>> 6)));
+                out[j++] = (byte) (0x80 | (0x3F & c));
+            } else if (Character.isHighSurrogate(c)
+                && i < utf16Length
+                && Character.isLowSurrogate(in.charAt(i))) {
+                if (limit - j < 4) {
+                    throw encodeOverflow();
+                }
+                j = writeSurrogatePair(c, in.charAt(i++), out, j);
+            } else {
+                if (j >= limit) {
+                    throw encodeOverflow();
+                }
+                out[j++] = '?';
+            }
         }
-        System.arraycopy(bytes, 0, out, offset, bytes.length);
-        return offset + bytes.length;
+        return j;
+    }
+
+    private static int writeSurrogatePair(char high, char low, byte[] out, int j) {
+        int cp = Character.toCodePoint(high, low);
+        out[j] = (byte) (0xF0 | (cp >>> 18));
+        out[j + 1] = (byte) (0x80 | (0x3F & (cp >>> 12)));
+        out[j + 2] = (byte) (0x80 | (0x3F & (cp >>> 6)));
+        out[j + 3] = (byte) (0x80 | (0x3F & cp));
+        return j + 4;
+    }
+
+    static int scanAsciiPrefix(byte[] buf, int start, int length) {
+        int end = start + length;
+        int i = start;
+        int swarEnd = end - 8;
+        while (i <= swarEnd) {
+            long w = (long) LONG_LE.get(buf, i);
+            long hi = w & 0x8080_8080_8080_8080L;
+            if (hi != 0L) {
+                return (i - start) + (Long.numberOfTrailingZeros(hi) >>> 3);
+            }
+            i += 8;
+        }
+        while (i < end) {
+            if (buf[i] < 0) {
+                return i - start;
+            }
+            i++;
+        }
+        return length;
+    }
+
+    /**
+     * Unpacks the verified ASCII prefix {@code buf[start..start+asciiPrefixLen)} and strictly
+     * decodes the remaining RFC 3629 UTF-8 bytes {@code buf[start+asciiPrefixLen..start+length)}
+     * into {@code out[0..outLen)}. Caller must guarantee {@code out.length >= length}.
+     */
+    static int decodeNonAscii(byte[] buf, int start, int length, int asciiPrefixLen, char[] out) {
+        int outPos = 0;
+        int p = start;
+        int prefixEnd = start + asciiPrefixLen;
+        int prefixSwarEnd = prefixEnd - 8;
+        while (p <= prefixSwarEnd) {
+            long w = (long) LONG_LE.get(buf, p);
+            int lo = (int) w;
+            int hi = (int) (w >>> 32);
+            out[outPos] = (char) (lo & 0x7F);
+            out[outPos + 1] = (char) ((lo >>> 8) & 0x7F);
+            out[outPos + 2] = (char) ((lo >>> 16) & 0x7F);
+            out[outPos + 3] = (char) (lo >>> 24);
+            out[outPos + 4] = (char) (hi & 0x7F);
+            out[outPos + 5] = (char) ((hi >>> 8) & 0x7F);
+            out[outPos + 6] = (char) ((hi >>> 16) & 0x7F);
+            out[outPos + 7] = (char) (hi >>> 24);
+            p += 8;
+            outPos += 8;
+        }
+        while (p < prefixEnd) {
+            out[outPos++] = (char) buf[p++];
+        }
+
+        int end = start + length;
+        int swarEnd = end - 8;
+        while (p < end) {
+            byte b0 = buf[p];
+            if (b0 >= 0) {
+                while (p <= swarEnd) {
+                    long w = (long) LONG_LE.get(buf, p);
+                    if ((w & 0x8080_8080_8080_8080L) != 0L) {
+                        break;
+                    }
+                    int lo = (int) w;
+                    int hi = (int) (w >>> 32);
+                    out[outPos] = (char) (lo & 0x7F);
+                    out[outPos + 1] = (char) ((lo >>> 8) & 0x7F);
+                    out[outPos + 2] = (char) ((lo >>> 16) & 0x7F);
+                    out[outPos + 3] = (char) (lo >>> 24);
+                    out[outPos + 4] = (char) (hi & 0x7F);
+                    out[outPos + 5] = (char) ((hi >>> 8) & 0x7F);
+                    out[outPos + 6] = (char) ((hi >>> 16) & 0x7F);
+                    out[outPos + 7] = (char) (hi >>> 24);
+                    p += 8;
+                    outPos += 8;
+                }
+                while (p < end) {
+                    byte b = buf[p];
+                    if (b < 0) {
+                        break;
+                    }
+                    out[outPos++] = (char) b;
+                    p++;
+                }
+                continue;
+            }
+            do {
+                if (b0 >= (byte) 0xE0) {
+                    if (b0 < (byte) 0xF0) {
+                        if (end - p < 3) {
+                            throw invalidUtf8();
+                        }
+                        byte b1 = buf[p + 1];
+                        byte b2 = buf[p + 2];
+                        if (b1 > (byte) 0xBF
+                            || (b0 == (byte) 0xE0 && b1 < (byte) 0xA0)
+                            || (b0 == (byte) 0xED && b1 >= (byte) 0xA0)
+                            || b2 > (byte) 0xBF) {
+                            throw invalidUtf8();
+                        }
+                        out[outPos++] = (char) (((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
+                        p += 3;
+                    } else {
+                        if (b0 > (byte) 0xF4 || end - p < 4) {
+                            throw invalidUtf8();
+                        }
+                        byte b1 = buf[p + 1];
+                        byte b2 = buf[p + 2];
+                        byte b3 = buf[p + 3];
+                        if (b1 > (byte) 0xBF
+                            || (b0 == (byte) 0xF0 && b1 < (byte) 0x90)
+                            || (b0 == (byte) 0xF4 && b1 >= (byte) 0x90)
+                            || b2 > (byte) 0xBF
+                            || b3 > (byte) 0xBF) {
+                            throw invalidUtf8();
+                        }
+                        int cp = ((b0 & 0x07) << 18)
+                            | ((b1 & 0x3F) << 12)
+                            | ((b2 & 0x3F) << 6)
+                            | (b3 & 0x3F);
+                        out[outPos++] = Character.highSurrogate(cp);
+                        out[outPos++] = Character.lowSurrogate(cp);
+                        p += 4;
+                    }
+                } else {
+                    if (b0 < (byte) 0xC2 || end - p < 2) {
+                        throw invalidUtf8();
+                    }
+                    byte b1 = buf[p + 1];
+                    if (b1 > (byte) 0xBF) {
+                        throw invalidUtf8();
+                    }
+                    out[outPos++] = (char) (((b0 & 0x1F) << 6) | (b1 & 0x3F));
+                    p += 2;
+                }
+            } while (p < end && (b0 = buf[p]) < 0);
+        }
+        return outPos;
+    }
+
+    private static int encodedLengthNonAscii(String value, int start, int utf16Length) {
+        long extra = 0L;
+        for (int i = start; i < utf16Length; i++) {
+            char c = value.charAt(i);
+            if (c < 0x800) {
+                extra += (0x7F - c) >>> 31;
+            } else if ((c & 0xF800) != 0xD800) {
+                extra += 2L;
+            } else if (Character.isHighSurrogate(c)
+                && i + 1 < utf16Length
+                && Character.isLowSurrogate(value.charAt(i + 1))) {
+                extra += 2L;
+                i++;
+            }
+        }
+        long total = (long) utf16Length + extra;
+        if (total > Integer.MAX_VALUE) {
+            throw ProtoException.encodeError("UTF-8 length does not fit in int: " + total);
+        }
+        return (int) total;
+    }
+
+    private static ProtoException encodeOverflow() {
+        return ProtoException.encodeError("Not enough space in output buffer to encode UTF-8 string");
     }
 
     private static ProtoException invalidUtf8() {

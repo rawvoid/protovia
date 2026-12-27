@@ -162,6 +162,36 @@ class ProtoviaTest {
     }
 
     @Test
+    void protoAnyIsStringEdgeCases() {
+        ProtoAny normal = new ProtoAny("type.googleapis.com/example.v1.User", new byte[0]);
+        assertTrue(normal.is("example.v1.User"));
+        assertFalse(normal.is((String) null));
+        assertFalse(normal.is(""));
+        assertFalse(normal.is("User"));
+        assertFalse(normal.is("example.v1.Use"));
+        assertFalse(normal.is("xexample.v1.User"));
+        assertFalse(normal.is("example.v1.UseR"));
+
+        ProtoAny multiSlash = new ProtoAny("https://host.example/ns/example.v1.User", new byte[0]);
+        assertTrue(multiSlash.is("example.v1.User"));
+        assertFalse(multiSlash.is("ns/example.v1.User"));
+
+        ProtoAny noSlash = new ProtoAny("example.v1.User", new byte[0]);
+        assertTrue(noSlash.is(""));
+        assertFalse(noSlash.is("example.v1.User"));
+        assertFalse(noSlash.is((String) null));
+
+        ProtoAny trailingSlash = new ProtoAny("type.googleapis.com/", new byte[0]);
+        assertTrue(trailingSlash.is(""));
+        assertFalse(trailingSlash.is("User"));
+
+        ProtoAny empty = new ProtoAny("", new byte[0]);
+        assertTrue(empty.is(""));
+        assertFalse(empty.is("a"));
+        assertFalse(empty.is((String) null));
+    }
+
+    @Test
     void nullAndMissingCodecChecks() {
         assertThrows(NullPointerException.class, () -> Protovia.toBytes(null));
         assertThrows(NullPointerException.class, () -> Protovia.fromBytes(null, String.class));
@@ -795,6 +825,48 @@ class ProtoviaTest {
         ProtoCodec<User> oneShort = UserProtoCodec.INSTANCE.withLimits(u1Bytes.length - 1, 16);
         assertThrows(ProtoException.class,
             () -> oneShort.readDelimited(new ByteArrayInputStream(u1Delimited.toByteArray())));
+
+        // Counting OutputStream verification: empty = 1 write of single 0 byte; >=128B = exactly 1 write;
+        // exceeding maxMessageSize = 0 writes.
+        class CountingOutputStream extends OutputStream {
+            final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            final AtomicInteger writeCalls = new AtomicInteger();
+
+            @Override
+            public void write(int b) {
+                writeCalls.incrementAndGet();
+                bytes.write(b);
+            }
+
+            @Override
+            public void write(byte[] b) throws IOException {
+                writeCalls.incrementAndGet();
+                bytes.write(b);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                writeCalls.incrementAndGet();
+                bytes.write(b, off, len);
+            }
+        }
+
+        CountingOutputStream emptyCount = new CountingOutputStream();
+        Protovia.writeDelimited(emptyCount, empty);
+        assertEquals(1, emptyCount.writeCalls.get());
+        assertArrayEquals(new byte[]{0x00}, emptyCount.bytes.toByteArray());
+
+        CountingOutputStream largeCount = new CountingOutputStream();
+        assertTrue(Protovia.sizeOf(u2) >= 128);
+        Protovia.writeDelimited(largeCount, u2);
+        assertEquals(1, largeCount.writeCalls.get());
+        assertEquals(u2, Protovia.readDelimited(new ByteArrayInputStream(largeCount.bytes.toByteArray()), User.class));
+
+        CountingOutputStream rejectedCount = new CountingOutputStream();
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> limited.writeDelimited(rejectedCount, u2)).kind());
+        assertEquals(0, rejectedCount.writeCalls.get());
+        assertEquals(0, rejectedCount.bytes.size());
     }
 
     @Test

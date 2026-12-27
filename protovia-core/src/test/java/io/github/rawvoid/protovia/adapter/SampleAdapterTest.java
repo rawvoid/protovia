@@ -88,6 +88,27 @@ class SampleAdapterTest {
         assertEquals(16, wire.length);
         assertEquals(id, UuidBytesAdapter.INSTANCE.fromWire(wire));
 
+        UUID zero = new UUID(0L, 0L);
+        byte[] zeroWire = UuidBytesAdapter.INSTANCE.toWire(zero);
+        assertArrayEquals(new byte[16], zeroWire);
+        assertEquals(zero, UuidBytesAdapter.INSTANCE.fromWire(zeroWire));
+
+        UUID allOnes = new UUID(-1L, -1L);
+        byte[] allOnesWire = UuidBytesAdapter.INSTANCE.toWire(allOnes);
+        byte[] expectedOnes = new byte[16];
+        java.util.Arrays.fill(expectedOnes, (byte) 0xFF);
+        assertArrayEquals(expectedOnes, allOnesWire);
+        assertEquals(allOnes, UuidBytesAdapter.INSTANCE.fromWire(allOnesWire));
+
+        // High-bit & big-endian byte-order check
+        UUID ordered = new UUID(0x0102030405060708L, 0x89ABCDEF01234567L);
+        byte[] expectedOrdered = {
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            (byte) 0x89, (byte) 0xAB, (byte) 0xCD, (byte) 0xEF, 0x01, 0x23, 0x45, 0x67
+        };
+        assertArrayEquals(expectedOrdered, UuidBytesAdapter.INSTANCE.toWire(ordered));
+        assertEquals(ordered, UuidBytesAdapter.INSTANCE.fromWire(expectedOrdered));
+
         UUID random = UUID.randomUUID();
         assertEquals(random, UuidBytesAdapter.INSTANCE.fromWire(UuidBytesAdapter.INSTANCE.toWire(random)));
     }
@@ -195,6 +216,12 @@ class SampleAdapterTest {
         int wire = LocalTimeMilliOfDayAdapter.INSTANCE.toWire(time);
         assertEquals(time, LocalTimeMilliOfDayAdapter.INSTANCE.fromWire(wire));
 
+        assertEquals(0, LocalTimeMilliOfDayAdapter.INSTANCE.toWire(LocalTime.MIN));
+        assertEquals(LocalTime.MIN, LocalTimeMilliOfDayAdapter.INSTANCE.fromWire(0));
+        assertEquals(86_399_999, LocalTimeMilliOfDayAdapter.INSTANCE.toWire(LocalTime.MAX));
+        assertEquals(LocalTime.of(23, 59, 59, 999_000_000),
+            LocalTimeMilliOfDayAdapter.INSTANCE.fromWire(86_399_999));
+
         assertThrows(ProtoException.class, () -> LocalTimeMilliOfDayAdapter.INSTANCE.fromWire(-1));
         assertThrows(ProtoException.class, () -> LocalTimeMilliOfDayAdapter.INSTANCE.fromWire(86_400_000));
     }
@@ -214,6 +241,29 @@ class SampleAdapterTest {
         LocalDateTime ldt = LocalDateTime.of(2026, 8, 18, 15, 30, 0, 123_000_000);
         long wire = LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(ldt);
         assertEquals(ldt, LocalDateTimeEpochMilliAdapter.INSTANCE.fromWire(wire));
+
+        // Epoch 0 and pre-1970 negative nanos boundaries
+        LocalDateTime[] cases = {
+            LocalDateTime.of(1970, 1, 1, 0, 0, 0, 0),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 0),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 1),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999_999),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 1_000_000),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999),
+            LocalDateTime.of(1969, 12, 31, 23, 59, 58, 500_000_000),
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(Long.MIN_VALUE), ZoneOffset.UTC),
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(Long.MAX_VALUE), ZoneOffset.UTC)
+        };
+        for (LocalDateTime sample : cases) {
+            long expectedMs = sample.toInstant(ZoneOffset.UTC).toEpochMilli();
+            assertEquals(expectedMs, LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(sample), sample.toString());
+            assertEquals(LocalDateTime.ofInstant(Instant.ofEpochMilli(expectedMs), ZoneOffset.UTC),
+                LocalDateTimeEpochMilliAdapter.INSTANCE.fromWire(expectedMs), sample.toString());
+        }
+        assertEquals(-1L, LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(
+            LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999)));
+        assertEquals(LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999_000_000),
+            LocalDateTimeEpochMilliAdapter.INSTANCE.fromWire(-1L));
     }
 
     @Test
@@ -225,6 +275,15 @@ class SampleAdapterTest {
         ProtoException low = assertThrows(ProtoException.class,
             () -> LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(LocalDateTime.MIN));
         assertInstanceOf(ArithmeticException.class, low.getCause());
+
+        LocalDateTime justAboveMax = LocalDateTime.ofInstant(
+            Instant.ofEpochMilli(Long.MAX_VALUE).plusMillis(1), ZoneOffset.UTC);
+        LocalDateTime justBelowMin = LocalDateTime.ofInstant(
+            Instant.ofEpochMilli(Long.MIN_VALUE).minusMillis(1), ZoneOffset.UTC);
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(justAboveMax)).getCause());
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> LocalDateTimeEpochMilliAdapter.INSTANCE.toWire(justBelowMin)).getCause());
     }
 
     @Test
@@ -238,6 +297,23 @@ class SampleAdapterTest {
         ZonedDateTime restoredUtc = ZonedDateTimeEpochMilliAdapter.INSTANCE.fromWire(wireSh);
         assertEquals(shanghai.toInstant(), restoredUtc.toInstant());
         assertEquals(ZoneOffset.UTC, restoredUtc.getZone());
+
+        ZonedDateTime[] cases = {
+            ZonedDateTime.of(1970, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC),
+            ZonedDateTime.of(1969, 12, 31, 23, 59, 59, 0, ZoneOffset.UTC),
+            ZonedDateTime.of(1969, 12, 31, 23, 59, 59, 1_000_000, ZoneOffset.UTC),
+            ZonedDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999, ZoneOffset.UTC),
+            Instant.ofEpochMilli(Long.MIN_VALUE).atZone(ZoneOffset.UTC),
+            Instant.ofEpochMilli(Long.MAX_VALUE).atZone(ZoneOffset.UTC)
+        };
+        for (ZonedDateTime sample : cases) {
+            long expectedMs = sample.toInstant().toEpochMilli();
+            assertEquals(expectedMs, ZonedDateTimeEpochMilliAdapter.INSTANCE.toWire(sample), sample.toString());
+            assertEquals(Instant.ofEpochMilli(expectedMs).atZone(ZoneOffset.UTC),
+                ZonedDateTimeEpochMilliAdapter.INSTANCE.fromWire(expectedMs), sample.toString());
+        }
+        assertEquals(-1L, ZonedDateTimeEpochMilliAdapter.INSTANCE.toWire(
+            ZonedDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999, ZoneOffset.UTC)));
     }
 
     @Test
@@ -251,6 +327,13 @@ class SampleAdapterTest {
         ProtoException low = assertThrows(ProtoException.class,
             () -> ZonedDateTimeEpochMilliAdapter.INSTANCE.toWire(minUtc));
         assertInstanceOf(ArithmeticException.class, low.getCause());
+
+        ZonedDateTime justAboveMax = Instant.ofEpochMilli(Long.MAX_VALUE).plusMillis(1).atZone(ZoneOffset.UTC);
+        ZonedDateTime justBelowMin = Instant.ofEpochMilli(Long.MIN_VALUE).minusMillis(1).atZone(ZoneOffset.UTC);
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> ZonedDateTimeEpochMilliAdapter.INSTANCE.toWire(justAboveMax)).getCause());
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> ZonedDateTimeEpochMilliAdapter.INSTANCE.toWire(justBelowMin)).getCause());
     }
 
     @Test
@@ -258,6 +341,24 @@ class SampleAdapterTest {
         OffsetDateTime odt = OffsetDateTime.of(2026, 8, 18, 15, 30, 0, 0, ZoneOffset.UTC);
         long wire = OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(odt);
         assertEquals(odt, OffsetDateTimeEpochMilliAdapter.INSTANCE.fromWire(wire));
+
+        OffsetDateTime[] cases = {
+            OffsetDateTime.of(1970, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC),
+            OffsetDateTime.of(1969, 12, 31, 23, 59, 59, 0, ZoneOffset.UTC),
+            OffsetDateTime.of(1969, 12, 31, 23, 59, 59, 1_000_000, ZoneOffset.UTC),
+            OffsetDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999, ZoneOffset.UTC),
+            OffsetDateTime.of(1970, 1, 1, 7, 59, 59, 999_999_999, ZoneOffset.ofHours(8)),
+            Instant.ofEpochMilli(Long.MIN_VALUE).atOffset(ZoneOffset.UTC),
+            Instant.ofEpochMilli(Long.MAX_VALUE).atOffset(ZoneOffset.UTC)
+        };
+        for (OffsetDateTime sample : cases) {
+            long expectedMs = sample.toInstant().toEpochMilli();
+            assertEquals(expectedMs, OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(sample), sample.toString());
+            assertEquals(Instant.ofEpochMilli(expectedMs).atOffset(ZoneOffset.UTC),
+                OffsetDateTimeEpochMilliAdapter.INSTANCE.fromWire(expectedMs), sample.toString());
+        }
+        assertEquals(-1L, OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(
+            OffsetDateTime.of(1969, 12, 31, 23, 59, 59, 999_999_999, ZoneOffset.UTC)));
     }
 
     @Test
@@ -269,6 +370,13 @@ class SampleAdapterTest {
         ProtoException low = assertThrows(ProtoException.class,
             () -> OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(OffsetDateTime.MIN));
         assertInstanceOf(ArithmeticException.class, low.getCause());
+
+        OffsetDateTime justAboveMax = Instant.ofEpochMilli(Long.MAX_VALUE).plusMillis(1).atOffset(ZoneOffset.UTC);
+        OffsetDateTime justBelowMin = Instant.ofEpochMilli(Long.MIN_VALUE).minusMillis(1).atOffset(ZoneOffset.UTC);
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(justAboveMax)).getCause());
+        assertInstanceOf(ArithmeticException.class, assertThrows(ProtoException.class,
+            () -> OffsetDateTimeEpochMilliAdapter.INSTANCE.toWire(justBelowMin)).getCause());
     }
 
     @Test

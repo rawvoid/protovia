@@ -778,6 +778,156 @@ class WireFormatTest {
         }
     }
 
+    @Test
+    void readTagFastAndSlowPathBoundaries() {
+        // EOF
+        assertEquals(0, reader(new byte[0]).readTag());
+
+        // All 1-byte tags 8..127
+        for (int tag = 8; tag <= 127; tag++) {
+            ProtoReader r = reader(bytes(tag));
+            assertEquals(tag, r.readTag(), "tag=" + tag);
+            assertEquals(tag, r.lastTag());
+            assertEquals(0, r.readTag());
+        }
+
+        // Invalid field 0 tags: 0..7 and overlong 0x80 0x00 / 0x87 0x00
+        for (int b = 0; b <= 7; b++) {
+            ProtoReader r = reader(bytes(b));
+            ProtoException ex = assertThrows(ProtoException.class, r::readTag, "b=" + b);
+            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        }
+        for (byte[] overlongZeroField : new byte[][]{bytes(0x80, 0x00), bytes(0x81, 0x00), bytes(0x87, 0x00)}) {
+            ProtoException ex = assertThrows(ProtoException.class, () -> reader(overlongZeroField).readTag());
+            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        }
+
+        // Truncated multi-byte tag at EOF (covers readTagSlow when p + 1 >= currentLimit)
+        ProtoException truncatedTag = assertThrows(ProtoException.class, () -> reader(bytes(0x80)).readTag());
+        assertEquals(ProtoException.Kind.WIRE_FORMAT, truncatedTag.kind());
+        assertTrue(truncatedTag.getMessage().contains("truncated"));
+
+        // 2-byte tags 128..16383
+        for (int tag = 128; tag <= 16383; tag++) {
+            byte[] encoded = bytes((tag & 0x7F) | 0x80, tag >>> 7);
+            ProtoReader r = reader(encoded);
+            assertEquals(tag, r.readTag(), "tag=" + tag);
+            assertEquals(0, r.readTag());
+        }
+
+        // 5-byte max field number (2^29 - 1 = 536_870_911)
+        int maxField = (1 << 29) - 1;
+        for (int wireType : new int[]{WireType.VARINT, WireType.LEN, WireType.I32}) {
+            int tag = WireType.tag(maxField, wireType);
+            byte[] encoded = write(w -> w.writeTag(maxField, wireType));
+            assertEquals(5, encoded.length);
+            ProtoReader r = reader(encoded);
+            assertEquals(tag, r.readTag());
+            assertEquals(maxField, WireType.fieldNumber(tag));
+            assertEquals(wireType, WireType.getWireType(tag));
+            assertEquals(0, r.readTag());
+        }
+    }
+
+    @Test
+    void readBoolFastAndSlowPathBoundaries() {
+        assertFalse(reader(bytes(0x00)).readBool());
+        assertTrue(reader(bytes(0x01)).readBool());
+        assertTrue(reader(bytes(0x7F)).readBool());
+        assertFalse(reader(bytes(0x80, 0x00)).readBool());
+        assertTrue(reader(bytes(0x80, 0x01)).readBool());
+        assertTrue(reader(bytes(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01)).readBool());
+        assertFalse(reader(bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00)).readBool());
+
+        byte[][] badBools = {
+            new byte[0],
+            bytes(0x80),
+            bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80),
+            bytes(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF),
+            bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01)
+        };
+        for (byte[] bad : badBools) {
+            ProtoException ex = assertThrows(ProtoException.class, () -> reader(bad).readBool(), toHex(bad));
+            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        }
+    }
+
+    @Test
+    void varintNoTagAllWidthsExactOverflowAndGrowing() {
+        int[] intValues = {
+            0, 1, 127, 128, 16383, 16384, 2097151, 2097152,
+            268435455, 268435456, -1, Integer.MIN_VALUE, Integer.MAX_VALUE
+        };
+        for (int v : intValues) {
+            int width = CodedSize.uint32(v);
+            ProtoWriter exact = ProtoWriter.of(width);
+            exact.writeUInt32NoTag(v);
+            byte[] encoded = exact.finish();
+            assertEquals(width, encoded.length);
+            assertEquals(v, reader(encoded).readRawVarint32());
+
+            byte[] padded = new byte[encoded.length + 12];
+            System.arraycopy(encoded, 0, padded, 0, encoded.length);
+            ProtoReader pr = reader(padded);
+            assertEquals(v, pr.readRawVarint32());
+            assertEquals(width, pr.position());
+
+            ProtoWriter tooShort = ProtoWriter.of(width - 1);
+            ProtoException ex = assertThrows(ProtoException.class, () -> tooShort.writeUInt32NoTag(v));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+
+            // Growing mode forcing mid-varint capacity expansion
+            ProtoWriter growing = ProtoWriter.growing();
+            int pad = 64 - width + 1;
+            for (int i = 0; i < pad; i++) {
+                growing.writeRawByte(0x11);
+            }
+            growing.writeUInt32NoTag(v);
+            byte[] out = growing.toByteArray();
+            assertEquals(pad + width, out.length);
+            assertEquals(v, ProtoReader.of(out, pad, width).readRawVarint32());
+        }
+
+        long[] longValues = {
+            0L, 1L, 127L, 128L, 16383L, 16384L, 2097151L, 2097152L,
+            268435455L, 268435456L,
+            (1L << 35) - 1, 1L << 35,
+            (1L << 42) - 1, 1L << 42,
+            (1L << 49) - 1, 1L << 49,
+            (1L << 56) - 1, 1L << 56,
+            -1L, Long.MIN_VALUE, Long.MAX_VALUE
+        };
+        for (long v : longValues) {
+            int width = CodedSize.uint64(v);
+            ProtoWriter exact = ProtoWriter.of(width);
+            exact.writeUInt64NoTag(v);
+            byte[] encoded = exact.finish();
+            assertEquals(width, encoded.length);
+            assertEquals(v, reader(encoded).readRawVarint64());
+
+            byte[] padded = new byte[encoded.length + 12];
+            System.arraycopy(encoded, 0, padded, 0, encoded.length);
+            ProtoReader pr = reader(padded);
+            assertEquals(v, pr.readRawVarint64());
+            assertEquals(width, pr.position());
+
+            ProtoWriter tooShort = ProtoWriter.of(width - 1);
+            ProtoException ex = assertThrows(ProtoException.class, () -> tooShort.writeUInt64NoTag(v));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+
+            // Growing mode forcing mid-varint capacity expansion
+            ProtoWriter growing = ProtoWriter.growing();
+            int pad = 64 - width + 1;
+            for (int i = 0; i < pad; i++) {
+                growing.writeRawByte(0x22);
+            }
+            growing.writeUInt64NoTag(v);
+            byte[] out = growing.toByteArray();
+            assertEquals(pad + width, out.length);
+            assertEquals(v, ProtoReader.of(out, pad, width).readRawVarint64());
+        }
+    }
+
     private static byte[] write(WriterOp op) {
         ProtoWriter writer = ProtoWriter.growing();
         op.write(writer);

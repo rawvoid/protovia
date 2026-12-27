@@ -24,6 +24,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 /**
@@ -34,6 +35,7 @@ import java.util.Objects;
 public final class ProtoReader {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
     private static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle LONG_LE =
@@ -47,6 +49,7 @@ public final class ProtoReader {
     private int currentLimit;
     private int lastTag;
     private int depth;
+    private char[] charScratch;
 
     private ProtoReader(byte[] data, int offset, int length, ProtoLimits limits, int depth) {
         Objects.requireNonNull(data, "data");
@@ -134,16 +137,39 @@ public final class ProtoReader {
      * @return tag, or {@code 0} at end
      */
     public int readTag() {
-        if (pos >= currentLimit) {
+        int p = pos;
+        if (p >= currentLimit) {
             lastTag = 0;
             return 0;
         }
-        int tag = readRawVarint32();
+        byte b = buffer[p];
+        if (b >= 8) {
+            pos = p + 1;
+            return lastTag = b;
+        }
+        return readTagSlow(b, p);
+    }
+
+    private int readTagSlow(byte b0, int p) {
+        if (b0 >= 0) {
+            throw ProtoException.invalidTag(b0);
+        }
+        if (p + 1 < currentLimit) {
+            byte b1 = buffer[p + 1];
+            if (b1 >= 0) {
+                int tag = (b0 & 0x7F) | (b1 << 7);
+                if (tag < 8) {
+                    throw ProtoException.invalidTag(tag);
+                }
+                pos = p + 2;
+                return lastTag = tag;
+            }
+        }
+        int tag = readRawVarint32Slow();
         if (WireType.fieldNumber(tag) == 0) {
             throw ProtoException.invalidTag(tag);
         }
-        lastTag = tag;
-        return tag;
+        return lastTag = tag;
     }
 
     public int lastTag() {
@@ -226,7 +252,19 @@ public final class ProtoReader {
     }
 
     public boolean readBool() {
-        return readRawVarint64() != 0L;
+        int p = pos;
+        if (p < currentLimit) {
+            byte b = buffer[p];
+            if (b >= 0) {
+                pos = p + 1;
+                return b != 0;
+            }
+        }
+        return readBoolSlow();
+    }
+
+    private boolean readBoolSlow() {
+        return readRawVarint64Slow() != 0L;
     }
 
     public int readEnum() {
@@ -259,16 +297,65 @@ public final class ProtoReader {
 
     public String readString() {
         int length = readRawVarint32();
-        if (length > 0 && length <= currentLimit - pos) {
-            String value = Utf8.decode(buffer, pos, length);
-            pos += length;
-            return value;
+        int start = pos;
+        if (length > 0 && length <= currentLimit - start) {
+            if (length < 32) {
+                String s = new String(buffer, start, length, StandardCharsets.UTF_8);
+                if (s.indexOf('\uFFFD') < 0) {
+                    pos = start + length;
+                    return s;
+                }
+                return readStringValidateShort(start, length, s);
+            }
+            return readLongString(start, length);
         }
+        return readStringEdge(length);
+    }
+
+    private String readStringValidateShort(int start, int length, String candidate) {
+        Utf8.decodeNonAscii(buffer, start, length, 0, new char[length]);
+        pos = start + length;
+        return candidate;
+    }
+
+    private String readLongString(int start, int length) {
+        byte[] buf = buffer;
+        int asciiPrefixLen = Utf8.scanAsciiPrefix(buf, start, length);
+        if (asciiPrefixLen == length) {
+            pos = start + length;
+            return new String(buf, start, length, StandardCharsets.ISO_8859_1);
+        }
+        return readStringNonAscii(start, length, asciiPrefixLen);
+    }
+
+    private String readStringNonAscii(int start, int length, int asciiPrefixLen) {
+        char[] out = ensureCharScratch(length);
+        int outLen = Utf8.decodeNonAscii(buffer, start, length, asciiPrefixLen, out);
+        pos = start + length;
+        return new String(out, 0, outLen);
+    }
+
+    private String readStringEdge(int length) {
         if (length == 0) {
             return "";
         }
         checkLength(length);
         throw ProtoException.truncated(length);
+    }
+
+    private char[] ensureCharScratch(int minLen) {
+        char[] cs = this.charScratch;
+        if (cs != null && cs.length >= minLen) {
+            return cs;
+        }
+        int cap = Math.max(64, minLen);
+        if (cs != null) {
+            int doubled = cs.length > (MAX_ARRAY_SIZE >>> 1) ? MAX_ARRAY_SIZE : cs.length << 1;
+            cap = Math.max(doubled, minLen);
+        }
+        cs = new char[cap];
+        this.charScratch = cs;
+        return cs;
     }
 
     public byte[] readBytes() {
@@ -331,6 +418,7 @@ public final class ProtoReader {
      * Reads a length-delimited nested message.
      *
      * @param codec codec for the nested type
+     * @param <T>   nested message type
      * @return decoded instance
      */
     public <T> T readMessage(ProtoCodec<T> codec) {
@@ -342,6 +430,7 @@ public final class ProtoReader {
      *
      * @param codec    nested codec
      * @param existing value to merge into; {@code null} means {@link ProtoCodec#readFrom}
+     * @param <T>      nested message type
      * @return decoded or merged instance
      */
     public <T> T readMessage(ProtoCodec<T> codec, T existing) {
@@ -366,6 +455,8 @@ public final class ProtoReader {
      * Consumes a length prefix and restricts subsequent reads to that span.
      * Used for packed repeated scalars, map entries, and empty length-delimited
      * messages. Caller must {@link #popLimit(int)} after draining {@link #remaining()}.
+     *
+     * @return previous limit, to pass to {@link #popLimit(int)}
      */
     public int pushLengthDelimited() {
         int length = readRawVarint32();
@@ -373,59 +464,75 @@ public final class ProtoReader {
     }
 
     public int readRawVarint32() {
-        int tempPos = pos;
-        int limit = currentLimit;
-        if (tempPos == limit) {
-            throw ProtoException.truncatedVarint();
-        }
-        byte[] buf = buffer;
-        int x;
-        if ((x = buf[tempPos++]) >= 0) {
-            pos = tempPos;
-            return x;
-        }
-        if (limit - tempPos < 9) {
-            return (int) readRawVarint64SlowPath();
-        }
-        if ((x ^= buf[tempPos++] << 7) < 0) {
-            x ^= ~0 << 7;
-        } else if ((x ^= buf[tempPos++] << 14) >= 0) {
-            x ^= (~0 << 7) ^ (~0 << 14);
-        } else if ((x ^= buf[tempPos++] << 21) < 0) {
-            x ^= (~0 << 7) ^ (~0 << 14) ^ (~0 << 21);
-        } else {
-            int y = buf[tempPos++];
-            x ^= y << 28;
-            x ^= (~0 << 7) ^ (~0 << 14) ^ (~0 << 21) ^ (~0 << 28);
-            if (y < 0
-                && buf[tempPos++] < 0
-                && buf[tempPos++] < 0
-                && buf[tempPos++] < 0
-                && buf[tempPos++] < 0
-                && buf[tempPos++] < 0) {
-                throw ProtoException.malformedVarint();
+        int p = pos;
+        if (p < currentLimit) {
+            byte b = buffer[p];
+            if (b >= 0) {
+                pos = p + 1;
+                return b;
             }
         }
-        pos = tempPos;
-        return x;
+        return readRawVarint32Slow();
+    }
+
+    private int readRawVarint32Slow() {
+        int tempPos = pos;
+        int limit = currentLimit;
+        byte[] buf = buffer;
+        if (limit - tempPos >= 2) {
+            int b0 = buf[tempPos];
+            int b1 = buf[tempPos + 1];
+            if (b1 >= 0) {
+                pos = tempPos + 2;
+                return (b0 & 0x7F) | (b1 << 7);
+            }
+            if (limit - tempPos >= 10) {
+                int x = b0 ^ (b1 << 7);
+                tempPos += 2;
+                if ((x ^= buf[tempPos++] << 14) >= 0) {
+                    x ^= (~0 << 7) ^ (~0 << 14);
+                } else if ((x ^= buf[tempPos++] << 21) < 0) {
+                    x ^= (~0 << 7) ^ (~0 << 14) ^ (~0 << 21);
+                } else {
+                    int y = buf[tempPos++];
+                    x ^= y << 28;
+                    x ^= (~0 << 7) ^ (~0 << 14) ^ (~0 << 21) ^ (~0 << 28);
+                    if (y < 0
+                        && buf[tempPos++] < 0
+                        && buf[tempPos++] < 0
+                        && buf[tempPos++] < 0
+                        && buf[tempPos++] < 0
+                        && buf[tempPos++] < 0) {
+                        throw ProtoException.malformedVarint();
+                    }
+                }
+                pos = tempPos;
+                return x;
+            }
+        }
+        return (int) readRawVarint64SlowPath();
     }
 
     public long readRawVarint64() {
+        int p = pos;
+        if (p < currentLimit) {
+            byte b = buffer[p];
+            if (b >= 0) {
+                pos = p + 1;
+                return b;
+            }
+        }
+        return readRawVarint64Slow();
+    }
+
+    private long readRawVarint64Slow() {
         int tempPos = pos;
-        int limit = currentLimit;
-        if (tempPos == limit) {
-            throw ProtoException.truncatedVarint();
+        if (currentLimit - tempPos < 10) {
+            return readRawVarint64SlowPath();
         }
         byte[] buf = buffer;
         long x;
-        int y;
-        if ((y = buf[tempPos++]) >= 0) {
-            pos = tempPos;
-            return y;
-        }
-        if (limit - tempPos < 9) {
-            return readRawVarint64SlowPath();
-        }
+        int y = buf[tempPos++];
         if ((y ^= buf[tempPos++] << 7) < 0) {
             x = y ^ (~0 << 7);
         } else if ((y ^= buf[tempPos++] << 14) >= 0) {
