@@ -1330,7 +1330,182 @@ class JsonReaderTest {
             "invalid null-prefix literal offset");
     }
 
+    @Test
+    void emptyStringFastReturnInRootArraysAndObjects() {
+        // Root empty string.
+        JsonReader root = JsonReader.of("\"\"");
+        assertEquals("", root.readString());
+        root.ensureEnd();
+
+        // Consecutive empty and non-empty strings in array (including sliced buffer).
+        byte[] paddedArr = utf8("SKIP[\"\",\"a\",\"\",\"b\",\"\"]TAIL");
+        JsonReader arr = JsonReader.of(paddedArr, 4, 18);
+        arr.beginArray();
+        for (String expected : new String[]{"", "a", "", "b", ""}) {
+            assertTrue(arr.nextElement());
+            assertEquals(expected, arr.readString());
+        }
+        assertFalse(arr.nextElement());
+        arr.endArray();
+        arr.ensureEnd();
+
+        // Empty string values (and empty key) in object.
+        JsonReader obj = JsonReader.of("{\"a\":\"\",\"b\":\"x\",\"c\":\"\",\"\":\"\"}");
+        obj.beginObject();
+        assertTrue(obj.nextField());
+        assertEquals("a", obj.fieldName());
+        assertEquals("", obj.readString());
+        assertTrue(obj.nextField());
+        assertEquals("b", obj.fieldName());
+        assertEquals("x", obj.readString());
+        assertTrue(obj.nextField());
+        assertEquals("c", obj.fieldName());
+        assertEquals("", obj.readString());
+        assertTrue(obj.nextField());
+        assertEquals("", obj.fieldName());
+        assertEquals("", obj.readString());
+        assertFalse(obj.nextField());
+        obj.endObject();
+        obj.ensureEnd();
+    }
+
+    @Test
+    void nextFieldFastSlowColonSlowPathsAndExactOffsets() {
+        // Compact object and empty object.
+        JsonReader empty = JsonReader.of("{}");
+        empty.beginObject();
+        assertFalse(empty.nextField());
+        empty.endObject();
+        empty.ensureEnd();
+
+        JsonReader compact = JsonReader.of("{\"a\":1,\"b\":2}");
+        compact.beginObject();
+        assertTrue(compact.nextField());
+        assertEquals("a", compact.fieldName());
+        assertEquals(1, compact.readInt32());
+        assertTrue(compact.nextField());
+        assertEquals("b", compact.fieldName());
+        assertEquals(2, compact.readInt32());
+        assertFalse(compact.nextField());
+        compact.endObject();
+        compact.ensureEnd();
+
+        // Whitespace specifically between field name and ':' hits nextFieldColonSlow from fast path.
+        JsonReader colonWs = JsonReader.of("{\"a\" :1,\"b\"\t\r\n:2}");
+        colonWs.beginObject();
+        assertTrue(colonWs.nextField());
+        assertEquals("a", colonWs.fieldName());
+        assertEquals(1, colonWs.readInt32());
+        assertTrue(colonWs.nextField());
+        assertEquals("b", colonWs.fieldName());
+        assertEquals(2, colonWs.readInt32());
+        assertFalse(colonWs.nextField());
+        colonWs.endObject();
+        colonWs.ensureEnd();
+
+        // Whitespace around ',', ':', '}', and field names.
+        JsonReader spaced = JsonReader.of(" { \t\n \"a\" \t : 1 \r\n , \t \"b\" : 2 \n } ");
+        spaced.beginObject();
+        assertTrue(spaced.nextField());
+        assertEquals("a", spaced.fieldName());
+        assertEquals(1, spaced.readInt32());
+        assertTrue(spaced.nextField());
+        assertEquals("b", spaced.fieldName());
+        assertEquals(2, spaced.readInt32());
+        assertFalse(spaced.nextField());
+        spaced.endObject();
+        spaced.ensureEnd();
+
+        // @type ignore scope with whitespace around ':' and ','.
+        JsonReader atType = JsonReader.of("{\"@type\" : \"type.googleapis.com/T\" , \"x\" : 7 }");
+        int tok = atType.pushIgnoreAtTypeForNextObject();
+        try {
+            atType.beginObject();
+            assertTrue(atType.nextField());
+            assertEquals("x", atType.fieldName());
+            assertEquals(7, atType.readInt32());
+            assertFalse(atType.nextField());
+            atType.endObject();
+            atType.ensureEnd();
+        } finally {
+            atType.popIgnoreAtType(tok);
+        }
+
+        // Exact error byte offsets with non-zero baseOffset.
+        int baseOffset = 7;
+        assertSlicedWireFormatAtByte("{\"a\" 1}", baseOffset, 5, "missing colon after space", r -> {
+            r.beginObject();
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\"  1}", baseOffset, 6, "missing colon after two spaces", r -> {
+            r.beginObject();
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\"", baseOffset, 4, "eof expecting colon", r -> {
+            r.beginObject();
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\":1 \"b\":2}", baseOffset, 7, "missing comma", r -> {
+            r.beginObject();
+            assertTrue(r.nextField());
+            assertEquals(1, r.readInt32());
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\":1", baseOffset, 6, "unterminated after value", r -> {
+            r.beginObject();
+            assertTrue(r.nextField());
+            assertEquals(1, r.readInt32());
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\":1,", baseOffset, 7, "eof after comma", r -> {
+            r.beginObject();
+            assertTrue(r.nextField());
+            assertEquals(1, r.readInt32());
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{", baseOffset, 1, "unterminated empty object", r -> {
+            r.beginObject();
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{1:2}", baseOffset, 1, "non-string first key", r -> {
+            r.beginObject();
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"a\":1,2:3}", baseOffset, 7, "non-string second key", r -> {
+            r.beginObject();
+            assertTrue(r.nextField());
+            assertEquals(1, r.readInt32());
+            r.nextField();
+        });
+        assertSlicedWireFormatAtByte("{\"@type\" \"x\"}", baseOffset, 9, "missing colon in @type scope", r -> {
+            int t = r.pushIgnoreAtTypeForNextObject();
+            try {
+                r.beginObject();
+                r.nextField();
+            } finally {
+                r.popIgnoreAtType(t);
+            }
+        });
+        assertSlicedWireFormatAtByte("{\"@type\":\"T\",\"@type\":\"T2\"}", baseOffset, 21, "duplicate @type", r -> {
+            int t = r.pushIgnoreAtTypeForNextObject();
+            try {
+                r.beginObject();
+                r.nextField();
+            } finally {
+                r.popIgnoreAtType(t);
+            }
+        });
+    }
+
     // ---- Helpers ----
+
+    private static void assertSlicedWireFormatAtByte(
+        String json, int baseOffset, int expectedOffset, String label, java.util.function.Consumer<JsonReader> action) {
+        byte[] raw = utf8(json);
+        byte[] padded = new byte[baseOffset + raw.length + 5];
+        System.arraycopy(raw, 0, padded, baseOffset, raw.length);
+        assertWireFormatAtByte(() -> action.accept(JsonReader.of(padded, baseOffset, raw.length)), expectedOffset, label);
+    }
 
     private static void consumeAny(String json) {
         JsonReader r = JsonReader.of(json);

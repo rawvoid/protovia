@@ -293,6 +293,46 @@ public final class JsonReader {
      * @return {@code true} if another field is present, {@code false} at <code>'}'</code>
      */
     public boolean nextField() {
+        if (depth == 0 || ignoreAtTypeSize != 0) {
+            return nextFieldSlow();
+        }
+        byte state = topState();
+        int p = this.pos;
+        int lim = this.limit;
+        if ((state != STATE_OBJECT_AFTER_VALUE && state != STATE_OBJECT_START) || p >= lim) {
+            return nextFieldSlow();
+        }
+        byte[] b = this.buf;
+        byte c = b[p];
+        if (c == '}') {
+            setTopState(STATE_OBJECT_END);
+            hasActiveField = false;
+            return false;
+        }
+        if (state == STATE_OBJECT_AFTER_VALUE) {
+            if (c != ',' || ++p >= lim) {
+                return nextFieldSlow();
+            }
+            c = b[p];
+        }
+        if (c != '"') {
+            return nextFieldSlow();
+        }
+        hasActiveField = false;
+        this.pos = p;
+        readFieldNameToken();
+        p = this.pos;
+        if (p < lim && b[p] == ':') {
+            this.pos = p + 1;
+        } else {
+            nextFieldColonSlow();
+        }
+        setTopState(STATE_OBJECT_VALUE);
+        hasActiveField = true;
+        return true;
+    }
+
+    private boolean nextFieldSlow() {
         if (depth == 0) {
             throw new IllegalStateException("not inside a JSON object");
         }
@@ -342,12 +382,7 @@ public final class JsonReader {
             if (pos < limit && buf[pos] == ':') {
                 pos++;
             } else {
-                skipWhitespace();
-                if (pos >= limit || buf[pos] != ':') {
-                    throw ProtoException.wireFormat(
-                        "expected ':' after field name at byte " + byteOffset());
-                }
-                pos++;
+                nextFieldColonSlow();
             }
             setTopState(STATE_OBJECT_VALUE);
             hasActiveField = true;
@@ -373,6 +408,15 @@ public final class JsonReader {
             }
             return true;
         }
+    }
+
+    private void nextFieldColonSlow() {
+        skipWhitespace();
+        if (pos >= limit || buf[pos] != ':') {
+            throw ProtoException.wireFormat(
+                "expected ':' after field name at byte " + byteOffset());
+        }
+        pos++;
     }
 
     /**
@@ -1144,11 +1188,16 @@ public final class JsonReader {
             throw ProtoException.wireFormat("expected JSON string at byte " + byteOffset());
         }
         int start = ++pos;
+        if (start < limit && buf[start] == '"') {
+            pos = start + 1;
+            finishValue();
+            return "";
+        }
         int p = scanPlainAscii(start);
         if (p < limit && buf[p] == '"') {
             pos = p + 1;
             finishValue();
-            return p == start ? "" : new String(buf, start, p - start, StandardCharsets.ISO_8859_1);
+            return new String(buf, start, p - start, StandardCharsets.ISO_8859_1);
         }
 
         // Slow path: UTF-8 multi-byte characters or escape sequences decoded directly to UTF-16.

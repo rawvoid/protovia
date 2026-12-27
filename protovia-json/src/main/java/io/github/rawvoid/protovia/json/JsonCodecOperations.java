@@ -44,7 +44,7 @@ final class JsonCodecOperations {
     }
 
     private static <T> JsonWriter newWriter(JsonCodec<T> raw, JsonOptions options, T value) {
-        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 65_536);
+        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 262_144);
         return JsonWriter.of(options, hint);
     }
 
