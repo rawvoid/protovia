@@ -1,0 +1,260 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.bench;
+
+import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
+import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
+import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
+import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
+import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
+import io.github.rawvoid.protovia.bench.model.synthetic.MetricState;
+import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
+import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
+import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
+import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
+import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
+import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Shared synthetic fixtures for realistic JSON benchmarks and cross-engine parity tests.
+ *
+ * @author Rawvoid
+ */
+final class RealisticJsonSamples {
+
+    private RealisticJsonSamples() {
+    }
+
+    static CatalogEnvelope nestedCatalogSingle() {
+        return buildCatalogEnvelope(1);
+    }
+
+    static CatalogEnvelope nestedCatalogBatch20() {
+        return buildCatalogEnvelope(20);
+    }
+
+    static MetricBatch telemetryBatch10() {
+        MetricBatch batch = new MetricBatch();
+        batch.batchId = "batch-20261227-01";
+        batch.cluster = "cluster-a1";
+        MetricState[] states = {
+            MetricState.OK, MetricState.WARN, MetricState.ERROR, MetricState.UNKNOWN
+        };
+        float[] sampleValues = {12.5f, 1.25E-4f, 3.45E7f};
+        float[] sampleSteps = {1.5f, 0.25E-4f, 10_000.0f};
+        List<MetricRecord> records = new ArrayList<>(10);
+        for (int i = 0; i < 10; i++) {
+            MetricRecord record = new MetricRecord();
+            record.seq = i + 1;
+            record.nodeCode = 100 + i;
+            record.valueF32 = sampleValues[i % sampleValues.length] + i * sampleSteps[i % sampleSteps.length];
+            record.ratioF32 = 0.25f + i * 0.0625f;
+            record.deltaF32 = (i % 2 == 0 ? 1.5f : -2.25f) * (i + 1);
+            record.p50 = 14.2 + i * 0.5;
+            record.p95 = 48.75 + i * 1.25;
+            record.p99 = 112.875 + i * 2.5;
+            record.mean = 21.289999999999996;
+            record.active = i % 3 != 0;
+            record.timestamp = "2026-12-27T00:06:40Z";
+            record.state = states[i % states.length];
+            Map<String, Double> gauges = new LinkedHashMap<>();
+            gauges.put("g1", 0.5 + i * 0.25);
+            gauges.put("g2", 10.0 + i);
+            gauges.put("g3", 232.2 + i);
+            gauges.put("g4", i % 2 == 0 ? 0.0 : -1.5);
+            record.gauges = gauges;
+            records.add(record);
+        }
+        batch.records = records;
+        return batch;
+    }
+
+    static DocumentPayload sparseDocumentSparse() {
+        DocumentPayload doc = new DocumentPayload();
+        doc.str01 = "doc-2026-0001";
+        doc.str04 = "Line1\nPath=\"C:\\data\\item\"";
+        doc.str09 = "mode-alpha";
+        doc.str11 = "https://example.invalid/assets/v2/item-0001/manifest.json";
+        doc.str15 = "tag-09\tvalue=ok";
+        doc.int02 = 42;
+        doc.int07 = 1009;
+        doc.dbl01 = 12.75;
+        doc.dbl04 = 232.2;
+        doc.dbl06 = 443.48999999999995;
+        doc.flag03 = true;
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("k1", "v1");
+        map.put("k2", "LineA\nLineB");
+        map.put("k3", "C:\\ref\\01");
+        map.put("k4", "quoted=\"yes\"");
+        map.put("k5", "segment-alpha-02");
+        doc.map02 = map;
+        return doc;
+    }
+
+    static FeedPage mixedLocaleFeed() {
+        FeedPage page = new FeedPage();
+        page.pageId = "page-20261227-01";
+        page.cursor = "cur-0012";
+        String[] locales = {"en-US", "fr-FR", "zh-CN"};
+        List<FeedCard> cards = new ArrayList<>(12);
+        for (int i = 0; i < 12; i++) {
+            int seq = i + 1;
+            FeedCard card = new FeedCard();
+            card.id = seq;
+            card.author = "author-" + seq;
+            card.locale = locales[i % locales.length];
+            card.title = "Card " + seq + " Summary";
+            card.body = "Summary #" + seq
+                + " status=ok zone=a" + (i % 4)
+                + " metric=nominal Café résumé 测试内容卡片 🚀✨"
+                + " ref=k" + (1000 + seq)
+                + " Café résumé 测试内容卡片 🚀✨"
+                + " baseline ASCII payload for mixed locale encoding measurement and steady buffer throughput.";
+            card.score = 80.5 + i * 1.25;
+            card.pinned = i % 4 == 0;
+            card.tags = List.of("t1", "t" + (i % 5 + 2), "feed");
+            cards.add(card);
+        }
+        page.cards = cards;
+        return page;
+    }
+
+    private static CatalogEnvelope buildCatalogEnvelope(int count) {
+        CatalogEnvelope envelope = new CatalogEnvelope();
+        envelope.tenantCode = "T01";
+        envelope.groupId = 1001;
+        envelope.lookupKey = "K-2026-0001";
+        envelope.stamp = "2026-12-27";
+        envelope.channel = "CH01";
+        envelope.batchSize = count;
+        envelope.tagCode = "TG-A1";
+        List<CatalogEntry> entries = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            entries.add(buildCatalogEntry(i));
+        }
+        envelope.entries = entries;
+        return envelope;
+    }
+
+    private static CatalogEntry buildCatalogEntry(int i) {
+        CatalogEntry entry = new CatalogEntry();
+        entry.groupId = 1000 + i;
+        entry.labelText = "标签";
+        entry.codeA = "AA";
+        entry.codeB = "BB";
+        entry.codeC = "CC" + (i % 10);
+        entry.countA = 1 + (i % 5);
+        entry.unitCode = "U0" + (i % 3 + 1);
+        entry.amount01 = 232.2 + i;
+        entry.amount02 = 211.28999999999996;
+        entry.amount03 = 443.48999999999995;
+        entry.amount04 = 100.0 + i * 10.0;
+        entry.amount05 = 0.0;
+        entry.amount06 = -12.5 - i * 0.25;
+        entry.amount07 = 1557.42 + i;
+        entry.amount08 = 1417.17 + i;
+        entry.amount09 = 89.5 + i * 0.5;
+        entry.amount10 = 320.0;
+        entry.amount11 = 64.25 + i * 0.75;
+        entry.amount12 = 1024.8 + i * 1.25;
+        entry.modeFlag = i % 2 == 0 ? "M1" : "M2";
+        entry.verified = i % 2 == 0;
+        entry.tierCode = "TR" + (i % 3 + 1);
+        entry.payload = "";
+        entry.stamp = "2026-12-27";
+        entry.channel = "CH01";
+        entry.tagCode = "TG-A" + (i % 4 + 1);
+        entry.policyCode = "";
+        entry.batchSize = 2;
+        entry.recordedAt = "2026-12-27T08:15:30Z";
+        entry.stateA = "S1";
+        entry.stateB = "S2";
+        entry.note0 = "";
+        entry.note1 = "N1-" + i;
+        entry.note2 = "N2-" + i;
+        entry.segments = List.of(
+            buildSegmentNode(i, 1),
+            buildSegmentNode(i, 2)
+        );
+        entry.policy = buildPolicyGroup(i);
+        return entry;
+    }
+
+    private static SegmentNode buildSegmentNode(int entryIndex, int seq) {
+        SegmentNode node = new SegmentNode();
+        node.nodeCode = "N0" + seq;
+        node.codeA = "CA" + seq;
+        node.dateA = "2026-12-27";
+        node.refNo = "R" + (1000 + entryIndex * 10 + seq);
+        node.timeA = seq == 1 ? "08:15" : "11:40";
+        node.slotA = "A" + seq;
+        node.codeB = "CB" + seq;
+        node.dateB = "2026-12-27";
+        node.timeB = seq == 1 ? "10:25" : "14:05";
+        node.slotB = "B" + seq;
+        node.grade = "G1";
+        node.tier = "T" + seq;
+        node.kind = "K1";
+        node.shared = seq == 2;
+        node.spanA = 130 + entryIndex;
+        node.spanB = 45 + seq * 15;
+        node.extra = "";
+        node.altCode = "";
+        node.altRef = "";
+        node.seqNo = seq;
+        return node;
+    }
+
+    private static PolicyGroup buildPolicyGroup(int i) {
+        RuleBlockA blockA = new RuleBlockA();
+        blockA.fieldA1 = "VAL-A1-" + i;
+        blockA.fieldA2 = "VAL-A2";
+        blockA.fieldA3 = "VAL-A3";
+        blockA.fieldA4 = "VAL-A4";
+        blockA.fieldA5 = "VAL-A5";
+        blockA.fieldA6 = "VAL-A6";
+        blockA.fieldA7 = "VAL-A7";
+
+        RuleBlockB blockB = new RuleBlockB();
+        blockB.fieldB1 = "VAL-B1";
+        blockB.fieldB2 = "VAL-B2";
+
+        RuleBlockC blockC = new RuleBlockC();
+        blockC.fieldC1 = "VAL-C1";
+        blockC.fieldC2 = "VAL-C2";
+
+        RuleBlockD blockD = new RuleBlockD();
+        blockD.fieldD1 = "VAL-D1";
+        blockD.fieldD2 = "VAL-D2";
+
+        PolicyGroup policy = new PolicyGroup();
+        policy.blockA = blockA;
+        policy.blockB = blockB;
+        policy.blockC = blockC;
+        policy.blockD = blockD;
+        policy.note = "";
+        return policy;
+    }
+}
