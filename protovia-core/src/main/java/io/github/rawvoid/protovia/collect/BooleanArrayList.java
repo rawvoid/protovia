@@ -63,11 +63,20 @@ public final class BooleanArrayList extends AbstractPrimitiveList<Boolean> {
     }
 
     public void addBoolean(boolean value) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, grow(values.length, size + 1));
-        }
-        values[size++] = value;
         modCount++;
+        addBoolean(value, values, size);
+    }
+
+    private void addBoolean(boolean value, boolean[] arr, int s) {
+        if (s == arr.length) {
+            arr = growAndGet();
+        }
+        arr[s] = value;
+        size = s + 1;
+    }
+
+    private boolean[] growAndGet() {
+        return values = Arrays.copyOf(values, grow(values.length, size + 1));
     }
 
     public boolean getBoolean(int index) {

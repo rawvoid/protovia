@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.codec;
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.SizeCache;
@@ -150,12 +151,38 @@ final class CodecOperations {
 
     static <T> void writeDelimited(ProtoCodec<T> codec, OutputStream out, T value) throws IOException {
         Objects.requireNonNull(out, "out");
-        byte[] bytes = toBytes(codec, value);
-        int length = bytes.length;
-        writeRawVarint32(out, length);
-        if (length > 0) {
-            out.write(bytes);
+        Objects.requireNonNull(value, "value");
+        ProtoLimits limits = codec.limits();
+        ProtoCodec<T> root = unwrap(codec);
+        SizeCache sizes;
+        int size;
+        if (root instanceof GeneratedProtoCodec<T> gen && gen.needsSizeCache()) {
+            sizes = new SizeCache();
+            size = gen.computeSize(value, sizes);
+        } else {
+            sizes = SizeCache.NOOP;
+            size = root.computeSize(value);
         }
+        if (size < 0) {
+            throw ProtoException.encodeError("negative computed size (possible overflow): " + size);
+        }
+        if (size > limits.maxMessageSize()) {
+            throw ProtoException.limitExceeded(
+                "serialized size " + size + " exceeds max " + limits.maxMessageSize());
+        }
+        if (size == 0) {
+            out.write(0);
+            return;
+        }
+        int prefix = CodedSize.uint32(size);
+        if (size > Integer.MAX_VALUE - prefix) {
+            throw ProtoException.encodeError(
+                "delimited serialized size overflows int: " + ((long) size + prefix));
+        }
+        ProtoWriter writer = ProtoWriter.of(prefix + size, sizes);
+        writer.writeUInt32NoTag(size);
+        root.writeTo(writer, value);
+        out.write(writer.finish());
     }
 
     static <T> T readDelimited(ProtoCodec<T> codec, InputStream in) throws IOException {
@@ -234,21 +261,6 @@ final class CodecOperations {
         ProtoCodec<T> codec, byte[] data, int offset, int length, T existing, ProtoLimits limits) {
         ProtoReader reader = ProtoReader.of(data, offset, length, limits);
         return unwrap(codec).mergeFrom(reader, existing);
-    }
-
-    private static void writeRawVarint32(OutputStream out, int value) throws IOException {
-        if ((value & ~0x7F) == 0) {
-            out.write(value);
-            return;
-        }
-        byte[] header = new byte[5];
-        int i = 0;
-        while ((value & ~0x7F) != 0) {
-            header[i++] = (byte) (value | 0x80);
-            value >>>= 7;
-        }
-        header[i++] = (byte) value;
-        out.write(header, 0, i);
     }
 
     private static int readRawVarint32(int firstByte, InputStream in) throws IOException {

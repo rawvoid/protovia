@@ -21,7 +21,6 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.codec.ProtoAdapter;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
@@ -46,7 +45,7 @@ public final class LocalDateTimeEpochMilliAdapter implements ProtoAdapter<LocalD
     @Override
     public Long toWire(LocalDateTime value) {
         try {
-            return value.toInstant(ZoneOffset.UTC).toEpochMilli();
+            return toEpochMilli(value.toEpochSecond(ZoneOffset.UTC), value.getNano());
         } catch (ArithmeticException e) {
             throw ProtoException.encodeError("LocalDateTime out of int64 epoch milliseconds range: " + value, e);
         }
@@ -54,6 +53,22 @@ public final class LocalDateTimeEpochMilliAdapter implements ProtoAdapter<LocalD
 
     @Override
     public LocalDateTime fromWire(Long wire) {
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(wire), ZoneOffset.UTC);
+        return fromEpochMilliUtc(wire);
+    }
+
+    static long toEpochMilli(long epochSecond, int nano) {
+        if (epochSecond < 0L && nano > 0) {
+            long millis = Math.multiplyExact(epochSecond + 1L, 1000L);
+            long adjustment = (nano / 1_000_000) - 1000L;
+            return Math.addExact(millis, adjustment);
+        }
+        return Math.addExact(Math.multiplyExact(epochSecond, 1000L), nano / 1_000_000);
+    }
+
+    static LocalDateTime fromEpochMilliUtc(long epochMilli) {
+        return LocalDateTime.ofEpochSecond(
+            Math.floorDiv(epochMilli, 1000L),
+            Math.floorMod(epochMilli, 1000) * 1_000_000,
+            ZoneOffset.UTC);
     }
 }

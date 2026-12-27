@@ -63,11 +63,20 @@ public final class FloatArrayList extends AbstractPrimitiveList<Float> {
     }
 
     public void addFloat(float value) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, grow(values.length, size + 1));
-        }
-        values[size++] = value;
         modCount++;
+        addFloat(value, values, size);
+    }
+
+    private void addFloat(float value, float[] arr, int s) {
+        if (s == arr.length) {
+            arr = growAndGet();
+        }
+        arr[s] = value;
+        size = s + 1;
+    }
+
+    private float[] growAndGet() {
+        return values = Arrays.copyOf(values, grow(values.length, size + 1));
     }
 
     public float getFloat(int index) {

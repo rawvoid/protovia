@@ -83,7 +83,17 @@ public final class ProtoAny {
      * @return {@code true} if this Any names that type
      */
     public boolean is(String protoFullName) {
-        return typeName(typeUrl).equals(protoFullName);
+        if (protoFullName == null) {
+            return false;
+        }
+        int slash = typeUrl.lastIndexOf('/');
+        if (slash < 0) {
+            return protoFullName.isEmpty();
+        }
+        int nameStart = slash + 1;
+        int nameLen = typeUrl.length() - nameStart;
+        return protoFullName.length() == nameLen
+            && typeUrl.regionMatches(nameStart, protoFullName, 0, nameLen);
     }
 
     public boolean is(ProtoCodec<?> codec) {

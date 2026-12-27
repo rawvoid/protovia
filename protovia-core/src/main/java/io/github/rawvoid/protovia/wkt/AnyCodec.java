@@ -49,28 +49,34 @@ public final class AnyCodec extends ProtoCodec<ProtoAny> {
     @Override
     public int computeSize(ProtoAny value) {
         int size = 0;
-        if (!value.typeUrl().isEmpty()) {
-            size += CodedSize.string(1, value.typeUrl());
+        String typeUrl = value.typeUrl();
+        if (!typeUrl.isEmpty()) {
+            size += CodedSize.string(1, typeUrl);
         }
-        if (value.value().length != 0) {
-            size += CodedSize.bytes(2, value.value());
+        byte[] payload = value.value();
+        if (payload.length != 0) {
+            size += CodedSize.bytes(2, payload);
         }
         return size;
     }
 
     @Override
     public void writeTo(ProtoWriter writer, ProtoAny value) {
-        if (!value.typeUrl().isEmpty()) {
-            writer.writeString(1, value.typeUrl());
+        String typeUrl = value.typeUrl();
+        if (!typeUrl.isEmpty()) {
+            writer.writeRawByte(10);
+            writer.writeStringNoTag(typeUrl);
         }
-        if (value.value().length != 0) {
-            writer.writeBytes(2, value.value());
+        byte[] payload = value.value();
+        if (payload.length != 0) {
+            writer.writeRawByte(18);
+            writer.writeBytesNoTag(payload);
         }
     }
 
     @Override
     public ProtoAny readFrom(ProtoReader reader) {
-        return mergeFrom(reader, new ProtoAny("", EMPTY));
+        return mergeFrom(reader, null);
     }
 
     @Override

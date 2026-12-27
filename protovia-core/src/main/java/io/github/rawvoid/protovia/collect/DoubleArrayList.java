@@ -63,11 +63,20 @@ public final class DoubleArrayList extends AbstractPrimitiveList<Double> {
     }
 
     public void addDouble(double value) {
-        if (size == values.length) {
-            values = Arrays.copyOf(values, grow(values.length, size + 1));
-        }
-        values[size++] = value;
         modCount++;
+        addDouble(value, values, size);
+    }
+
+    private void addDouble(double value, double[] arr, int s) {
+        if (s == arr.length) {
+            arr = growAndGet();
+        }
+        arr[s] = value;
+        size = s + 1;
+    }
+
+    private double[] growAndGet() {
+        return values = Arrays.copyOf(values, grow(values.length, size + 1));
     }
 
     public double getDouble(int index) {

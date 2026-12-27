@@ -21,6 +21,9 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.codec.ProtoAdapter;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.UUID;
 
 /**
@@ -35,54 +38,26 @@ public final class UuidBytesAdapter implements ProtoAdapter<UUID, byte[]> {
 
     public static final UuidBytesAdapter INSTANCE = new UuidBytesAdapter();
 
+    private static final VarHandle LONG_BE =
+        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+
     private UuidBytesAdapter() {
     }
 
     @Override
     public byte[] toWire(UUID value) {
-        long msb = value.getMostSignificantBits();
-        long lsb = value.getLeastSignificantBits();
         byte[] bytes = new byte[16];
-        bytes[0] = (byte) (msb >>> 56);
-        bytes[1] = (byte) (msb >>> 48);
-        bytes[2] = (byte) (msb >>> 40);
-        bytes[3] = (byte) (msb >>> 32);
-        bytes[4] = (byte) (msb >>> 24);
-        bytes[5] = (byte) (msb >>> 16);
-        bytes[6] = (byte) (msb >>> 8);
-        bytes[7] = (byte) msb;
-        bytes[8] = (byte) (lsb >>> 56);
-        bytes[9] = (byte) (lsb >>> 48);
-        bytes[10] = (byte) (lsb >>> 40);
-        bytes[11] = (byte) (lsb >>> 32);
-        bytes[12] = (byte) (lsb >>> 24);
-        bytes[13] = (byte) (lsb >>> 16);
-        bytes[14] = (byte) (lsb >>> 8);
-        bytes[15] = (byte) lsb;
+        LONG_BE.set(bytes, 0, value.getMostSignificantBits());
+        LONG_BE.set(bytes, 8, value.getLeastSignificantBits());
         return bytes;
     }
 
     @Override
     public UUID fromWire(byte[] wire) {
         if (wire == null || wire.length != 16) {
-            throw ProtoException.wireFormat("invalid UUID bytes: expected exactly 16 bytes, got " + (wire == null ? 0 : wire.length));
+            throw ProtoException.wireFormat(
+                "invalid UUID bytes: expected exactly 16 bytes, got " + (wire == null ? 0 : wire.length));
         }
-        long msb = ((long) (wire[0] & 0xFF) << 56)
-                | ((long) (wire[1] & 0xFF) << 48)
-                | ((long) (wire[2] & 0xFF) << 40)
-                | ((long) (wire[3] & 0xFF) << 32)
-                | ((long) (wire[4] & 0xFF) << 24)
-                | ((long) (wire[5] & 0xFF) << 16)
-                | ((long) (wire[6] & 0xFF) << 8)
-                | ((long) (wire[7] & 0xFF));
-        long lsb = ((long) (wire[8] & 0xFF) << 56)
-                | ((long) (wire[9] & 0xFF) << 48)
-                | ((long) (wire[10] & 0xFF) << 40)
-                | ((long) (wire[11] & 0xFF) << 32)
-                | ((long) (wire[12] & 0xFF) << 24)
-                | ((long) (wire[13] & 0xFF) << 16)
-                | ((long) (wire[14] & 0xFF) << 8)
-                | ((long) (wire[15] & 0xFF));
-        return new UUID(msb, lsb);
+        return new UUID((long) LONG_BE.get(wire, 0), (long) LONG_BE.get(wire, 8));
     }
 }

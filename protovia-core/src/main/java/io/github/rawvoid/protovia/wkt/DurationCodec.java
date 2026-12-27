@@ -74,16 +74,18 @@ public final class DurationCodec extends ProtoCodec<Duration> {
             nanos -= 1_000_000_000;
         }
         if (seconds != 0L) {
-            writer.writeInt64(1, seconds);
+            writer.writeRawByte(8);
+            writer.writeUInt64NoTag(seconds);
         }
         if (nanos != 0) {
-            writer.writeInt32(2, nanos);
+            writer.writeRawByte(16);
+            writer.writeInt32NoTag(nanos);
         }
     }
 
     @Override
     public Duration readFrom(ProtoReader reader) {
-        return mergeFrom(reader, Duration.ZERO);
+        return mergeFrom(reader, null);
     }
 
     @Override

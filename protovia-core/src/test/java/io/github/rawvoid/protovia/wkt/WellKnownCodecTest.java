@@ -58,15 +58,129 @@ class WellKnownCodecTest {
     void floatWritesNegativeZero() {
         byte[] bits = encode(WrapperCodecs.FLOAT, new FloatValue(-0.0f));
         assertTrue(bits.length > 0);
-        assertEquals(-0.0f, decode(WrapperCodecs.FLOAT, bits).value());
+        assertEquals(Float.floatToRawIntBits(-0.0f),
+            Float.floatToRawIntBits(decode(WrapperCodecs.FLOAT, bits).value()));
+    }
+
+    @Test
+    void allNineWrappersDefaultNonZeroSignBitMergeAndUnknownSkip() {
+        assertWrapperContract(WrapperCodecs.DOUBLE, new DoubleValue(0D), new DoubleValue(3.25D));
+        assertWrapperContract(WrapperCodecs.FLOAT, new FloatValue(0F), new FloatValue(-2.5F));
+        assertWrapperContract(WrapperCodecs.INT64, new Int64Value(0L), new Int64Value(-1234567890123L));
+        assertWrapperContract(WrapperCodecs.UINT64, new UInt64Value(0L), new UInt64Value(-1L));
+        assertWrapperContract(WrapperCodecs.INT32, new Int32Value(0), new Int32Value(-42));
+        assertWrapperContract(WrapperCodecs.UINT32, new UInt32Value(0), new UInt32Value(Integer.MAX_VALUE));
+        assertWrapperContract(WrapperCodecs.BOOL, new BoolValue(false), new BoolValue(true));
+        assertWrapperContract(WrapperCodecs.STRING, new StringValue(""), new StringValue("héllo 世界"));
+        assertWrapperContract(WrapperCodecs.BYTES, new BytesValue(new byte[0]), new BytesValue(new byte[]{1, 2, 3}));
+
+        // Double -0.0 sign bit preserved
+        byte[] negZeroDouble = encode(WrapperCodecs.DOUBLE, new DoubleValue(-0.0D));
+        assertEquals(9, negZeroDouble.length);
+        assertEquals(Double.doubleToRawLongBits(-0.0D),
+            Double.doubleToRawLongBits(decode(WrapperCodecs.DOUBLE, negZeroDouble).value()));
+
+        // Double merge preserves existing on empty/unknown, overrides on field 1
+        byte[] unknownOnly = encodeUnknownFields();
+        assertEquals(Double.doubleToRawLongBits(-0.0D),
+            Double.doubleToRawLongBits(
+                WrapperCodecs.DOUBLE.mergeFrom(ProtoReader.of(unknownOnly), new DoubleValue(-0.0D)).value()));
+
+        // BoolValue explicit false on wire overrides existing true
+        BoolValue mergedFalse = WrapperCodecs.BOOL.mergeFrom(
+            ProtoReader.of(new byte[]{0x08, 0x00}), new BoolValue(true));
+        assertFalse(mergedFalse.value());
+
+        // Int32Value explicit zero on wire overrides existing non-zero
+        Int32Value mergedZero = WrapperCodecs.INT32.mergeFrom(
+            ProtoReader.of(new byte[]{0x08, 0x00}), new Int32Value(99));
+        assertEquals(0, mergedZero.value());
+
+        // StringValue & BytesValue explicit empty on wire override existing non-empty
+        assertEquals("", WrapperCodecs.STRING.mergeFrom(
+            ProtoReader.of(new byte[]{0x0A, 0x00}), new StringValue("kept")).value());
+        assertArrayEquals(new byte[0], WrapperCodecs.BYTES.mergeFrom(
+            ProtoReader.of(new byte[]{0x0A, 0x00}), new BytesValue(new byte[]{9})).value());
+
+        // Unknown fields before and after field 1 are skipped cleanly for every wrapper
+        byte[] wrappedWithUnknown = concat(unknownOnly, encode(WrapperCodecs.INT64, new Int64Value(777L)), unknownOnly);
+        assertEquals(new Int64Value(777L), decode(WrapperCodecs.INT64, wrappedWithUnknown));
+        assertEquals(new UInt64Value(777L),
+            decode(WrapperCodecs.UINT64, concat(unknownOnly, encode(WrapperCodecs.UINT64, new UInt64Value(777L)))));
+        assertEquals(new UInt32Value(123),
+            decode(WrapperCodecs.UINT32, concat(unknownOnly, encode(WrapperCodecs.UINT32, new UInt32Value(123)))));
+        assertEquals(new BoolValue(true),
+            decode(WrapperCodecs.BOOL, concat(unknownOnly, encode(WrapperCodecs.BOOL, new BoolValue(true)))));
+        assertEquals(new StringValue("ok"),
+            decode(WrapperCodecs.STRING, concat(unknownOnly, encode(WrapperCodecs.STRING, new StringValue("ok")))));
+        assertEquals(new BytesValue(new byte[]{7}),
+            decode(WrapperCodecs.BYTES,
+                concat(unknownOnly, encode(WrapperCodecs.BYTES, new BytesValue(new byte[]{7})))));
+        assertEquals(new FloatValue(1.5F),
+            decode(WrapperCodecs.FLOAT, concat(unknownOnly, encode(WrapperCodecs.FLOAT, new FloatValue(1.5F)))));
+        assertEquals(new DoubleValue(2.5D),
+            decode(WrapperCodecs.DOUBLE, concat(unknownOnly, encode(WrapperCodecs.DOUBLE, new DoubleValue(2.5D)))));
     }
 
     @Test
     void anyOmitsEmptyFields() {
         assertEquals(0, encode(AnyCodec.INSTANCE, new ProtoAny("", new byte[0])).length);
+        ProtoAny emptyRead = decode(AnyCodec.INSTANCE, new byte[0]);
+        assertEquals("", emptyRead.typeUrl());
+        assertEquals(0, emptyRead.value().length);
+
         ProtoAny packed = new ProtoAny("type.googleapis.com/User", new byte[]{0x0A, 0x01, 'a'});
         ProtoAny back = decode(AnyCodec.INSTANCE, encode(AnyCodec.INSTANCE, packed));
         assertEquals(packed, back);
+
+        // mergeFrom keeps missing fields and skips unknown fields
+        ProtoAny onlyUrl = new ProtoAny("type.googleapis.com/Other", new byte[0]);
+        ProtoAny mergedUrl = AnyCodec.INSTANCE.mergeFrom(
+            ProtoReader.of(concat(encode(AnyCodec.INSTANCE, onlyUrl), encodeUnknownFields())), packed);
+        assertEquals("type.googleapis.com/Other", mergedUrl.typeUrl());
+        assertArrayEquals(new byte[]{0x0A, 0x01, 'a'}, mergedUrl.value());
+
+        ProtoAny onlyPayload = new ProtoAny("", new byte[]{0x10, 0x02});
+        ProtoAny mergedPayload = AnyCodec.INSTANCE.mergeFrom(
+            ProtoReader.of(encode(AnyCodec.INSTANCE, onlyPayload)), packed);
+        assertEquals("type.googleapis.com/User", mergedPayload.typeUrl());
+        assertArrayEquals(new byte[]{0x10, 0x02}, mergedPayload.value());
+    }
+
+    private static <T> void assertWrapperContract(ProtoCodec<T> codec, T zero, T nonZero) {
+        assertEquals(0, codec.computeSize(zero));
+        assertEquals(0, encode(codec, zero).length);
+        assertEquals(zero, decode(codec, new byte[0]));
+        assertEquals(zero, codec.mergeFrom(ProtoReader.of(new byte[0]), null));
+        assertEquals(nonZero, codec.mergeFrom(ProtoReader.of(new byte[0]), nonZero));
+
+        byte[] encoded = encode(codec, nonZero);
+        assertTrue(encoded.length > 0);
+        assertEquals(nonZero, decode(codec, encoded));
+        assertEquals(nonZero, codec.mergeFrom(ProtoReader.of(encoded), zero));
+    }
+
+    private static byte[] encodeUnknownFields() {
+        ProtoWriter w = ProtoWriter.growing();
+        w.writeInt32(9, 123);
+        w.writeString(10, "skip");
+        w.writeFixed32(11, 0x11223344);
+        w.writeFixed64(12, 0x1122334455667788L);
+        return w.toByteArray();
+    }
+
+    private static byte[] concat(byte[]... arrays) {
+        int len = 0;
+        for (byte[] a : arrays) {
+            len += a.length;
+        }
+        byte[] out = new byte[len];
+        int pos = 0;
+        for (byte[] a : arrays) {
+            System.arraycopy(a, 0, out, pos, a.length);
+            pos += a.length;
+        }
+        return out;
     }
 
     @Test
