@@ -594,16 +594,50 @@ public final class JsonWriter {
      * @param value float value
      */
     public void writeFloat(float value) {
-        beforeScalarValue();
-        if (Float.isNaN(value)) {
-            writeAsciiLiteral(QUOTED_NAN);
-        } else if (value == Float.POSITIVE_INFINITY) {
-            writeAsciiLiteral(QUOTED_INFINITY);
-        } else if (value == Float.NEGATIVE_INFINITY) {
-            writeAsciiLiteral(QUOTED_NEG_INFINITY);
-        } else {
-            writeAsciiString(Float.toString(value));
+        int p = this.pos;
+        byte[] b = this.buf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && Float.isFinite(value)
+            && b.length - p >= JsonDoubles.MAX_FLOAT_BYTES + 1
+            && maxMessageSize - p >= JsonDoubles.MAX_FLOAT_BYTES + 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    b[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                this.pos = JsonDoubles.writeFloat(value, b, p);
+                return;
+            }
         }
+        writeFloatSlow(value);
+    }
+
+    private void writeFloatSlow(float value) {
+        if (!Float.isFinite(value)) {
+            beforeScalarValue();
+            if (Float.isNaN(value)) {
+                writeAsciiLiteral(QUOTED_NAN);
+            } else if (value == Float.POSITIVE_INFINITY) {
+                writeAsciiLiteral(QUOTED_INFINITY);
+            } else {
+                writeAsciiLiteral(QUOTED_NEG_INFINITY);
+            }
+            finishValue();
+            return;
+        }
+        byte[] tmp = new byte[JsonDoubles.MAX_FLOAT_BYTES];
+        int len = JsonDoubles.writeFloat(value, tmp, 0);
+        beforeScalarValueWithCapacity(len);
+        System.arraycopy(tmp, 0, this.buf, this.pos, len);
+        this.pos += len;
         finishValue();
     }
 
@@ -614,16 +648,50 @@ public final class JsonWriter {
      * @param value double value
      */
     public void writeDouble(double value) {
-        beforeScalarValue();
-        if (Double.isNaN(value)) {
-            writeAsciiLiteral(QUOTED_NAN);
-        } else if (value == Double.POSITIVE_INFINITY) {
-            writeAsciiLiteral(QUOTED_INFINITY);
-        } else if (value == Double.NEGATIVE_INFINITY) {
-            writeAsciiLiteral(QUOTED_NEG_INFINITY);
-        } else {
-            writeAsciiString(Double.toString(value));
+        int p = this.pos;
+        byte[] b = this.buf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && Double.isFinite(value)
+            && b.length - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1
+            && maxMessageSize - p >= JsonDoubles.MAX_DOUBLE_BYTES + 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    b[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                this.pos = JsonDoubles.writeDouble(value, b, p);
+                return;
+            }
         }
+        writeDoubleSlow(value);
+    }
+
+    private void writeDoubleSlow(double value) {
+        if (!Double.isFinite(value)) {
+            beforeScalarValue();
+            if (Double.isNaN(value)) {
+                writeAsciiLiteral(QUOTED_NAN);
+            } else if (value == Double.POSITIVE_INFINITY) {
+                writeAsciiLiteral(QUOTED_INFINITY);
+            } else {
+                writeAsciiLiteral(QUOTED_NEG_INFINITY);
+            }
+            finishValue();
+            return;
+        }
+        byte[] tmp = new byte[JsonDoubles.MAX_DOUBLE_BYTES];
+        int len = JsonDoubles.writeDouble(value, tmp, 0);
+        beforeScalarValueWithCapacity(len);
+        System.arraycopy(tmp, 0, this.buf, this.pos, len);
+        this.pos += len;
         finishValue();
     }
 
@@ -1163,17 +1231,6 @@ public final class JsonWriter {
         ensureCapacity(bytes.length);
         System.arraycopy(bytes, 0, buf, pos, bytes.length);
         pos += bytes.length;
-    }
-
-    private void writeAsciiString(String s) {
-        int len = s.length();
-        ensureCapacity(len);
-        byte[] dst = this.buf;
-        int p = this.pos;
-        for (int i = 0; i < len; i++) {
-            dst[p++] = (byte) s.charAt(i);
-        }
-        this.pos = p;
     }
 
     private void writeQuotedString(String s, int suffixLen) {

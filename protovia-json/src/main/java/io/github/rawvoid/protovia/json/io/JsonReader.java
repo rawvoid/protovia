@@ -42,6 +42,8 @@ public final class JsonReader {
     private static final int INITIAL_STACK_CAPACITY = 16;
     private static final int INITIAL_SCRATCH_CAPACITY = 64;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+    // 10^17: largest sig < MAX_FAST_SIG has 17 digits, so sig * 10 + d fits in 18 digits (< 10^18).
+    private static final long MAX_FAST_SIG = 100_000_000_000_000_000L;
 
     private static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
@@ -1102,6 +1104,112 @@ public final class JsonReader {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
+        byte[] b = this.buf;
+        int lim = this.limit;
+        int p = this.pos;
+        fast:
+        if (p < lim) {
+            boolean neg = false;
+            if (b[p] == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break fast;
+                }
+            }
+            int d = (char) (b[p] - '0');
+            if (d > 9) {
+                break fast;
+            }
+            p++;
+            long sig = d;
+            int dotPos = -1;
+            if (d == 0 && p < lim && b[p] == '.') {
+                dotPos = p++;
+            }
+            if (d != 0 || dotPos >= 0) {
+                while (p < lim) {
+                    byte ch = b[p];
+                    int dig = (char) (ch - '0');
+                    if (dig <= 9) {
+                        if (sig >= MAX_FAST_SIG) {
+                            break fast;
+                        }
+                        sig = sig * 10L + dig;
+                        p++;
+                    } else if (ch == '.' && dotPos < 0) {
+                        dotPos = p++;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            int fracDigits = 0;
+            if (dotPos >= 0) {
+                fracDigits = p - dotPos - 1;
+                if (fracDigits == 0 || fracDigits > 350) {
+                    break fast;
+                }
+            }
+            if (p < lim) {
+                byte next = b[p];
+                if (!JsonNumbers.isTokenDelimiter(next)) {
+                    if ((next | 0x20) == 'e') {
+                        return readFloatWithExp(p, neg, sig, fracDigits);
+                    }
+                    break fast;
+                }
+            }
+            float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
+            if (Float.isFinite(v)) {
+                this.pos = p;
+                finishValue();
+                return v;
+            }
+        }
+        return readFloatSlow();
+    }
+
+    private float readFloatWithExp(int p, boolean neg, long sig, int fracDigits) {
+        byte[] b = this.buf;
+        int lim = this.limit;
+        if (++p >= lim) {
+            return readFloatSlow();
+        }
+        boolean expNeg = false;
+        byte c = b[p];
+        if (c == '-' || c == '+') {
+            expNeg = (c == '-');
+            if (++p >= lim) {
+                return readFloatSlow();
+            }
+            c = b[p];
+        }
+        int d = (char) (c - '0');
+        if (d > 9) {
+            return readFloatSlow();
+        }
+        int exp = d;
+        p++;
+        int expEnd = (lim - p > 3) ? (p + 3) : lim;
+        while (p < expEnd && (d = (char) (b[p] - '0')) <= 9) {
+            exp = exp * 10 + d;
+            p++;
+        }
+        if (p < lim && !JsonNumbers.isTokenDelimiter(b[p])) {
+            return readFloatSlow();
+        }
+        float v = sig == 0L
+            ? (neg ? -0.0f : 0.0f)
+            : JsonDoubles.tryParseFloat(neg, sig, (expNeg ? -exp : exp) - fracDigits);
+        if (Float.isFinite(v)) {
+            this.pos = p;
+            finishValue();
+            return v;
+        }
+        return readFloatSlow();
+    }
+
+    private float readFloatSlow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
             throw ProtoException.wireFormat("expected float at byte " + errorPos);
@@ -1130,6 +1238,112 @@ public final class JsonReader {
         ensureValuePosition();
         hasActiveField = false;
         skipWhitespace();
+        byte[] b = this.buf;
+        int lim = this.limit;
+        int p = this.pos;
+        fast:
+        if (p < lim) {
+            boolean neg = false;
+            if (b[p] == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break fast;
+                }
+            }
+            int d = (char) (b[p] - '0');
+            if (d > 9) {
+                break fast;
+            }
+            p++;
+            long sig = d;
+            int dotPos = -1;
+            if (d == 0 && p < lim && b[p] == '.') {
+                dotPos = p++;
+            }
+            if (d != 0 || dotPos >= 0) {
+                while (p < lim) {
+                    byte ch = b[p];
+                    int dig = (char) (ch - '0');
+                    if (dig <= 9) {
+                        if (sig >= MAX_FAST_SIG) {
+                            break fast;
+                        }
+                        sig = sig * 10L + dig;
+                        p++;
+                    } else if (ch == '.' && dotPos < 0) {
+                        dotPos = p++;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            int fracDigits = 0;
+            if (dotPos >= 0) {
+                fracDigits = p - dotPos - 1;
+                if (fracDigits == 0 || fracDigits > 350) {
+                    break fast;
+                }
+            }
+            if (p < lim) {
+                byte next = b[p];
+                if (!JsonNumbers.isTokenDelimiter(next)) {
+                    if ((next | 0x20) == 'e') {
+                        return readDoubleWithExp(p, neg, sig, fracDigits);
+                    }
+                    break fast;
+                }
+            }
+            double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
+            if (Double.isFinite(v)) {
+                this.pos = p;
+                finishValue();
+                return v;
+            }
+        }
+        return readDoubleSlow();
+    }
+
+    private double readDoubleWithExp(int p, boolean neg, long sig, int fracDigits) {
+        byte[] b = this.buf;
+        int lim = this.limit;
+        if (++p >= lim) {
+            return readDoubleSlow();
+        }
+        boolean expNeg = false;
+        byte c = b[p];
+        if (c == '-' || c == '+') {
+            expNeg = (c == '-');
+            if (++p >= lim) {
+                return readDoubleSlow();
+            }
+            c = b[p];
+        }
+        int d = (char) (c - '0');
+        if (d > 9) {
+            return readDoubleSlow();
+        }
+        int exp = d;
+        p++;
+        int expEnd = (lim - p > 3) ? (p + 3) : lim;
+        while (p < expEnd && (d = (char) (b[p] - '0')) <= 9) {
+            exp = exp * 10 + d;
+            p++;
+        }
+        if (p < lim && !JsonNumbers.isTokenDelimiter(b[p])) {
+            return readDoubleSlow();
+        }
+        double v = sig == 0L
+            ? (neg ? -0.0d : 0.0d)
+            : JsonDoubles.tryParseDouble(neg, sig, (expNeg ? -exp : exp) - fracDigits);
+        if (Double.isFinite(v)) {
+            this.pos = p;
+            finishValue();
+            return v;
+        }
+        return readDoubleSlow();
+    }
+
+    private double readDoubleSlow() {
         int errorPos = byteOffset();
         if (pos >= limit) {
             throw ProtoException.wireFormat("expected double at byte " + errorPos);

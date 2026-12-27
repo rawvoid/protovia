@@ -28,8 +28,9 @@ import java.util.Arrays;
  * Package-private fast ASCII integer formatting and strict RFC 8259 / Proto3 JSON number parsing.
  *
  * <p>Integer parsing uses an exact significand + saturating exponent algorithm and never converts
- * through {@code double}. Floating-point parsing validates strict RFC 8259 number grammar before
- * delegating to {@link Float#parseFloat(String)} / {@link Double#parseDouble(String)} and rejects
+ * through {@code double}. Floating-point parsing validates strict RFC 8259 number grammar, tries
+ * the zero-allocation fast path in {@link JsonDoubles}, falls back to
+ * {@link Float#parseFloat(String)} / {@link Double#parseDouble(String)} when needed, and rejects
  * finite literals that overflow to infinity.
  *
  * @author Rawvoid
@@ -40,10 +41,10 @@ final class JsonNumbers {
     static final byte FLAG_DELIM = 2;
     static final byte[] CHAR_CLASS = new byte[256];
 
-    private static final VarHandle SHORT_LE =
+    static final VarHandle SHORT_LE =
         MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
 
-    private static final short[] DIGIT_PAIRS = new short[100];
+    static final short[] DIGIT_PAIRS = new short[100];
 
     private static final int[] POW10_INT = {
         0,
@@ -252,17 +253,17 @@ final class JsonNumbers {
         return end;
     }
 
-    private static int positiveIntLength(int v) {
+    static int positiveIntLength(int v) {
         int t = ((32 - Integer.numberOfLeadingZeros(v | 1)) * 1233) >>> 12;
         return t + 1 - ((v - POW10_INT[t]) >>> 31);
     }
 
-    private static int positiveLongLength(long v) {
+    static int positiveLongLength(long v) {
         int t = ((64 - Long.numberOfLeadingZeros(v | 1L)) * 1233) >>> 12;
         return t + 1 - (int) ((v - POW10_LONG[t]) >>> 63);
     }
 
-    private static void writePositiveInt(int v, byte[] buf, int end) {
+    static void writePositiveInt(int v, byte[] buf, int end) {
         int p = end;
         while (v >= 100) {
             int q = v / 100;
@@ -279,7 +280,7 @@ final class JsonNumbers {
         }
     }
 
-    private static void writePositiveLong(long v, byte[] buf, int end) {
+    static void writePositiveLong(long v, byte[] buf, int end) {
         int p = end;
         while (v > Integer.MAX_VALUE) {
             long q = v / 100L;
@@ -411,6 +412,10 @@ final class JsonNumbers {
             }
             validateJsonNumberSlice(buf, start, end, errorPos);
         }
+        float fast = JsonDoubles.tryParseFloat(buf, start, end);
+        if (!Float.isNaN(fast)) {
+            return fast;
+        }
         String text = new String(buf, start, end - start, StandardCharsets.US_ASCII);
         float value = Float.parseFloat(text);
         if (!Float.isFinite(value)) {
@@ -432,6 +437,10 @@ final class JsonNumbers {
                 return Double.NEGATIVE_INFINITY;
             }
             validateJsonNumberSlice(buf, start, end, errorPos);
+        }
+        double fast = JsonDoubles.tryParseDouble(buf, start, end);
+        if (!Double.isNaN(fast)) {
+            return fast;
         }
         String text = new String(buf, start, end - start, StandardCharsets.US_ASCII);
         double value = Double.parseDouble(text);

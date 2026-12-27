@@ -1497,6 +1497,155 @@ class JsonReaderTest {
         });
     }
 
+    @Test
+    void readDoubleAndFloatStrictRfc8259EdgeCases() {
+        // Valid fast-path literals: no exponent, e/E, +/- exponent, signed zeros.
+        String[] fastValid = {
+            "0", "-0", "0.0", "-0.0", "-0e0", "-0.0E+10", "-0e-9999",
+            "42", "-42", "3.14159", "-0.001", "1e5", "1E5", "1e+5", "1.5e-3", "2.5E+10"
+        };
+        for (String s : fastValid) {
+            long expectedDoubleBits = Double.doubleToRawLongBits(Double.parseDouble(s));
+            int expectedFloatBits = Float.floatToRawIntBits(Float.parseFloat(s));
+            JsonReader rd = JsonReader.of(s);
+            assertEquals(expectedDoubleBits, Double.doubleToRawLongBits(rd.readDouble()), "double: " + s);
+            rd.ensureEnd();
+            JsonReader rf = JsonReader.of(s);
+            assertEquals(expectedFloatBits, Float.floatToRawIntBits(rf.readFloat()), "float: " + s);
+            rf.ensureEnd();
+        }
+
+        // Valid slow-path literals: >17 sig digits, trailing zeros, >350 fractional digits,
+        // subnormals, MIN_NORMAL, MAX_VALUE, and long exponents.
+        String[] slowValidDoubles = {
+            "1.23456789012345678901",
+            "1234567890123456789000000",
+            "0." + "0".repeat(351) + "1",
+            "1e00002",
+            "1e-00002",
+            "1e-400",
+            "-1e-400",
+            Double.toString(Double.MIN_VALUE),
+            Double.toString(-Double.MIN_VALUE),
+            Double.toString(Double.MIN_NORMAL),
+            Double.toString(Double.MAX_VALUE),
+            Double.toString(-Double.MAX_VALUE)
+        };
+        for (String s : slowValidDoubles) {
+            long expectedBits = Double.doubleToRawLongBits(Double.parseDouble(s));
+            JsonReader r = JsonReader.of(s);
+            assertEquals(expectedBits, Double.doubleToRawLongBits(r.readDouble()), "double slow: " + s);
+            r.ensureEnd();
+        }
+
+        String[] slowValidFloats = {
+            "1.23456789012345678901",
+            "1234567890123456789000000",
+            "0." + "0".repeat(351) + "1",
+            "1e00002",
+            "1e-00002",
+            "1e-50",
+            "-1e-50",
+            "1.401298464324817e-45",
+            "3.4028235677973366e38",
+            "1.000000059604644775390625",
+            Float.toString(Float.MIN_VALUE),
+            Float.toString(-Float.MIN_VALUE),
+            Float.toString(Float.MIN_NORMAL),
+            Float.toString(Float.MAX_VALUE),
+            Float.toString(-Float.MAX_VALUE)
+        };
+        for (String s : slowValidFloats) {
+            int expectedBits = Float.floatToRawIntBits(Float.parseFloat(s));
+            JsonReader r = JsonReader.of(s);
+            assertEquals(expectedBits, Float.floatToRawIntBits(r.readFloat()), "float slow: " + s);
+            r.ensureEnd();
+        }
+
+        // Quoted specials accepted per Proto3 JSON.
+        assertTrue(Double.isNaN(JsonReader.of("\"NaN\"").readDouble()));
+        assertEquals(Double.POSITIVE_INFINITY, JsonReader.of("\"Infinity\"").readDouble());
+        assertEquals(Double.NEGATIVE_INFINITY, JsonReader.of("\"-Infinity\"").readDouble());
+        assertTrue(Float.isNaN(JsonReader.of("\"NaN\"").readFloat()));
+        assertEquals(Float.POSITIVE_INFINITY, JsonReader.of("\"Infinity\"").readFloat());
+        assertEquals(Float.NEGATIVE_INFINITY, JsonReader.of("\"-Infinity\"").readFloat());
+
+        // Quoted valid finite numbers accepted.
+        assertEquals(Double.doubleToRawLongBits(-0.0d),
+            Double.doubleToRawLongBits(JsonReader.of("\"-0.0\"").readDouble()));
+        assertEquals(Float.floatToRawIntBits(1.25f),
+            Float.floatToRawIntBits(JsonReader.of("\"1.25e0\"").readFloat()));
+
+        // Overflow to infinity rejected with WIRE_FORMAT.
+        for (String s : new String[]{"1e309", "-1e309", "1.7976931348623159e308", "\"1e309\""}) {
+            assertWireFormat(() -> JsonReader.of(s).readDouble(), "double overflow: " + s);
+        }
+        for (String s : new String[]{"3.4028236e38", "-3.4028236e38", "1e39", "1e309", "\"3.4028236e38\""}) {
+            assertWireFormat(() -> JsonReader.of(s).readFloat(), "float overflow: " + s);
+        }
+
+        // Malformed literals rejected with WIRE_FORMAT.
+        String[] malformed = {
+            "01", "-01", "00.5", "-00.5",
+            "1.", "-0.", "1.e2",
+            ".5", "-.5",
+            "1e", "1E", "1e+", "1e-", "1.5e+",
+            "1.2.3",
+            "1.0abc", "1x",
+            "+1.0", "+0",
+            "\"\"", "",
+            "NaN", "Infinity", "-Infinity",
+            "\"01\"", "\"1.\"", "\" 1.0\"", "\"1.0 \"", "\"+1.0\"", "\"nan\"", "\"infinity\""
+        };
+        for (String s : malformed) {
+            assertWireFormat(() -> JsonReader.of(s).readDouble(), "double malformed: " + s);
+            assertWireFormat(() -> JsonReader.of(s).readFloat(), "float malformed: " + s);
+        }
+
+        // Trailing whitespace and delimiters (',', '}', ']', EOF), including non-zero slice offset.
+        byte[] padded = utf8("PAD[ -0.0 , 1.5e2 , 1.23456789012345678901 , {\"v\": 3.5e-2\t\r\n} ]END");
+        JsonReader r = JsonReader.of(padded, 3, padded.length - 6);
+        r.beginArray();
+        assertTrue(r.nextElement());
+        assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(r.readDouble()));
+        assertTrue(r.nextElement());
+        assertEquals(Float.floatToRawIntBits(150.0f), Float.floatToRawIntBits(r.readFloat()));
+        assertTrue(r.nextElement());
+        assertEquals(
+            Double.doubleToRawLongBits(Double.parseDouble("1.23456789012345678901")),
+            Double.doubleToRawLongBits(r.readDouble()));
+        assertTrue(r.nextElement());
+        r.beginObject();
+        assertTrue(r.nextField());
+        assertEquals("v", r.fieldName());
+        assertEquals(Float.floatToRawIntBits(0.035f), Float.floatToRawIntBits(r.readFloat()));
+        assertFalse(r.nextField());
+        r.endObject();
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+
+        // Buffer boundary with zero trailing bytes and single trailing whitespace.
+        for (String lit : new String[]{"1.5", "1.5e2", "1.23456789012345678901", "1.5 "}) {
+            byte[] raw = utf8(lit);
+            byte[] slice = new byte[4 + raw.length];
+            System.arraycopy(raw, 0, slice, 4, raw.length);
+            JsonReader rbD = JsonReader.of(slice, 4, raw.length);
+            assertEquals(
+                Double.doubleToRawLongBits(Double.parseDouble(lit.trim())),
+                Double.doubleToRawLongBits(rbD.readDouble()),
+                lit);
+            rbD.ensureEnd();
+
+            JsonReader rbF = JsonReader.of(slice, 4, raw.length);
+            assertEquals(
+                Float.floatToRawIntBits(Float.parseFloat(lit.trim())),
+                Float.floatToRawIntBits(rbF.readFloat()),
+                lit);
+            rbF.ensureEnd();
+        }
+    }
+
     // ---- Helpers ----
 
     private static void assertSlicedWireFormatAtByte(
