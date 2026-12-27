@@ -48,8 +48,10 @@ final class HelperEmitter {
         List<MethodSpec> methods = new ArrayList<>();
         collectEnumHelpers(model, methods);
         collectPackedSizeHelpers(model, methods);
+        collectUnpackedListHelpers(model, methods);
         collectMapHelpers(model, methods);
         collectUnknownExclusionHelpers(model, msgType, methods);
+        collectLazyUnknownHelpers(model, methods);
         return methods;
     }
 
@@ -138,7 +140,7 @@ final class HelperEmitter {
 
     private static void collectPackedSizeHelpers(MessageModel model, List<MethodSpec> methods) {
         for (FieldModel field : model.fields) {
-            if (field.kind != FieldKind.REPEATED || !field.packed || !field.packable()) {
+            if (field.kind != FieldKind.REPEATED || !field.packed || !field.packable() || usesPackedWire(field)) {
                 continue;
             }
             CodeBlock.Builder body = CodeBlock.builder();
@@ -163,15 +165,53 @@ final class HelperEmitter {
         }
     }
 
+    private static void collectUnpackedListHelpers(MessageModel model, List<MethodSpec> methods) {
+        for (FieldModel field : model.fields) {
+            if (!needsRandomAccessDispatch(field)) {
+                continue;
+            }
+            boolean needsCache = listSizeFallbackNeedsCache(field);
+            CodeBlock.Builder sizeBody = CodeBlock.builder();
+            sizeBody.addStatement("int size = 0");
+            sizeBody.beginControlFlow("for ($T item : values)", javaType(field.element));
+            emitUnpackedElementSize(sizeBody, field);
+            sizeBody.endControlFlow();
+            sizeBody.addStatement("return size");
+            MethodSpec.Builder sizeMethod = MethodSpec.methodBuilder(unpackedListSizeHelper(field))
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                .returns(TypeName.INT)
+                .addParameter(javaType(field), "values");
+            if (needsCache) {
+                sizeMethod.addParameter(SIZE_CACHE, "cache");
+            }
+            methods.add(sizeMethod.addCode(sizeBody.build()).build());
+
+            String tag = Names.tagConstant(field.number);
+            int tagValue = WireType.tag(field.number, unpackedWire(field));
+            CodeBlock.Builder writeBody = CodeBlock.builder();
+            writeBody.beginControlFlow("for ($T item : values)", javaType(field.element));
+            emitUnpackedElementWrite(writeBody, field, tagValue, tag);
+            writeBody.endControlFlow();
+            methods.add(MethodSpec.methodBuilder(unpackedListWriteHelper(field))
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                .returns(TypeName.VOID)
+                .addParameter(PROTO_WRITER, "writer")
+                .addParameter(javaType(field), "values")
+                .addCode(writeBody.build())
+                .build());
+        }
+    }
+
     private static void collectMapHelpers(MessageModel model, List<MethodSpec> methods) {
         boolean captureUnknown = model.unknown != null;
+        boolean lazyUnknown = usesLazyUnknown(model);
         for (FieldModel field : model.fields) {
             if (field.kind != FieldKind.MAP) {
                 continue;
             }
             methods.add(mapEntrySize(field));
             methods.add(mapEntryWriteMethod(field));
-            methods.add(mapEntryReadMethod(field, captureUnknown));
+            methods.add(mapEntryReadMethod(field, captureUnknown, lazyUnknown));
         }
     }
 
@@ -179,7 +219,8 @@ final class HelperEmitter {
         boolean preAdaptedKey = isDeterministicAdaptedKey(field);
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
-        body.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
+        body.addStatement("throw $T.encodeError($S)",
+            PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
         body.addStatement("int entrySlot = cache.reserve()");
         body.addStatement("int entrySize = 0");
@@ -201,10 +242,13 @@ final class HelperEmitter {
         boolean preAdaptedKey = isDeterministicAdaptedKey(field);
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
-        body.addStatement("throw $T.encodeError($S)", PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
+        body.addStatement("throw $T.encodeError($S)",
+            PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int entrySize = writer.hasCachedSize() ? writer.takeSize() : $L(k, v, $T.NOOP)",
-            mapEntrySizeOf(field), SIZE_CACHE);
+        body.addStatement("int entrySize = writer.takeSizeOrNegative()");
+        body.beginControlFlow("if (entrySize < 0)");
+        body.addStatement("entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
+        body.endControlFlow();
         writeTag(body, WireType.tag(field.number, WireType.LEN), Names.tagConstant(field.number));
         body.addStatement("writer.writeUInt32NoTag(entrySize)");
         mapEntryPartWrite(body, field.mapKey, "k", 1, preAdaptedKey);
@@ -219,7 +263,7 @@ final class HelperEmitter {
             .build();
     }
 
-    private static MethodSpec mapEntryReadMethod(FieldModel field, boolean captureUnknown) {
+    private static MethodSpec mapEntryReadMethod(FieldModel field, boolean captureUnknown, boolean lazyUnknown) {
         FieldModel key = field.mapKey;
         FieldModel value = field.mapValue;
         boolean keyAdapted = key.adapterType != null;
@@ -227,6 +271,7 @@ final class HelperEmitter {
         boolean valueEnum = value.kind == FieldKind.ENUM;
         boolean valueLazy = isLazyMapValue(value);
         boolean captureEnumUnknown = valueEnum && captureUnknown;
+        boolean lazyCapture = captureEnumUnknown && lazyUnknown;
         String kLoop = keyAdapted ? "kWire" : "k";
         String vLoop = valueAdapted ? "vWire" : "v";
         CodeBlock.Builder body = CodeBlock.builder();
@@ -267,11 +312,20 @@ final class HelperEmitter {
         }
         if (valueEnum) {
             body.beginControlFlow("if (_unknownEnum)");
-            if (captureEnumUnknown) {
+            if (lazyCapture) {
+                body.beginControlFlow("if (_ub == null)");
+                body.addStatement("_ub = $T.newBuilder(_existingUnknown)", UNKNOWN_FIELDS);
+                body.endControlFlow();
                 body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)",
                     Names.tagConstant(field.number));
+                body.addStatement("return _ub");
+            } else if (captureEnumUnknown) {
+                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)",
+                    Names.tagConstant(field.number));
+                body.addStatement("return");
+            } else {
+                body.addStatement("return");
             }
-            body.addStatement("return");
             body.endControlFlow();
         }
         if (keyAdapted) {
@@ -290,24 +344,29 @@ final class HelperEmitter {
         } else {
             body.addStatement("target.put(k, v)");
         }
+        if (lazyCapture) {
+            body.addStatement("return _ub");
+        }
         MethodSpec.Builder method = MethodSpec.methodBuilder(mapEntryRead(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(TypeName.VOID)
+            .returns(lazyCapture ? UNKNOWN_FIELDS_BUILDER : TypeName.VOID)
             .addParameter(PROTO_READER, "reader")
             .addParameter(javaType(field), "target");
         if (captureEnumUnknown) {
             method.addParameter(UNKNOWN_FIELDS_BUILDER, "_ub");
+        }
+        if (lazyCapture) {
+            method.addParameter(UNKNOWN_FIELDS, "_existingUnknown");
         }
         return method.addCode(body.build()).build();
     }
 
     private static void collectUnknownExclusionHelpers(
         MessageModel model, TypeName msgType, List<MethodSpec> methods) {
-        if (!shouldSplit(model) || model.unknown == null || countUnknownEnumExclusions(model) == 0) {
+        if (model.unknown == null || countUnknownEnumExclusions(model) == 0) {
             return;
         }
         List<FieldModel> exclFields = unknownExclusionFields(model);
-        TypeName intArray = com.palantir.javapoet.ArrayTypeName.of(TypeName.INT);
         List<List<FieldModel>> chunks = chunkFields(exclFields);
         if (chunks.size() <= 1) {
             CodeBlock.Builder body = CodeBlock.builder();
@@ -318,7 +377,7 @@ final class HelperEmitter {
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                 .returns(TypeName.INT)
                 .addParameter(msgType, "value")
-                .addParameter(intArray, "_excl")
+                .addParameter(INT_ARRAY, "_excl")
                 .addCode(body.build())
                 .build());
             return;
@@ -333,7 +392,7 @@ final class HelperEmitter {
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
             .addParameter(msgType, "value")
-            .addParameter(intArray, "_excl")
+            .addParameter(INT_ARRAY, "_excl")
             .addCode(main.build())
             .build());
         for (int i = 0; i < chunks.size(); i++) {
@@ -344,9 +403,89 @@ final class HelperEmitter {
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                 .returns(TypeName.INT)
                 .addParameter(msgType, "value")
-                .addParameter(intArray, "_excl")
+                .addParameter(INT_ARRAY, "_excl")
                 .addParameter(TypeName.INT, "_exclN")
                 .addCode(chunkBody.build())
+                .build());
+        }
+    }
+
+    private static void collectLazyUnknownHelpers(MessageModel model, List<MethodSpec> methods) {
+        if (!usesLazyUnknown(model)) {
+            return;
+        }
+        boolean needsMergeVarint = false;
+        boolean needsRemoveField = false;
+        boolean needsRemoveFields = false;
+        for (FieldModel field : model.fields) {
+            if (field.kind == FieldKind.ENUM) {
+                needsMergeVarint = true;
+                needsRemoveField = true;
+            } else if (field.kind == FieldKind.REPEATED && field.element.kind == FieldKind.ENUM) {
+                needsMergeVarint = true;
+            } else if (field.kind == FieldKind.ONEOF) {
+                int enumCount = oneofEnumNumbers(field).size();
+                if (enumCount > 0) {
+                    needsMergeVarint = true;
+                }
+                if (enumCount == 1 || enumCount == 2) {
+                    needsRemoveField = true;
+                }
+                if (enumCount >= 2) {
+                    needsRemoveFields = true;
+                }
+            }
+        }
+        if (needsMergeVarint) {
+            CodeBlock.Builder body = CodeBlock.builder();
+            body.beginControlFlow("if (ub == null)");
+            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.endControlFlow();
+            body.addStatement("return ub.mergeVarint(tag, value)");
+            methods.add(MethodSpec.methodBuilder("_mergeUnknownVarint")
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                .returns(UNKNOWN_FIELDS_BUILDER)
+                .addParameter(UNKNOWN_FIELDS_BUILDER, "ub")
+                .addParameter(UNKNOWN_FIELDS, "existing")
+                .addParameter(TypeName.INT, "tag")
+                .addParameter(TypeName.INT, "value")
+                .addCode(body.build())
+                .build());
+        }
+        if (needsRemoveField) {
+            CodeBlock.Builder body = CodeBlock.builder();
+            body.beginControlFlow("if (ub == null)");
+            body.beginControlFlow("if (existing == null || existing.isEmpty())");
+            body.addStatement("return null");
+            body.endControlFlow();
+            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.endControlFlow();
+            body.addStatement("return ub.removeField(fieldNumber)");
+            methods.add(MethodSpec.methodBuilder("_removeUnknownField")
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                .returns(UNKNOWN_FIELDS_BUILDER)
+                .addParameter(UNKNOWN_FIELDS_BUILDER, "ub")
+                .addParameter(UNKNOWN_FIELDS, "existing")
+                .addParameter(TypeName.INT, "fieldNumber")
+                .addCode(body.build())
+                .build());
+        }
+        if (needsRemoveFields) {
+            CodeBlock.Builder body = CodeBlock.builder();
+            body.beginControlFlow("if (ub == null)");
+            body.beginControlFlow("if (existing == null || existing.isEmpty())");
+            body.addStatement("return null");
+            body.endControlFlow();
+            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.endControlFlow();
+            body.addStatement("return ub.removeFields(fieldNumbers)");
+            methods.add(MethodSpec.methodBuilder("_removeUnknownFields")
+                .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                .returns(UNKNOWN_FIELDS_BUILDER)
+                .addParameter(UNKNOWN_FIELDS_BUILDER, "ub")
+                .addParameter(UNKNOWN_FIELDS, "existing")
+                .addParameter(INT_ARRAY, "fieldNumbers")
+                .addCode(body.build())
                 .build());
         }
     }

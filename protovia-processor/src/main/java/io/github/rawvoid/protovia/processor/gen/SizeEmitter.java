@@ -23,6 +23,7 @@ import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
+import io.github.rawvoid.protovia.wire.CodedSize;
 
 import javax.lang.model.element.Modifier;
 import java.util.ArrayList;
@@ -46,14 +47,20 @@ final class SizeEmitter {
     static List<MethodSpec> computeSizeMethods(MessageModel model, TypeName msgType) {
         List<MethodSpec> methods = new ArrayList<>();
         boolean cached = CodecGenerator.needsSizeCache(model);
+        boolean split = shouldSplit(model);
+        boolean outlinedUnknown = outlineUnknown(model);
         if (!cached) {
-            if (!shouldSplit(model)) {
+            if (!split) {
                 CodeBlock.Builder body = CodeBlock.builder();
                 body.addStatement("int size = 0");
                 for (FieldModel field : model.fields) {
                     computeField(body, field);
                 }
-                emitUnknown(body, model, true);
+                if (outlinedUnknown) {
+                    body.addStatement("size += _unknownSize(value)");
+                } else {
+                    emitUnknown(body, model, true);
+                }
                 body.addStatement("return size");
                 methods.add(MethodSpec.methodBuilder("computeSize")
                     .addAnnotation(Override.class)
@@ -62,6 +69,9 @@ final class SizeEmitter {
                     .addParameter(msgType, "value")
                     .addCode(body.build())
                     .build());
+                if (outlinedUnknown) {
+                    methods.add(unknownSizeMethod(model, msgType));
+                }
                 return methods;
             }
             List<List<FieldModel>> chunks = chunkFields(model.fields);
@@ -96,8 +106,11 @@ final class SizeEmitter {
             .addParameter(msgType, "value")
             .addStatement("return computeSize(value, $T.NOOP)", SIZE_CACHE)
             .build());
-        if (!shouldSplit(model)) {
-            methods.add(computeSizeWithCache(model, msgType));
+        if (!split) {
+            methods.add(computeSizeWithCache(model, msgType, outlinedUnknown));
+            if (outlinedUnknown) {
+                methods.add(unknownSizeMethod(model, msgType));
+            }
             return methods;
         }
         List<List<FieldModel>> chunks = chunkFields(model.fields);
@@ -127,13 +140,17 @@ final class SizeEmitter {
         return methods;
     }
 
-    private static MethodSpec computeSizeWithCache(MessageModel model, TypeName msgType) {
+    private static MethodSpec computeSizeWithCache(MessageModel model, TypeName msgType, boolean outlinedUnknown) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("int size = 0");
         for (FieldModel field : model.fields) {
             computeField(body, field);
         }
-        emitUnknown(body, model, true);
+        if (outlinedUnknown) {
+            body.addStatement("size += _unknownSize(value)");
+        } else {
+            emitUnknown(body, model, true);
+        }
         body.addStatement("return size");
         return MethodSpec.methodBuilder("computeSize")
             .addAnnotation(Override.class)
@@ -145,7 +162,8 @@ final class SizeEmitter {
             .build();
     }
 
-    private static MethodSpec computeSizeChunk(int index, List<FieldModel> fields, TypeName msgType, boolean withCache) {
+    private static MethodSpec computeSizeChunk(
+        int index, List<FieldModel> fields, TypeName msgType, boolean withCache) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("int size = 0");
         for (FieldModel field : fields) {
@@ -202,7 +220,7 @@ final class SizeEmitter {
         String valueExpr = javaOptional ? var + ".get()" : var;
         b.beginControlFlow("if ($L)", presentCondition(field, var, optional, javaOptional));
         if (field.adapterType != null) {
-            assignToWire(b, field, valueExpr);
+            assignToWireForSize(b, field, valueExpr, wireLocal(field));
             b.addStatement("size += $L", sizeCall(field, number, wireLocal(field)));
         } else {
             b.addStatement("size += $L", sizeCall(field, number, valueExpr));
@@ -213,21 +231,31 @@ final class SizeEmitter {
     private static void computeMessage(CodeBlock.Builder b, FieldModel field) {
         String slot = "_slot_" + field.number;
         String sz = "_sz_" + field.number;
+        boolean cached = cachesMessageSize(field);
         if (field.javaOptional) {
             String msgVar = "_msg_" + field.number;
             b.beginControlFlow("if ($L != null && $L.isPresent())", field.localName, field.localName);
             b.addStatement("$T $L = $L.get()", optionalValueType(field), msgVar, field.localName);
-            b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L", sz, computeNestedSize(field, msgVar));
-            b.addStatement("cache.set($L, $L)", slot, sz);
-            b.addStatement("size += $T.message($L, $L)", CODED_SIZE, field.number, sz);
+            if (cached) {
+                b.addStatement("int $L = cache.reserve()", slot);
+                b.addStatement("int $L = $L", sz, computeNestedSize(field, msgVar));
+                b.addStatement("cache.set($L, $L)", slot, sz);
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, sz));
+            } else {
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, computeNestedSize(field, msgVar)));
+            }
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", field.localName);
-            b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L", sz, computeNestedSize(field, field.localName));
-            b.addStatement("cache.set($L, $L)", slot, sz);
-            b.addStatement("size += $T.message($L, $L)", CODED_SIZE, field.number, sz);
+            if (cached) {
+                b.addStatement("int $L = cache.reserve()", slot);
+                b.addStatement("int $L = $L", sz, computeNestedSize(field, field.localName));
+                b.addStatement("cache.set($L, $L)", slot, sz);
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, sz));
+            } else {
+                b.addStatement("size += $L",
+                    lengthDelimitedSizeCall(field.number, computeNestedSize(field, field.localName)));
+            }
             b.endControlFlow();
         }
     }
@@ -240,24 +268,24 @@ final class SizeEmitter {
             b.addStatement("$T $L = $L.get()", enumType(field.enumModel), ev, var);
             if (field.enumModel.unrecognized != null) {
                 b.beginControlFlow("if ($L != $L)", ev, enumConstant(field.enumModel, field.enumModel.unrecognized));
-                b.addStatement("size += $T.enumValue($L, $L($L))", CODED_SIZE, number, helper, ev);
+                b.addStatement("size += $L", enumSizeCall(number, CodeBlock.of("$L($L)", helper, ev)));
                 b.endControlFlow();
             } else {
-                b.addStatement("size += $T.enumValue($L, $L($L))", CODED_SIZE, number, helper, ev);
+                b.addStatement("size += $L", enumSizeCall(number, CodeBlock.of("$L($L)", helper, ev)));
             }
             b.endControlFlow();
             return;
         }
         if (optional) {
             b.beginControlFlow("if ($L)", enumPresent(field, var));
-            b.addStatement("size += $T.enumValue($L, $L($L))", CODED_SIZE, number, helper, var);
+            b.addStatement("size += $L", enumSizeCall(number, CodeBlock.of("$L($L)", helper, var)));
             b.endControlFlow();
         } else {
             String numVar = "_num_" + number;
             b.beginControlFlow("if ($L)", enumPresent(field, var));
             b.addStatement("int $L = $L($L)", numVar, helper, var);
             b.beginControlFlow("if ($L != 0)", numVar);
-            b.addStatement("size += $T.enumValue($L, $L)", CODED_SIZE, number, numVar);
+            b.addStatement("size += $L", enumSizeCall(number, CodeBlock.of("$L", numVar)));
             b.endControlFlow();
             b.endControlFlow();
         }
@@ -266,25 +294,38 @@ final class SizeEmitter {
     private static void computeRepeated(CodeBlock.Builder b, FieldModel field) {
         b.beginControlFlow("if ($L)", presentRepeated(field));
         if (field.packed && field.packable()) {
-            String packed = "_packed_" + field.number;
-            b.addStatement("int $L = $L($L)", packed, packedSizeOf(field), field.localName);
-            b.addStatement("cache.push($L)", packed);
-            b.addStatement("size += $T.lengthDelimited($L, $L)", CODED_SIZE, field.number, packed);
+            CodeBlock sizeExpr = usesPackedWire(field)
+                ? packedWireSizeCall(field, field.localName)
+                : CodeBlock.of("$L($L)", packedSizeOf(field), field.localName);
+            if (cachesPackedSize(field)) {
+                String packed = "_packed_" + field.number;
+                b.addStatement("int $L = $L", packed, sizeExpr);
+                b.addStatement("cache.push($L)", packed);
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, packed));
+            } else {
+                b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, sizeExpr));
+            }
+        } else if (isKnownRandomAccessList(field)) {
+            b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
+            b.addStatement("$T item = $L.get(_i)", javaType(field.element), field.localName);
+            emitUnpackedElementSize(b, field);
+            b.endControlFlow();
+        } else if (needsRandomAccessDispatch(field)) {
+            b.beginControlFlow("if ($L instanceof $T)", field.localName, RANDOM_ACCESS);
+            b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
+            b.addStatement("$T item = $L.get(_i)", javaType(field.element), field.localName);
+            emitUnpackedElementSize(b, field);
+            b.endControlFlow();
+            b.nextControlFlow("else");
+            if (listSizeFallbackNeedsCache(field)) {
+                b.addStatement("size += $L($L, cache)", unpackedListSizeHelper(field), field.localName);
+            } else {
+                b.addStatement("size += $L($L)", unpackedListSizeHelper(field), field.localName);
+            }
+            b.endControlFlow();
         } else {
             b.beginControlFlow("for ($T item : $L)", javaType(field.element), field.localName);
-            nullElementCheck(b, field.element, "item", field.name);
-            if (field.element.kind == FieldKind.ENUM) {
-                b.addStatement("size += $T.enumValue($L, $L(item))",
-                    CODED_SIZE, field.number, enumNumberOf(field.element.enumModel));
-            } else if (field.element.kind == FieldKind.MESSAGE) {
-                b.addStatement("int itemSlot = cache.reserve()");
-                b.addStatement("int itemSize = $L", computeNestedSize(field.element, "item"));
-                b.addStatement("cache.set(itemSlot, itemSize)");
-                b.addStatement("size += $T.message($L, itemSize)", CODED_SIZE, field.number);
-            } else {
-                String value = WireCodegen.adaptedValue(b, field.element, "item", "itemWire");
-                b.addStatement("size += $L", sizeCall(field.element, field.number, value));
-            }
+            emitUnpackedElementSize(b, field);
             b.endControlFlow();
         }
         b.endControlFlow();
@@ -293,8 +334,9 @@ final class SizeEmitter {
     private static void computeMap(CodeBlock.Builder b, FieldModel field) {
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", field.localName, field.localName);
         beginMapLoop(b, field, true);
-        b.addStatement("size += $T.lengthDelimited($L, $L($L, $L, cache))",
-            CODED_SIZE, field.number, mapEntrySizeOf(field), mapEntryKeyExpr(field), mapEntryValueExpr(field));
+        CodeBlock entrySize = CodeBlock.of("$L($L, $L, cache)",
+            mapEntrySizeOf(field), mapEntryKeyExpr(field), mapEntryValueExpr(field));
+        b.addStatement("size += $L", lengthDelimitedSizeCall(field.number, entrySize));
         b.endControlFlow();
         b.endControlFlow();
     }
@@ -306,34 +348,43 @@ final class SizeEmitter {
     private static void oneofCaseSize(CodeBlock.Builder b, OneofCaseModel c) {
         String value = c.accessor == null ? "_c" : "_c." + c.accessor;
         if (c.empty()) {
-            b.addStatement("size += $T.lengthDelimited($L, 0)", CODED_SIZE, c.number);
+            b.addStatement("size += $L", CodedSize.tag(c.number) + 1);
         } else if (c.selfMessage) {
-            String slot = "_slot_" + c.number;
-            String sz = "_sz_" + c.number;
-            b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_c"));
-            b.addStatement("cache.set($L, $L)", slot, sz);
-            b.addStatement("size += $T.message($L, $L)", CODED_SIZE, c.number, sz);
+            if (cachesMessageSize(c.payload)) {
+                String slot = "_slot_" + c.number;
+                String sz = "_sz_" + c.number;
+                b.addStatement("int $L = cache.reserve()", slot);
+                b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_c"));
+                b.addStatement("cache.set($L, $L)", slot, sz);
+                b.addStatement("size += $L", lengthDelimitedSizeCall(c.number, sz));
+            } else {
+                b.addStatement("size += $L",
+                    lengthDelimitedSizeCall(c.number, computeNestedSize(c.payload, "_c")));
+            }
         } else if (c.payload.kind == FieldKind.MESSAGE) {
             String slot = "_slot_" + c.number;
             String sz = "_sz_" + c.number;
             b.addStatement("$T _p = $L", javaType(c.payload), value);
             b.beginControlFlow("if (_p != null)");
-            b.addStatement("int $L = cache.reserve()", slot);
-            b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_p"));
-            b.addStatement("cache.set($L, $L)", slot, sz);
-            b.addStatement("size += $T.message($L, $L)", CODED_SIZE, c.number, sz);
+            if (cachesMessageSize(c.payload)) {
+                b.addStatement("int $L = cache.reserve()", slot);
+                b.addStatement("int $L = $L", sz, computeNestedSize(c.payload, "_p"));
+                b.addStatement("cache.set($L, $L)", slot, sz);
+                b.addStatement("size += $L", lengthDelimitedSizeCall(c.number, sz));
+            } else {
+                b.addStatement("size += $L", lengthDelimitedSizeCall(c.number, computeNestedSize(c.payload, "_p")));
+            }
             b.endControlFlow();
         } else if (c.payload.kind == FieldKind.ENUM) {
             b.beginControlFlow("if ($L)", enumPresent(c.payload, value));
-            b.addStatement("size += $T.enumValue($L, $L($L))",
-                CODED_SIZE, c.number, enumNumberOf(c.payload.enumModel), value);
+            b.addStatement("size += $L",
+                enumSizeCall(c.number, CodeBlock.of("$L($L)", enumNumberOf(c.payload.enumModel), value)));
             b.endControlFlow();
         } else {
             String scalarValue = oneofScalarPayload(b, c, value);
             if (c.payload.adapterType != null) {
                 String w = oneofWireLocal(c);
-                assignToWire(b, c.payload, scalarValue, w);
+                assignToWireForSize(b, c.payload, scalarValue, w);
                 b.addStatement("size += $L", sizeCall(c.payload, c.number, w));
             } else {
                 b.addStatement("size += $L", sizeCall(c.payload, c.number, scalarValue));

@@ -358,23 +358,23 @@ class IntArrayListTest {
     void protoListsDispatchesToAddIntAndGuardsCapacityOverflow() {
         IntArrayList list = new IntArrayList();
         ProtoLists.addInt(list, 9);
-        ProtoLists.ensureIntCapacity(list, 0);
-        ProtoLists.ensureIntCapacity(list, -5);
-        ProtoLists.ensureIntCapacity(list, 8);
+        list.ensureCapacityForAppend(0);
+        list.ensureCapacityForAppend(-5);
+        list.ensureCapacityForAppend(8);
         ProtoLists.addInt(list, 10);
         assertEquals(List.of(9, 10), list);
-        assertThrows(OutOfMemoryError.class, () -> ProtoLists.ensureIntCapacity(list, Integer.MAX_VALUE));
+        assertThrows(OutOfMemoryError.class, () -> list.ensureCapacityForAppend(Integer.MAX_VALUE));
 
         LongArrayList longs = new LongArrayList(List.of(1L));
-        assertThrows(OutOfMemoryError.class, () -> ProtoLists.ensureLongCapacity(longs, Integer.MAX_VALUE));
+        assertThrows(OutOfMemoryError.class, () -> longs.ensureCapacityForAppend(Integer.MAX_VALUE));
 
         FloatArrayList floats = new FloatArrayList(List.of(1f));
-        assertThrows(OutOfMemoryError.class, () -> ProtoLists.ensureFloatCapacity(floats, Integer.MAX_VALUE));
+        assertThrows(OutOfMemoryError.class, () -> floats.ensureCapacityForAppend(Integer.MAX_VALUE));
 
         DoubleArrayList doubles = new DoubleArrayList(List.of(1d));
-        assertThrows(OutOfMemoryError.class, () -> ProtoLists.ensureDoubleCapacity(doubles, Integer.MAX_VALUE));
+        assertThrows(OutOfMemoryError.class, () -> doubles.ensureCapacityForAppend(Integer.MAX_VALUE));
 
         BooleanArrayList booleans = new BooleanArrayList(List.of(true));
-        assertThrows(OutOfMemoryError.class, () -> ProtoLists.ensureBooleanCapacity(booleans, Integer.MAX_VALUE));
+        assertThrows(OutOfMemoryError.class, () -> booleans.ensureCapacityForAppend(Integer.MAX_VALUE));
     }
 }

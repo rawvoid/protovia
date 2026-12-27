@@ -304,6 +304,54 @@ class SizeCacheTest {
         assertEquals(88, writerD.takeSize());
     }
 
+    @Test
+    void takeOrNegativeAndTakeObjectOrNullFollowFifoAndClearSlots() throws Exception {
+        Field objectsField = SizeCache.class.getDeclaredField("objects");
+        objectsField.setAccessible(true);
+
+        // Empty cache returns -1 and null without allocating backing arrays.
+        SizeCache empty = new SizeCache();
+        assertEquals(-1, empty.takeOrNegative());
+        assertNull(empty.takeObjectOrNull());
+        assertNull(objectsField.get(empty));
+
+        // NOOP discards writes and returns -1 and null.
+        SizeCache.NOOP.push(123);
+        SizeCache.NOOP.pushObject("discarded");
+        assertEquals(-1, SizeCache.NOOP.takeOrNegative());
+        assertNull(SizeCache.NOOP.takeObjectOrNull());
+
+        // FIFO across resize boundary (>8 elements), incl. cached 0 (distinct from miss -1) and explicit null,
+        // clearing each object slot on take.
+        SizeCache cache = new SizeCache();
+        for (int i = 0; i < 12; i++) {
+            cache.push(i == 0 ? 0 : i * 5 + 1);
+            cache.pushObject(i == 4 ? null : "v-" + i);
+        }
+        ProtoWriter writer = ProtoWriter.of(0, cache);
+        for (int i = 0; i < 12; i++) {
+            int expectedSize = i == 0 ? 0 : i * 5 + 1;
+            assertEquals(expectedSize, writer.takeSizeOrNegative());
+            String expected = i == 4 ? null : "v-" + i;
+            assertEquals(expected, writer.takeObjectOrNull());
+        }
+        Object[] objs = (Object[]) objectsField.get(cache);
+        for (int i = 0; i < 12; i++) {
+            assertNull(objs[i], "slot " + i + " must be cleared after takeObjectOrNull");
+        }
+        assertEquals(-1, writer.takeSizeOrNegative());
+        assertNull(writer.takeObjectOrNull());
+
+        // NOOP and null-cache ProtoWriter forwarding.
+        ProtoWriter noopWriter = ProtoWriter.of(0);
+        assertEquals(-1, noopWriter.takeSizeOrNegative());
+        assertNull(noopWriter.takeObjectOrNull());
+
+        ProtoWriter nullCacheWriter = ProtoWriter.of(0, null);
+        assertEquals(-1, nullCacheWriter.takeSizeOrNegative());
+        assertNull(nullCacheWriter.takeObjectOrNull());
+    }
+
     static final class Nested {
         final int a;
         Nested child;

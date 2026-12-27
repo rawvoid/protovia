@@ -30,8 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_READER;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.SPLIT_THRESHOLD;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.shouldSplit;
+import static io.github.rawvoid.protovia.processor.gen.WireCodegen.shouldSplitRead;
 import static io.github.rawvoid.protovia.processor.gen.WireCodegen.toArray;
 
 /**
@@ -63,10 +62,6 @@ final class ReadEmitter {
         } else {
             PojoReadEmitter.emit(type, codecType, model, msgType, split);
         }
-    }
-
-    private static boolean shouldSplitRead(MessageModel model) {
-        return shouldSplit(model) || (model.record && model.recordComponents.size() > SPLIT_THRESHOLD);
     }
 
     static MethodSpec mergeFromSpec(TypeName msgType, CodeBlock body) {
