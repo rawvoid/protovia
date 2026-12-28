@@ -16,13 +16,10 @@
 
 package io.github.rawvoid.protovia.processor.proto;
 
-import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.ProtoIdent;
 import io.github.rawvoid.protovia.processor.model.WellKnownType;
-
-import javax.lang.model.element.TypeElement;
 
 /**
  * Proto full names, import paths, and type references for {@code .proto} export.
@@ -66,16 +63,6 @@ final class ProtoNames {
         return "." + fullName;
     }
 
-    static String messageFullName(TypeElement type) {
-        ProtoMessage meta = type.getAnnotation(ProtoMessage.class);
-        if (meta == null) {
-            return type.getSimpleName().toString();
-        }
-        String name = meta.name().isBlank() ? type.getSimpleName().toString() : meta.name().trim();
-        String pkg = Names.protoPackage(type, meta.packageName());
-        return pkg.isEmpty() ? name : pkg + "." + name;
-    }
-
     /**
      * Enum, user message, or well-known codec. {@code null} for scalars.
      */
@@ -85,7 +72,7 @@ final class ProtoNames {
             return new Named(full, filePath(full));
         }
         if (field.messageType != null) {
-            String full = messageFullName(field.messageType);
+            String full = Names.protoMessageName(field.messageType).fullName();
             return new Named(full, filePath(full));
         }
         if (field.wellKnownType != null) {

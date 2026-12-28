@@ -92,7 +92,7 @@ final class JsonHelperEmitter {
         body.add("return switch (value) {\n");
         body.indent();
         for (EnumModel.Constant c : enumModel.constants) {
-            body.addStatement("case $L -> $L", c.name(), Names.enumConstField(enumModel, c.name()));
+            body.addStatement("case $L -> $L", c.name(), JsonNames.enumConstField(enumModel, c.name()));
         }
         if (enumModel.unrecognized != null) {
             body.addStatement("case $L -> throw $T.encodeError($S)",
@@ -102,7 +102,7 @@ final class JsonHelperEmitter {
         }
         body.unindent();
         body.add("};\n");
-        return MethodSpec.methodBuilder(Names.enumJsonNameOf(enumModel))
+        return MethodSpec.methodBuilder(JsonNames.enumJsonNameOf(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(ArrayTypeName.of(TypeName.BYTE))
             .addParameter(enumType(enumModel), "value")
@@ -115,9 +115,9 @@ final class JsonHelperEmitter {
         body.beginControlFlow("if (writer.options().printEnumsAsInts())");
         body.addStatement("writer.writeInt32($L(value))", Names.enumNumberOf(enumModel));
         body.nextControlFlow("else");
-        body.addStatement("$T.writeRawQuotedAscii(writer, $L(value))", JSON_SPI, Names.enumJsonNameOf(enumModel));
+        body.addStatement("$T.writeRawQuotedAscii(writer, $L(value))", JSON_SPI, JsonNames.enumJsonNameOf(enumModel));
         body.endControlFlow();
-        return MethodSpec.methodBuilder(Names.enumJsonWrite(enumModel))
+        return MethodSpec.methodBuilder(JsonNames.enumJsonWrite(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(JSON_WRITER, "writer")
@@ -150,7 +150,7 @@ final class JsonHelperEmitter {
                     }
                     expr.add("$T.stringSliceEqualsQuoted(reader, $L) ? $L",
                         JSON_SPI,
-                        Names.enumConstField(enumModel, c.name()),
+                        JsonNames.enumConstField(enumModel, c.name()),
                         enumConstant(enumModel, c.name()));
                 }
                 expr.add(" : null");
@@ -189,7 +189,7 @@ final class JsonHelperEmitter {
         body.addStatement("throw $T.decodeError($S)",
             PROTO_EXCEPTION,
             "expected enum string or int32 for " + enumModel.typeName);
-        return MethodSpec.methodBuilder(Names.enumJsonRead(enumModel))
+        return MethodSpec.methodBuilder(JsonNames.enumJsonRead(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(enumType(enumModel))
             .addParameter(JSON_READER, "reader")
@@ -210,7 +210,7 @@ final class JsonHelperEmitter {
             body.endControlFlow();
         }
         body.addStatement("writer.endObject()");
-        return MethodSpec.methodBuilder(Names.jsonMapWrite(field))
+        return MethodSpec.methodBuilder(JsonNames.mapWrite(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(JSON_WRITER, "writer")
@@ -348,7 +348,7 @@ final class JsonHelperEmitter {
             body.endControlFlow();
             body.addStatement("writer.$L(_vw)", scalarWriteMethod(mapValue.protoType));
         } else if (mapValue.kind == FieldKind.ENUM) {
-            body.addStatement("$L(writer, $L)", Names.enumJsonWrite(mapValue.enumModel), valueExpr);
+            body.addStatement("$L(writer, $L)", JsonNames.enumJsonWrite(mapValue.enumModel), valueExpr);
         } else if (mapValue.kind == FieldKind.MESSAGE) {
             body.addStatement("$L.writeTo(writer, $L)", jsonCodecInstance(mapValue), valueExpr);
         } else {
@@ -388,7 +388,7 @@ final class JsonHelperEmitter {
         }
         if (unadaptedEnum) {
             EnumModel enumModel = mapValue.enumModel;
-            body.addStatement("$T _v = $L(reader)", enumType(enumModel), Names.enumJsonRead(enumModel));
+            body.addStatement("$T _v = $L(reader)", enumType(enumModel), JsonNames.enumJsonRead(enumModel));
             if (enumModel.unrecognized != null) {
                 body.beginControlFlow("if (_v == null || _v == $L)",
                     enumConstant(enumModel, enumModel.unrecognized));
@@ -416,7 +416,7 @@ final class JsonHelperEmitter {
         body.endControlFlow();
         body.addStatement("reader.endObject()");
         body.addStatement("return _map");
-        return MethodSpec.methodBuilder(Names.jsonMapRead(field))
+        return MethodSpec.methodBuilder(JsonNames.mapRead(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(javaType(field))
             .addParameter(JSON_READER, "reader")

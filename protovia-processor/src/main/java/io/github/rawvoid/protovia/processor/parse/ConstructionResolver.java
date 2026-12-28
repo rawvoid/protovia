@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Instantiation;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Element;
@@ -30,7 +31,6 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
@@ -442,8 +442,7 @@ final class ConstructionResolver {
 
     private ExecutableElement findSetterOnHierarchy(
         TypeElement builder, String name, TypeMirror propertyType, String codecPkg) {
-        TypeElement current = builder;
-        while (current != null) {
+        for (TypeElement current : hierarchyNearToFar(builder)) {
             for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 if (method.getModifiers().contains(Modifier.STATIC)
                     || !env.isMemberAccessibleFromCodec(method, codecPkg)
@@ -455,14 +454,12 @@ final class ConstructionResolver {
                     return method;
                 }
             }
-            current = superclass(current);
         }
         return null;
     }
 
     private boolean hasBuildMethod(TypeElement builder, String buildMethod, TypeElement message, String codecPkg) {
-        TypeElement current = builder;
-        while (current != null) {
+        for (TypeElement current : hierarchyNearToFar(builder)) {
             for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 if (method.getModifiers().contains(Modifier.STATIC)
                     || !env.isMemberAccessibleFromCodec(method, codecPkg)
@@ -474,21 +471,16 @@ final class ConstructionResolver {
                     return true;
                 }
             }
-            current = superclass(current);
         }
         return false;
     }
 
-    private TypeElement superclass(TypeElement type) {
-        TypeMirror parent = type.getSuperclass();
-        if (parent.getKind() == TypeKind.NONE) {
-            return null;
-        }
-        TypeElement element = env.asTypeElement(parent);
-        if (element == null || element.getQualifiedName().contentEquals("java.lang.Object")) {
-            return null;
-        }
-        return element;
+    private List<TypeElement> hierarchyNearToFar(TypeElement leaf) {
+        List<TypeElement> ancestors = ModelElements.classAncestorsFarToNear(env.types, leaf);
+        List<TypeElement> all = new ArrayList<>(ancestors.size() + 1);
+        all.add(leaf);
+        all.addAll(ancestors.reversed());
+        return all;
     }
 
     private ExecutableElement findNonPrivateStatic(TypeElement type, String name, int arity) {
@@ -599,23 +591,14 @@ final class ConstructionResolver {
         return name.startsWith("arg") && name.length() > 3 && Character.isDigit(name.charAt(3));
     }
 
-    static boolean hasLombokConstruction(TypeElement type) {
-        TypeElement current = type;
-        while (current != null) {
+    private boolean hasLombokConstruction(TypeElement type) {
+        for (TypeElement current : hierarchyNearToFar(type)) {
             for (var mirror : current.getAnnotationMirrors()) {
                 Element annotation = mirror.getAnnotationType().asElement();
                 if (annotation instanceof TypeElement te
                     && LOMBOK_CONSTRUCTION.contains(te.getQualifiedName().toString())) {
                     return true;
                 }
-            }
-            TypeMirror parent = current.getSuperclass();
-            if (parent instanceof DeclaredType declared
-                && declared.asElement() instanceof TypeElement te
-                && !te.getQualifiedName().contentEquals("java.lang.Object")) {
-                current = te;
-            } else {
-                current = null;
             }
         }
         return false;

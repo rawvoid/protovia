@@ -16,12 +16,16 @@
 
 package io.github.rawvoid.protovia.processor.gen.wire;
 
+import com.palantir.javapoet.ArrayTypeName;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
+import com.palantir.javapoet.ParameterizedTypeName;
+import com.palantir.javapoet.TypeName;
 import io.github.rawvoid.protovia.processor.gen.CommonGenTypes;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 
 /**
  * Wire-only JavaPoet type names and codec reference helpers used by {@code gen.wire}.
@@ -47,11 +51,38 @@ final class WireGenTypes {
     static final ClassName RANDOM_ACCESS = ClassName.get("java.util", "RandomAccess");
     static final ClassName WIRE_TYPE = ClassName.get("io.github.rawvoid.protovia.wire", "WireType");
     static final ClassName PROTO_LISTS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoLists");
+    static final ClassName MAP = ClassName.get("java.util", "Map");
+    static final ClassName LIST = ClassName.get("java.util", "List");
+    static final ClassName LINKED_LIST = ClassName.get("java.util", "LinkedList");
+    static final ClassName HASH_MAP = ClassName.get("java.util", "HashMap");
+    static final ClassName LINKED_HASH_MAP = ClassName.get("java.util", "LinkedHashMap");
+    static final ClassName LINKED_HASH_SET = ClassName.get("java.util", "LinkedHashSet");
+    static final TypeName INT_ARRAY = ArrayTypeName.of(TypeName.INT);
 
     private WireGenTypes() {
     }
 
     static CodeBlock protoCodecInstance(FieldModel field) {
         return CodeBlock.of("$T.$L", CommonGenTypes.className(field.protoCodec.ownerFqcn()), field.protoCodec.member());
+    }
+
+    static TypeName rawTypeName(TypeName name) {
+        return name instanceof ParameterizedTypeName p ? p.rawType() : name;
+    }
+
+    static TypeName optionalValueType(FieldModel field) {
+        TypeName name = javaType(field);
+        if (name instanceof ParameterizedTypeName parameterized && !parameterized.typeArguments().isEmpty()) {
+            return parameterized.typeArguments().getFirst();
+        }
+        return name;
+    }
+
+    static ClassName implType(FieldModel field) {
+        return ClassName.get(field.implType);
+    }
+
+    static CodeBlock implConstructorRef(FieldModel field) {
+        return CodeBlock.of("$T::new", implType(field));
     }
 }

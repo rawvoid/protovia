@@ -35,7 +35,6 @@ public final class OneofCaseModel {
      * Case Java type, or {@code null} for a naked {@code byte[]} case.
      */
     public final TypeElement type;
-    public final String tagConstant;
     /**
      * {@code null} when the case is an empty record.
      */

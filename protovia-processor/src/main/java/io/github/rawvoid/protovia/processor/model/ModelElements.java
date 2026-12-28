@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.processor.parse;
+package io.github.rawvoid.protovia.processor.model;
 
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
@@ -26,15 +26,17 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
  * Shared {@code javax.lang.model} hierarchy, type, and annotation inspection utilities used by
- * both the schema parser and JSON binding resolution.
+ * the schema parser and code generators.
  *
  * @author Rawvoid
  */
@@ -66,6 +68,58 @@ public final class ModelElements {
         }
         Collections.reverse(nearToFar);
         return nearToFar;
+    }
+
+    /**
+     * Finds the first parameterized supertype of {@code start} (including {@code start} itself)
+     * whose erasure matches {@code target}, via breadth-first search over direct supertypes.
+     *
+     * @param types  processing type utilities
+     * @param start  starting type mirror
+     * @param target target supertype element (may be {@code null})
+     * @return matching {@link DeclaredType}, or {@code null} if not found
+     */
+    public static DeclaredType findSupertype(Types types, TypeMirror start, TypeElement target) {
+        if (target == null) {
+            return null;
+        }
+        return findSupertype(types, start, types.erasure(target.asType()));
+    }
+
+    /**
+     * Finds the first parameterized supertype of {@code start} (including {@code start} itself)
+     * whose erasure matches {@code targetErasure}, via breadth-first search over direct supertypes.
+     *
+     * @param types         processing type utilities
+     * @param start         starting type mirror
+     * @param targetErasure target supertype mirror (erased internally if needed; may be {@code null})
+     * @return matching {@link DeclaredType}, or {@code null} if not found
+     */
+    public static DeclaredType findSupertype(Types types, TypeMirror start, TypeMirror targetErasure) {
+        if (!(start instanceof DeclaredType) || targetErasure == null) {
+            return null;
+        }
+        TypeMirror erasedTarget = types.erasure(targetErasure);
+        Deque<TypeMirror> queue = new ArrayDeque<>();
+        Set<TypeElement> visited = new HashSet<>();
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            TypeMirror current = queue.poll();
+            if (!(current instanceof DeclaredType declared)) {
+                continue;
+            }
+            if (types.isSameType(types.erasure(declared), erasedTarget)) {
+                return declared;
+            }
+            TypeElement element = asTypeElement(types, declared);
+            if (element != null && !visited.add(element)) {
+                continue;
+            }
+            for (TypeMirror sup : types.directSupertypes(declared)) {
+                queue.add(sup);
+            }
+        }
+        return null;
     }
 
     /**

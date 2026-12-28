@@ -19,20 +19,15 @@ package io.github.rawvoid.protovia.processor.gen.json;
 import com.palantir.javapoet.ArrayTypeName;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
-import com.palantir.javapoet.JavaFile;
-import com.palantir.javapoet.MethodSpec;
-import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
-import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Modifier;
 import java.util.regex.Pattern;
 
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
@@ -62,44 +57,16 @@ public final class JsonCodecGenerator {
         TypeName msgType = messageType(model);
         ClassName codecType = ClassName.get(model.packageName, model.jsonCodecSimpleName);
 
-        TypeSpec.Builder type = TypeSpec.classBuilder(model.jsonCodecSimpleName)
-            .addAnnotation(GENERATED)
-            .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
-            .superclass(ParameterizedTypeName.get(GENERATED_JSON_CODEC, msgType));
-
-        type.addField(FieldSpec.builder(ParameterizedTypeName.get(JSON_CODEC, msgType), "INSTANCE")
-            .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
-            .initializer("new $T()", codecType)
-            .build());
-        type.addMethod(MethodSpec.constructorBuilder()
-            .addModifiers(Modifier.PRIVATE)
-            .build());
-
-        emitByteConstants(type, slots);
-
-        type.addMethod(MethodSpec.methodBuilder("type")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(ParameterizedTypeName.get(ClassName.get(Class.class), msgType))
-            .addStatement("return $T.class", msgType)
-            .build());
-        type.addMethod(MethodSpec.methodBuilder("protoFullName")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(ClassName.get(String.class))
-            .addStatement("return $S", model.protoFullName())
-            .build());
+        TypeSpec.Builder type = EmitSupport.codecClassBuilder(
+            model, codecType, GENERATED_JSON_CODEC, JSON_CODEC,
+            t -> emitByteConstants(t, slots));
 
         JsonWriteEmitter.emit(type, plan, msgType);
         JsonSizeHintEmitter.emit(type, plan, msgType);
         JsonReadEmitter.emit(type, codecType, plan, msgType);
         JsonHelperEmitter.emit(type, plan);
 
-        JavaFile file = JavaFile.builder(model.packageName, type.build())
-            .skipJavaLangImports(true)
-            .indent("    ")
-            .build();
-        return EmitSupport.compactStaticFieldGroup(file.toString(), BYTE_CONSTANTS_PATTERN);
+        return EmitSupport.renderCodecFile(model.packageName, type.build(), BYTE_CONSTANTS_PATTERN);
     }
 
     private static void emitByteConstants(TypeSpec.Builder type, JsonSlots slots) {
@@ -116,7 +83,7 @@ public final class JsonCodecGenerator {
         for (EnumModel enumModel : slots.uniqueEnums()) {
             for (EnumModel.Constant c : enumModel.constants) {
                 type.addField(asciiField(
-                    Names.enumConstField(enumModel, c.name()),
+                    JsonNames.enumConstField(enumModel, c.name()),
                     "\"" + enumModel.protoConstantName(c) + "\""));
             }
         }

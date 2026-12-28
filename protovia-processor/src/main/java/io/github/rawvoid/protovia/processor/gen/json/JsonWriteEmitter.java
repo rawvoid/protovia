@@ -43,8 +43,8 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_OP
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
-import static io.github.rawvoid.protovia.processor.model.Names.enumJsonWrite;
-import static io.github.rawvoid.protovia.processor.model.Names.jsonMapWrite;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.enumJsonWrite;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.mapWrite;
 
 /**
  * Emits {@code writeTo(JsonWriter, T)} and chunked write helpers for generated JSON codecs.
@@ -383,7 +383,7 @@ final class JsonWriteEmitter {
                 b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
                 emitRepeatedElement(b, field, "_item");
                 b.endControlFlow();
-            } else if (spec != null && javaType(field).equals(primitiveListType(spec))) {
+            } else if (spec != null && PrimitiveListSpec.isConcreteList(field)) {
                 // Direct indexed loop avoids JEP 441 subtype pattern compile error on concrete *ArrayList fields.
                 b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", f);
                 b.addStatement("$L", writeScalar(field.element.protoType, f + "." + spec.get() + "(_i)"));
@@ -441,7 +441,7 @@ final class JsonWriteEmitter {
         String f = field.localName;
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
         writeKey(b, slot);
-        b.addStatement("$L(writer, $L)", jsonMapWrite(field), f);
+        b.addStatement("$L(writer, $L)", mapWrite(field), f);
         b.nextControlFlow("else if (_incDef)");
         writeKey(b, slot);
         b.addStatement("writer.beginObject()");

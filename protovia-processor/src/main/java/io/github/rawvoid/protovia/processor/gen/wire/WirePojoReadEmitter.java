@@ -40,8 +40,6 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuild
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
-import static io.github.rawvoid.protovia.processor.gen.ReadMode.arrayBuilderVar;
-import static io.github.rawvoid.protovia.processor.gen.ReadMode.collectionCacheVar;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.matchTagExpr;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.emitMapEntryReadCall;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.ensureMapDirect;
@@ -56,6 +54,9 @@ import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.repeatedAdd;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_BUILDER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderRef;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderVar;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.collectionCacheVar;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.finalizeArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.initArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.mergeFromSpec;
@@ -309,7 +310,7 @@ final class WirePojoReadEmitter {
         CodeBlock.Builder b = CodeBlock.builder();
         for (WireFieldPlan fp : fields) {
             FieldModel field = fp.field();
-            String builderVar = ReadMode.POJO_SPLIT.arrayBuilderRef(field);
+            String builderVar = arrayBuilderRef(ReadMode.POJO_SPLIT, field);
             b.beginControlFlow("if ($L != null)", builderVar);
             EmitSupport.assign(b, field, "msg", toArray(field, builderVar));
             b.endControlFlow();

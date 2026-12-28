@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.parse;
 
-import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
@@ -124,11 +123,9 @@ public final class SchemaParser {
             diag.error(type, "@ProtoMessage type " + type.getSimpleName() + " is not accessible from " + pkg);
             return null;
         }
-        ProtoMessage meta = type.getAnnotation(ProtoMessage.class);
-        String protoPackage = Names.protoPackage(type, meta == null ? "" : meta.packageName());
-        String protoMessageName = meta == null || meta.name().isBlank()
-            ? type.getSimpleName().toString()
-            : meta.name().trim();
+        Names.ProtoMessageName protoName = Names.protoMessageName(type);
+        String protoPackage = protoName.protoPackage();
+        String protoMessageName = protoName.protoName();
         ExportNames.requirePackage(diag, type, protoPackage);
         ExportNames.require(diag, type, protoMessageName);
 

@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.annotation.ProtoOneof;
 import io.github.rawvoid.protovia.annotation.ProtoUnknown;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -87,7 +88,7 @@ final class InheritanceWalker {
             }
             if (superEl.getAnnotation(ProtoMessage.class) != null) {
                 diag.error(leaf, "inheritance of @ProtoMessage types is not supported");
-            } else if (isRaw(declared, superEl)) {
+            } else if (ModelElements.isRawDeclaredType(env.types, declared)) {
                 diag.error(leaf, "raw superclass " + superEl.getSimpleName()
                     + " is not supported; bind type parameters");
             } else if (hasUnboundArgs(declared)) {
@@ -180,10 +181,6 @@ final class InheritanceWalker {
             }
         }
         return null;
-    }
-
-    private static boolean isRaw(DeclaredType declared, TypeElement element) {
-        return !element.getTypeParameters().isEmpty() && declared.getTypeArguments().isEmpty();
     }
 
     private static boolean hasUnboundArgs(DeclaredType declared) {

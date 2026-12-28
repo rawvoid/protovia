@@ -19,10 +19,10 @@ package io.github.rawvoid.protovia.processor.gen.json;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.ProtoIdent;
-import io.github.rawvoid.protovia.processor.parse.ModelElements;
 
 import javax.annotation.processing.Messager;
 import javax.lang.model.element.AnnotationMirror;
@@ -45,9 +45,7 @@ import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -305,7 +303,7 @@ public final class JsonBindingResolver {
                 error(origin, JSON_ADAPTER + " is not available on the classpath");
                 return null;
             }
-            DeclaredType iface = findJsonAdapterIface(adapter);
+            DeclaredType iface = ModelElements.findSupertype(types, adapter.asType(), jsonAdapterType);
             if (iface == null) {
                 error(origin, "JSON adapter " + simpleName + " must implement JsonAdapter");
                 return null;
@@ -325,28 +323,6 @@ public final class JsonBindingResolver {
             boolean isString = jsonStringAdapterType != null
                 && types.isAssignable(types.erasure(adapter.asType()), types.erasure(jsonStringAdapterType.asType()));
             return new JsonAdapterRef(adapter, target, isString);
-        }
-
-        private DeclaredType findJsonAdapterIface(TypeElement adapter) {
-            TypeMirror targetErasure = types.erasure(jsonAdapterType.asType());
-            Deque<TypeMirror> queue = new ArrayDeque<>();
-            queue.add(adapter.asType());
-            Set<String> seen = new HashSet<>();
-            while (!queue.isEmpty()) {
-                TypeMirror current = queue.removeFirst();
-                if (!(current instanceof DeclaredType declared)) {
-                    continue;
-                }
-                TypeElement element = ModelElements.asTypeElement(types, declared);
-                if (element == null || !seen.add(element.getQualifiedName().toString())) {
-                    continue;
-                }
-                if (types.isSameType(types.erasure(declared), targetErasure)) {
-                    return declared;
-                }
-                queue.addAll(types.directSupertypes(declared));
-            }
-            return null;
         }
 
         private boolean validateTargetType(TypeMirror target, String adapterSimpleName, Element origin) {

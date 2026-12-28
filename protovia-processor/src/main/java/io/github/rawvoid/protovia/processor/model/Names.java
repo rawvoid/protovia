@@ -16,6 +16,8 @@
 
 package io.github.rawvoid.protovia.processor.model;
 
+import io.github.rawvoid.protovia.annotation.ProtoMessage;
+
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.PackageElement;
@@ -23,11 +25,24 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.util.Elements;
 
 /**
- * Identifier helpers for generated Java (packages, codec names, tags, helpers).
+ * Shared identifier helpers for schema parsing, proto export, and generated Java codecs.
+ * Format-specific codec helper and constant names live in {@code WireNames} and {@code JsonNames}.
  *
  * @author Rawvoid
  */
 public final class Names {
+
+    /**
+     * Resolved protobuf package and simple name for a {@code @ProtoMessage} type.
+     *
+     * @param protoPackage resolved protobuf package (empty when unnamed)
+     * @param protoName    resolved protobuf message simple name
+     */
+    public record ProtoMessageName(String protoPackage, String protoName) {
+        public String fullName() {
+            return protoPackage.isEmpty() ? protoName : protoPackage + "." + protoName;
+        }
+    }
 
     private Names() {
     }
@@ -49,6 +64,22 @@ public final class Names {
             return declared.trim();
         }
         return packageName(type);
+    }
+
+    /**
+     * Resolves the protobuf package and simple message name declared by {@link ProtoMessage} on
+     * {@code type}, falling back to the Java package and simple name when blank or absent.
+     *
+     * @param type message type element
+     * @return resolved protobuf package and simple name
+     */
+    public static ProtoMessageName protoMessageName(TypeElement type) {
+        ProtoMessage meta = type.getAnnotation(ProtoMessage.class);
+        String pkg = protoPackage(type, meta == null ? "" : meta.packageName());
+        String name = meta == null || meta.name().isBlank()
+            ? type.getSimpleName().toString()
+            : meta.name().trim();
+        return new ProtoMessageName(pkg, name);
     }
 
     public static String binaryName(Elements elements, TypeElement type) {
@@ -161,14 +192,6 @@ public final class Names {
     }
 
     /**
-     * @param fieldNumber protobuf field number
-     * @return {@code TAG_<number>} used in generated codecs
-     */
-    public static String tagConstant(int fieldNumber) {
-        return "TAG_" + fieldNumber;
-    }
-
-    /**
      * Default proto field name of a oneof case when {@code Case.name} is blank.
      */
     public static String oneofCaseProtoName(OneofCaseModel c) {
@@ -192,59 +215,7 @@ public final class Names {
         return "_enumNumber_" + sanitizeFqn(enumFqn(model));
     }
 
-    public static String enumFrom(EnumModel model) {
-        return "_enumFrom_" + sanitizeFqn(enumFqn(model));
-    }
-
-    public static String enumJsonNameOf(EnumModel model) {
-        return "_enumName_" + sanitizeFqn(enumFqn(model));
-    }
-
-    public static String enumJsonRead(EnumModel model) {
-        return "_readEnum_" + sanitizeFqn(enumFqn(model));
-    }
-
-    public static String enumJsonWrite(EnumModel model) {
-        return "_writeEnum_" + sanitizeFqn(enumFqn(model));
-    }
-
-    public static String enumConstField(EnumModel model, String constantName) {
-        return "ENUM_" + sanitizeFqn(enumFqn(model) + "." + constantName);
-    }
-
-    public static String packedSizeOf(FieldModel field) {
-        return "_packedSize_" + field.number;
-    }
-
-    public static String unpackedListSize(FieldModel field) {
-        return "_sizeList_" + field.number;
-    }
-
-    public static String unpackedListWrite(FieldModel field) {
-        return "_writeList_" + field.number;
-    }
-
-    public static String mapEntrySizeOf(FieldModel field) {
-        return "_sizeMapEntry_" + field.number;
-    }
-
-    public static String mapEntryWrite(FieldModel field) {
-        return "_writeMapEntry_" + field.number;
-    }
-
-    public static String mapEntryRead(FieldModel field) {
-        return "_readMapEntry_" + field.number;
-    }
-
-    public static String jsonMapWrite(FieldModel field) {
-        return "_writeMap_" + field.number;
-    }
-
-    public static String jsonMapRead(FieldModel field) {
-        return "_readMap_" + field.number;
-    }
-
-    private static String enumFqn(EnumModel model) {
+    public static String enumFqn(EnumModel model) {
         return model.type != null ? model.type.getQualifiedName().toString() : model.typeName;
     }
 
@@ -253,8 +224,11 @@ public final class Names {
      * fragment: {@code _} becomes {@code _0} and {@code .} becomes {@code _}.
      * Because a Java identifier segment after {@code .} can never start with
      * {@code '0'}, {@code _0} uniquely denotes a literal underscore.
+     *
+     * @param fqn qualified Java name
+     * @return valid Java identifier fragment
      */
-    static String sanitizeFqn(String fqn) {
+    public static String sanitizeFqn(String fqn) {
         StringBuilder out = new StringBuilder(fqn.length() + 8);
         for (int i = 0; i < fqn.length(); i++) {
             char c = fqn.charAt(i);

@@ -185,7 +185,6 @@ final class OneofParser {
         ExportNames.require(diag, origin, protoName);
         return new ParsedCase(model.toBuilder()
             .number(number)
-            .tagConstant(Names.tagConstant(number))
             .protoName(protoName)
             .build(), ofType);
     }
@@ -226,7 +225,7 @@ final class OneofParser {
             return null;
         }
         boolean message = payload.kind == FieldKind.MESSAGE;
-        return new OneofCaseModel(0, caseType, null, payload, null, message, "");
+        return new OneofCaseModel(0, caseType, payload, null, message, "");
     }
 
     private OneofCaseModel recordShape(
@@ -240,7 +239,7 @@ final class OneofParser {
             if (!rejectNonScalarOverrides(origin, declared, fieldAdapter)) {
                 return null;
             }
-            return new OneofCaseModel(0, caseType, null, null, null, false, "");
+            return new OneofCaseModel(0, caseType, null, null, false, "");
         }
         if (components.size() != 1) {
             diag.error(origin, "oneof case record " + caseType.getSimpleName() + " must have 0 or 1 component");
@@ -267,7 +266,7 @@ final class OneofParser {
             return null;
         }
         return new OneofCaseModel(
-            0, caseType, null, payload, component.getSimpleName() + "()", false, "");
+            0, caseType, payload, component.getSimpleName() + "()", false, "");
     }
 
     private FieldModel resolvePayload(
@@ -305,7 +304,7 @@ final class OneofParser {
             .messageType(caseType)
             .javaType(caseType.asType())
             .build();
-        return new OneofCaseModel(0, caseType, null, payload, null, true, "");
+        return new OneofCaseModel(0, caseType, payload, null, true, "");
     }
 
     private boolean rejectNonScalarOverrides(Element origin, ProtoType declared, TypeElement fieldAdapter) {

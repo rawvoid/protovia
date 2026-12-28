@@ -21,21 +21,21 @@ import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.MapEntryPlan;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
-import io.github.rawvoid.protovia.processor.model.WellKnownType;
 import io.github.rawvoid.protovia.wire.CodedSize;
-import io.github.rawvoid.protovia.wire.WireType;
 
 import java.util.List;
 import java.util.function.BiConsumer;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.BYTE_BUFFER;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.MAP;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.MAP_ENTRY;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_MAPS;
@@ -46,17 +46,20 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.boxedType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireLocalType;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.CODED_SIZE;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.COMPARATOR;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.GENERATED_PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.MAP;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PACKED_WIRE;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_SPI;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.optionalValueType;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.protoCodecInstance;
-import static io.github.rawvoid.protovia.processor.model.Names.enumFrom;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.encodeTwoByteVarintLe;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.packedFixedWidth;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.passesSizeCache;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.enumFrom;
 import static io.github.rawvoid.protovia.processor.model.Names.enumNumberOf;
 
 /**
@@ -77,57 +80,7 @@ final class WireExprs {
     private WireExprs() {
     }
 
-    // ---- Wire types, tags & fixed widths ----
-
-    static int oneofWire(OneofCaseModel c) {
-        if (c.empty() || c.selfMessage) {
-            return WireType.LEN;
-        }
-        return unpackedWire(c.payload);
-    }
-
-    static int unpackedWire(FieldModel field) {
-        if (field.kind == FieldKind.MAP || field.kind == FieldKind.MESSAGE) {
-            return WireType.LEN;
-        }
-        FieldModel target = field.kind == FieldKind.REPEATED ? field.element : field;
-        if (target != null && target.kind == FieldKind.ENUM) {
-            return WireType.VARINT;
-        }
-        if (target == null || target.kind == FieldKind.MESSAGE || target.protoType == null
-            || target.protoType == ProtoType.STRING || target.protoType == ProtoType.BYTES) {
-            return WireType.LEN;
-        }
-        return switch (target.protoType) {
-            case FIXED32, SFIXED32, FLOAT -> WireType.I32;
-            case FIXED64, SFIXED64, DOUBLE -> WireType.I64;
-            default -> WireType.VARINT;
-        };
-    }
-
-    static int packedFixedWidth(FieldModel element) {
-        if (element.kind != FieldKind.SCALAR || element.protoType == null) {
-            return 0;
-        }
-        return switch (element.protoType) {
-            case BOOL -> 1;
-            case FIXED32, SFIXED32, FLOAT -> 4;
-            case FIXED64, SFIXED64, DOUBLE -> 8;
-            default -> 0;
-        };
-    }
-
-    static boolean isOneOrTwoByteTag(int tagValue) {
-        return (tagValue & ~0x3FFF) == 0;
-    }
-
-    static boolean isTwoByteTag(int tagValue) {
-        return (tagValue & ~0x7F) != 0 && (tagValue & ~0x3FFF) == 0;
-    }
-
-    static int encodeTwoByteVarintLe(int tagValue) {
-        return ((tagValue & 0x7F) | 0x80) | ((tagValue >>> 7) << 8);
-    }
+    // ---- Tag write & match expressions ----
 
     static void writeTag(CodeBlock.Builder b, int tagValue, String tagConst, String leConst) {
         if ((tagValue & ~0x7F) == 0) {
@@ -214,41 +167,6 @@ final class WireExprs {
             var, var, enumConstant(field.enumModel, field.enumModel.unrecognized));
     }
 
-    // ---- SizeCache / PackedWire policy predicates ----
-
-    static boolean cachesMessageSize(FieldModel field) {
-        if (field.wellKnownType == null) {
-            return true;
-        }
-        return field.wellKnownType == WellKnownType.STRING_VALUE
-            || field.wellKnownType == WellKnownType.ANY;
-    }
-
-    static boolean cachesPackedSize(FieldModel field) {
-        return packedFixedWidth(field.element) == 0;
-    }
-
-    static boolean cachesAdaptedWire(FieldModel field) {
-        return field.adapterType != null
-            && (field.protoType == ProtoType.STRING || field.protoType == ProtoType.BYTES);
-    }
-
-    static boolean usesPackedWire(FieldModel field) {
-        if (field.kind != FieldKind.REPEATED || !field.packable()) {
-            return false;
-        }
-        FieldModel el = field.element;
-        if (el.kind != FieldKind.SCALAR || el.adapterType != null) {
-            return false;
-        }
-        return !field.array || el.primitive;
-    }
-
-    static boolean isConcretePrimitiveList(FieldModel field) {
-        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
-        return spec != null && !field.array && javaType(field).equals(primitiveListType(spec));
-    }
-
     // ---- PackedWire calls ----
 
     static String packedWireSuffix(ProtoType protoType, PackedOp op) {
@@ -279,7 +197,7 @@ final class WireExprs {
     }
 
     static CodeBlock packedWireSizeCall(FieldModel field, String var) {
-        if (field.array || isConcretePrimitiveList(field)) {
+        if (field.array || PrimitiveListSpec.isConcreteList(field)) {
             if (packedFixedWidth(field.element) > 0) {
                 return packedFixedLengthExpr(field, var);
             }
@@ -291,7 +209,7 @@ final class WireExprs {
     }
 
     static CodeBlock packedWireWriteCall(FieldModel field, String var) {
-        if (field.array || isConcretePrimitiveList(field)) {
+        if (field.array || PrimitiveListSpec.isConcreteList(field)) {
             return CodeBlock.of("$T.write$L(writer, $L)",
                 PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.WRITE), var);
         }
@@ -310,10 +228,6 @@ final class WireExprs {
         b.addStatement("$T $L = $L", javaType(field), field.localName, field.readExpr);
     }
 
-    static boolean isDeterministicAdaptedKey(FieldModel field) {
-        return field.deterministic && field.mapKey.adapterType != null;
-    }
-
     static String wireLocal(FieldModel field) {
         return "_wire_" + field.number;
     }
@@ -327,15 +241,17 @@ final class WireExprs {
             wireLocalType(field), wireVar, adapterInstance(field), javaValue);
     }
 
-    static void assignToWireForSize(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
+    static void assignToWireForSize(
+        CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar, boolean cacheWire) {
         assignToWire(b, field, javaValue, wireVar);
-        if (cachesAdaptedWire(field)) {
+        if (cacheWire) {
             b.addStatement("cache.pushObject($L)", wireVar);
         }
     }
 
-    static void assignToWireForWrite(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
-        if (cachesAdaptedWire(field)) {
+    static void assignToWireForWrite(
+        CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar, boolean cacheWire) {
+        if (cacheWire) {
             b.addStatement("$T $L = $T.takeObjectOrNull(writer)", wireLocalType(field), wireVar, WIRE_SPI);
             b.beginControlFlow("if ($L == null)", wireVar);
             b.addStatement("$L = $L.toWire($L)", wireVar, adapterInstance(field), javaValue);
@@ -353,19 +269,21 @@ final class WireExprs {
         return wireName;
     }
 
-    static String adaptedValueForSize(CodeBlock.Builder b, FieldModel field, String javaValue, String wireName) {
+    static String adaptedValueForSize(
+        CodeBlock.Builder b, FieldModel field, String javaValue, String wireName, boolean cacheWire) {
         if (field.adapterType == null) {
             return javaValue;
         }
-        assignToWireForSize(b, field, javaValue, wireName);
+        assignToWireForSize(b, field, javaValue, wireName, cacheWire);
         return wireName;
     }
 
-    static String adaptedValueForWrite(CodeBlock.Builder b, FieldModel field, String javaValue, String wireName) {
+    static String adaptedValueForWrite(
+        CodeBlock.Builder b, FieldModel field, String javaValue, String wireName, boolean cacheWire) {
         if (field.adapterType == null) {
             return javaValue;
         }
-        assignToWireForWrite(b, field, javaValue, wireName);
+        assignToWireForWrite(b, field, javaValue, wireName, cacheWire);
         return wireName;
     }
 
@@ -375,14 +293,15 @@ final class WireExprs {
 
     // ---- Map loop & message payload helpers ----
 
-    static void beginMapLoop(CodeBlock.Builder b, FieldModel field, boolean computeSize) {
+    static void beginMapLoop(CodeBlock.Builder b, WireFieldPlan fp, boolean computeSize) {
+        FieldModel field = fp.field();
         if (!field.deterministic) {
             b.beginControlFlow("for ($T.Entry<$T, $T> _e : $L.entrySet())",
                 MAP, boxedType(field.mapKey), boxedType(field.mapValue), field.localName);
             return;
         }
         String sorted = "_sorted_" + field.number;
-        if (field.mapKey.adapterType != null) {
+        if (fp.mapEntryPlan().preAdaptedKey()) {
             TypeName entryType = ParameterizedTypeName.get(
                 PROTO_MAPS_KEYED_ENTRY, wireBoxedType(field.mapKey), boxedType(field.mapValue));
             TypeName arrayType = ArrayTypeName.of(entryType);
@@ -414,12 +333,12 @@ final class WireExprs {
         }
     }
 
-    static String mapEntryKeyExpr(FieldModel field) {
-        return isDeterministicAdaptedKey(field) ? "_e.wireKey()" : "_e.getKey()";
+    static String mapEntryKeyExpr(MapEntryPlan mp) {
+        return mp.preAdaptedKey() ? "_e.wireKey()" : "_e.getKey()";
     }
 
-    static String mapEntryValueExpr(FieldModel field) {
-        return isDeterministicAdaptedKey(field) ? "_e.value()" : "_e.getValue()";
+    static String mapEntryValueExpr(MapEntryPlan mp) {
+        return mp.preAdaptedKey() ? "_e.value()" : "_e.getValue()";
     }
 
     static CodeBlock wireKeyOrder(ProtoType protoType) {
@@ -431,7 +350,7 @@ final class WireExprs {
     }
 
     static CodeBlock computeNestedSize(FieldModel field, String valueVar) {
-        if (field.wellKnownType != null) {
+        if (!passesSizeCache(field)) {
             return CodeBlock.of("$L.computeSize($L)", protoCodecInstance(field), valueVar);
         }
         TypeName targetType = field.javaOptional ? optionalValueType(field) : javaType(field);
@@ -451,9 +370,10 @@ final class WireExprs {
         return "_p";
     }
 
-    static void writeMessagePayload(CodeBlock.Builder b, FieldModel field, String value, String sizeLocal) {
+    static void writeMessagePayload(
+        CodeBlock.Builder b, FieldModel field, String value, String sizeLocal, boolean cacheSize) {
         CodeBlock codec = protoCodecInstance(field);
-        if (!cachesMessageSize(field)) {
+        if (!cacheSize) {
             b.addStatement("writer.writeUInt32NoTag($L.computeSize($L))", codec, value);
             b.addStatement("$L.writeTo(writer, $L)", codec, value);
             return;
@@ -508,13 +428,14 @@ final class WireExprs {
 
     // ---- Unpacked repeated & packed loops ----
 
-    static void emitUnpackedElementSize(CodeBlock.Builder b, FieldModel field) {
+    static void emitUnpackedElementSize(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
         nullElementCheck(b, field.element, "_item", field.name);
         if (field.element.kind == FieldKind.ENUM) {
             b.addStatement("_size += $L",
                 enumSizeCall(field.number, CodeBlock.of("$L(_item)", enumNumberOf(field.element.enumModel))));
         } else if (field.element.kind == FieldKind.MESSAGE) {
-            if (cachesMessageSize(field.element)) {
+            if (fp.cachesIntSize()) {
                 b.addStatement("int _itemSlot = cache.reserve()");
                 b.addStatement("int _itemSize = $L", computeNestedSize(field.element, "_item"));
                 b.addStatement("cache.set(_itemSlot, _itemSize)");
@@ -524,12 +445,12 @@ final class WireExprs {
                     lengthDelimitedSizeCall(field.number, computeNestedSize(field.element, "_item")));
             }
         } else {
-            String value = adaptedValueForSize(b, field.element, "_item", "_itemWire");
+            String value = adaptedValueForSize(b, field.element, "_item", "_itemWire", fp.cachesObject());
             b.addStatement("_size += $L", sizeCall(field.element, field.number, value));
         }
     }
 
-    static void emitUnpackedElementWrite(CodeBlock.Builder b, WireMessagePlan.WireFieldPlan fp) {
+    static void emitUnpackedElementWrite(CodeBlock.Builder b, WireFieldPlan fp) {
         FieldModel field = fp.field();
         nullElementCheck(b, field.element, "_item", field.name);
         if (field.element.kind == FieldKind.ENUM) {
@@ -537,9 +458,9 @@ final class WireExprs {
             b.addStatement("writer.writeInt32NoTag($L(_item))", enumNumberOf(field.element.enumModel));
         } else if (field.element.kind == FieldKind.MESSAGE) {
             writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field.element, "_item", "_itemSize");
+            writeMessagePayload(b, field.element, "_item", "_itemSize", fp.cachesIntSize());
         } else {
-            String value = adaptedValueForWrite(b, field.element, "_item", "_itemWire");
+            String value = adaptedValueForWrite(b, field.element, "_item", "_itemWire", fp.cachesObject());
             writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
             b.addStatement("$L", writeNoTag("writer", field.element, value));
         }
@@ -555,12 +476,12 @@ final class WireExprs {
 
     static void oneofCases(
         CodeBlock.Builder b,
-        WireMessagePlan.WireFieldPlan fp,
-        BiConsumer<CodeBlock.Builder, WireMessagePlan.WireOneofCasePlan> caseBody) {
+        WireFieldPlan fp,
+        BiConsumer<CodeBlock.Builder, WireOneofCasePlan> caseBody) {
         FieldModel field = fp.field();
         b.beginControlFlow("if ($L != null)", field.localName);
         boolean first = true;
-        for (WireMessagePlan.WireOneofCasePlan cp : fp.oneofCasePlans()) {
+        for (WireOneofCasePlan cp : fp.oneofCasePlans()) {
             if (first) {
                 b.beginControlFlow("if ($L instanceof $T _c)", field.localName, oneofCaseType(cp.oneofCase()));
             } else {
@@ -584,14 +505,15 @@ final class WireExprs {
         String list = write ? field.localName : "values";
         b.beginControlFlow("for ($T _item : $L)", javaType(field.element), list);
         nullElementCheck(b, field.element, "_item", field.name);
-        String value = adaptedValue(b, field.element, "_item", "_itemWire");
         if (write) {
+            String value = adaptedValue(b, field.element, "_item", "_itemWire");
             if (field.element.kind == FieldKind.ENUM) {
                 b.addStatement("writer.writeInt32NoTag($L(_item))", enumNumberOf(field.element.enumModel));
             } else {
                 b.addStatement("$L", writeNoTag("writer", field.element, value));
             }
         } else if (packedFixedWidth(field.element) == 0) {
+            String value = adaptedValue(b, field.element, "_item", "_itemWire");
             if (field.element.kind == FieldKind.ENUM) {
                 b.addStatement("_packed += $T.enumValueNoTag($L(_item))",
                     CODED_SIZE, enumNumberOf(field.element.enumModel));
@@ -713,14 +635,6 @@ final class WireExprs {
 
     // ---- Unknown-field helpers ----
 
-    static String oneofEnumConstName(int firstCaseNumber) {
-        return "_ONEOF_ENUMS_" + firstCaseNumber;
-    }
-
-    static String oneofEnumExcludedConstName(int firstCaseNumber, int excludedCaseNumber) {
-        return "_ONEOF_ENUMS_" + firstCaseNumber + "_EX_" + excludedCaseNumber;
-    }
-
     static void emitUnknown(CodeBlock.Builder b, WireMessagePlan plan, boolean computeSize) {
         MessageModel model = plan.model();
         if (model.unknown == null) {
@@ -737,8 +651,8 @@ final class WireExprs {
         b.endControlFlow();
     }
 
-    static void emitUnknownExclusionChecks(CodeBlock.Builder b, List<WireMessagePlan.WireFieldPlan> fields) {
-        for (WireMessagePlan.WireFieldPlan fp : fields) {
+    static void emitUnknownExclusionChecks(CodeBlock.Builder b, List<WireFieldPlan> fields) {
+        for (WireFieldPlan fp : fields) {
             FieldModel field = fp.field();
             if (field.kind == FieldKind.ENUM) {
                 loadField(b, field);
@@ -769,11 +683,11 @@ final class WireExprs {
         b.endControlFlow();
     }
 
-    private static void emitOneofEnumExclusion(CodeBlock.Builder b, WireMessagePlan.WireFieldPlan fp) {
+    private static void emitOneofEnumExclusion(CodeBlock.Builder b, WireFieldPlan fp) {
         FieldModel field = fp.field();
         CodeBlock.Builder cond = CodeBlock.builder();
         cond.add("$L != null", field.localName);
-        for (WireMessagePlan.WireOneofCasePlan cp : fp.oneofCasePlans()) {
+        for (WireOneofCasePlan cp : fp.oneofCasePlans()) {
             OneofCaseModel c = cp.oneofCase();
             if (c.payload == null || c.payload.kind != FieldKind.ENUM) {
                 continue;
