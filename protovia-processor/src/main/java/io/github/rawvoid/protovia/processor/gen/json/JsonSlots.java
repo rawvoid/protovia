@@ -17,13 +17,10 @@
 package io.github.rawvoid.protovia.processor.gen.json;
 
 import com.palantir.javapoet.CodeBlock;
-import com.palantir.javapoet.TypeName;
-import io.github.rawvoid.protovia.ProtoType;
-import io.github.rawvoid.protovia.processor.model.AccessKind;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
-import io.github.rawvoid.protovia.processor.model.Instantiation;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
@@ -37,22 +34,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.UNKNOWN_FIELDS;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.defaultValue;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.messageType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.primitiveListType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultValue;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
+import static io.github.rawvoid.protovia.processor.gen.EmitSupport.CHUNK_SIZE;
+import static io.github.rawvoid.protovia.processor.gen.EmitSupport.SPLIT_THRESHOLD;
 
 /**
  * Precomputed JSON field slots, FNV-1a dispatch buckets, feature queries, chunking limits,
- * and shared codegen helpers for a {@link MessageModel}.
+ * and shared JSON-specific helpers for a {@link MessageModel}.
  *
  * @author Rawvoid
  */
 final class JsonSlots {
 
-    static final int SPLIT_THRESHOLD = 80;
-    static final int CHUNK_SIZE = 40;
     static final int MATCH_SPLIT_THRESHOLD = 60;
 
     private static final int FNV1A_OFFSET_BASIS = 0x811c9dc5;
@@ -60,11 +56,9 @@ final class JsonSlots {
     private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
 
     private final List<Slot> slots;
+    private final Map<Integer, Slot> slotsByNumber;
     private final List<HashBucket> hashBuckets;
     private final int oneofCount;
-    private final boolean hasStringKeyMap;
-    private final boolean hasAnyAsciiConstants;
-    private final boolean hasAnyUtf8Constants;
     private final List<EnumModel> uniqueEnums;
     private final List<FieldModel> mapFields;
     private final Set<Integer> adaptedFieldNumbers;
@@ -84,10 +78,10 @@ final class JsonSlots {
         this.adaptedOneofCaseNumbers = Set.copyOf(adaptedOneofCaseNumbers);
 
         List<Slot> builtSlots = new ArrayList<>();
+        Map<Integer, Slot> byNumber = new HashMap<>();
         Map<String, EnumModel> enums = new LinkedHashMap<>();
         List<FieldModel> maps = new ArrayList<>();
         int oneofs = 0;
-        boolean stringKeyMap = false;
 
         for (FieldModel field : model.fields) {
             if (field.kind == FieldKind.ONEOF) {
@@ -106,6 +100,7 @@ final class JsonSlots {
                         fnv1a32(jsonName),
                         fnv1a32(protoName));
                     builtSlots.add(slot);
+                    byNumber.put(c.number, slot);
                     if (!this.adaptedOneofCaseNumbers.contains(c.number)
                         && c.payload != null
                         && c.payload.kind == FieldKind.ENUM
@@ -130,6 +125,7 @@ final class JsonSlots {
                     fnv1a32(jsonName),
                     fnv1a32(protoName));
                 builtSlots.add(slot);
+                byNumber.put(field.number, slot);
                 switch (field.kind) {
                     case ENUM -> {
                         if (!this.adaptedFieldNumbers.contains(field.number) && field.enumModel != null) {
@@ -146,10 +142,6 @@ final class JsonSlots {
                     }
                     case MAP -> {
                         maps.add(field);
-                        if ((field.mapKey != null && field.mapKey.protoType == ProtoType.STRING)
-                            || adaptedMapKeyNumbers.contains(field.number)) {
-                            stringKeyMap = true;
-                        }
                         if (!adaptedMapValueNumbers.contains(field.number)
                             && field.mapValue != null
                             && field.mapValue.kind == FieldKind.ENUM
@@ -164,46 +156,11 @@ final class JsonSlots {
         }
 
         this.slots = List.copyOf(builtSlots);
+        this.slotsByNumber = Map.copyOf(byNumber);
         this.hashBuckets = buildHashBuckets(this.slots);
         this.oneofCount = oneofs;
-        this.hasStringKeyMap = stringKeyMap;
         this.uniqueEnums = List.copyOf(enums.values());
         this.mapFields = List.copyOf(maps);
-
-        boolean anyAscii = false;
-        boolean anyUtf8 = false;
-        for (Slot slot : this.slots) {
-            if (isAscii(slot.keyJsonLiteral())) {
-                anyAscii = true;
-            } else {
-                anyUtf8 = true;
-            }
-            if (isAscii(slot.jsonName())) {
-                anyAscii = true;
-            } else {
-                anyUtf8 = true;
-            }
-            if (slot.hasDistinctProtoName()) {
-                if (isAscii(slot.keyProtoLiteral())) {
-                    anyAscii = true;
-                } else {
-                    anyUtf8 = true;
-                }
-                if (isAscii(slot.protoName())) {
-                    anyAscii = true;
-                } else {
-                    anyUtf8 = true;
-                }
-            }
-        }
-        for (EnumModel enumModel : this.uniqueEnums) {
-            if (!enumModel.constants.isEmpty()) {
-                anyAscii = true;
-                break;
-            }
-        }
-        this.hasAnyAsciiConstants = anyAscii;
-        this.hasAnyUtf8Constants = anyUtf8;
     }
 
     static JsonSlots of(
@@ -366,24 +323,16 @@ final class JsonSlots {
         return slots;
     }
 
+    Slot slotByNumber(int fieldNumber) {
+        return slotsByNumber.get(fieldNumber);
+    }
+
     List<HashBucket> hashBuckets() {
         return hashBuckets;
     }
 
     int oneofCount() {
         return oneofCount;
-    }
-
-    boolean hasStringKeyMap() {
-        return hasStringKeyMap;
-    }
-
-    boolean hasAnyAsciiConstants() {
-        return hasAnyAsciiConstants;
-    }
-
-    boolean hasAnyUtf8Constants() {
-        return hasAnyUtf8Constants;
     }
 
     List<EnumModel> uniqueEnums() {
@@ -412,7 +361,7 @@ final class JsonSlots {
         if (model.record && model.recordComponents.size() > SPLIT_THRESHOLD) {
             return true;
         }
-        return countSlots(model) > SPLIT_THRESHOLD;
+        return slots.size() > SPLIT_THRESHOLD;
     }
 
     List<List<FieldModel>> chunkFields(List<FieldModel> fields) {
@@ -431,18 +380,6 @@ final class JsonSlots {
         }
         if (!current.isEmpty()) {
             chunks.add(current);
-        }
-        return chunks;
-    }
-
-    static List<List<Slot>> chunkSlots(List<Slot> slots) {
-        return chunkList(slots);
-    }
-
-    static <T> List<List<T>> chunkList(List<T> items) {
-        List<List<T>> chunks = new ArrayList<>();
-        for (int i = 0; i < items.size(); i += CHUNK_SIZE) {
-            chunks.add(items.subList(i, Math.min(i + CHUNK_SIZE, items.size())));
         }
         return chunks;
     }
@@ -473,60 +410,12 @@ final class JsonSlots {
         };
     }
 
-    private static int countSlots(MessageModel model) {
-        int count = 0;
-        for (FieldModel field : model.fields) {
-            count += field.kind == FieldKind.ONEOF ? field.oneofCases.size() : 1;
-        }
-        return count;
-    }
-
-    static boolean isCollection(FieldModel field) {
-        return (field.kind == FieldKind.REPEATED && !field.array) || field.kind == FieldKind.MAP;
-    }
-
-    static void assign(CodeBlock.Builder b, FieldModel field, String target, Object expr) {
-        if (field.accessKind == AccessKind.FIELD) {
-            b.addStatement("$L = $L", field.accessOn(target), expr);
-        } else {
-            b.addStatement("$L.$L($L)", target, field.setterName, expr);
-        }
-    }
-
     static void instantiate(CodeBlock.Builder b, MessageModel model, boolean splitLocals) {
-        TypeName msgType = messageType(model);
         Map<String, MessageModel.RecordComponentModel> recordByLocal = recordComponentsByLocal(model);
-        switch (model.instantiation) {
-            case Instantiation.Constructor(var ctorSlots) -> {
-                List<CodeBlock> args = new ArrayList<>(ctorSlots.size());
-                for (Instantiation.Slot slot : ctorSlots) {
-                    args.add(slotExpr(slot.localName(), slot.unknown(), recordByLocal, splitLocals));
-                }
-                b.addStatement("return new $T($L)", msgType, CodeBlock.join(args, ", "));
-            }
-            case Instantiation.Factory(var method, var factorySlots) -> {
-                List<CodeBlock> args = new ArrayList<>(factorySlots.size());
-                for (Instantiation.Slot slot : factorySlots) {
-                    args.add(slotExpr(slot.localName(), slot.unknown(), recordByLocal, splitLocals));
-                }
-                b.addStatement("return $T.$L($L)", msgType, method, CodeBlock.join(args, ", "));
-            }
-            case Instantiation.Builder(var factory, var nested, var build, var bindings) -> {
-                if (factory != null && !factory.isEmpty()) {
-                    b.addStatement("var builder = $T.$L()", msgType, factory);
-                } else {
-                    b.addStatement("var builder = new $T.$L()", msgType, nested);
-                }
-                for (Instantiation.BuilderBinding binding : bindings) {
-                    b.addStatement("builder.$L($L)",
-                        binding.setterName(),
-                        slotExpr(binding.localName(), binding.unknown(), recordByLocal, splitLocals));
-                }
-                b.addStatement("return builder.$L()", build);
-            }
-            case Instantiation.Mutable() -> throw new IllegalStateException(
-                "locals path requires a constructor, factory, or builder");
-        }
+        EmitSupport.instantiate(
+            b,
+            model,
+            (localName, unknown) -> slotExpr(localName, unknown, recordByLocal, splitLocals));
     }
 
     private static Map<String, MessageModel.RecordComponentModel> recordComponentsByLocal(MessageModel model) {

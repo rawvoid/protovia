@@ -189,7 +189,7 @@ final class MessageScope {
     MessageModel toModel(
         String protoPackage,
         String protoMessageName,
-        String codecSimpleName,
+        String protoCodecSimpleName,
         String jsonCodecSimpleName,
         boolean record,
         Instantiation instantiation) {
@@ -201,7 +201,7 @@ final class MessageScope {
             pkg,
             protoPackage,
             protoMessageName,
-            codecSimpleName,
+            protoCodecSimpleName,
             jsonCodecSimpleName,
             record,
             fields,

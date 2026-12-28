@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.ProtoIdent;
+import io.github.rawvoid.protovia.processor.parse.ModelElements;
 
 import javax.annotation.processing.Messager;
 import javax.lang.model.element.AnnotationMirror;
@@ -46,7 +47,6 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Target;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -165,7 +165,7 @@ public final class JsonBindingResolver {
         }
 
         JsonMessagePlan run() {
-            List<TypeElement> ancestors = classAncestorsFarToNear(model.type);
+            List<TypeElement> ancestors = ModelElements.classAncestorsFarToNear(types, model.type);
 
             // Step A: Discover & validate @JsonUseAdapters far-to-near.
             discoverAdapters(ancestors);
@@ -217,7 +217,7 @@ public final class JsonBindingResolver {
         }
 
         private void collectScopeAdapters(Element scope) {
-            AnnotationMirror mirror = findAnnotation(scope, JSON_USE_ADAPTERS_ANN);
+            AnnotationMirror mirror = ModelElements.findAnnotation(scope, JSON_USE_ADAPTERS_ANN);
             if (mirror == null) {
                 return;
             }
@@ -237,7 +237,7 @@ public final class JsonBindingResolver {
                     error(scope, "JSON adapter " + tm + " cannot be resolved");
                     continue;
                 }
-                TypeElement adapterEl = asTypeElement(tm);
+                TypeElement adapterEl = ModelElements.asTypeElement(types, tm);
                 if (adapterEl == null) {
                     error(scope, "JSON adapter " + tm + " must be a concrete class implementing JsonAdapter");
                     continue;
@@ -249,7 +249,8 @@ public final class JsonBindingResolver {
                 boolean duplicate = false;
                 for (JsonAdapterRef existing : fromThis) {
                     if (types.isSameType(existing.targetType(), resolved.targetType())) {
-                        error(scope, "duplicate JSON adapter for " + simpleTypeName(resolved.targetType()));
+                        error(scope, "duplicate JSON adapter for "
+                            + ModelElements.simpleTypeName(types, resolved.targetType()));
                         duplicate = true;
                         break;
                     }
@@ -296,7 +297,7 @@ public final class JsonBindingResolver {
                 error(origin, "JSON adapter " + simpleName + " cannot be in the unnamed package");
                 return null;
             }
-            if (!isPublicType(adapter)) {
+            if (!ModelElements.isPublicType(adapter)) {
                 error(origin, "JSON adapter " + simpleName + " must be a public top-level or public static nested class");
                 return null;
             }
@@ -336,7 +337,7 @@ public final class JsonBindingResolver {
                 if (!(current instanceof DeclaredType declared)) {
                     continue;
                 }
-                TypeElement element = asTypeElement(declared);
+                TypeElement element = ModelElements.asTypeElement(types, declared);
                 if (element == null || !seen.add(element.getQualifiedName().toString())) {
                     continue;
                 }
@@ -353,7 +354,7 @@ public final class JsonBindingResolver {
             if (kind == TypeKind.ARRAY) {
                 if (((ArrayType) target).getComponentType().getKind() != TypeKind.BYTE) {
                     error(origin, "JSON adapter " + adapterSimpleName
-                        + " array target type " + simpleTypeName(target)
+                        + " array target type " + ModelElements.simpleTypeName(types, target)
                         + " is not supported; only byte[] is allowed");
                     return false;
                 }
@@ -364,7 +365,7 @@ public final class JsonBindingResolver {
                     + " target type " + target + " is not supported");
                 return false;
             }
-            TypeElement targetEl = asTypeElement(declared);
+            TypeElement targetEl = ModelElements.asTypeElement(types, declared);
             if (targetEl == null) {
                 error(origin, "JSON adapter " + adapterSimpleName
                     + " target type " + target + " cannot be resolved");
@@ -382,7 +383,7 @@ public final class JsonBindingResolver {
             }
             TypeMirror enclosing = declared.getEnclosingType();
             while (enclosing instanceof DeclaredType encDecl) {
-                TypeElement encEl = asTypeElement(encDecl);
+                TypeElement encEl = ModelElements.asTypeElement(types, encDecl);
                 if (!encDecl.getTypeArguments().isEmpty()
                     || (encEl != null && !encEl.getTypeParameters().isEmpty())) {
                     error(origin, "JSON adapter " + adapterSimpleName
@@ -428,31 +429,19 @@ public final class JsonBindingResolver {
                     + " must declare a public static final INSTANCE field assignable to " + simpleName);
                 return false;
             }
-            TypeElement fieldTypeEl = asTypeElement(matchedFieldType);
-            if (fieldTypeEl == null || !isPublicType(fieldTypeEl)) {
+            TypeElement fieldTypeEl = ModelElements.asTypeElement(types, matchedFieldType);
+            if (fieldTypeEl == null || !ModelElements.isPublicType(fieldTypeEl)) {
                 error(origin, "JSON adapter " + simpleName + " INSTANCE field type "
                     + (fieldTypeEl != null ? fieldTypeEl.getSimpleName() : matchedFieldType)
                     + " must be a public top-level or public static nested class");
                 return false;
             }
-            if (isRawDeclaredType(matchedFieldType)) {
+            if (ModelElements.isRawDeclaredType(types, matchedFieldType)) {
                 error(origin, "JSON adapter " + simpleName
                     + " INSTANCE field type cannot be a raw generic type: " + fieldTypeEl.getSimpleName());
                 return false;
             }
             return true;
-        }
-
-        private boolean isRawDeclaredType(DeclaredType type) {
-            TypeMirror current = type;
-            while (current instanceof DeclaredType dt) {
-                TypeElement el = asTypeElement(dt);
-                if (el == null || (!el.getTypeParameters().isEmpty() && dt.getTypeArguments().isEmpty())) {
-                    return true;
-                }
-                current = dt.getEnclosingType();
-            }
-            return false;
         }
 
         // ---- Step B: @JsonField placement validation ----
@@ -485,9 +474,11 @@ public final class JsonBindingResolver {
             }
             Set<ExecutableElement> recordAccessors = new HashSet<>();
             for (RecordComponentElement comp : recordType.getRecordComponents()) {
-                AnnotationMirror onComp = findAnnotation(comp, JSON_FIELD_ANN);
+                AnnotationMirror onComp = ModelElements.findAnnotation(comp, JSON_FIELD_ANN);
                 ExecutableElement accessor = comp.getAccessor();
-                AnnotationMirror onAccessor = accessor != null ? findAnnotation(accessor, JSON_FIELD_ANN) : null;
+                AnnotationMirror onAccessor = accessor != null
+                    ? ModelElements.findAnnotation(accessor, JSON_FIELD_ANN)
+                    : null;
                 if (accessor != null) {
                     recordAccessors.add(accessor);
                 }
@@ -506,7 +497,7 @@ public final class JsonBindingResolver {
                 if (!field.getModifiers().contains(Modifier.STATIC)) {
                     continue;
                 }
-                if (findAnnotation(field, JSON_FIELD_ANN) != null) {
+                if (ModelElements.findAnnotation(field, JSON_FIELD_ANN) != null) {
                     error(field, "@JsonField requires @ProtoField on the same member");
                 }
             }
@@ -514,7 +505,7 @@ public final class JsonBindingResolver {
                 if (recordAccessors.contains(method)) {
                     continue;
                 }
-                if (findAnnotation(method, JSON_FIELD_ANN) != null) {
+                if (ModelElements.findAnnotation(method, JSON_FIELD_ANN) != null) {
                     error(method, "@JsonField requires @ProtoField on the same member");
                 }
             }
@@ -607,12 +598,12 @@ public final class JsonBindingResolver {
 
         private void checkClassPlacement(TypeElement classType, Set<Element> validHosts) {
             for (VariableElement field : ElementFilter.fieldsIn(classType.getEnclosedElements())) {
-                if (findAnnotation(field, JSON_FIELD_ANN) != null && !validHosts.contains(field)) {
+                if (ModelElements.findAnnotation(field, JSON_FIELD_ANN) != null && !validHosts.contains(field)) {
                     error(field, "@JsonField requires @ProtoField on the same member");
                 }
             }
             for (ExecutableElement method : ElementFilter.methodsIn(classType.getEnclosedElements())) {
-                if (findAnnotation(method, JSON_FIELD_ANN) != null && !validHosts.contains(method)) {
+                if (ModelElements.findAnnotation(method, JSON_FIELD_ANN) != null && !validHosts.contains(method)) {
                     error(method, "@JsonField requires @ProtoField on the same member");
                 }
             }
@@ -622,26 +613,26 @@ public final class JsonBindingResolver {
             Set<TypeElement> seenClasses = new HashSet<>();
             Set<TypeElement> seenInterfaces = new HashSet<>();
             TypeElement current = leaf;
-            while (current != null && !isSkippedSuper(current) && seenClasses.add(current)) {
+            while (current != null && !ModelElements.isSkippedSuper(current) && seenClasses.add(current)) {
                 for (TypeMirror iface : current.getInterfaces()) {
                     walkInterfacePlacement(iface, seenInterfaces);
                 }
-                current = asTypeElement(current.getSuperclass());
+                current = ModelElements.asTypeElement(types, current.getSuperclass());
             }
         }
 
         private void walkInterfacePlacement(TypeMirror iface, Set<TypeElement> seenInterfaces) {
-            TypeElement ifaceEl = asTypeElement(iface);
+            TypeElement ifaceEl = ModelElements.asTypeElement(types, iface);
             if (ifaceEl == null || !seenInterfaces.add(ifaceEl)) {
                 return;
             }
             for (VariableElement field : ElementFilter.fieldsIn(ifaceEl.getEnclosedElements())) {
-                if (findAnnotation(field, JSON_FIELD_ANN) != null) {
+                if (ModelElements.findAnnotation(field, JSON_FIELD_ANN) != null) {
                     error(field, "@JsonField is not supported on interface members");
                 }
             }
             for (ExecutableElement method : ElementFilter.methodsIn(ifaceEl.getEnclosedElements())) {
-                if (findAnnotation(method, JSON_FIELD_ANN) != null) {
+                if (ModelElements.findAnnotation(method, JSON_FIELD_ANN) != null) {
                     error(method, "@JsonField is not supported on interface members");
                 }
             }
@@ -754,8 +745,8 @@ public final class JsonBindingResolver {
                                     + " must implement JsonStringAdapter");
                             } else if (!types.isSameType(ref.targetType(), keyType)) {
                                 error(origin, "JSON map key adapter " + adapterType.getSimpleName()
-                                    + " handles " + simpleTypeName(ref.targetType())
-                                    + ", not " + simpleTypeName(keyType));
+                                    + " handles " + ModelElements.simpleTypeName(types, ref.targetType())
+                                    + ", not " + ModelElements.simpleTypeName(types, keyType));
                             } else {
                                 mapKeyAdapters.put(field.number, ref);
                             }
@@ -841,8 +832,8 @@ public final class JsonBindingResolver {
                     } else if (!types.isSameType(ref.targetType(), targetType)) {
                         failedExplicitValueAdapters.add(fieldNumber);
                         error(origin, "JSON adapter " + adapterType.getSimpleName()
-                            + " handles " + simpleTypeName(ref.targetType())
-                            + ", not " + simpleTypeName(targetType));
+                            + " handles " + ModelElements.simpleTypeName(types, ref.targetType())
+                            + ", not " + ModelElements.simpleTypeName(types, targetType));
                     } else {
                         targetMap.put(fieldNumber, ref);
                     }
@@ -878,7 +869,7 @@ public final class JsonBindingResolver {
                 error(origin, "@JsonField." + member + " " + tm + " cannot be resolved");
                 return AdapterAttr.INVALID;
             }
-            TypeElement el = asTypeElement(tm);
+            TypeElement el = ModelElements.asTypeElement(types, tm);
             if (el == null) {
                 error(origin, "@JsonField." + member + " " + tm
                     + " must be a concrete class implementing JsonAdapter");
@@ -896,7 +887,7 @@ public final class JsonBindingResolver {
                 return false;
             }
             if (av.getValue() instanceof TypeMirror tm && tm.getKind() == TypeKind.DECLARED) {
-                TypeElement el = asTypeElement(tm);
+                TypeElement el = ModelElements.asTypeElement(types, tm);
                 if (el != null && el.getQualifiedName().contentEquals(expectedUnsetFqcn)) {
                     return false;
                 }
@@ -918,11 +909,11 @@ public final class JsonBindingResolver {
             if (origin == null) {
                 return null;
             }
-            AnnotationMirror mirror = findAnnotation(origin, JSON_FIELD_ANN);
+            AnnotationMirror mirror = ModelElements.findAnnotation(origin, JSON_FIELD_ANN);
             if (mirror == null && origin.getKind() == ElementKind.RECORD_COMPONENT) {
                 ExecutableElement accessor = ((RecordComponentElement) origin).getAccessor();
                 if (accessor != null) {
-                    mirror = findAnnotation(accessor, JSON_FIELD_ANN);
+                    mirror = ModelElements.findAnnotation(accessor, JSON_FIELD_ANN);
                 }
             }
             return mirror;
@@ -1038,39 +1029,6 @@ public final class JsonBindingResolver {
 
         // ---- Shared helpers ----
 
-        private List<TypeElement> classAncestorsFarToNear(TypeElement leaf) {
-            List<TypeElement> nearToFar = new ArrayList<>();
-            Set<TypeElement> seen = new HashSet<>();
-            seen.add(leaf);
-            TypeMirror superType = leaf.getSuperclass();
-            while (superType != null && superType.getKind() != TypeKind.NONE) {
-                TypeElement el = asTypeElement(superType);
-                if (el == null || isSkippedSuper(el) || !seen.add(el)) {
-                    break;
-                }
-                nearToFar.add(el);
-                superType = el.getSuperclass();
-            }
-            Collections.reverse(nearToFar);
-            return nearToFar;
-        }
-
-        private TypeElement asTypeElement(TypeMirror type) {
-            if (type == null || type.getKind() != TypeKind.DECLARED) {
-                return null;
-            }
-            Element e = types.asElement(type);
-            return e instanceof TypeElement te ? te : null;
-        }
-
-        private String simpleTypeName(TypeMirror type) {
-            if (type.getKind() == TypeKind.ARRAY) {
-                return simpleTypeName(((ArrayType) type).getComponentType()) + "[]";
-            }
-            TypeElement element = asTypeElement(type);
-            return element != null ? element.getSimpleName().toString() : type.toString();
-        }
-
         private Element originOf(FieldModel field) {
             return field.origin != null ? field.origin : model.type;
         }
@@ -1078,20 +1036,6 @@ public final class JsonBindingResolver {
         private void error(Element origin, String message) {
             failed = true;
             messager.printMessage(Diagnostic.Kind.ERROR, message, origin);
-        }
-
-        private static AnnotationMirror findAnnotation(Element origin, String annotationFqcn) {
-            if (origin == null) {
-                return null;
-            }
-            for (AnnotationMirror mirror : origin.getAnnotationMirrors()) {
-                Element annotation = mirror.getAnnotationType().asElement();
-                if (annotation instanceof TypeElement type
-                    && type.getQualifiedName().contentEquals(annotationFqcn)) {
-                    return mirror;
-                }
-            }
-            return null;
         }
 
         private static AnnotationValue explicitAnnotationMember(AnnotationMirror mirror, String name) {
@@ -1105,27 +1049,6 @@ public final class JsonBindingResolver {
                 }
             }
             return null;
-        }
-
-        private static boolean isPublicType(TypeElement type) {
-            if (!type.getModifiers().contains(Modifier.PUBLIC)) {
-                return false;
-            }
-            Element enclosing = type.getEnclosingElement();
-            if (enclosing.getKind() == ElementKind.PACKAGE) {
-                return true;
-            }
-            if (enclosing instanceof TypeElement parent) {
-                return type.getModifiers().contains(Modifier.STATIC) && isPublicType(parent);
-            }
-            return false;
-        }
-
-        private static boolean isSkippedSuper(TypeElement type) {
-            String qn = type.getQualifiedName().toString();
-            return qn.equals("java.lang.Object")
-                || qn.equals("java.lang.Record")
-                || qn.equals("java.lang.Enum");
         }
     }
 }

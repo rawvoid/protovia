@@ -57,8 +57,8 @@ public final class NativeMetadataWriter {
         this.enabled = parseEnabled(env);
     }
 
-    public void write(TypeElement origin, String codecFqcn) {
-        writeReflectConfig(origin, RESOURCE_ROOT, CONDITION_TYPE, codecFqcn);
+    public void writeProto(TypeElement origin, String protoCodecFqcn) {
+        writeReflectConfig(origin, RESOURCE_ROOT, CONDITION_TYPE, protoCodecFqcn);
     }
 
     public void writeJson(TypeElement origin, String jsonCodecFqcn) {

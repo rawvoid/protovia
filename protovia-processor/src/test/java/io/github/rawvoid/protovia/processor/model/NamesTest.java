@@ -49,14 +49,16 @@ class NamesTest {
         FieldModel lower = FieldModel.builder().number(1).name("foo").build();
         FieldModel upper = FieldModel.builder().number(2).name("Foo").build();
 
-        assertEquals("packedSizeOf_1", Names.packedSizeOf(lower));
-        assertEquals("packedSizeOf_2", Names.packedSizeOf(upper));
-        assertEquals("sizeOfEntry_1", Names.mapEntrySizeOf(lower));
-        assertEquals("sizeOfEntry_2", Names.mapEntrySizeOf(upper));
-        assertEquals("writeEntry_1", Names.mapEntryWrite(lower));
-        assertEquals("writeEntry_2", Names.mapEntryWrite(upper));
-        assertEquals("readEntry_1", Names.mapEntryRead(lower));
-        assertEquals("readEntry_2", Names.mapEntryRead(upper));
+        assertEquals("_packedSize_1", Names.packedSizeOf(lower));
+        assertEquals("_packedSize_2", Names.packedSizeOf(upper));
+        assertEquals("_sizeList_1", Names.unpackedListSize(lower));
+        assertEquals("_writeList_2", Names.unpackedListWrite(upper));
+        assertEquals("_sizeMapEntry_1", Names.mapEntrySizeOf(lower));
+        assertEquals("_sizeMapEntry_2", Names.mapEntrySizeOf(upper));
+        assertEquals("_writeMapEntry_1", Names.mapEntryWrite(lower));
+        assertEquals("_writeMapEntry_2", Names.mapEntryWrite(upper));
+        assertEquals("_readMapEntry_1", Names.mapEntryRead(lower));
+        assertEquals("_readMapEntry_2", Names.mapEntryRead(upper));
     }
 
     @Test
@@ -72,16 +74,16 @@ class NamesTest {
 
         EnumModel a = EnumModel.builder().typeName("com.a.Status").build();
         EnumModel b = EnumModel.builder().typeName("com.b.Status").build();
-        assertEquals("numberOf_com_a_Status", Names.enumNumberOf(a));
-        assertEquals("from_com_a_Status", Names.enumFrom(a));
-        assertEquals("numberOf_com_b_Status", Names.enumNumberOf(b));
-        assertEquals("from_com_b_Status", Names.enumFrom(b));
-        assertEquals("jsonNameOf_com_a_Status", Names.enumJsonNameOf(a));
-        assertEquals("readEnum_com_a_Status", Names.enumJsonRead(a));
-        assertEquals("writeEnum_com_a_Status", Names.enumJsonWrite(a));
-        assertEquals("jsonNameOf_com_b_Status", Names.enumJsonNameOf(b));
-        assertEquals("readEnum_com_b_Status", Names.enumJsonRead(b));
-        assertEquals("writeEnum_com_b_Status", Names.enumJsonWrite(b));
+        assertEquals("_enumNumber_com_a_Status", Names.enumNumberOf(a));
+        assertEquals("_enumFrom_com_a_Status", Names.enumFrom(a));
+        assertEquals("_enumNumber_com_b_Status", Names.enumNumberOf(b));
+        assertEquals("_enumFrom_com_b_Status", Names.enumFrom(b));
+        assertEquals("_enumName_com_a_Status", Names.enumJsonNameOf(a));
+        assertEquals("_readEnum_com_a_Status", Names.enumJsonRead(a));
+        assertEquals("_writeEnum_com_a_Status", Names.enumJsonWrite(a));
+        assertEquals("_enumName_com_b_Status", Names.enumJsonNameOf(b));
+        assertEquals("_readEnum_com_b_Status", Names.enumJsonRead(b));
+        assertEquals("_writeEnum_com_b_Status", Names.enumJsonWrite(b));
     }
 
     @Test

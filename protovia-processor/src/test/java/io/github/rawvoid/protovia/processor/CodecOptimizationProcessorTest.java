@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Compile-time codegen and bytecode verification for Commit 10 optimizations.
+ * Compile-time codegen and bytecode verification for generated codec optimizations.
  *
  * @author Rawvoid
  */
@@ -298,9 +298,9 @@ class CodecOptimizationProcessorTest {
         assertTrue(code.contains("ProtoMaps.sortedAdaptedEntries(f_adapted, _k -> KeyAdapter.INSTANCE.toWire(_k), Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_2)"));
         assertTrue(code.contains("_e.wireKey(), _e.value()"));
-        // sizeOfEntry_2 and writeEntry_2 accept pre-adapted String k directly.
-        assertTrue(code.contains("private static int sizeOfEntry_2(String k, Integer v, SizeCache cache)"));
-        assertTrue(code.contains("private static void writeEntry_2(ProtoWriter writer, String k, Integer v)"));
+        // _sizeMapEntry_2 and _writeMapEntry_2 accept pre-adapted String k directly.
+        assertTrue(code.contains("private static int _sizeMapEntry_2(String k, Integer v, SizeCache cache)"));
+        assertTrue(code.contains("private static void _writeMapEntry_2(ProtoWriter writer, String k, Integer v)"));
     }
 
     @Test
@@ -1108,32 +1108,32 @@ class CodecOptimizationProcessorTest {
         assertFalse(code.contains("ProtoReader.of("), code);
         assertFalse(code.contains("subReader("), code);
 
-        String m1 = methodBody(code, "readEntry_1(");
-        assertTrue(m1.contains("Item v = null;"), m1);
-        int m1Missing = m1.indexOf("if (v == null)");
-        int m1Read = m1.lastIndexOf("v = ItemProtoCodec.INSTANCE.readFrom(reader);");
-        int m1Pop = m1.indexOf("reader.popLimit(oldLimit)");
+        String m1 = methodBody(code, "_readMapEntry_1(");
+        assertTrue(m1.contains("Item _v = null;"), m1);
+        int m1Missing = m1.indexOf("if (_v == null)");
+        int m1Read = m1.lastIndexOf("_v = ItemProtoCodec.INSTANCE.readFrom(reader);");
+        int m1Pop = m1.indexOf("reader.popLimit(_oldLimit)");
         assertTrue(m1Missing >= 0 && m1Read > m1Missing && m1Read < m1Pop, m1);
 
-        String m2 = methodBody(code, "readEntry_2(");
-        assertTrue(m2.contains("String kWire = \"\";"), m2);
-        assertTrue(m2.contains("Item v = null;"), m2);
-        int m2Missing = m2.indexOf("if (v == null)");
+        String m2 = methodBody(code, "_readMapEntry_2(");
+        assertTrue(m2.contains("String _kWire = \"\";"), m2);
+        assertTrue(m2.contains("Item _v = null;"), m2);
+        int m2Missing = m2.indexOf("if (_v == null)");
         int m2Read = m2.lastIndexOf("ItemProtoCodec.INSTANCE.readFrom(reader);");
-        int m2Pop = m2.indexOf("reader.popLimit(oldLimit)");
-        int m2From = m2.indexOf("UuidString.INSTANCE.fromWire(kWire)");
+        int m2Pop = m2.indexOf("reader.popLimit(_oldLimit)");
+        int m2From = m2.indexOf("UuidString.INSTANCE.fromWire(_kWire)");
         assertTrue(m2Missing >= 0 && m2Read > m2Missing && m2Read < m2Pop && m2Pop < m2From, m2);
 
-        String m3 = methodBody(code, "readEntry_3(");
-        int m3Missing = m3.indexOf("if (v == null)");
+        String m3 = methodBody(code, "_readMapEntry_3(");
+        int m3Missing = m3.indexOf("if (_v == null)");
         int m3Read = m3.lastIndexOf("TimestampCodec.INSTANCE.readFrom(reader);");
-        int m3Pop = m3.indexOf("reader.popLimit(oldLimit)");
+        int m3Pop = m3.indexOf("reader.popLimit(_oldLimit)");
         assertTrue(m3Missing >= 0 && m3Read > m3Missing && m3Read < m3Pop, m3);
 
-        String m4 = methodBody(code, "readEntry_4(");
-        int m4Missing = m4.indexOf("if (v == null)");
+        String m4 = methodBody(code, "_readMapEntry_4(");
+        int m4Missing = m4.indexOf("if (_v == null)");
         int m4Read = m4.lastIndexOf("WrapperCodecs.INT32.readFrom(reader);");
-        int m4Pop = m4.indexOf("reader.popLimit(oldLimit)");
+        int m4Pop = m4.indexOf("reader.popLimit(_oldLimit)");
         assertTrue(m4Missing >= 0 && m4Read > m4Missing && m4Read < m4Pop, m4);
     }
 
@@ -1196,28 +1196,30 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
         String code = generated(compilation, "demo.HolderProtoCodec");
 
-        String m1 = methodBody(code, "readEntry_1(");
-        int m1Decl = m1.indexOf("byte[] v = null;");
-        assertTrue(m1Decl >= 0 && m1Decl < m1.indexOf("while ((tag = reader.readTag()) != 0)"), m1);
-        int m1Pop = m1.indexOf("reader.popLimit(oldLimit)");
-        int m1Lazy = m1.indexOf("if (v == null)");
-        int m1Put = m1.indexOf("target.put(k, v);");
-        assertTrue(m1Pop >= 0 && m1Pop < m1Lazy && m1Lazy < m1Put && m1.indexOf("v = new byte[0];") > m1Lazy, m1);
+        String m1 = methodBody(code, "_readMapEntry_1(");
+        int m1Decl = m1.indexOf("byte[] _v = null;");
+        assertTrue(m1Decl >= 0 && m1Decl < m1.indexOf("while ((_tag = reader.readTag()) != 0)"), m1);
+        int m1Pop = m1.indexOf("reader.popLimit(_oldLimit)");
+        int m1Lazy = m1.indexOf("if (_v == null)");
+        int m1Put = m1.indexOf("target.put(_k, _v);");
+        assertTrue(m1Pop >= 0 && m1Pop < m1Lazy && m1Lazy < m1Put && m1.indexOf("_v = new byte[0];") > m1Lazy, m1);
 
-        String m2 = methodBody(code, "readEntry_2(");
-        int m2Decl = m2.indexOf("ByteBuffer v = null;");
-        assertTrue(m2Decl >= 0 && m2Decl < m2.indexOf("while ((tag = reader.readTag()) != 0)"), m2);
-        int m2Pop = m2.indexOf("reader.popLimit(oldLimit)");
-        int m2Lazy = m2.indexOf("if (v == null)");
-        int m2Put = m2.indexOf("target.put(k, v);");
-        assertTrue(m2Pop >= 0 && m2Pop < m2Lazy && m2Lazy < m2Put && m2.indexOf("v = ByteBuffer.allocate(0);") > m2Lazy, m2);
+        String m2 = methodBody(code, "_readMapEntry_2(");
+        int m2Decl = m2.indexOf("ByteBuffer _v = null;");
+        assertTrue(m2Decl >= 0 && m2Decl < m2.indexOf("while ((_tag = reader.readTag()) != 0)"), m2);
+        int m2Pop = m2.indexOf("reader.popLimit(_oldLimit)");
+        int m2Lazy = m2.indexOf("if (_v == null)");
+        int m2Put = m2.indexOf("target.put(_k, _v);");
+        assertTrue(
+            m2Pop >= 0 && m2Pop < m2Lazy && m2Lazy < m2Put && m2.indexOf("_v = ByteBuffer.allocate(0);") > m2Lazy,
+            m2);
 
-        String m3 = methodBody(code, "readEntry_3(");
-        assertTrue(m3.contains("byte[] vWire = null;"), m3);
-        int m3Pop = m3.indexOf("reader.popLimit(oldLimit)");
-        int m3KeyFrom = m3.indexOf("UuidString.INSTANCE.fromWire(kWire)");
-        int m3Lazy = m3.indexOf("if (vWire == null)");
-        int m3ValFrom = m3.indexOf("LabelBytes.INSTANCE.fromWire(vWire)");
+        String m3 = methodBody(code, "_readMapEntry_3(");
+        assertTrue(m3.contains("byte[] _vWire = null;"), m3);
+        int m3Pop = m3.indexOf("reader.popLimit(_oldLimit)");
+        int m3KeyFrom = m3.indexOf("UuidString.INSTANCE.fromWire(_kWire)");
+        int m3Lazy = m3.indexOf("if (_vWire == null)");
+        int m3ValFrom = m3.indexOf("LabelBytes.INSTANCE.fromWire(_vWire)");
         assertTrue(m3Pop >= 0 && m3Pop < m3KeyFrom && m3KeyFrom < m3Lazy && m3Lazy < m3ValFrom, m3);
     }
 
@@ -1255,24 +1257,24 @@ class CodecOptimizationProcessorTest {
         assertThat(compilation).succeededWithoutWarnings();
         String code = generated(compilation, "demo.HolderProtoCodec");
 
-        String m1 = methodBody(code, "readEntry_1(");
-        assertTrue(m1.contains("int k = 0;"), m1);
-        assertTrue(m1.contains("float v = 0F;"), m1);
+        String m1 = methodBody(code, "_readMapEntry_1(");
+        assertTrue(m1.contains("int _k = 0;"), m1);
+        assertTrue(m1.contains("float _v = 0F;"), m1);
 
-        String m2 = methodBody(code, "readEntry_2(");
-        assertTrue(m2.contains("long k = 0L;"), m2);
-        assertTrue(m2.contains("double v = 0D;"), m2);
+        String m2 = methodBody(code, "_readMapEntry_2(");
+        assertTrue(m2.contains("long _k = 0L;"), m2);
+        assertTrue(m2.contains("double _v = 0D;"), m2);
 
-        String m3 = methodBody(code, "readEntry_3(");
-        assertTrue(m3.contains("boolean k = false;"), m3);
-        assertTrue(m3.contains("long v = 0L;"), m3);
+        String m3 = methodBody(code, "_readMapEntry_3(");
+        assertTrue(m3.contains("boolean _k = false;"), m3);
+        assertTrue(m3.contains("long _v = 0L;"), m3);
 
-        String m4 = methodBody(code, "readEntry_4(");
-        assertTrue(m4.contains("int k = 0;"), m4);
-        assertTrue(m4.contains("double v = 0D;"), m4);
+        String m4 = methodBody(code, "_readMapEntry_4(");
+        assertTrue(m4.contains("int _k = 0;"), m4);
+        assertTrue(m4.contains("double _v = 0D;"), m4);
 
-        String m5 = methodBody(code, "readEntry_5(");
-        assertTrue(m5.contains("int k = 0;"), m5);
+        String m5 = methodBody(code, "_readMapEntry_5(");
+        assertTrue(m5.contains("int _k = 0;"), m5);
     }
 
     @Test
@@ -1388,20 +1390,20 @@ class CodecOptimizationProcessorTest {
         assertTrue(i1 >= 0 && i1 < i2 && i2 < i5 && i5 < i10 && i10 < i12
             && i12 < i14 && i14 < i15 && i15 < i16 && i16 < i18 && i18 < i2047, merge);
 
-        // Map entry readEntry_14 emits matchTag1 fast path + fallback loop.
-        String e14 = methodBody(spec, "readEntry_14(");
+        // Map entry _readMapEntry_14 emits matchTag1 fast path + fallback loop.
+        String e14 = methodBody(spec, "_readMapEntry_14(");
         assertTrue(e14.contains("if (WireSpi.matchTag1(reader, 10))"), e14);
         assertTrue(e14.contains("if (WireSpi.matchTag1(reader, 16))"), e14);
         assertTrue(e14.contains("if (reader.remaining() > 0)"), e14);
-        assertTrue(e14.contains("while ((tag = reader.readTag()) != 0)"), e14);
+        assertTrue(e14.contains("while ((_tag = reader.readTag()) != 0)"), e14);
 
-        // Message-valued readEntry_15 uses fresh readFrom on speculative match and mergeFrom in fallback switch.
-        String e15 = methodBody(spec, "readEntry_15(");
+        // Message-valued _readMapEntry_15 uses fresh readFrom on speculative match and mergeFrom in fallback switch.
+        String e15 = methodBody(spec, "_readMapEntry_15(");
         int specMsg = e15.indexOf("if (WireSpi.matchTag1(reader, 18))");
-        int fallbackLoop = e15.indexOf("while ((tag = reader.readTag()) != 0)");
+        int fallbackLoop = e15.indexOf("while ((_tag = reader.readTag()) != 0)");
         assertTrue(specMsg >= 0 && fallbackLoop > specMsg, e15);
         assertTrue(e15.substring(specMsg, fallbackLoop).contains("ItemProtoCodec.INSTANCE.readFrom(reader)"), e15);
-        assertTrue(e15.substring(fallbackLoop).contains("ItemProtoCodec.INSTANCE.mergeFrom(reader, v)"), e15);
+        assertTrue(e15.substring(fallbackLoop).contains("ItemProtoCodec.INSTANCE.mergeFrom(reader, _v)"), e15);
 
         // Field 2048, array field, and oneof case 2048 must skip speculation and use standard readTag() switch loop.
         for (String name : new String[]{"Field2048Pojo", "ArrayPojo", "Oneof2048Pojo"}) {
@@ -1409,7 +1411,7 @@ class CodecOptimizationProcessorTest {
             assertFalse(nonSpec.contains("matchTag1("), name + " must not speculate");
             assertFalse(nonSpec.contains("matchTag2("), name + " must not speculate");
             assertFalse(nonSpec.contains("_mergeFallback("), name + " must not emit _mergeFallback");
-            assertTrue(nonSpec.contains("while ((tag = reader.readTag()) != 0)"), name + " must use switch loop");
+            assertTrue(nonSpec.contains("while ((_tag = reader.readTag()) != 0)"), name + " must use switch loop");
         }
     }
 

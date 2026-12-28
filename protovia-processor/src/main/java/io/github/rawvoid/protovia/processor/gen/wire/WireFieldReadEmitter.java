@@ -14,58 +14,60 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.processor.gen;
+package io.github.rawvoid.protovia.processor.gen.wire;
 
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.TypeName;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.ReadMode;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
-import io.github.rawvoid.protovia.processor.model.MessageModel;
-import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 import java.util.List;
 
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.ARRAY_LIST;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.HASH_MAP;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.HASH_SET;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.LINKED_HASH_MAP;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.LINKED_HASH_SET;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.OPTIONAL;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_EXCEPTION;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.WIRE_TYPE;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.enumConstant;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.enumType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.implType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.newImpl;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.oneofCaseType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.optionalValueType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.primitiveListType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.rawTypeName;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.HASH_MAP;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.HASH_SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LINKED_HASH_MAP;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LINKED_HASH_SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LIST;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.MAP;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.OPTIONAL;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuilderType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implConstructorRef;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.rawTypeName;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wrapOptional;
 import static io.github.rawvoid.protovia.processor.gen.ReadMode.collectionCacheVar;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.collectionEnsure;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.emitReadMessageFresh;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.emitReadMessageMerge;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.fromWire;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.isConcretePrimitiveList;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.mapEnsure;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumConstName;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumExcludedConstName;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.oneofEnumNumbers;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.packedWireReadCall;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.primitiveAdd;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.readCall;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.usesMonomorphicEnsure;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.usesPackedWire;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.wrapOptional;
-import static io.github.rawvoid.protovia.processor.gen.WireTypes.packedFixedWidth;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageFresh;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageMerge;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.fromWire;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.isConcretePrimitiveList;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumConstName;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumExcludedConstName;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.packedFixedWidth;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.packedWireReadCall;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.readCall;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_LISTS;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_TYPE;
 import static io.github.rawvoid.protovia.processor.model.Names.enumFrom;
 import static io.github.rawvoid.protovia.processor.model.Names.mapEntryRead;
 
@@ -74,25 +76,26 @@ import static io.github.rawvoid.protovia.processor.model.Names.mapEntryRead;
  *
  * @author Rawvoid
  */
-final class FieldReadEmitter {
+final class WireFieldReadEmitter {
 
-    private FieldReadEmitter() {
+    private WireFieldReadEmitter() {
     }
 
-    static void readLoop(CodeBlock.Builder b, MessageModel model, ReadMode mode) {
-        b.addStatement("int tag");
-        b.beginControlFlow("while ((tag = reader.readTag()) != 0)");
-        b.beginControlFlow("switch (tag)");
-        for (FieldModel field : model.fields) {
-            readCases(b, field, mode, model);
+    static void readLoop(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode) {
+        b.addStatement("int _tag");
+        b.beginControlFlow("while ((_tag = reader.readTag()) != 0)");
+        b.beginControlFlow("switch (_tag)");
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            readCases(b, fp, mode, plan);
         }
-        unknownDefault(b, model, mode);
+        unknownDefault(b, plan, mode);
         b.endControlFlow();
         b.endControlFlow();
     }
 
-    static void readCases(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
-        String tag = Names.tagConstant(field.number);
+    static void readCases(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        FieldModel field = fp.field();
+        String tag = fp.unpackedTagConst();
         switch (field.kind) {
             case SCALAR -> {
                 b.beginControlFlow("case $L ->", tag);
@@ -101,7 +104,7 @@ final class FieldReadEmitter {
             }
             case ENUM -> {
                 b.beginControlFlow("case $L ->", tag);
-                readEnumField(b, field, mode, model, tag);
+                readEnumField(b, fp, mode, plan);
                 b.endControlFlow();
             }
             case MESSAGE -> {
@@ -109,14 +112,14 @@ final class FieldReadEmitter {
                 readMessage(b, field, mode);
                 b.endControlFlow();
             }
-            case REPEATED -> readRepeated(b, field, mode, tag, model);
+            case REPEATED -> readRepeated(b, fp, mode, plan);
             case MAP -> {
                 b.beginControlFlow("case $L ->", tag);
                 ensureMap(b, field, mode);
-                emitMapEntryReadCall(b, field, mode, model);
+                emitMapEntryReadCall(b, field, mode, plan);
                 b.endControlFlow();
             }
-            case ONEOF -> readOneof(b, field, mode, model);
+            case ONEOF -> readOneof(b, fp, mode, plan);
         }
     }
 
@@ -128,27 +131,28 @@ final class FieldReadEmitter {
         store(b, field, mode, wrapOptional(field, read));
     }
 
-    static void emitMapEntryReadCall(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
-        if (field.mapValue.kind == FieldKind.ENUM && model.unknown != null) {
-            if (mode.usesLazyUnknown()) {
+    static void emitMapEntryReadCall(CodeBlock.Builder b, FieldModel field, ReadMode mode, WireMessagePlan plan) {
+        if (field.mapValue.kind == FieldKind.ENUM && plan.model().unknown != null) {
+            if (plan.usesLazyUnknown()) {
                 b.addStatement("$L = $L(reader, $L, $L, $L)",
-                    mode.unknownBuilderRef(),
+                    unknownBuilderRef(mode),
                     mapEntryRead(field),
                     mode.mapVar(field),
-                    mode.unknownBuilderRef(),
-                    mode.existingUnknownRef());
+                    unknownBuilderRef(mode),
+                    existingUnknownRef(mode));
             } else {
                 b.addStatement("$L(reader, $L, $L)",
-                    mapEntryRead(field), mode.mapVar(field), mode.unknownBuilderRef());
+                    mapEntryRead(field), mode.mapVar(field), unknownBuilderRef(mode));
             }
         } else {
             b.addStatement("$L(reader, $L)", mapEntryRead(field), mode.mapVar(field));
         }
     }
 
-    static void readEnumField(
-        CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model, String tag) {
-        if (model.unknown == null) {
+    static void readEnumField(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        FieldModel field = fp.field();
+        String tag = fp.unpackedTagConst();
+        if (plan.model().unknown == null) {
             CodeBlock decoded = CodeBlock.of("$L(reader.readEnum())", enumFrom(field.enumModel));
             if (field.enumModel.unrecognized != null || !field.javaOptional) {
                 store(b, field, mode, wrapOptional(field, decoded));
@@ -161,18 +165,18 @@ final class FieldReadEmitter {
         b.addStatement("$T _e = $L(_n)", enumType(field.enumModel), enumFrom(field.enumModel));
         if (field.enumModel.unrecognized != null) {
             b.beginControlFlow("if (_e == $L)", enumConstant(field.enumModel, field.enumModel.unrecognized));
-            mergeUnknownVarint(b, model, mode, tag);
+            mergeUnknownVarint(b, plan, mode, tag);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.nextControlFlow("else");
-            removeUnknownField(b, model, mode, field.number);
+            removeUnknownField(b, plan, mode, field.number);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.endControlFlow();
         } else {
             b.beginControlFlow("if (_e != null)");
-            removeUnknownField(b, model, mode, field.number);
+            removeUnknownField(b, plan, mode, field.number);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.nextControlFlow("else");
-            mergeUnknownVarint(b, model, mode, tag);
+            mergeUnknownVarint(b, plan, mode, tag);
             store(b, field, mode, field.javaOptional
                 ? CodeBlock.of("$T.empty()", OPTIONAL)
                 : CodeBlock.of("null"));
@@ -180,38 +184,39 @@ final class FieldReadEmitter {
         }
     }
 
-    private static void readOneof(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
-        List<Integer> enumCaseNumbers = oneofEnumNumbers(field);
-        for (OneofCaseModel c : field.oneofCases) {
-            b.beginControlFlow("case $L ->", c.tagConstant);
-            readOneofCase(b, field, mode, model, c, enumCaseNumbers);
+    private static void readOneof(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        for (WireOneofCasePlan cp : fp.oneofCasePlans()) {
+            b.beginControlFlow("case $L ->", cp.tagConst());
+            readOneofCase(b, fp, mode, plan, cp);
             b.endControlFlow();
         }
     }
 
     static void readOneofCase(
         CodeBlock.Builder b,
-        FieldModel field,
+        WireFieldPlan fp,
         ReadMode mode,
-        MessageModel model,
-        OneofCaseModel c,
-        List<Integer> enumCaseNumbers) {
+        WireMessagePlan plan,
+        WireOneofCasePlan cp) {
+        FieldModel field = fp.field();
+        OneofCaseModel c = cp.oneofCase();
+        List<Integer> enumCaseNumbers = fp.oneofEnumNumbers();
         if (c.empty()) {
             b.addStatement("int _old = reader.pushLengthDelimited()");
             b.beginControlFlow("while (reader.readTag() != 0)");
             b.addStatement("reader.skipField()");
             b.endControlFlow();
             b.addStatement("reader.popLimit(_old)");
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
             store(b, field, mode, CodeBlock.of("new $T()", oneofCaseType(c)));
         } else if (c.selfMessage) {
             readOneofSelfMessage(b, field, mode, c);
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
         } else if (c.payload.kind == FieldKind.MESSAGE) {
             readOneofWrappedMessage(b, field, mode, c);
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
         } else if (c.payload.kind == FieldKind.ENUM) {
-            readOneofEnum(b, field, mode, model, c, enumCaseNumbers);
+            readOneofEnum(b, field, mode, plan, cp, enumCaseNumbers);
         } else {
             CodeBlock read = readCall(c.payload);
             if (c.payload.adapterType != null) {
@@ -222,7 +227,7 @@ final class FieldReadEmitter {
             } else {
                 store(b, field, mode, CodeBlock.of("new $T($L)", oneofCaseType(c), read));
             }
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
         }
     }
 
@@ -260,11 +265,12 @@ final class FieldReadEmitter {
         CodeBlock.Builder b,
         FieldModel field,
         ReadMode mode,
-        MessageModel model,
-        OneofCaseModel c,
+        WireMessagePlan plan,
+        WireOneofCasePlan cp,
         List<Integer> enumCaseNumbers) {
+        OneofCaseModel c = cp.oneofCase();
         EnumModel enums = c.payload.enumModel;
-        if (model.unknown == null) {
+        if (plan.model().unknown == null) {
             if (enums.unrecognized != null || c.accessor == null) {
                 CodeBlock decoded = CodeBlock.of("$L(reader.readEnum())", enumFrom(enums));
                 CodeBlock constructed = c.accessor == null
@@ -288,66 +294,68 @@ final class FieldReadEmitter {
             : CodeBlock.of("new $T(_e)", oneofCaseType(c));
         if (enums.unrecognized != null) {
             b.beginControlFlow("if (_e == $L)", enumConstant(enums, enums.unrecognized));
-            removeOtherOneofUnknowns(b, model, mode, enumCaseNumbers, c.number);
-            mergeUnknownVarint(b, model, mode, c.tagConstant);
+            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number);
+            mergeUnknownVarint(b, plan, mode, cp.tagConst());
             store(b, field, mode, constructed);
             b.nextControlFlow("else");
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
             store(b, field, mode, constructed);
             b.endControlFlow();
         } else {
             b.beginControlFlow("if (_e != null)");
-            removeAllOneofUnknowns(b, model, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
             store(b, field, mode, constructed);
             b.nextControlFlow("else");
-            removeOtherOneofUnknowns(b, model, mode, enumCaseNumbers, c.number);
-            mergeUnknownVarint(b, model, mode, c.tagConstant);
+            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number);
+            mergeUnknownVarint(b, plan, mode, cp.tagConst());
             store(b, field, mode, CodeBlock.of("null"));
             b.endControlFlow();
         }
     }
 
-    private static void readRepeated(
-        CodeBlock.Builder b, FieldModel field, ReadMode mode, String tag, MessageModel model) {
-        if (field.packable() && usesPackedWire(field)) {
-            b.beginControlFlow("case $L, $L_PACKED ->", tag, tag);
+    private static void readRepeated(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        FieldModel field = fp.field();
+        if (fp.acceptsPacked() && fp.usesPackedWire()) {
+            b.beginControlFlow("case $L, $L ->", fp.unpackedTagConst(), fp.packedTagConst());
             ensureRepeated(b, field, mode);
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
             b.addStatement("$L", packedWireReadCall(field, mode.repeatedVar(field)));
             b.nextControlFlow("else");
-            repeatedAdd(b, field, mode, model);
+            repeatedAdd(b, fp, mode, plan);
             b.endControlFlow();
             b.endControlFlow();
             return;
         }
-        if (field.packable()) {
-            b.beginControlFlow("case $L, $L_PACKED ->", tag, tag);
+        if (fp.acceptsPacked()) {
+            b.beginControlFlow("case $L, $L ->", fp.unpackedTagConst(), fp.packedTagConst());
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
-            emitPackedNonWireBody(b, field, mode, model, false);
+            emitPackedNonWireBody(b, fp, mode, plan, false);
             b.nextControlFlow("else");
             ensureRepeated(b, field, mode);
-            repeatedAdd(b, field, mode, model);
+            repeatedAdd(b, fp, mode, plan);
             b.endControlFlow();
             b.endControlFlow();
         } else {
-            b.beginControlFlow("case $L ->", tag);
+            b.beginControlFlow("case $L ->", fp.unpackedTagConst());
             ensureRepeated(b, field, mode);
-            repeatedAdd(b, field, mode, model);
+            repeatedAdd(b, fp, mode, plan);
             b.endControlFlow();
         }
     }
 
-    static void readPackedSpec(CodeBlock.Builder b, FieldModel field, MessageModel model) {
-        if (usesPackedWire(field)) {
+    static void readPackedSpec(CodeBlock.Builder b, WireFieldPlan fp, WireMessagePlan plan) {
+        FieldModel field = fp.field();
+        if (fp.usesPackedWire()) {
             ensureRepeatedDirect(b, field);
             b.addStatement("$L", packedWireReadCall(field, ReadMode.POJO.repeatedVar(field)));
             return;
         }
-        emitPackedNonWireBody(b, field, ReadMode.POJO, model, true);
+        emitPackedNonWireBody(b, fp, ReadMode.POJO, plan, true);
     }
 
     private static void emitPackedNonWireBody(
-        CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model, boolean directEnsure) {
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean directEnsure) {
+        FieldModel field = fp.field();
         int width = packedFixedWidth(field.element);
         b.addStatement("int _oldLimit = reader.pushLengthDelimited()");
         if (width == 8) {
@@ -369,7 +377,7 @@ final class FieldReadEmitter {
             ensureRepeated(b, field, mode);
         }
         b.beginControlFlow("while (reader.remaining() > 0)");
-        repeatedAdd(b, field, mode, model);
+        repeatedAdd(b, fp, mode, plan);
         b.endControlFlow();
         b.addStatement("reader.popLimit(_oldLimit)");
     }
@@ -377,20 +385,19 @@ final class FieldReadEmitter {
     static void ensureRepeatedDirect(CodeBlock.Builder b, FieldModel field) {
         String col = collectionCacheVar(field);
         emitDirectRepeatedEnsure(b, field, col);
-        assign(b, field, "msg", col);
+        EmitSupport.assign(b, field, "msg", col);
     }
 
     private static void ensureRepeated(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         if (field.array) {
             String builderVar = mode.arrayBuilderRef(field);
             b.beginControlFlow("if ($L == null)", builderVar);
-            b.addStatement("$L = new $T()", builderVar, WireCodegen.arrayBuilderType(field));
+            b.addStatement("$L = new $T()", builderVar, arrayBuilderType(field));
             seedArrayBuilder(b, field, mode);
             b.endControlFlow();
             return;
         }
         if (mode.usesLocals()) {
-            // The locals path starts every collection out as a fresh mutable instance, so there is nothing to ensure.
             return;
         }
         if (mode.usesColCache()) {
@@ -406,7 +413,7 @@ final class FieldReadEmitter {
         } else {
             b.addStatement("$T $L = $L", javaType(field), field.localName, field.accessOn("msg"));
             b.addStatement("$L = $L", field.localName, collectionEnsure(field.localName, field));
-            assign(b, field, "msg", field.localName);
+            EmitSupport.assign(b, field, "msg", field.localName);
         }
     }
 
@@ -460,20 +467,21 @@ final class FieldReadEmitter {
         String builderVar = mode.arrayBuilderRef(field);
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
         b.beginControlFlow("if ($L != null)", existing);
-        b.beginControlFlow("for ($T item : $L)", javaType(field.element), existing);
+        b.beginControlFlow("for ($T _item : $L)", javaType(field.element), existing);
         if (spec != null) {
-            b.addStatement("$L.$L(item)", builderVar, spec.add());
+            b.addStatement("$L.$L(_item)", builderVar, spec.add());
         } else {
-            b.addStatement("$L.add(item)", builderVar);
+            b.addStatement("$L.add(_item)", builderVar);
         }
         b.endControlFlow();
         b.endControlFlow();
     }
 
-    static void repeatedAdd(CodeBlock.Builder b, FieldModel field, ReadMode mode, MessageModel model) {
+    static void repeatedAdd(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        FieldModel field = fp.field();
         if (field.element.kind == FieldKind.ENUM) {
             EnumModel enums = field.element.enumModel;
-            if (model.unknown == null) {
+            if (plan.model().unknown == null) {
                 b.addStatement("$T _item = $L(reader.readEnum())", enumType(enums), enumFrom(enums));
                 if (enums.unrecognized != null) {
                     b.beginControlFlow("if (_item != $L)", enumConstant(enums, enums.unrecognized));
@@ -488,10 +496,10 @@ final class FieldReadEmitter {
             }
             b.addStatement("int _n = reader.readEnum()");
             b.addStatement("$T _item = $L(_n)", enumType(enums), enumFrom(enums));
-            String tag = Names.tagConstant(field.number);
+            String tag = fp.unpackedTagConst();
             if (enums.unrecognized != null) {
                 b.beginControlFlow("if (_item == $L)", enumConstant(enums, enums.unrecognized));
-                mergeUnknownVarint(b, model, mode, tag);
+                mergeUnknownVarint(b, plan, mode, tag);
                 b.nextControlFlow("else");
                 repeatedAddValue(b, field, mode, CodeBlock.of("_item"));
                 b.endControlFlow();
@@ -499,7 +507,7 @@ final class FieldReadEmitter {
                 b.beginControlFlow("if (_item != null)");
                 repeatedAddValue(b, field, mode, CodeBlock.of("_item"));
                 b.nextControlFlow("else");
-                mergeUnknownVarint(b, model, mode, tag);
+                mergeUnknownVarint(b, plan, mode, tag);
                 b.endControlFlow();
             }
             return;
@@ -534,12 +542,11 @@ final class FieldReadEmitter {
     static void ensureMapDirect(CodeBlock.Builder b, FieldModel field) {
         String col = collectionCacheVar(field);
         emitDirectMapEnsure(b, field, col);
-        assign(b, field, "msg", col);
+        EmitSupport.assign(b, field, "msg", col);
     }
 
     private static void ensureMap(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         if (mode.usesLocals()) {
-            // Same as a repeated local: the map exists before the first entry is read.
             return;
         }
         if (mode.usesColCache()) {
@@ -555,7 +562,7 @@ final class FieldReadEmitter {
         } else {
             b.addStatement("$T $L = $L", javaType(field), field.localName, field.accessOn("msg"));
             b.addStatement("$L = $L", field.localName, mapEnsure(field.localName, field));
-            assign(b, field, "msg", field.localName);
+            EmitSupport.assign(b, field, "msg", field.localName);
         }
     }
 
@@ -579,93 +586,158 @@ final class FieldReadEmitter {
         b.endControlFlow();
     }
 
+    private static CodeBlock collectionEnsure(String container, FieldModel field) {
+        TypeName raw = rawTypeName(javaType(field));
+        ClassName impl = implType(field);
+        if (field.collectionKind == CollectionKind.LIST && LIST.equals(raw) && !field.array) {
+            PrimitiveListSpec spec = PrimitiveListSpec.of(field);
+            if (spec != null) {
+                return CodeBlock.of("$T.$L($L)", PROTO_LISTS, primitiveEnsureMethod(spec), container);
+            }
+            if (ARRAY_LIST.equals(impl)) {
+                return CodeBlock.of("$T.ensureArrayList($L)", PROTO_LISTS, container);
+            }
+        }
+        if (field.collectionKind == CollectionKind.SET && SET.equals(raw) && LINKED_HASH_SET.equals(impl)) {
+            return CodeBlock.of("$T.ensureLinkedHashSet($L)", PROTO_LISTS, container);
+        }
+        CodeBlock ctor = implConstructorRef(field);
+        return switch (field.collectionKind) {
+            case SET -> CodeBlock.of("$T.ensureMutableSet($L, $L)", PROTO_LISTS, container, ctor);
+            case COLLECTION -> CodeBlock.of("$T.ensureMutableCollection($L, $L)", PROTO_LISTS, container, ctor);
+            case LIST -> PrimitiveListSpec.of(field) != null && !field.array
+                ? CodeBlock.of("$T.ensureMutablePrimitiveList($L, $L)", PROTO_LISTS, container, ctor)
+                : CodeBlock.of("$T.ensureMutableList($L, $L)", PROTO_LISTS, container, ctor);
+            case NONE -> throw new IllegalStateException("unexpected non-collection field " + field.name);
+        };
+    }
+
+    private static CodeBlock mapEnsure(String container, FieldModel field) {
+        if (MAP.equals(rawTypeName(javaType(field))) && LINKED_HASH_MAP.equals(implType(field))) {
+            return CodeBlock.of("$T.ensureLinkedHashMap($L)", PROTO_LISTS, container);
+        }
+        return CodeBlock.of("$T.ensureMutableMap($L, $L)", PROTO_LISTS, container, implConstructorRef(field));
+    }
+
+    private static boolean usesMonomorphicEnsure(FieldModel field) {
+        TypeName raw = rawTypeName(javaType(field));
+        ClassName impl = implType(field);
+        if (field.kind == FieldKind.MAP) {
+            return MAP.equals(raw) && LINKED_HASH_MAP.equals(impl);
+        }
+        if (field.collectionKind == CollectionKind.LIST && LIST.equals(raw) && !field.array) {
+            return PrimitiveListSpec.of(field) != null || ARRAY_LIST.equals(impl);
+        }
+        return field.collectionKind == CollectionKind.SET && SET.equals(raw) && LINKED_HASH_SET.equals(impl);
+    }
+
+    private static String primitiveEnsureMethod(PrimitiveListSpec spec) {
+        return switch (spec) {
+            case INT -> "ensureIntList";
+            case LONG -> "ensureLongList";
+            case FLOAT -> "ensureFloatList";
+            case DOUBLE -> "ensureDoubleList";
+            case BOOLEAN -> "ensureBooleanList";
+        };
+    }
+
+    private static CodeBlock primitiveAdd(FieldModel field, String list, CodeBlock value) {
+        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
+        if (spec == null) {
+            return null;
+        }
+        return CodeBlock.of("$T.$L($L, $L)", PROTO_LISTS, spec.add(), list, value);
+    }
+
     private static void store(CodeBlock.Builder b, FieldModel field, ReadMode mode, CodeBlock expr) {
         if (mode.usesLocals()) {
             b.addStatement("$L = $L", mode.localRef(field), expr);
         } else {
-            assign(b, field, "msg", expr);
+            EmitSupport.assign(b, field, "msg", expr);
         }
     }
 
-    static void assign(CodeBlock.Builder b, FieldModel field, String target, Object expr) {
-        if (field.accessKind == AccessKind.FIELD) {
-            b.addStatement("$L = $L", field.accessOn(target), expr);
-        } else {
-            b.addStatement("$L.$L($L)", target, field.setterName, expr);
-        }
+    private static String unknownBuilderRef(ReadMode mode) {
+        return mode == ReadMode.LOCALS_SPLIT ? "_s._ub" : "_ub";
     }
 
-    private static void unknownDefault(CodeBlock.Builder b, MessageModel model, ReadMode mode) {
-        if (model.unknown != null) {
-            if (mode.usesLazyUnknown()) {
-                String ub = mode.unknownBuilderRef();
+    private static String existingUnknownRef(ReadMode mode) {
+        return mode == ReadMode.LOCALS_SPLIT ? "_s._existingUnknown" : "_existingUnknown";
+    }
+
+    private static void unknownDefault(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode) {
+        if (plan.model().unknown != null) {
+            if (plan.usesLazyUnknown()) {
+                String ub = unknownBuilderRef(mode);
                 b.beginControlFlow("default ->");
                 b.beginControlFlow("if ($L == null)", ub);
-                b.addStatement("$L = $T.newBuilder($L)", ub, UNKNOWN_FIELDS, mode.existingUnknownRef());
+                b.addStatement("$L = $T.newBuilder($L)", ub, UNKNOWN_FIELDS, existingUnknownRef(mode));
                 b.endControlFlow();
                 b.addStatement("$L.merge(reader)", ub);
                 b.endControlFlow();
             } else {
-                b.addStatement("default -> $L.merge(reader)", mode.unknownBuilderRef());
+                b.addStatement("default -> $L.merge(reader)", unknownBuilderRef(mode));
             }
         } else {
             b.addStatement("default -> reader.skipField()");
         }
     }
 
-    private static void mergeUnknownVarint(CodeBlock.Builder b, MessageModel model, ReadMode mode, String tag) {
-        if (model.unknown == null) {
+    private static void mergeUnknownVarint(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String tag) {
+        if (plan.model().unknown == null) {
             return;
         }
-        String ub = mode.unknownBuilderRef();
-        if (mode.usesLazyUnknown()) {
-            b.addStatement("$L = _mergeUnknownVarint($L, $L, $L, _n)", ub, ub, mode.existingUnknownRef(), tag);
+        String ub = unknownBuilderRef(mode);
+        if (plan.usesLazyUnknown()) {
+            b.addStatement("$L = _mergeUnknownVarint($L, $L, $L, _n)", ub, ub, existingUnknownRef(mode), tag);
         } else {
             b.addStatement("$L.mergeVarint($L, _n)", ub, tag);
         }
     }
 
-    private static void removeUnknownField(CodeBlock.Builder b, MessageModel model, ReadMode mode, int fieldNumber) {
-        if (model.unknown == null) {
+    private static void removeUnknownField(
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, int fieldNumber) {
+        if (plan.model().unknown == null) {
             return;
         }
-        String ub = mode.unknownBuilderRef();
-        if (mode.usesLazyUnknown()) {
-            b.addStatement("$L = _removeUnknownField($L, $L, $L)", ub, ub, mode.existingUnknownRef(), fieldNumber);
+        String ub = unknownBuilderRef(mode);
+        if (plan.usesLazyUnknown()) {
+            b.addStatement("$L = _removeUnknownField($L, $L, $L)", ub, ub, existingUnknownRef(mode), fieldNumber);
         } else {
             b.addStatement("$L.removeField($L)", ub, fieldNumber);
         }
     }
 
     private static void removeAllOneofUnknowns(
-        CodeBlock.Builder b, MessageModel model, ReadMode mode, List<Integer> enumCaseNumbers) {
-        if (model.unknown == null || enumCaseNumbers.isEmpty()) {
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, List<Integer> enumCaseNumbers) {
+        if (plan.model().unknown == null || enumCaseNumbers.isEmpty()) {
             return;
         }
         if (enumCaseNumbers.size() == 1) {
-            removeUnknownField(b, model, mode, enumCaseNumbers.getFirst());
+            removeUnknownField(b, plan, mode, enumCaseNumbers.getFirst());
             return;
         }
-        removeUnknownFieldsConst(b, mode, oneofEnumConstName(enumCaseNumbers.getFirst()));
+        removeUnknownFieldsConst(b, plan, mode, oneofEnumConstName(enumCaseNumbers.getFirst()));
     }
 
     private static void removeOtherOneofUnknowns(
-        CodeBlock.Builder b, MessageModel model, ReadMode mode, List<Integer> enumCaseNumbers, int excluded) {
-        if (model.unknown == null || enumCaseNumbers.size() <= 1) {
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, List<Integer> enumCaseNumbers, int excluded) {
+        if (plan.model().unknown == null || enumCaseNumbers.size() <= 1) {
             return;
         }
         if (enumCaseNumbers.size() == 2) {
             int other = enumCaseNumbers.getFirst() == excluded ? enumCaseNumbers.get(1) : enumCaseNumbers.getFirst();
-            removeUnknownField(b, model, mode, other);
+            removeUnknownField(b, plan, mode, other);
             return;
         }
-        removeUnknownFieldsConst(b, mode, oneofEnumExcludedConstName(enumCaseNumbers.getFirst(), excluded));
+        removeUnknownFieldsConst(b, plan, mode, oneofEnumExcludedConstName(enumCaseNumbers.getFirst(), excluded));
     }
 
-    private static void removeUnknownFieldsConst(CodeBlock.Builder b, ReadMode mode, String constName) {
-        String ub = mode.unknownBuilderRef();
-        if (mode.usesLazyUnknown()) {
-            b.addStatement("$L = _removeUnknownFields($L, $L, $L)", ub, ub, mode.existingUnknownRef(), constName);
+    private static void removeUnknownFieldsConst(
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String constName) {
+        String ub = unknownBuilderRef(mode);
+        if (plan.usesLazyUnknown()) {
+            b.addStatement("$L = _removeUnknownFields($L, $L, $L)", ub, ub, existingUnknownRef(mode), constName);
         } else {
             b.addStatement("$L.removeFields($L)", ub, constName);
         }

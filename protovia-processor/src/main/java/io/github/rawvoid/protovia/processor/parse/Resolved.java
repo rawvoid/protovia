@@ -37,7 +37,7 @@ final class Resolved {
     boolean byteBuffer;
     EnumModel enumModel;
     TypeElement messageType;
-    CodecRef codec;
+    CodecRef protoCodec;
     CodecRef jsonCodec;
     WellKnownType wellKnownType;
 }

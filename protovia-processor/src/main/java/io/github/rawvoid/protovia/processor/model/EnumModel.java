@@ -28,7 +28,7 @@ import java.util.List;
  *
  * @author Rawvoid
  */
-@Builder(toBuilder = true)
+@Builder
 @AllArgsConstructor
 public final class EnumModel {
 

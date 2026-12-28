@@ -35,7 +35,7 @@ import java.util.Map;
 
 /**
  * Validates {@code @ProtoMessage} / {@code @ProtoEnum} types and builds the models
- * consumed by {@link io.github.rawvoid.protovia.processor.gen.CodecGenerator}.
+ * consumed by {@link io.github.rawvoid.protovia.processor.gen.wire.WireCodecGenerator}.
  *
  * @author Rawvoid
  */
@@ -174,7 +174,7 @@ public final class SchemaParser {
             return scope.toModel(
                 protoPackage,
                 protoMessageName,
-                Names.codecSimpleName(env.elements, type),
+                Names.protoCodecSimpleName(env.elements, type),
                 Names.jsonCodecSimpleName(env.elements, type),
                 record,
                 instantiation);

@@ -175,14 +175,7 @@ final class AdapterResolver {
     }
 
     AnnotationMirror findAnnotation(Element origin, String annotationName) {
-        for (AnnotationMirror mirror : origin.getAnnotationMirrors()) {
-            Element annotation = mirror.getAnnotationType().asElement();
-            if (annotation instanceof TypeElement type
-                && type.getQualifiedName().contentEquals(annotationName)) {
-                return mirror;
-            }
-        }
-        return null;
+        return ModelElements.findAnnotation(origin, annotationName);
     }
 
     ResolvedAdapter validateAdapter(TypeElement adapter, Element... origins) {
@@ -271,30 +264,11 @@ final class AdapterResolver {
         List<ResolvedAdapter> list = new ArrayList<>();
         PackageElement pkg = env.elements.getPackageOf(messageType);
         addAdapters(list, adaptersFrom(pkg), pkg);
-        for (TypeElement ancestor : classAncestorsFarToNear(messageType)) {
+        for (TypeElement ancestor : ModelElements.classAncestorsFarToNear(env.types, messageType)) {
             addAdapters(list, adaptersFrom(ancestor), ancestor);
         }
         addAdapters(list, adaptersFrom(messageType), messageType);
         return list;
-    }
-
-    private List<TypeElement> classAncestorsFarToNear(TypeElement leaf) {
-        List<TypeElement> nearToFar = new ArrayList<>();
-        TypeMirror superType = leaf.getSuperclass();
-        while (superType.getKind() != TypeKind.NONE) {
-            TypeElement el = env.asTypeElement(superType);
-            if (el == null) {
-                break;
-            }
-            String qn = el.getQualifiedName().toString();
-            if (qn.equals("java.lang.Object") || qn.equals("java.lang.Record") || qn.equals("java.lang.Enum")) {
-                break;
-            }
-            nearToFar.add(el);
-            superType = el.getSuperclass();
-        }
-        Collections.reverse(nearToFar);
-        return nearToFar;
     }
 
     private void addAdapters(List<ResolvedAdapter> discovery, List<TypeElement> adapters, Element origin) {

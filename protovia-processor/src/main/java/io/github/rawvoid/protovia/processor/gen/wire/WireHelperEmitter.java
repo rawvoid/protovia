@@ -14,12 +14,19 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.processor.gen;
+package io.github.rawvoid.protovia.processor.gen.wire;
 
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
-import io.github.rawvoid.protovia.processor.model.*;
+import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.ListRandomAccessStrategy;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
+import io.github.rawvoid.protovia.processor.model.EnumModel;
+import io.github.rawvoid.protovia.processor.model.FieldKind;
+import io.github.rawvoid.protovia.processor.model.FieldModel;
+import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import javax.lang.model.element.Modifier;
@@ -28,36 +35,56 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.*;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.*;
-import static io.github.rawvoid.protovia.processor.gen.WireTypes.packedFixedWidth;
-import static io.github.rawvoid.protovia.processor.gen.WireTypes.unpackedWire;
-import static io.github.rawvoid.protovia.processor.model.Names.*;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.INT_ARRAY;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.boxedType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireLocalType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.*;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_WRITER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.SIZE_CACHE;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_BUILDER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_SPI;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.protoCodecInstance;
+import static io.github.rawvoid.protovia.processor.model.Names.enumFrom;
+import static io.github.rawvoid.protovia.processor.model.Names.enumNumberOf;
+import static io.github.rawvoid.protovia.processor.model.Names.mapEntryRead;
+import static io.github.rawvoid.protovia.processor.model.Names.mapEntrySizeOf;
+import static io.github.rawvoid.protovia.processor.model.Names.mapEntryWrite;
+import static io.github.rawvoid.protovia.processor.model.Names.packedSizeOf;
+import static io.github.rawvoid.protovia.processor.model.Names.unpackedListSize;
+import static io.github.rawvoid.protovia.processor.model.Names.unpackedListWrite;
 
 /**
- * Builds enum / packed-size / map-entry helper methods for a codec.
+ * Emits private helper methods (enum conversion, packed sizing, list fallbacks, map entry
+ * read/write/size, and unknown-field helpers) for a generated {@code XxxProtoCodec}.
  *
  * @author Rawvoid
  */
-final class HelperEmitter {
+final class WireHelperEmitter {
 
-    private HelperEmitter() {
+    private WireHelperEmitter() {
     }
 
-    static List<MethodSpec> helpers(MessageModel model, TypeName msgType) {
+    static List<MethodSpec> helpers(WireMessagePlan plan) {
         List<MethodSpec> methods = new ArrayList<>();
-        collectEnumHelpers(model, methods);
-        collectPackedSizeHelpers(model, methods);
-        collectUnpackedListHelpers(model, methods);
-        collectMapHelpers(model, methods);
-        collectUnknownExclusionHelpers(model, msgType, methods);
-        collectLazyUnknownHelpers(model, methods);
+        collectEnumHelpers(plan, methods);
+        collectPackedSizeHelpers(plan, methods);
+        collectUnpackedListHelpers(plan, methods);
+        collectMapHelpers(plan, methods);
+        collectUnknownExclusionHelpers(plan, methods);
+        collectLazyUnknownHelpers(plan, methods);
         return methods;
     }
 
-    private static void collectEnumHelpers(MessageModel model, List<MethodSpec> methods) {
+    private static void collectEnumHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
         Set<String> seen = new LinkedHashSet<>();
-        for (FieldModel field : model.fields) {
+        for (FieldModel field : plan.model().fields) {
             collectEnums(field, seen, methods);
         }
     }
@@ -89,31 +116,8 @@ final class HelperEmitter {
         if (!seen.add(key)) {
             return;
         }
-        methods.add(buildEnumNumberOf(model));
+        methods.add(EmitSupport.buildEnumNumberOf(model));
         methods.add(buildEnumFrom(model));
-    }
-
-    private static MethodSpec buildEnumNumberOf(EnumModel model) {
-        CodeBlock.Builder body = CodeBlock.builder();
-        body.add("return switch (value) {\n");
-        body.indent();
-        for (EnumModel.Constant c : model.constants) {
-            body.addStatement("case $L -> $L", c.name(), c.number());
-        }
-        if (model.unrecognized != null) {
-            body.addStatement("case $L -> throw $T.encodeError($S)",
-                model.unrecognized,
-                PROTO_EXCEPTION,
-                model.typeName + "." + model.unrecognized + " has no wire number");
-        }
-        body.unindent();
-        body.add("};\n");
-        return MethodSpec.methodBuilder(enumNumberOf(model))
-            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(TypeName.INT)
-            .addParameter(enumType(model), "value")
-            .addCode(body.build())
-            .build();
     }
 
     private static MethodSpec buildEnumFrom(EnumModel model) {
@@ -138,11 +142,12 @@ final class HelperEmitter {
             .build();
     }
 
-    private static void collectPackedSizeHelpers(MessageModel model, List<MethodSpec> methods) {
-        for (FieldModel field : model.fields) {
-            if (field.kind != FieldKind.REPEATED || !field.packed || !field.packable() || usesPackedWire(field)) {
+    private static void collectPackedSizeHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            if (!fp.writesPacked() || fp.usesPackedWire()) {
                 continue;
             }
+            FieldModel field = fp.field();
             CodeBlock.Builder body = CodeBlock.builder();
             int width = packedFixedWidth(field.element);
             if (width > 0) {
@@ -152,9 +157,9 @@ final class HelperEmitter {
                 String count = field.array ? "values.length" : "values.size()";
                 body.addStatement("return $L * $L", count, width);
             } else {
-                body.addStatement("int packed = 0");
+                body.addStatement("int _packed = 0");
                 packedElements(body, field, false);
-                body.addStatement("return packed");
+                body.addStatement("return _packed");
             }
             methods.add(MethodSpec.methodBuilder(packedSizeOf(field))
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -165,34 +170,32 @@ final class HelperEmitter {
         }
     }
 
-    private static void collectUnpackedListHelpers(MessageModel model, List<MethodSpec> methods) {
-        for (FieldModel field : model.fields) {
-            if (!needsRandomAccessDispatch(field)) {
+    private static void collectUnpackedListHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            if (fp.listRandomAccessStrategy() != ListRandomAccessStrategy.DISPATCH_WITH_FALLBACK) {
                 continue;
             }
-            boolean needsCache = listSizeFallbackNeedsCache(field);
+            FieldModel field = fp.field();
             CodeBlock.Builder sizeBody = CodeBlock.builder();
-            sizeBody.addStatement("int size = 0");
-            sizeBody.beginControlFlow("for ($T item : values)", javaType(field.element));
+            sizeBody.addStatement("int _size = 0");
+            sizeBody.beginControlFlow("for ($T _item : values)", javaType(field.element));
             emitUnpackedElementSize(sizeBody, field);
             sizeBody.endControlFlow();
-            sizeBody.addStatement("return size");
-            MethodSpec.Builder sizeMethod = MethodSpec.methodBuilder(unpackedListSizeHelper(field))
+            sizeBody.addStatement("return _size");
+            MethodSpec.Builder sizeMethod = MethodSpec.methodBuilder(unpackedListSize(field))
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                 .returns(TypeName.INT)
                 .addParameter(javaType(field), "values");
-            if (needsCache) {
+            if (fp.listFallbackNeedsCache()) {
                 sizeMethod.addParameter(SIZE_CACHE, "cache");
             }
             methods.add(sizeMethod.addCode(sizeBody.build()).build());
 
-            String tag = Names.tagConstant(field.number);
-            int tagValue = WireType.tag(field.number, unpackedWire(field));
             CodeBlock.Builder writeBody = CodeBlock.builder();
-            writeBody.beginControlFlow("for ($T item : values)", javaType(field.element));
-            emitUnpackedElementWrite(writeBody, field, tagValue, tag);
+            writeBody.beginControlFlow("for ($T _item : values)", javaType(field.element));
+            emitUnpackedElementWrite(writeBody, fp);
             writeBody.endControlFlow();
-            methods.add(MethodSpec.methodBuilder(unpackedListWriteHelper(field))
+            methods.add(MethodSpec.methodBuilder(unpackedListWrite(field))
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                 .returns(TypeName.VOID)
                 .addParameter(PROTO_WRITER, "writer")
@@ -202,16 +205,16 @@ final class HelperEmitter {
         }
     }
 
-    private static void collectMapHelpers(MessageModel model, List<MethodSpec> methods) {
-        boolean captureUnknown = model.unknown != null;
-        boolean lazyUnknown = usesLazyUnknown(model);
-        for (FieldModel field : model.fields) {
-            if (field.kind != FieldKind.MAP) {
+    private static void collectMapHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
+        boolean captureUnknown = plan.model().unknown != null;
+        boolean lazyUnknown = plan.usesLazyUnknown();
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            if (fp.field().kind != FieldKind.MAP) {
                 continue;
             }
-            methods.add(mapEntrySize(field));
-            methods.add(mapEntryWriteMethod(field));
-            methods.add(mapEntryReadMethod(field, captureUnknown, lazyUnknown));
+            methods.add(mapEntrySize(fp.field()));
+            methods.add(mapEntryWriteMethod(fp));
+            methods.add(mapEntryReadMethod(fp, captureUnknown, lazyUnknown));
         }
     }
 
@@ -222,12 +225,12 @@ final class HelperEmitter {
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int entrySlot = cache.reserve()");
-        body.addStatement("int entrySize = 0");
-        mapEntrySizeAdd(body, field.mapKey, "k", 1, "entrySize", preAdaptedKey);
-        mapEntrySizeAdd(body, field.mapValue, "v", 2, "entrySize", false);
-        body.addStatement("cache.set(entrySlot, entrySize)");
-        body.addStatement("return entrySize");
+        body.addStatement("int _entrySlot = cache.reserve()");
+        body.addStatement("int _entrySize = 0");
+        mapEntrySizeAdd(body, field.mapKey, "k", 1, "_entrySize", preAdaptedKey);
+        mapEntrySizeAdd(body, field.mapValue, "v", 2, "_entrySize", false);
+        body.addStatement("cache.set(_entrySlot, _entrySize)");
+        body.addStatement("return _entrySize");
         return MethodSpec.methodBuilder(mapEntrySizeOf(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
@@ -238,19 +241,20 @@ final class HelperEmitter {
             .build();
     }
 
-    private static MethodSpec mapEntryWriteMethod(FieldModel field) {
+    private static MethodSpec mapEntryWriteMethod(WireFieldPlan fp) {
+        FieldModel field = fp.field();
         boolean preAdaptedKey = isDeterministicAdaptedKey(field);
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int entrySize = $T.takeSizeOrNegative(writer)", WIRE_SPI);
-        body.beginControlFlow("if (entrySize < 0)");
-        body.addStatement("entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
+        body.addStatement("int _entrySize = $T.takeSizeOrNegative(writer)", WIRE_SPI);
+        body.beginControlFlow("if (_entrySize < 0)");
+        body.addStatement("_entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
         body.endControlFlow();
-        writeTag(body, WireType.tag(field.number, WireType.LEN), Names.tagConstant(field.number));
-        body.addStatement("writer.writeUInt32NoTag(entrySize)");
+        writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+        body.addStatement("writer.writeUInt32NoTag(_entrySize)");
         mapEntryPartWrite(body, field.mapKey, "k", 1, preAdaptedKey);
         mapEntryPartWrite(body, field.mapValue, "v", 2, false);
         return MethodSpec.methodBuilder(mapEntryWrite(field))
@@ -263,7 +267,8 @@ final class HelperEmitter {
             .build();
     }
 
-    private static MethodSpec mapEntryReadMethod(FieldModel field, boolean captureUnknown, boolean lazyUnknown) {
+    private static MethodSpec mapEntryReadMethod(WireFieldPlan fp, boolean captureUnknown, boolean lazyUnknown) {
+        FieldModel field = fp.field();
         FieldModel key = field.mapKey;
         FieldModel value = field.mapValue;
         boolean keyAdapted = key.adapterType != null;
@@ -272,8 +277,8 @@ final class HelperEmitter {
         boolean valueLazy = isLazyMapValue(value);
         boolean captureEnumUnknown = valueEnum && captureUnknown;
         boolean lazyCapture = captureEnumUnknown && lazyUnknown;
-        String kLoop = keyAdapted ? "kWire" : "k";
-        String vLoop = valueAdapted ? "vWire" : "v";
+        String kLoop = keyAdapted ? "_kWire" : "_k";
+        String vLoop = valueAdapted ? "_vWire" : "_v";
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("$T $L = $L", wireLocalType(key), kLoop, mapMissingDefault(key));
         if (valueLazy) {
@@ -288,7 +293,7 @@ final class HelperEmitter {
             body.addStatement("byte[] _entryBytes = reader.readBytes()");
             body.addStatement("reader = reader.subReader(_entryBytes)");
         } else {
-            body.addStatement("int oldLimit = reader.pushLengthDelimited()");
+            body.addStatement("int _oldLimit = reader.pushLengthDelimited()");
         }
         int kTag = WireType.tag(1, unpackedWire(key));
         int vTag = WireType.tag(2, unpackedWire(value));
@@ -299,9 +304,9 @@ final class HelperEmitter {
         mapPartAssign(body, value, vLoop, true);
         body.endControlFlow();
         body.beginControlFlow("if (reader.remaining() > 0)");
-        body.addStatement("int tag");
-        body.beginControlFlow("while ((tag = reader.readTag()) != 0)");
-        body.beginControlFlow("switch (tag)");
+        body.addStatement("int _tag");
+        body.beginControlFlow("while ((_tag = reader.readTag()) != 0)");
+        body.beginControlFlow("switch (_tag)");
         body.beginControlFlow("case $L ->", kTag);
         mapPartAssign(body, key, kLoop, false);
         body.endControlFlow();
@@ -313,12 +318,12 @@ final class HelperEmitter {
         body.endControlFlow();
         body.endControlFlow();
         if (value.kind == FieldKind.MESSAGE) {
-            body.beginControlFlow("if (v == null)");
-            body.addStatement("v = $L.readFrom(reader)", codecInstance(value));
+            body.beginControlFlow("if (_v == null)");
+            body.addStatement("_v = $L.readFrom(reader)", protoCodecInstance(value));
             body.endControlFlow();
         }
         if (!captureEnumUnknown) {
-            body.addStatement("reader.popLimit(oldLimit)");
+            body.addStatement("reader.popLimit(_oldLimit)");
         }
         if (valueEnum) {
             body.beginControlFlow("if (_unknownEnum)");
@@ -326,12 +331,10 @@ final class HelperEmitter {
                 body.beginControlFlow("if (_ub == null)");
                 body.addStatement("_ub = $T.newBuilder(_existingUnknown)", UNKNOWN_FIELDS);
                 body.endControlFlow();
-                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)",
-                    Names.tagConstant(field.number));
+                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)", fp.unpackedTagConst());
                 body.addStatement("return _ub");
             } else if (captureEnumUnknown) {
-                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)",
-                    Names.tagConstant(field.number));
+                body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)", fp.unpackedTagConst());
                 body.addStatement("return");
             } else {
                 body.addStatement("return");
@@ -339,7 +342,7 @@ final class HelperEmitter {
             body.endControlFlow();
         }
         if (keyAdapted) {
-            body.addStatement("$T k = $L", boxedType(key), fromWire(key, CodeBlock.of("kWire")));
+            body.addStatement("$T _k = $L", boxedType(key), fromWire(key, CodeBlock.of("_kWire")));
         }
         if (valueLazy && value.kind != FieldKind.MESSAGE) {
             body.beginControlFlow("if ($L == null)", vLoop);
@@ -347,12 +350,12 @@ final class HelperEmitter {
             body.endControlFlow();
         }
         if (valueAdapted && keyAdapted) {
-            body.addStatement("$T v = $L", boxedType(value), fromWire(value, CodeBlock.of("vWire")));
-            body.addStatement("target.put(k, v)");
+            body.addStatement("$T _v = $L", boxedType(value), fromWire(value, CodeBlock.of("_vWire")));
+            body.addStatement("target.put(_k, _v)");
         } else if (valueAdapted) {
-            body.addStatement("target.put(k, $L)", fromWire(value, CodeBlock.of("vWire")));
+            body.addStatement("target.put(_k, $L)", fromWire(value, CodeBlock.of("_vWire")));
         } else {
-            body.addStatement("target.put(k, v)");
+            body.addStatement("target.put(_k, _v)");
         }
         if (lazyCapture) {
             body.addStatement("return _ub");
@@ -371,17 +374,160 @@ final class HelperEmitter {
         return method.addCode(body.build()).build();
     }
 
-    private static void collectUnknownExclusionHelpers(
-        MessageModel model, TypeName msgType, List<MethodSpec> methods) {
-        if (model.unknown == null || countUnknownEnumExclusions(model) == 0) {
+    private static TypeName mapEntryKeyParamType(FieldModel field) {
+        return isDeterministicAdaptedKey(field) ? wireBoxedType(field.mapKey) : boxedType(field.mapKey);
+    }
+
+    private static TypeName mapReadLocalType(FieldModel part) {
+        if (part.adapterType != null) {
+            return wireLocalType(part);
+        }
+        if (part.kind == FieldKind.SCALAR && !part.byteArray && !part.byteBuffer) {
+            return wireLocalType(part);
+        }
+        return boxedType(part);
+    }
+
+    private static boolean isLazyMapValue(FieldModel value) {
+        return value.kind == FieldKind.MESSAGE || value.protoType == ProtoType.BYTES;
+    }
+
+    private static CodeBlock mapDefaultSkip(FieldModel part, String var) {
+        if (part.byteArray) {
+            return CodeBlock.of("$L.length != 0", var);
+        }
+        if (part.byteBuffer) {
+            return CodeBlock.of("$L.remaining() != 0", var);
+        }
+        return switch (part.protoType) {
+            case BOOL -> CodeBlock.of("$L", var);
+            case STRING -> CodeBlock.of("!$L.isEmpty()", var);
+            case FLOAT -> CodeBlock.of("Float.floatToRawIntBits($L) != 0", var);
+            case DOUBLE -> CodeBlock.of("Double.doubleToRawLongBits($L) != 0L", var);
+            case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> CodeBlock.of("$L != 0L", var);
+            default -> CodeBlock.of("$L != 0", var);
+        };
+    }
+
+    private static CodeBlock wireDefaultPresent(ProtoType protoType, String w) {
+        return switch (protoType) {
+            case BOOL -> CodeBlock.of("$L", w);
+            case STRING -> CodeBlock.of("!$L.isEmpty()", w);
+            case BYTES -> CodeBlock.of("$L.length != 0", w);
+            case FLOAT -> CodeBlock.of("Float.floatToRawIntBits($L) != 0", w);
+            case DOUBLE -> CodeBlock.of("Double.doubleToRawLongBits($L) != 0L", w);
+            case INT64, UINT64, SINT64, FIXED64, SFIXED64 -> CodeBlock.of("$L != 0L", w);
+            default -> CodeBlock.of("$L != 0", w);
+        };
+    }
+
+    private static void mapEntrySizeAdd(
+        CodeBlock.Builder b, FieldModel part, String var, int number, String sizeVar, boolean preAdapted) {
+        String p = "_" + var;
+        if (part.kind == FieldKind.MESSAGE) {
+            if (cachesMessageSize(part)) {
+                b.addStatement("int $LSlot = cache.reserve()", p);
+                b.addStatement("int $LSize = $L", p, computeNestedSize(part, var));
+                b.addStatement("cache.set($LSlot, $LSize)", p, p);
+                b.addStatement("$L += $L", sizeVar, lengthDelimitedSizeCall(number, p + "Size"));
+            } else {
+                b.addStatement("$L += $L", sizeVar,
+                    lengthDelimitedSizeCall(number, computeNestedSize(part, var)));
+            }
             return;
         }
-        List<FieldModel> exclFields = unknownExclusionFields(model);
-        List<List<FieldModel>> chunks = chunkFields(exclFields);
+        if (part.kind == FieldKind.ENUM) {
+            b.addStatement("int $LN = $L($L)", p, enumNumberOf(part.enumModel), var);
+            b.beginControlFlow("if ($LN != 0)", p);
+            b.addStatement("$L += $L", sizeVar, enumSizeCall(number, CodeBlock.of("$LN", p)));
+            b.endControlFlow();
+            return;
+        }
+        String sizeValue = var;
+        if (preAdapted) {
+            b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, sizeValue));
+        } else if (part.adapterType != null) {
+            sizeValue = p + "Wire";
+            assignToWireForSize(b, part, var, sizeValue);
+            b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, sizeValue));
+        } else {
+            b.beginControlFlow("if ($L)", mapDefaultSkip(part, var));
+        }
+        b.addStatement("$L += $L", sizeVar, sizeCall(part, number, sizeValue));
+        b.endControlFlow();
+    }
+
+    private static void mapEntryPartWrite(
+        CodeBlock.Builder b, FieldModel part, String var, int number, boolean preAdapted) {
+        String p = "_" + var;
+        int tag = WireType.tag(number, unpackedWire(part));
+        if (part.kind == FieldKind.MESSAGE) {
+            writeLiteralTag(b, tag);
+            writeMessagePayload(b, part, var, p + "Size");
+            return;
+        }
+        if (part.kind == FieldKind.ENUM) {
+            b.addStatement("int $LN = $L($L)", p, enumNumberOf(part.enumModel), var);
+            b.beginControlFlow("if ($LN != 0)", p);
+            writeLiteralTag(b, tag);
+            b.addStatement("writer.writeInt32NoTag($LN)", p);
+            b.endControlFlow();
+            return;
+        }
+        String writeValue = var;
+        if (preAdapted) {
+            b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, writeValue));
+        } else if (part.adapterType != null) {
+            writeValue = p + "Wire";
+            assignToWireForWrite(b, part, var, writeValue);
+            b.beginControlFlow("if ($L)", wireDefaultPresent(part.protoType, writeValue));
+        } else {
+            b.beginControlFlow("if ($L)", mapDefaultSkip(part, var));
+        }
+        writeLiteralTag(b, tag);
+        b.addStatement("$L", writeNoTag("writer", part, writeValue));
+        b.endControlFlow();
+    }
+
+    private static void mapPartAssign(CodeBlock.Builder b, FieldModel part, String var, boolean freshMessage) {
+        if (part.kind == FieldKind.MESSAGE) {
+            if (freshMessage) {
+                emitReadMessageFreshAssign(b, part, var);
+            } else {
+                emitReadMessageMerge(b, part, boxedType(part), var, var);
+            }
+            return;
+        }
+        if (part.kind == FieldKind.ENUM) {
+            b.addStatement("int $LN = reader.readEnum()", var);
+            b.addStatement("$T $LE = $L($LN)", enumType(part.enumModel), var, enumFrom(part.enumModel), var);
+            if (part.enumModel.unrecognized != null) {
+                b.beginControlFlow("if ($LE != null && $LE != $L)",
+                    var, var, enumConstant(part.enumModel, part.enumModel.unrecognized));
+            } else {
+                b.beginControlFlow("if ($LE != null)", var);
+            }
+            b.addStatement("$L = $LE", var, var);
+            b.addStatement("_unknownEnum = false");
+            b.nextControlFlow("else");
+            b.addStatement("_unknownEnum = true");
+            b.endControlFlow();
+            return;
+        }
+        b.addStatement("$L = $L", var, readCall(part));
+    }
+
+    private static void collectUnknownExclusionHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
+        if (plan.model().unknown == null || plan.maxUnknownExclusions() == 0) {
+            return;
+        }
+        TypeName msgType = plan.msgType();
+        List<WireFieldPlan> exclFields = plan.unknownExclusionFields();
+        List<List<WireFieldPlan>> chunks = WireMessagePlan.chunkFieldPlans(exclFields);
         if (chunks.size() <= 1) {
             CodeBlock.Builder body = CodeBlock.builder();
             body.addStatement("int _exclN = 0");
-            emitUnknownExclusionChecks(body, exclFields, true);
+            emitUnknownExclusionChecks(body, exclFields);
             body.addStatement("return _exclN");
             methods.add(MethodSpec.methodBuilder("_collectExcludedEnums")
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -407,7 +553,7 @@ final class HelperEmitter {
             .build());
         for (int i = 0; i < chunks.size(); i++) {
             CodeBlock.Builder chunkBody = CodeBlock.builder();
-            emitUnknownExclusionChecks(chunkBody, chunks.get(i), true);
+            emitUnknownExclusionChecks(chunkBody, chunks.get(i));
             chunkBody.addStatement("return _exclN");
             methods.add(MethodSpec.methodBuilder("_collectExcludedEnums_" + i)
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -420,21 +566,22 @@ final class HelperEmitter {
         }
     }
 
-    private static void collectLazyUnknownHelpers(MessageModel model, List<MethodSpec> methods) {
-        if (!usesLazyUnknown(model)) {
+    private static void collectLazyUnknownHelpers(WireMessagePlan plan, List<MethodSpec> methods) {
+        if (!plan.usesLazyUnknown()) {
             return;
         }
         boolean needsMergeVarint = false;
         boolean needsRemoveField = false;
         boolean needsRemoveFields = false;
-        for (FieldModel field : model.fields) {
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            FieldModel field = fp.field();
             if (field.kind == FieldKind.ENUM) {
                 needsMergeVarint = true;
                 needsRemoveField = true;
             } else if (field.kind == FieldKind.REPEATED && field.element.kind == FieldKind.ENUM) {
                 needsMergeVarint = true;
             } else if (field.kind == FieldKind.ONEOF) {
-                int enumCount = oneofEnumNumbers(field).size();
+                int enumCount = fp.oneofEnumNumbers().size();
                 if (enumCount > 0) {
                     needsMergeVarint = true;
                 }

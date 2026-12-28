@@ -134,7 +134,7 @@ public enum WellKnownType {
         .collect(Collectors.toUnmodifiableMap(w -> w.javaType.getCanonicalName(), Function.identity()));
 
     private final Class<?> javaType;
-    private final CodecRef codec;
+    private final CodecRef protoCodec;
     private final CodecRef jsonCodec;
     private final String protoFullName;
     private final String importPath;
@@ -148,7 +148,7 @@ public enum WellKnownType {
         String protoFullName,
         String importPath) {
         this.javaType = javaType;
-        this.codec = new CodecRef(codecOwner.getName(), codecMember);
+        this.protoCodec = new CodecRef(codecOwner.getName(), codecMember);
         this.jsonCodec = new CodecRef(jsonCodecOwner, jsonCodecMember);
         this.protoFullName = protoFullName;
         this.importPath = importPath;
@@ -158,8 +158,8 @@ public enum WellKnownType {
         return javaType;
     }
 
-    public CodecRef codec() {
-        return codec;
+    public CodecRef protoCodec() {
+        return protoCodec;
     }
 
     public CodecRef jsonCodec() {

@@ -622,27 +622,27 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static int numberOf_com_a_Status(");
+            .contains("private static int _enumNumber_com_a_Status(");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static Status from_com_a_Status(");
+            .contains("private static Status _enumFrom_com_a_Status(");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static int numberOf_com_b_Status(");
+            .contains("private static int _enumNumber_com_b_Status(");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static com.b.Status from_com_b_Status(");
+            .contains("private static com.b.Status _enumFrom_com_b_Status(");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static int numberOf_com_a_0b_Status(");
+            .contains("private static int _enumNumber_com_a_0b_Status(");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static int numberOf_com_a_b_0Status(");
+            .contains("private static int _enumNumber_com_a_b_0Status(");
     }
 
     @Test

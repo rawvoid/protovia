@@ -93,19 +93,19 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("int vWire = LocalDateEpochDay.INSTANCE.toWire(v)");
+            .contains("int _vWire = LocalDateEpochDay.INSTANCE.toWire(v)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("if (vWire != 0)");
+            .contains("if (_vWire != 0)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("int vWire = 0");
+            .contains("int _vWire = 0");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("LocalDateEpochDay.INSTANCE.fromWire(vWire)");
+            .contains("LocalDateEpochDay.INSTANCE.fromWire(_vWire)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
@@ -118,7 +118,7 @@ class AdapterDiscoveryProcessorTest {
             .orElseThrow()
             .getCharContent(false)
             .toString();
-        if (source.indexOf("reader.popLimit(oldLimit)") >= source.lastIndexOf("fromWire(vWire)")) {
+        if (source.indexOf("reader.popLimit(_oldLimit)") >= source.lastIndexOf("fromWire(_vWire)")) {
             throw new AssertionError("fromWire must run after popLimit:\n" + source);
         }
     }
@@ -167,7 +167,7 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .doesNotContain("if (vWire != 0)");
+            .doesNotContain("if (_vWire != 0)");
         String source = compilation.generatedSourceFile("demo.HolderProtoCodec")
             .orElseThrow()
             .getCharContent(false)
@@ -175,22 +175,22 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("byte[] vWire = null;");
+            .contains("byte[] _vWire = null;");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .doesNotContain("byte[] vWire = new byte[0]");
+            .doesNotContain("byte[] _vWire = new byte[0]");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("if (vWire == null)");
+            .contains("if (_vWire == null)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("vWire = new byte[0];");
-        int popLimitIdx = source.indexOf("reader.popLimit(oldLimit)");
-        int lazyIdx = source.indexOf("if (vWire == null)", popLimitIdx);
-        int fromWireIdx = source.lastIndexOf("UuidBytes.INSTANCE.fromWire(vWire)");
+            .contains("_vWire = new byte[0];");
+        int popLimitIdx = source.indexOf("reader.popLimit(_oldLimit)");
+        int lazyIdx = source.indexOf("if (_vWire == null)", popLimitIdx);
+        int fromWireIdx = source.lastIndexOf("UuidBytes.INSTANCE.fromWire(_vWire)");
         if (!(popLimitIdx >= 0 && popLimitIdx < lazyIdx && lazyIdx < fromWireIdx)) {
             throw new AssertionError("expected popLimit < lazy init < fromWire:\n" + source);
         }
@@ -555,7 +555,7 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("String kWire = \"\"");
+            .contains("String _kWire = \"\"");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
@@ -563,16 +563,16 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("UuidString.INSTANCE.fromWire(kWire)");
+            .contains("UuidString.INSTANCE.fromWire(_kWire)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("LocalDateEpochDay.INSTANCE.fromWire(vWire)");
+            .contains("LocalDateEpochDay.INSTANCE.fromWire(_vWire)");
         String source = compilation.generatedSourceFile("demo.HolderProtoCodec")
             .orElseThrow()
             .getCharContent(false)
             .toString();
-        if (source.indexOf("reader.popLimit(oldLimit)") >= source.lastIndexOf("fromWire(kWire)")) {
+        if (source.indexOf("reader.popLimit(_oldLimit)") >= source.lastIndexOf("fromWire(_kWire)")) {
             throw new AssertionError("fromWire must run after popLimit:\n" + source);
         }
     }

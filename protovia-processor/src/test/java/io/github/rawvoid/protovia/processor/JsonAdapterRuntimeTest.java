@@ -372,12 +372,13 @@ class JsonAdapterRuntimeTest {
                 """));
 
         String genSrc = bundle.generatedSource("demo.AdaptedMapMsgJsonCodec");
-        assertTrue(genSrc.contains("_compareUtf8"), "expected _compareUtf8 helper:\n" + genSrc);
+        assertTrue(genSrc.contains("JsonSpi.UTF8_COMPARATOR"), "expected JsonSpi.UTF8_COMPARATOR:\n" + genSrc);
+        assertFalse(genSrc.contains("_compareUtf8"), "must not emit duplicate _compareUtf8:\n" + genSrc);
         assertFalse(genSrc.contains("ENUM_"), "expected no ENUM_ constants when Status is adapted:\n" + genSrc);
         assertFalse(genSrc.contains("_skipped"), "expected no _skipped tracking when Status is adapted:\n" + genSrc);
-        assertFalse(genSrc.contains("numberOf_"), "expected no numberOf_ helper:\n" + genSrc);
-        assertFalse(genSrc.contains("writeEnum_"), "expected no writeEnum_ helper:\n" + genSrc);
-        assertFalse(genSrc.contains("readEnum_"), "expected no readEnum_ helper:\n" + genSrc);
+        assertFalse(genSrc.contains("_enumNumber_"), "expected no _enumNumber_ helper:\n" + genSrc);
+        assertFalse(genSrc.contains("_writeEnum_"), "expected no _writeEnum_ helper:\n" + genSrc);
+        assertFalse(genSrc.contains("_readEnum_"), "expected no _readEnum_ helper:\n" + genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.AdaptedMapMsgJsonCodec");
         JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortingMapKeys(true).build());
@@ -506,9 +507,9 @@ class JsonAdapterRuntimeTest {
 
         String genSrc = bundle.generatedSource("demo.OneofAdaptedJsonCodec");
         assertFalse(genSrc.contains("ENUM_"), genSrc);
-        assertFalse(genSrc.contains("numberOf_"), genSrc);
-        assertFalse(genSrc.contains("writeEnum_"), genSrc);
-        assertFalse(genSrc.contains("readEnum_"), genSrc);
+        assertFalse(genSrc.contains("_enumNumber_"), genSrc);
+        assertFalse(genSrc.contains("_writeEnum_"), genSrc);
+        assertFalse(genSrc.contains("_readEnum_"), genSrc);
         assertFalse(genSrc.contains("MoneyJsonCodec"), genSrc);
         assertFalse(genSrc.contains("TimestampJsonCodec"), genSrc);
 
@@ -761,8 +762,13 @@ class JsonAdapterRuntimeTest {
 
         String asciiSrc = bundle.generatedSource("demo.AsciiCustomNamesJsonCodec");
         String unicodeSrc = bundle.generatedSource("demo.UnicodeCustomNamesJsonCodec");
-        assertFalse(asciiSrc.contains("_utf8"), "pure ASCII names must not emit _utf8:\n" + asciiSrc);
-        assertTrue(unicodeSrc.contains("_utf8"), "non-ASCII names must emit _utf8:\n" + unicodeSrc);
+        assertFalse(asciiSrc.contains("JsonSpi.utf8("), "pure ASCII names must not call JsonSpi.utf8:\n" + asciiSrc);
+        assertTrue(asciiSrc.contains("JsonSpi.ascii("), "pure ASCII names must call JsonSpi.ascii:\n" + asciiSrc);
+        assertFalse(asciiSrc.contains("private static byte[] _ascii"),
+            "must not emit _ascii boilerplate:\n" + asciiSrc);
+        assertTrue(unicodeSrc.contains("JsonSpi.utf8("), "non-ASCII names must call JsonSpi.utf8:\n" + unicodeSrc);
+        assertFalse(unicodeSrc.contains("private static byte[] _utf8"),
+            "must not emit _utf8 boilerplate:\n" + unicodeSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.UnicodeCustomNamesJsonCodec");
         JsonCodec<Object> presProtoCodec = codec.withOptions(
@@ -1268,9 +1274,9 @@ class JsonAdapterRuntimeTest {
 
         String oneofsGenSrc = bundle.generatedSource("demo.WideAdaptedOneofsJsonCodec");
         assertFalse(oneofsGenSrc.contains("ENUM_"), oneofsGenSrc);
-        assertFalse(oneofsGenSrc.contains("numberOf_"), oneofsGenSrc);
-        assertFalse(oneofsGenSrc.contains("writeEnum_"), oneofsGenSrc);
-        assertFalse(oneofsGenSrc.contains("readEnum_"), oneofsGenSrc);
+        assertFalse(oneofsGenSrc.contains("_enumNumber_"), oneofsGenSrc);
+        assertFalse(oneofsGenSrc.contains("_writeEnum_"), oneofsGenSrc);
+        assertFalse(oneofsGenSrc.contains("_readEnum_"), oneofsGenSrc);
 
         LocalDate d1 = LocalDate.of(2024, 1, 1);
         LocalDate d2 = LocalDate.of(2025, 5, 6);
@@ -1626,11 +1632,14 @@ class JsonAdapterRuntimeTest {
                 """));
 
         String keyOnlySrc = bundle.generatedSource("demo.KeyOnlyMapMsgJsonCodec");
-        assertTrue(keyOnlySrc.contains("_compareUtf8"), keyOnlySrc);
+        assertTrue(keyOnlySrc.contains("JsonSpi.UTF8_COMPARATOR"), keyOnlySrc);
+        assertFalse(keyOnlySrc.contains("_compareUtf8"), keyOnlySrc);
         assertTrue(keyOnlySrc.contains("_skipped"), keyOnlySrc);
         assertTrue(keyOnlySrc.contains("ENUM_"), keyOnlySrc);
 
         String valOnlySrc = bundle.generatedSource("demo.ValueOnlyMapMsgJsonCodec");
+        assertFalse(valOnlySrc.contains("JsonSpi.UTF8_COMPARATOR"),
+            "non-String map keys must not reference JsonSpi.UTF8_COMPARATOR:\n" + valOnlySrc);
         assertFalse(valOnlySrc.contains("_compareUtf8"),
             "non-String map keys must not emit _compareUtf8:\n" + valOnlySrc);
 

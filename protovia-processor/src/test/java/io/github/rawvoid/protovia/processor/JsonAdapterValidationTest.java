@@ -2470,7 +2470,7 @@ class JsonAdapterValidationTest {
                         .packageName("")
                         .protoPackage("")
                         .protoMessageName(type.getSimpleName().toString())
-                        .codecSimpleName(type.getSimpleName() + "ProtoCodec")
+                        .protoCodecSimpleName(type.getSimpleName() + "ProtoCodec")
                         .jsonCodecSimpleName(type.getSimpleName() + "JsonCodec")
                         .record(false)
                         .build();

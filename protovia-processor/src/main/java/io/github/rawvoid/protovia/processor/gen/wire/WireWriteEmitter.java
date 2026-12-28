@@ -14,43 +14,58 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.processor.gen;
+package io.github.rawvoid.protovia.processor.gen.wire;
 
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
-import io.github.rawvoid.protovia.processor.model.*;
-import io.github.rawvoid.protovia.wire.WireType;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
+import io.github.rawvoid.protovia.processor.model.FieldKind;
+import io.github.rawvoid.protovia.processor.model.FieldModel;
+import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 
 import javax.lang.model.element.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.*;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.*;
-import static io.github.rawvoid.protovia.processor.gen.WireTypes.*;
-import static io.github.rawvoid.protovia.processor.model.Names.*;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.*;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_WRITER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.RANDOM_ACCESS;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_SUPPORT;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_SPI;
+import static io.github.rawvoid.protovia.processor.model.Names.enumNumberOf;
+import static io.github.rawvoid.protovia.processor.model.Names.mapEntryWrite;
+import static io.github.rawvoid.protovia.processor.model.Names.packedSizeOf;
+import static io.github.rawvoid.protovia.processor.model.Names.unpackedListWrite;
 
 /**
- * Emits {@code writeTo} and related field-write logic.
+ * Emits {@code writeTo} and related field-write logic from a {@link WireMessagePlan}.
  *
  * @author Rawvoid
  */
-final class WriteEmitter {
+final class WireWriteEmitter {
 
-    private WriteEmitter() {
+    private WireWriteEmitter() {
     }
 
-    static List<MethodSpec> writeToMethods(MessageModel model, TypeName msgType) {
-        boolean outlinedUnknown = outlineUnknown(model);
-        if (!shouldSplit(model)) {
-            if (!outlinedUnknown) {
-                return List.of(writeTo(model, msgType, false));
+    static List<MethodSpec> writeToMethods(WireMessagePlan plan) {
+        MessageModel model = plan.model();
+        TypeName msgType = plan.msgType();
+        if (!plan.split()) {
+            if (!plan.outlineUnknown()) {
+                return List.of(writeTo(plan));
             }
-            return List.of(writeTo(model, msgType, true), writeUnknownMethod(model, msgType));
+            return List.of(writeTo(plan), writeUnknownMethod(plan));
         }
         List<MethodSpec> methods = new ArrayList<>();
-        List<List<FieldModel>> chunks = chunkFields(model.fields);
+        List<List<WireFieldPlan>> chunks = plan.fieldChunks();
         CodeBlock.Builder body = CodeBlock.builder();
         for (int i = 0; i < chunks.size(); i++) {
             body.addStatement("_writeTo_$L(writer, value)", i);
@@ -70,35 +85,35 @@ final class WriteEmitter {
             methods.add(writeToChunk(i, chunks.get(i), msgType));
         }
         if (model.unknown != null) {
-            methods.add(writeUnknownMethod(model, msgType));
+            methods.add(writeUnknownMethod(plan));
         }
         return methods;
     }
 
-    private static MethodSpec writeTo(MessageModel model, TypeName msgType, boolean outlinedUnknown) {
+    private static MethodSpec writeTo(WireMessagePlan plan) {
         CodeBlock.Builder body = CodeBlock.builder();
-        for (FieldModel field : model.fields) {
-            writeField(body, field);
+        for (WireFieldPlan fp : plan.fieldPlans()) {
+            writeField(body, fp);
         }
-        if (outlinedUnknown) {
+        if (plan.outlineUnknown()) {
             body.addStatement("_writeUnknown(writer, value)");
         } else {
-            emitUnknown(body, model, false);
+            emitUnknown(body, plan, false);
         }
         return MethodSpec.methodBuilder("writeTo")
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.VOID)
             .addParameter(PROTO_WRITER, "writer")
-            .addParameter(msgType, "value")
+            .addParameter(plan.msgType(), "value")
             .addCode(body.build())
             .build();
     }
 
-    private static MethodSpec writeToChunk(int index, List<FieldModel> fields, TypeName msgType) {
+    private static MethodSpec writeToChunk(int index, List<WireFieldPlan> fields, TypeName msgType) {
         CodeBlock.Builder body = CodeBlock.builder();
-        for (FieldModel field : fields) {
-            writeField(body, field);
+        for (WireFieldPlan fp : fields) {
+            writeField(body, fp);
         }
         return MethodSpec.methodBuilder("_writeTo_" + index)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -109,11 +124,12 @@ final class WriteEmitter {
             .build();
     }
 
-    private static MethodSpec writeUnknownMethod(MessageModel model, TypeName msgType) {
+    private static MethodSpec writeUnknownMethod(WireMessagePlan plan) {
+        MessageModel model = plan.model();
         CodeBlock.Builder body = CodeBlock.builder();
         String uLocal = model.unknown.localName();
         body.addStatement("$T $L = $L", UNKNOWN_FIELDS, uLocal, model.unknown.readExpr());
-        int maxExcluded = countUnknownEnumExclusions(model);
+        int maxExcluded = plan.maxUnknownExclusions();
         if (maxExcluded == 0) {
             body.beginControlFlow("if ($L != null)", uLocal);
             body.addStatement("$L.writeTo(writer)", uLocal);
@@ -129,15 +145,14 @@ final class WriteEmitter {
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(PROTO_WRITER, "writer")
-            .addParameter(msgType, "value")
+            .addParameter(plan.msgType(), "value")
             .addCode(body.build())
             .build();
     }
 
-    private static void writeField(CodeBlock.Builder b, FieldModel field) {
+    private static void writeField(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
         loadField(b, field);
-        String tag = Names.tagConstant(field.number);
-        int tagValue = WireType.tag(field.number, unpackedWire(field));
         switch (field.kind) {
             case SCALAR -> {
                 String valueExpr = field.javaOptional ? field.localName + ".get()" : field.localName;
@@ -145,40 +160,42 @@ final class WriteEmitter {
                     presentCondition(field, field.localName, field.optional, field.javaOptional));
                 if (field.adapterType != null) {
                     assignToWireForWrite(b, field, valueExpr, wireLocal(field));
-                    writeTag(b, tagValue, tag);
+                    writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                     b.addStatement("$L", writeNoTag("writer", field, wireLocal(field)));
                 } else {
-                    writeTag(b, tagValue, tag);
+                    writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                     b.addStatement("$L", writeNoTag("writer", field, valueExpr));
                 }
                 b.endControlFlow();
             }
-            case ENUM -> writeEnum(b, field, tagValue, tag);
-            case MESSAGE -> writeMessage(b, field, tagValue, tag);
-            case REPEATED -> writeRepeated(b, field, tagValue);
+            case ENUM -> writeEnum(b, fp);
+            case MESSAGE -> writeMessage(b, fp);
+            case REPEATED -> writeRepeated(b, fp);
             case MAP -> writeMap(b, field);
-            case ONEOF -> writeOneof(b, field);
+            case ONEOF -> writeOneof(b, fp);
         }
     }
 
-    private static void writeMessage(CodeBlock.Builder b, FieldModel field, int tagValue, String tag) {
+    private static void writeMessage(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
         String sz = "_sz_" + field.number;
         if (field.javaOptional) {
             String msgVar = "_msg_" + field.number;
             b.beginControlFlow("if ($L != null && $L.isPresent())", field.localName, field.localName);
             b.addStatement("$T $L = $L.get()", optionalValueType(field), msgVar, field.localName);
-            writeTag(b, tagValue, tag);
+            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
             writeMessagePayload(b, field, msgVar, sz);
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", field.localName);
-            writeTag(b, tagValue, tag);
+            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
             writeMessagePayload(b, field, field.localName, sz);
             b.endControlFlow();
         }
     }
 
-    private static void writeEnum(CodeBlock.Builder b, FieldModel field, int tagValue, String tag) {
+    private static void writeEnum(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
         String helper = enumNumberOf(field.enumModel);
         if (field.javaOptional) {
             String ev = "_ev_" + field.number;
@@ -186,11 +203,11 @@ final class WriteEmitter {
             b.addStatement("$T $L = $L.get()", enumType(field.enumModel), ev, field.localName);
             if (field.enumModel.unrecognized != null) {
                 b.beginControlFlow("if ($L != $L)", ev, enumConstant(field.enumModel, field.enumModel.unrecognized));
-                writeTag(b, tagValue, tag);
+                writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                 b.addStatement("writer.writeInt32NoTag($L($L))", helper, ev);
                 b.endControlFlow();
             } else {
-                writeTag(b, tagValue, tag);
+                writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                 b.addStatement("writer.writeInt32NoTag($L($L))", helper, ev);
             }
             b.endControlFlow();
@@ -198,7 +215,7 @@ final class WriteEmitter {
         }
         if (field.optional) {
             b.beginControlFlow("if ($L)", enumPresent(field, field.localName));
-            writeTag(b, tagValue, tag);
+            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
             b.addStatement("writer.writeInt32NoTag($L($L))", helper, field.localName);
             b.endControlFlow();
         } else {
@@ -206,19 +223,19 @@ final class WriteEmitter {
             b.beginControlFlow("if ($L)", enumPresent(field, field.localName));
             b.addStatement("int $L = $L($L)", numVar, helper, field.localName);
             b.beginControlFlow("if ($L != 0)", numVar);
-            writeTag(b, tagValue, tag);
+            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
             b.addStatement("writer.writeInt32NoTag($L)", numVar);
             b.endControlFlow();
             b.endControlFlow();
         }
     }
 
-    private static void writeRepeated(CodeBlock.Builder b, FieldModel field, int tagValue) {
+    private static void writeRepeated(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
         b.beginControlFlow("if ($L)", presentRepeated(field));
-        String tag = Names.tagConstant(field.number);
-        if (field.packed && field.packable()) {
-            boolean bulk = usesPackedWire(field);
-            if (cachesPackedSize(field)) {
+        if (fp.writesPacked()) {
+            boolean bulk = fp.usesPackedWire();
+            if (fp.cachesPackedSize()) {
                 String packed = "_packed_" + field.number;
                 CodeBlock fallback = bulk
                     ? packedWireSizeCall(field, field.localName)
@@ -227,10 +244,10 @@ final class WriteEmitter {
                 b.beginControlFlow("if ($L < 0)", packed);
                 b.addStatement("$L = $L", packed, fallback);
                 b.endControlFlow();
-                writeTag(b, WireType.tag(field.number, WireType.LEN), tag + "_PACKED");
+                writeTag(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst());
                 b.addStatement("writer.writeUInt32NoTag($L)", packed);
             } else {
-                writeTag(b, WireType.tag(field.number, WireType.LEN), tag + "_PACKED");
+                writeTag(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst());
                 b.addStatement("writer.writeUInt32NoTag($L)", packedFixedLengthExpr(field, field.localName));
             }
             if (bulk) {
@@ -238,50 +255,57 @@ final class WriteEmitter {
             } else {
                 packedElements(b, field, true);
             }
-        } else if (isKnownRandomAccessList(field)) {
-            b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
-            b.addStatement("$T item = $L.get(_i)", javaType(field.element), field.localName);
-            emitUnpackedElementWrite(b, field, tagValue, tag);
-            b.endControlFlow();
-        } else if (needsRandomAccessDispatch(field)) {
-            b.beginControlFlow("if ($L instanceof $T)", field.localName, RANDOM_ACCESS);
-            b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
-            b.addStatement("$T item = $L.get(_i)", javaType(field.element), field.localName);
-            emitUnpackedElementWrite(b, field, tagValue, tag);
-            b.endControlFlow();
-            b.nextControlFlow("else");
-            b.addStatement("$L(writer, $L)", unpackedListWriteHelper(field), field.localName);
-            b.endControlFlow();
         } else {
-            b.beginControlFlow("for ($T item : $L)", javaType(field.element), field.localName);
-            emitUnpackedElementWrite(b, field, tagValue, tag);
-            b.endControlFlow();
+            switch (fp.listRandomAccessStrategy()) {
+                case DIRECT_RANDOM_ACCESS -> {
+                    b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
+                    b.addStatement("$T _item = $L.get(_i)", javaType(field.element), field.localName);
+                    emitUnpackedElementWrite(b, fp);
+                    b.endControlFlow();
+                }
+                case DISPATCH_WITH_FALLBACK -> {
+                    b.beginControlFlow("if ($L instanceof $T)", field.localName, RANDOM_ACCESS);
+                    b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
+                    b.addStatement("$T _item = $L.get(_i)", javaType(field.element), field.localName);
+                    emitUnpackedElementWrite(b, fp);
+                    b.endControlFlow();
+                    b.nextControlFlow("else");
+                    b.addStatement("$L(writer, $L)", unpackedListWrite(field), field.localName);
+                    b.endControlFlow();
+                }
+                case DIRECT_SEQUENTIAL -> {
+                    b.beginControlFlow("for ($T _item : $L)", javaType(field.element), field.localName);
+                    emitUnpackedElementWrite(b, fp);
+                    b.endControlFlow();
+                }
+                case NONE -> throw new IllegalStateException("expected unpacked list strategy for " + field.name);
+            }
         }
         b.endControlFlow();
     }
 
-    private static void writeOneof(CodeBlock.Builder b, FieldModel field) {
-        oneofCases(b, field, WriteEmitter::oneofCaseWrite);
+    private static void writeOneof(CodeBlock.Builder b, WireFieldPlan fp) {
+        oneofCases(b, fp, WireWriteEmitter::oneofCaseWrite);
     }
 
-    private static void oneofCaseWrite(CodeBlock.Builder b, OneofCaseModel c) {
+    private static void oneofCaseWrite(CodeBlock.Builder b, WireOneofCasePlan cp) {
+        OneofCaseModel c = cp.oneofCase();
         String value = c.accessor == null ? "_c" : "_c." + c.accessor;
-        int tagValue = WireType.tag(c.number, oneofWire(c));
         if (c.empty()) {
-            writeTag(b, tagValue, c.tagConstant);
+            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
             b.addStatement("writer.writeRawByte(0)");
         } else if (c.selfMessage) {
-            writeTag(b, tagValue, c.tagConstant);
+            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
             writeMessagePayload(b, c.payload, "_c", "_sz_" + c.number);
         } else if (c.payload.kind == FieldKind.MESSAGE) {
             b.addStatement("$T _p = $L", javaType(c.payload), value);
             b.beginControlFlow("if (_p != null)");
-            writeTag(b, tagValue, c.tagConstant);
+            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
             writeMessagePayload(b, c.payload, "_p", "_sz_" + c.number);
             b.endControlFlow();
         } else if (c.payload.kind == FieldKind.ENUM) {
             b.beginControlFlow("if ($L)", enumPresent(c.payload, value));
-            writeTag(b, tagValue, c.tagConstant);
+            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
             b.addStatement("writer.writeInt32NoTag($L($L))", enumNumberOf(c.payload.enumModel), value);
             b.endControlFlow();
         } else {
@@ -289,10 +313,10 @@ final class WriteEmitter {
             if (c.payload.adapterType != null) {
                 String w = oneofWireLocal(c);
                 assignToWireForWrite(b, c.payload, scalarValue, w);
-                writeTag(b, tagValue, c.tagConstant);
+                writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
                 b.addStatement("$L", writeNoTag("writer", c.payload, w));
             } else {
-                writeTag(b, tagValue, c.tagConstant);
+                writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
                 b.addStatement("$L", writeNoTag("writer", c.payload, scalarValue));
             }
         }

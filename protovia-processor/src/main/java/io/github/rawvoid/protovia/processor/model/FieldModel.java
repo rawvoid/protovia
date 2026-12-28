@@ -67,7 +67,7 @@ public final class FieldModel {
     public final CollectionKind collectionKind = CollectionKind.NONE;
     @Builder.Default
     public final boolean implCopyConstructor = true;
-    public final CodecRef codec;
+    public final CodecRef protoCodec;
     public final CodecRef jsonCodec;
     public final WellKnownType wellKnownType;
     public final TypeElement adapterType;

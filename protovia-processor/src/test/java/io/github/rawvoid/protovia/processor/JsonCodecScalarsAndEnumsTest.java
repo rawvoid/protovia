@@ -44,6 +44,7 @@ import static io.github.rawvoid.protovia.processor.ProcessorTestSupport.localDat
 import static io.github.rawvoid.protovia.processor.ProcessorTestSupport.uuidAdapter;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -834,6 +835,12 @@ class JsonCodecScalarsAndEnumsTest {
         Object msg = compiled.newInstance("demo.Simple");
         JsonWriter writer = JsonWriter.of();
 
+        String generatedSource = compiled.generatedSource("demo.SimpleJsonCodec");
+        assertFalse(generatedSource.contains("Objects.requireNonNull"),
+            "generated JsonCodec must not emit redundant Objects.requireNonNull:\n" + generatedSource);
+
+        assertThrows(NullPointerException.class, () -> codec.toJson(null));
+        assertThrows(NullPointerException.class, () -> codec.fromJson(null));
         assertThrows(NullPointerException.class, () -> codec.writeTo(null, msg));
         assertThrows(NullPointerException.class, () -> codec.writeTo(writer, null));
         assertThrows(NullPointerException.class, () -> codec.readFrom(null));
@@ -877,6 +884,7 @@ class JsonCodecScalarsAndEnumsTest {
             }
         }
         return new CompiledClasses(
+            compilation,
             new MemoryClassLoader(JsonCodecScalarsAndEnumsTest.class.getClassLoader(), bytecode));
     }
 
@@ -897,10 +905,16 @@ class JsonCodecScalarsAndEnumsTest {
 
     private static final class CompiledClasses {
 
+        private final Compilation compilation;
         private final ClassLoader loader;
 
-        CompiledClasses(ClassLoader loader) {
+        CompiledClasses(Compilation compilation, ClassLoader loader) {
+            this.compilation = compilation;
             this.loader = loader;
+        }
+
+        String generatedSource(String fqcn) throws IOException {
+            return compilation.generatedSourceFile(fqcn).orElseThrow().getCharContent(false).toString();
         }
 
         Class<?> load(String fqcn) throws ReflectiveOperationException {

@@ -18,11 +18,12 @@ package io.github.rawvoid.protovia.processor;
 
 import io.github.rawvoid.protovia.annotation.ProtoEnum;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
-import io.github.rawvoid.protovia.processor.gen.CodecGenerator;
 import io.github.rawvoid.protovia.processor.gen.NativeMetadataWriter;
 import io.github.rawvoid.protovia.processor.gen.json.JsonBindingResolver;
 import io.github.rawvoid.protovia.processor.gen.json.JsonCodecGenerator;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan;
+import io.github.rawvoid.protovia.processor.gen.wire.WireCodecGenerator;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
@@ -69,7 +70,7 @@ public final class ProtoviaProcessor extends AbstractProcessor {
     public static final String JSON_OPTION = "protovia.json";
     private static final String JSON_CODEC_CLASS = "io.github.rawvoid.protovia.json.JsonCodec";
 
-    private final CodecGenerator generator = new CodecGenerator();
+    private final WireCodecGenerator wireGenerator = new WireCodecGenerator();
     private final JsonCodecGenerator jsonGenerator = new JsonCodecGenerator();
     private final Set<String> deferredMessages = new LinkedHashSet<>();
     private final Set<String> allAnnotatedMessages = new LinkedHashSet<>();
@@ -155,9 +156,10 @@ public final class ProtoviaProcessor extends AbstractProcessor {
         if (model == null) {
             return;
         }
-        String codecFqcn = Names.codecFqcn(processingEnv.getElementUtils(), type);
-        writeCodec(type, model, codecFqcn);
-        nativeMetadata.write(type, codecFqcn);
+        WireMessagePlan wirePlan = WireMessagePlan.of(model);
+        String protoCodecFqcn = Names.protoCodecFqcn(processingEnv.getElementUtils(), type);
+        writeSource(type, protoCodecFqcn, wireGenerator.generate(wirePlan));
+        nativeMetadata.writeProto(type, protoCodecFqcn);
         protoFiles.write(type, model.protoFullName(), ProtoPrinter.print(model));
         if (jsonEnabled) {
             JsonMessagePlan jsonPlan = JsonBindingResolver.resolve(
@@ -172,10 +174,6 @@ public final class ProtoviaProcessor extends AbstractProcessor {
                 nativeMetadata.writeJson(type, jsonCodecFqcn);
             }
         }
-    }
-
-    private void writeCodec(TypeElement type, MessageModel model, String fqcn) {
-        writeSource(type, fqcn, generator.generate(model));
     }
 
     private void writeSource(TypeElement type, String fqcn, String source) {

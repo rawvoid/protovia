@@ -33,7 +33,7 @@ import java.util.Map;
  */
 @ProtoMessage
 @ProtoUseAdapters({CountingStringValAdapter.class, CountingBytesValAdapter.class})
-public class Wave2AdaptedModel {
+public class CachedAdaptedModel {
 
     @ProtoField(number = 1)
     public CountingStringVal s;

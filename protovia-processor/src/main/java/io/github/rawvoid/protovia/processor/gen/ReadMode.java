@@ -20,29 +20,45 @@ import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 
 /**
- * Addressing mode for field-read code generation across POJO / immutable and split / unsplit paths.
+ * Format-agnostic addressing mode for field-read code generation across POJO / immutable and
+ * split / unsplit paths in both binary wire ({@code gen.wire}) and Proto3 JSON ({@code gen.json})
+ * codec generators.
  *
  * @author Rawvoid
  */
-enum ReadMode {
+public enum ReadMode {
     POJO,
     POJO_SPLIT,
     LOCALS,
     LOCALS_SPLIT;
 
-    boolean usesLocals() {
+    /**
+     * @return {@code true} for immutable / record / builder local-variable read paths
+     */
+    public boolean usesLocals() {
         return this == LOCALS || this == LOCALS_SPLIT;
     }
 
-    boolean usesColCache() {
+    /**
+     * @return {@code true} when POJO collection/map fields are cached in local {@code _col_<n>} variables
+     */
+    public boolean usesColCache() {
         return this == POJO;
     }
 
-    String localRef(FieldModel field) {
+    /**
+     * @param field target field
+     * @return local or {@code _s.<local>} reference for {@code field}
+     */
+    public String localRef(FieldModel field) {
         return this == LOCALS_SPLIT ? "_s." + field.localName : field.localName;
     }
 
-    String arrayBuilderRef(FieldModel field) {
+    /**
+     * @param field array field
+     * @return array-builder reference for {@code field} in this mode
+     */
+    public String arrayBuilderRef(FieldModel field) {
         String var = arrayBuilderVar(field);
         return switch (this) {
             case POJO, LOCALS -> var;
@@ -51,19 +67,11 @@ enum ReadMode {
         };
     }
 
-    String unknownBuilderRef() {
-        return this == LOCALS_SPLIT ? "_s._ub" : "_ub";
-    }
-
-    boolean usesLazyUnknown() {
-        return this != POJO_SPLIT;
-    }
-
-    String existingUnknownRef() {
-        return this == LOCALS_SPLIT ? "_s._existingUnknown" : "_existingUnknown";
-    }
-
-    String repeatedVar(FieldModel field) {
+    /**
+     * @param field repeated field
+     * @return mutable target variable expression for appending repeated elements
+     */
+    public String repeatedVar(FieldModel field) {
         if (field.array) {
             return arrayBuilderRef(field);
         }
@@ -75,7 +83,11 @@ enum ReadMode {
         };
     }
 
-    String mapVar(FieldModel field) {
+    /**
+     * @param field map field
+     * @return mutable target variable expression for inserting map entries
+     */
+    public String mapVar(FieldModel field) {
         return switch (this) {
             case POJO -> collectionCacheVar(field);
             case POJO_SPLIT -> field.accessKind == AccessKind.FIELD ? field.accessOn("msg") : field.localName;
@@ -84,11 +96,19 @@ enum ReadMode {
         };
     }
 
-    static String collectionCacheVar(FieldModel field) {
+    /**
+     * @param field collection or map field
+     * @return local cache variable name {@code _col_<n>}
+     */
+    public static String collectionCacheVar(FieldModel field) {
         return "_col_" + field.number;
     }
 
-    static String arrayBuilderVar(FieldModel field) {
+    /**
+     * @param field array field
+     * @return builder variable name {@code _builder_<n>}
+     */
+    public static String arrayBuilderVar(FieldModel field) {
         return "_builder_" + field.number;
     }
 }
