@@ -22,6 +22,7 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
@@ -31,7 +32,8 @@ import javax.lang.model.element.Modifier;
 import java.nio.charset.StandardCharsets;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.BYTE_BUFFER;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.loadField;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.presentRepeated;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
 
@@ -51,10 +53,10 @@ final class JsonSizeHintEmitter {
     private JsonSizeHintEmitter() {
     }
 
-    static void emit(TypeSpec.Builder type, JsonMessagePlan plan, TypeName msgType) {
+    static void emit(TypeSpec.Builder type, JsonMessagePlan plan) {
         MessageModel model = plan.model();
-        JsonSlots slots = plan.slots();
-        boolean split = slots.shouldSplitWrite(model);
+        TypeName msgType = plan.msgType();
+        boolean split = plan.splitWrite();
 
         long base = 2L;
         CodeBlock.Builder dynamic = split ? null : CodeBlock.builder();
@@ -73,7 +75,7 @@ final class JsonSizeHintEmitter {
                 continue;
             }
 
-            long keyOverhead = keyOverhead(slots.slotByNumber(field.number));
+            long keyOverhead = keyOverhead(plan.slotByNumber(field.number));
             switch (field.kind) {
                 case SCALAR -> {
                     if (plan.fieldAdapter(field) != null || field.adapterType != null) {
@@ -179,7 +181,7 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateString(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
         long fixed = keyOverhead + 2L;
         String f = field.localName;
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
         if (field.javaOptional) {
             b.beginControlFlow("if ($L != null)", f);
             b.addStatement("$T _s = $L.orElse(null)", String.class, f);
@@ -203,7 +205,7 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateBytes(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
         long fixed = keyOverhead + 2L;
         String f = field.localName;
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
         if (field.byteArray) {
             if (field.javaOptional) {
                 b.beginControlFlow("if ($L != null)", f);
@@ -244,7 +246,7 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateNestedMessage(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
         String f = field.localName;
         ClassName targetType = ClassName.get(field.messageType);
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
         if (field.javaOptional) {
             b.beginControlFlow("if ($L != null)", f);
             b.addStatement("$T _m = $L.orElse(null)", targetType, f);
@@ -270,7 +272,7 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateMessage(CodeBlock.Builder b, FieldModel field, long presentBytes) {
         if (field.javaOptional) {
             String f = field.localName;
-            b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+            loadField(b, field);
             b.beginControlFlow("if ($L != null && $L.isPresent())", f, f);
             b.addStatement("_est += $LL", presentBytes);
             b.endControlFlow();
@@ -284,7 +286,7 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateRepeatedMessage(CodeBlock.Builder b, FieldModel field, long fixed) {
         String f = field.localName;
         FieldModel element = field.element;
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
         b.beginControlFlow("if ($L != null)", f);
         if (field.array) {
             b.addStatement("int _n = $L.length", f);
@@ -311,27 +313,25 @@ final class JsonSizeHintEmitter {
     private static void emitEstimateRepeated(
         CodeBlock.Builder b, FieldModel field, long fixed, long elemFactor) {
         String f = field.localName;
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
+        b.beginControlFlow("if ($L)", presentRepeated(field));
         if (field.array) {
-            b.beginControlFlow("if ($L != null && $L.length != 0)", f, f);
             b.addStatement("_est += $LL + (long) $L.length * $LL", fixed, f, elemFactor);
-            b.endControlFlow();
         } else {
-            b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
             b.addStatement("_est += $LL + (long) $L.size() * $LL", fixed, f, elemFactor);
-            b.endControlFlow();
         }
+        b.endControlFlow();
     }
 
     private static void emitEstimateMap(CodeBlock.Builder b, FieldModel field, long fixed) {
         String f = field.localName;
-        b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
+        loadField(b, field);
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
         b.addStatement("_est += $LL + (long) $L.size() * 16L", fixed, f);
         b.endControlFlow();
     }
 
-    private static long keyOverhead(JsonSlots.Slot slot) {
+    private static long keyOverhead(Slot slot) {
         return slot.keyJsonLiteral().getBytes(StandardCharsets.UTF_8).length + 1L;
     }
 
