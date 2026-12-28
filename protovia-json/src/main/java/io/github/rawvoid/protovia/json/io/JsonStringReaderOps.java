@@ -54,7 +54,7 @@ final class JsonStringReaderOps {
             case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> JsonToken.NUMBER;
             case 't', 'f' -> JsonToken.BOOLEAN;
             case 'n' -> JsonToken.NULL;
-            default -> throw ProtoException.wireFormat(
+            default -> throw ProtoException.decodeError(
                 "unexpected character U+" + Integer.toHexString(c)
                     + " at byte " + errByte(r, p));
         };
@@ -64,7 +64,7 @@ final class JsonStringReaderOps {
         r.ensureValuePosition();
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != '{') {
-            throw ProtoException.wireFormat("expected '{' at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("expected '{' at byte " + errByte(r, r.pos));
         }
         if (r.depth >= r.maxDepth) {
             throw ProtoException.limitExceeded(
@@ -89,7 +89,7 @@ final class JsonStringReaderOps {
         }
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != '}') {
-            throw ProtoException.wireFormat("expected '}' at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("expected '}' at byte " + errByte(r, r.pos));
         }
         r.pos++;
         r.hasActiveField = false;
@@ -101,7 +101,7 @@ final class JsonStringReaderOps {
         r.ensureValuePosition();
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != '[') {
-            throw ProtoException.wireFormat("expected '[' at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("expected '[' at byte " + errByte(r, r.pos));
         }
         if (r.depth >= r.maxDepth) {
             throw ProtoException.limitExceeded(
@@ -133,7 +133,7 @@ final class JsonStringReaderOps {
             skipWhitespaceStr(r);
         }
         if (r.pos >= lim) {
-            throw ProtoException.wireFormat("unterminated JSON array at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("unterminated JSON array at byte " + errByte(r, r.pos));
         }
         char c = s.charAt(r.pos);
         if (c == ']') {
@@ -142,18 +142,18 @@ final class JsonStringReaderOps {
         }
         if (state == JsonReader.STATE_ARRAY_AFTER_VALUE) {
             if (c != ',') {
-                throw ProtoException.wireFormat("expected ',' or ']' at byte " + errByte(r, r.pos));
+                throw ProtoException.decodeError("expected ',' or ']' at byte " + errByte(r, r.pos));
             }
             r.pos++;
             if (r.pos >= lim || JsonNumbers.isWhitespace(s.charAt(r.pos))) {
                 skipWhitespaceStr(r);
                 if (r.pos >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unterminated JSON array at byte " + errByte(r, r.pos));
                 }
             }
             if (s.charAt(r.pos) == ']') {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "trailing comma in JSON array at byte " + errByte(r, r.pos));
             }
         }
@@ -173,7 +173,7 @@ final class JsonStringReaderOps {
         }
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != ']') {
-            throw ProtoException.wireFormat("expected ']' at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("expected ']' at byte " + errByte(r, r.pos));
         }
         r.pos++;
         r.hasActiveSlice = false;
@@ -182,13 +182,13 @@ final class JsonStringReaderOps {
 
     static void ensureEndStr(JsonReader r) {
         if (r.depth != 0) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "unclosed JSON container(s), depth=" + r.depth + " at byte " + errByte(r, r.pos));
         }
         skipWhitespaceStr(r);
         r.hasActiveSlice = false;
         if (r.pos != r.limit) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "trailing content after JSON value at byte " + errByte(r, r.pos));
         }
     }
@@ -218,7 +218,7 @@ final class JsonStringReaderOps {
                 skipWhitespaceStr(r);
             }
             if (r.pos >= lim) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unterminated JSON object at byte " + errByte(r, r.pos));
             }
             char c = s.charAt(r.pos);
@@ -228,7 +228,7 @@ final class JsonStringReaderOps {
             }
             if (state == JsonReader.STATE_OBJECT_AFTER_VALUE) {
                 if (c != ',') {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "expected ',' or '}' at byte " + errByte(r, r.pos));
                 }
                 r.pos++;
@@ -236,13 +236,13 @@ final class JsonStringReaderOps {
                     skipWhitespaceStr(r);
                 }
                 if (r.pos >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unterminated JSON object at byte " + errByte(r, r.pos));
                 }
                 c = s.charAt(r.pos);
             }
             if (c != '"') {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "expected field name string at byte " + errByte(r, r.pos));
             }
             r.readFieldNameStr();
@@ -257,14 +257,14 @@ final class JsonStringReaderOps {
             if (ignoreAtType && r.isCurrentKeyAtType()) {
                 int idx = r.ignoreAtTypeSize - 1;
                 if (r.ignoreAtTypeSeen[idx]) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "duplicate @type field in Any at byte " + errByte(r, r.pos));
                 }
                 r.ignoreAtTypeSeen[idx] = true;
                 r.hasActiveField = false;
                 skipWhitespaceStr(r);
                 if (r.pos >= lim || s.charAt(r.pos) != '"') {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "expected JSON string at byte " + errByte(r, r.pos));
                 }
                 skipStringStr(r);
@@ -279,7 +279,7 @@ final class JsonStringReaderOps {
     static void nextFieldColonStrSlow(JsonReader r) {
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != ':') {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "expected ':' after field name at byte " + errByte(r, r.pos));
         }
         r.pos++;
@@ -299,7 +299,7 @@ final class JsonStringReaderOps {
                 || s.charAt(p + 2) != 'l'
                 || s.charAt(p + 3) != 'l'
                 || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 4)))) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid JSON literal at byte " + errByte(r, p));
             }
             r.pos = p + 4;
@@ -313,7 +313,7 @@ final class JsonStringReaderOps {
 
     static boolean tryReadStringSliceStrSlow(JsonReader r, int start, int p) {
         if (p >= r.limit) {
-            throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+            throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
         }
         int len = unescapeStrToScratch(r, start, p);
         r.sliceBuf = r.scratch;
@@ -375,7 +375,7 @@ final class JsonStringReaderOps {
         String s = r.str;
         int lim = r.limit;
         if (p >= lim) {
-            throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+            throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
         }
         int prefixLen = p - start;
         r.ensureCharScratch(0, prefixLen);
@@ -412,7 +412,7 @@ final class JsonStringReaderOps {
             if (c == '\\') {
                 int escStart = p++;
                 if (p >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unterminated escape sequence at byte " + errByte(r, p));
                 }
                 char esc = s.charAt(p++);
@@ -431,17 +431,17 @@ final class JsonStringReaderOps {
                         int cp = JsonCharStrings.parseHex4(s, p, lim);
                         p += 4;
                         if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                            throw ProtoException.wireFormat(
+                            throw ProtoException.decodeError(
                                 "unpaired low surrogate escape at byte " + errByte(r, escStart));
                         }
                         if (cp >= 0xD800 && cp <= 0xDBFF) {
                             if (lim - p < 6 || s.charAt(p) != '\\' || s.charAt(p + 1) != 'u') {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             int lo = JsonCharStrings.parseHex4(s, p + 2, lim);
                             if (lo < 0xDC00 || lo > 0xDFFF) {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             p += 6;
@@ -451,7 +451,7 @@ final class JsonStringReaderOps {
                             out[outLen++] = (char) cp;
                         }
                     }
-                    default -> throw ProtoException.wireFormat(
+                    default -> throw ProtoException.decodeError(
                         "invalid escape sequence at byte " + errByte(r, escStart));
                 }
             } else if (c >= 0xE000) {
@@ -461,7 +461,7 @@ final class JsonStringReaderOps {
                 p++;
             } else if (c >= 0xD800 && c <= 0xDBFF) {
                 if (p + 1 >= lim || !Character.isLowSurrogate(s.charAt(p + 1))) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unpaired UTF-16 surrogate in JSON string at byte " + errByte(r, p));
                 }
                 r.ensureCharScratch(outLen, 2);
@@ -470,15 +470,15 @@ final class JsonStringReaderOps {
                 out[outLen++] = s.charAt(p + 1);
                 p += 2;
             } else if (c < 0x20) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unescaped control character in JSON string at byte " + errByte(r, p));
             } else {
                 // Raw unpaired low surrogate (0xDC00..0xDFFF).
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unpaired UTF-16 surrogate in JSON string at byte " + errByte(r, p));
             }
         }
-        throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+        throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
     }
 
     /**
@@ -541,7 +541,7 @@ final class JsonStringReaderOps {
             if (c == '\\') {
                 int escStart = p++;
                 if (p >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unterminated escape sequence at byte " + errByte(r, p));
                 }
                 char esc = s.charAt(p++);
@@ -560,17 +560,17 @@ final class JsonStringReaderOps {
                         int cp = JsonCharStrings.parseHex4(s, p, lim);
                         p += 4;
                         if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                            throw ProtoException.wireFormat(
+                            throw ProtoException.decodeError(
                                 "unpaired low surrogate escape at byte " + errByte(r, escStart));
                         }
                         if (cp >= 0xD800 && cp <= 0xDBFF) {
                             if (lim - p < 6 || s.charAt(p) != '\\' || s.charAt(p + 1) != 'u') {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             int lo = JsonCharStrings.parseHex4(s, p + 2, lim);
                             if (lo < 0xDC00 || lo > 0xDFFF) {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             p += 6;
@@ -578,7 +578,7 @@ final class JsonStringReaderOps {
                         }
                         outLen = JsonStrings.writeUtf8CodePoint(cp, out, outLen);
                     }
-                    default -> throw ProtoException.wireFormat(
+                    default -> throw ProtoException.decodeError(
                         "invalid escape sequence at byte " + errByte(r, escStart));
                 }
             } else if (c >= 0x80) {
@@ -590,7 +590,7 @@ final class JsonStringReaderOps {
                         cp = Character.toCodePoint(c, s.charAt(p + 1));
                         p += 2;
                     } else {
-                        throw ProtoException.wireFormat(
+                        throw ProtoException.decodeError(
                             "unpaired UTF-16 surrogate in JSON string at byte " + errByte(r, p));
                     }
                 } else {
@@ -600,11 +600,11 @@ final class JsonStringReaderOps {
                 r.ensureScratch(outLen, 4);
                 outLen = JsonStrings.writeUtf8CodePoint(cp, r.scratch, outLen);
             } else {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unescaped control character in JSON string at byte " + errByte(r, p));
             }
         }
-        throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+        throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
     }
 
     /**
@@ -635,7 +635,7 @@ final class JsonStringReaderOps {
                 return;
             }
         }
-        throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+        throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
     }
 
     private static int copyAsciiSliceToScratch(JsonReader r, int start, int end, int errCharPos) {
@@ -647,7 +647,7 @@ final class JsonStringReaderOps {
         for (int i = 0; i < len; i++) {
             char c = s.charAt(start + i);
             if (c >= 0x80) {
-                throw ProtoException.wireFormat("invalid JSON number at byte " + errByte(r, errCharPos));
+                throw ProtoException.decodeError("invalid JSON number at byte " + errByte(r, errCharPos));
             }
             out[i] = (byte) c;
         }
@@ -657,7 +657,7 @@ final class JsonStringReaderOps {
     static int readInt32StrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected int32 at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected int32 at byte " + errByte(r, errPos));
         }
         int value;
         if (r.str.charAt(errPos) == '"') {
@@ -681,7 +681,7 @@ final class JsonStringReaderOps {
     static int readUInt32StrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected uint32 at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected uint32 at byte " + errByte(r, errPos));
         }
         int value;
         if (r.str.charAt(errPos) == '"') {
@@ -705,7 +705,7 @@ final class JsonStringReaderOps {
     static long readInt64StrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected int64 at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected int64 at byte " + errByte(r, errPos));
         }
         long value;
         if (r.str.charAt(errPos) == '"') {
@@ -729,7 +729,7 @@ final class JsonStringReaderOps {
     static long readUInt64StrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected uint64 at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected uint64 at byte " + errByte(r, errPos));
         }
         long value;
         if (r.str.charAt(errPos) == '"') {
@@ -793,7 +793,7 @@ final class JsonStringReaderOps {
     static float readFloatStrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected float at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected float at byte " + errByte(r, errPos));
         }
         float value;
         if (r.str.charAt(errPos) == '"') {
@@ -857,7 +857,7 @@ final class JsonStringReaderOps {
     static double readDoubleStrSlow(JsonReader r) {
         int errPos = r.pos;
         if (errPos >= r.limit) {
-            throw ProtoException.wireFormat("expected double at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected double at byte " + errByte(r, errPos));
         }
         double value;
         if (r.str.charAt(errPos) == '"') {
@@ -884,7 +884,7 @@ final class JsonStringReaderOps {
         skipWhitespaceStr(r);
         int errPos = r.pos;
         if (errPos >= r.limit || r.str.charAt(errPos) != '"') {
-            throw ProtoException.wireFormat("expected Base64 JSON string at byte " + errByte(r, errPos));
+            throw ProtoException.decodeError("expected Base64 JSON string at byte " + errByte(r, errPos));
         }
         readQuotedSliceStr(r);
         byte[] decoded = r.sliceBuf != null
@@ -901,7 +901,7 @@ final class JsonStringReaderOps {
         String s = r.str;
         int lim = r.limit;
         if (r.pos >= lim) {
-            throw ProtoException.wireFormat("unexpected end of JSON input at byte " + errByte(r, r.pos));
+            throw ProtoException.decodeError("unexpected end of JSON input at byte " + errByte(r, r.pos));
         }
 
         char first = s.charAt(r.pos);
@@ -923,7 +923,7 @@ final class JsonStringReaderOps {
         while (skipDepth > 0) {
             skipWhitespaceStr(r);
             if (r.pos >= lim) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unterminated JSON container at byte " + errByte(r, r.pos));
             }
             byte state = skipDepth <= 16
@@ -938,25 +938,25 @@ final class JsonStringReaderOps {
                 }
                 if (state == JsonReader.SKIP_OBJ_NEXT) {
                     if (c != ',') {
-                        throw ProtoException.wireFormat(
+                        throw ProtoException.decodeError(
                             "expected ',' or '}' at byte " + errByte(r, r.pos));
                     }
                     r.pos++;
                     skipWhitespaceStr(r);
                     if (r.pos >= lim) {
-                        throw ProtoException.wireFormat(
+                        throw ProtoException.decodeError(
                             "unterminated JSON object at byte " + errByte(r, r.pos));
                     }
                     c = s.charAt(r.pos);
                 }
                 if (c != '"') {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "expected field name string at byte " + errByte(r, r.pos));
                 }
                 skipStringStr(r);
                 skipWhitespaceStr(r);
                 if (r.pos >= lim || s.charAt(r.pos) != ':') {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "expected ':' after field name at byte " + errByte(r, r.pos));
                 }
                 r.pos++;
@@ -968,7 +968,7 @@ final class JsonStringReaderOps {
                 }
                 skipWhitespaceStr(r);
                 if (r.pos >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "expected field value at byte " + errByte(r, r.pos));
                 }
                 c = s.charAt(r.pos);
@@ -980,13 +980,13 @@ final class JsonStringReaderOps {
                 }
                 if (state == JsonReader.SKIP_ARR_NEXT) {
                     if (c != ',') {
-                        throw ProtoException.wireFormat(
+                        throw ProtoException.decodeError(
                             "expected ',' or ']' at byte " + errByte(r, r.pos));
                     }
                     r.pos++;
                     skipWhitespaceStr(r);
                     if (r.pos >= lim) {
-                        throw ProtoException.wireFormat(
+                        throw ProtoException.decodeError(
                             "unterminated JSON array at byte " + errByte(r, r.pos));
                     }
                     c = s.charAt(r.pos);
@@ -1029,7 +1029,7 @@ final class JsonStringReaderOps {
             case 'n' -> skipNullStr(r);
             case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' ->
                 r.pos = JsonNumbers.scanJsonNumber(r.str, r.pos, r.limit);
-            default -> throw ProtoException.wireFormat(
+            default -> throw ProtoException.decodeError(
                 "unexpected character U+" + Integer.toHexString(c)
                     + " in JSON value at byte " + errByte(r, r.pos));
         }
@@ -1062,7 +1062,7 @@ final class JsonStringReaderOps {
             if (c == '\\') {
                 int escStart = p++;
                 if (p >= lim) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unterminated escape sequence at byte " + errByte(r, p));
                 }
                 char esc = s.charAt(p++);
@@ -1074,42 +1074,42 @@ final class JsonStringReaderOps {
                         int cp = JsonCharStrings.parseHex4(s, p, lim);
                         p += 4;
                         if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                            throw ProtoException.wireFormat(
+                            throw ProtoException.decodeError(
                                 "unpaired low surrogate escape at byte " + errByte(r, escStart));
                         }
                         if (cp >= 0xD800 && cp <= 0xDBFF) {
                             if (lim - p < 6 || s.charAt(p) != '\\' || s.charAt(p + 1) != 'u') {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             int lo = JsonCharStrings.parseHex4(s, p + 2, lim);
                             if (lo < 0xDC00 || lo > 0xDFFF) {
-                                throw ProtoException.wireFormat(
+                                throw ProtoException.decodeError(
                                     "unpaired high surrogate escape at byte " + errByte(r, escStart));
                             }
                             p += 6;
                         }
                     }
-                    default -> throw ProtoException.wireFormat(
+                    default -> throw ProtoException.decodeError(
                         "invalid escape sequence at byte " + errByte(r, escStart));
                 }
             } else if (c >= 0xE000) {
                 p++;
             } else if (c >= 0xD800 && c <= 0xDBFF) {
                 if (p + 1 >= lim || !Character.isLowSurrogate(s.charAt(p + 1))) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "unpaired UTF-16 surrogate in JSON string at byte " + errByte(r, p));
                 }
                 p += 2;
             } else if (c < 0x20) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unescaped control character in JSON string at byte " + errByte(r, p));
             } else {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "unpaired UTF-16 surrogate in JSON string at byte " + errByte(r, p));
             }
         }
-        throw ProtoException.wireFormat("unterminated JSON string at byte " + errByte(r, p));
+        throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
     }
 
     static void skipTrueStr(JsonReader r) {
@@ -1121,7 +1121,7 @@ final class JsonStringReaderOps {
             || s.charAt(p + 2) != 'u'
             || s.charAt(p + 3) != 'e'
             || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 4)))) {
-            throw ProtoException.wireFormat("invalid JSON literal at byte " + errByte(r, p));
+            throw ProtoException.decodeError("invalid JSON literal at byte " + errByte(r, p));
         }
         r.pos = p + 4;
     }
@@ -1136,7 +1136,7 @@ final class JsonStringReaderOps {
             || s.charAt(p + 3) != 's'
             || s.charAt(p + 4) != 'e'
             || (lim - p > 5 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 5)))) {
-            throw ProtoException.wireFormat("invalid JSON literal at byte " + errByte(r, p));
+            throw ProtoException.decodeError("invalid JSON literal at byte " + errByte(r, p));
         }
         r.pos = p + 5;
     }
@@ -1150,7 +1150,7 @@ final class JsonStringReaderOps {
             || s.charAt(p + 2) != 'l'
             || s.charAt(p + 3) != 'l'
             || (lim - p > 4 && !JsonNumbers.isTokenDelimiter(s.charAt(p + 4)))) {
-            throw ProtoException.wireFormat("invalid JSON literal at byte " + errByte(r, p));
+            throw ProtoException.decodeError("invalid JSON literal at byte " + errByte(r, p));
         }
         r.pos = p + 4;
     }

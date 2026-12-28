@@ -50,7 +50,7 @@ public final class TagKeyProtoAdapter implements ProtoAdapter<TagKey, String> {
     public TagKey fromWire(String wire) {
         int sep = wire.indexOf("::");
         if (sep <= 0 || sep + 2 >= wire.length() || wire.indexOf("::", sep + 2) >= 0) {
-            throw ProtoException.wireFormat("invalid wire TagKey: " + wire);
+            throw ProtoException.decodeError("invalid wire TagKey: " + wire);
         }
         return new TagKey(wire.substring(0, sep), wire.substring(sep + 2));
     }

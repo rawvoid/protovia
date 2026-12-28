@@ -22,7 +22,6 @@ import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
-import io.github.rawvoid.protovia.collect.PrimitiveListAccess;
 
 import java.util.Collection;
 
@@ -38,24 +37,25 @@ import java.util.Collection;
  */
 public final class PackedWire {
 
-    /**
-     * Private capability token granting {@link PackedWire} exclusive access to
-     * {@link PrimitiveListAccess}. External callers cannot instantiate this token.
-     *
-     * @implNote Internal capability token; not a user API.
-     */
-    public static final class AccessToken {
-        private AccessToken() {
-        }
-    }
-
-    static final PrimitiveListAccess COLLECT = PrimitiveListAccess.create(new AccessToken());
-
     private PackedWire() {
     }
 
     static ProtoException nullElement(String fieldName) {
         return ProtoException.encodeError("null element in field " + fieldName);
+    }
+
+    static int checkedFixed32Bytes(int count) {
+        if (count > (Integer.MAX_VALUE >>> 2)) {
+            throw ProtoException.encodeError("packed fixed32 size overflow: " + count);
+        }
+        return count << 2;
+    }
+
+    static int checkedFixed64Bytes(int count) {
+        if (count > (Integer.MAX_VALUE >>> 3)) {
+            throw ProtoException.encodeError("packed fixed64 size overflow: " + count);
+        }
+        return count << 3;
     }
 
     // ---- Bulk packed read ----

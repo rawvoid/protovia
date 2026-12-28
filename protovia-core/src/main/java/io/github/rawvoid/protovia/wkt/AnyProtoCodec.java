@@ -28,13 +28,13 @@ import io.github.rawvoid.protovia.wire.WireSpi;
  *
  * @author Rawvoid
  */
-public final class AnyCodec extends ProtoCodec<ProtoAny> {
+public final class AnyProtoCodec extends ProtoCodec<ProtoAny> {
 
-    public static final AnyCodec INSTANCE = new AnyCodec();
+    public static final AnyProtoCodec INSTANCE = new AnyProtoCodec();
 
     private static final byte[] EMPTY = new byte[0];
 
-    private AnyCodec() {
+    private AnyProtoCodec() {
     }
 
     @Override

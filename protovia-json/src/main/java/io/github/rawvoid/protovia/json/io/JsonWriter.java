@@ -1302,6 +1302,10 @@ public final class JsonWriter {
         }
     }
 
+    void abortAnyObject() {
+        this.pendingAnyTypeUrl = null;
+    }
+
     // ---- Output ----
 
     /**

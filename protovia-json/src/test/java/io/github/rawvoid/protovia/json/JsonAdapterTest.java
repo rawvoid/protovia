@@ -105,7 +105,7 @@ class JsonAdapterTest {
         ProtoException ex = assertThrows(
             ProtoException.class,
             () -> returningNull.readFrom(JsonReader.of("\"hello\"")));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
     }
 
     @Test
@@ -116,7 +116,7 @@ class JsonAdapterTest {
                 ProtoException.class,
                 () -> IDENTITY_STRING_ADAPTER.readFrom(JsonReader.of(token)),
                 "expected WIRE_FORMAT for token " + token);
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), token);
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), token);
         }
     }
 
@@ -172,7 +172,7 @@ class JsonAdapterTest {
                     switch (reader.fieldName()) {
                         case "x" -> x = reader.readInt32();
                         case "y" -> y = reader.readInt32();
-                        default -> throw ProtoException.wireFormat("unexpected field: " + reader.fieldName());
+                        default -> throw ProtoException.decodeError("unexpected field: " + reader.fieldName());
                     }
                 }
                 reader.endObject();

@@ -671,7 +671,7 @@ final class WireFieldReadEmitter {
                 String ub = unknownBuilderRef(mode);
                 b.beginControlFlow("default ->");
                 b.beginControlFlow("if ($L == null)", ub);
-                b.addStatement("$L = $T.newBuilder($L)", ub, UNKNOWN_FIELDS, existingUnknownRef(mode));
+                b.addStatement("$L = $T.builder($L)", ub, UNKNOWN_FIELDS, existingUnknownRef(mode));
                 b.endControlFlow();
                 b.addStatement("$L.merge(reader)", ub);
                 b.endControlFlow();

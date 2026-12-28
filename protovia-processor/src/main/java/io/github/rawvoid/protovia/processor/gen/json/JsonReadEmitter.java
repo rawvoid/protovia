@@ -110,13 +110,13 @@ final class JsonReadEmitter {
             return;
         }
         if (buckets.size() <= JsonSlots.MATCH_SPLIT_THRESHOLD) {
-            m.addCode(matchSwitch(CodeBlock.of("reader.fieldNameHash()"), buckets));
+            m.addCode(matchSwitch(CodeBlock.of("$T.fieldNameHash(reader)", JSON_SPI), buckets));
             type.addMethod(m.build());
             return;
         }
         List<List<JsonSlots.HashBucket>> chunks = EmitSupport.chunkList(buckets);
         CodeBlock.Builder b = CodeBlock.builder();
-        b.addStatement("int _h = reader.fieldNameHash()");
+        b.addStatement("int _h = $T.fieldNameHash(reader)", JSON_SPI);
         for (int i = 0; i < chunks.size() - 1; i++) {
             b.beginControlFlow("if (_h <= $L)", chunks.get(i).getLast().hash());
             b.addStatement("return _matchField_$L(reader, _h)", i);
@@ -160,7 +160,7 @@ final class JsonReadEmitter {
             if (i > 0) {
                 b.add(" : ");
             }
-            b.add("reader.fieldNameEquals($L) ? $L", entry.nameConst(), entry.slotIndex());
+            b.add("$T.fieldNameEquals(reader, $L) ? $L", JSON_SPI, entry.nameConst(), entry.slotIndex());
         }
         b.add(" : -1");
         return b.build();
@@ -206,7 +206,7 @@ final class JsonReadEmitter {
     private static MethodSpec pojoReadFallback(
         JsonMessagePlan plan, TypeName msgType, int oneofCount) {
         CodeBlock.Builder b = CodeBlock.builder();
-        b.addStatement("boolean _ignoreUnknown = reader.options().ignoringUnknownFields()");
+        b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
         emitReadLoopBody(b, plan, ReadMode.POJO, List.of(), oneofCount, true);
         b.addStatement("reader.endObject()");
         MethodSpec.Builder m = MethodSpec.methodBuilder("_readFallback")
@@ -488,7 +488,7 @@ final class JsonReadEmitter {
         int slotCount,
         int oneofCount,
         boolean declareOneofs) {
-        b.addStatement("boolean _ignoreUnknown = reader.options().ignoringUnknownFields()");
+        b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
         if (slotCount > 0 && slotCount <= 64) {
             b.addStatement("long _seen = 0L");
         } else if (slotCount > 64) {
@@ -557,7 +557,7 @@ final class JsonReadEmitter {
                 b.addStatement("_readFallback(reader, msg, _seen)");
             }
         } else {
-            b.addStatement("boolean _ignoreUnknown = reader.options().ignoringUnknownFields()");
+            b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
             emitReadLoopBody(b, plan, mode, chunks, oneofCount, true);
             b.addStatement("reader.endObject()");
         }
@@ -595,7 +595,7 @@ final class JsonReadEmitter {
         b.addStatement("reader.skipValue()");
         b.addStatement("continue");
         b.endControlFlow();
-        b.addStatement("throw $T.wireFormat(\"unknown JSON field '\" + reader.fieldName() + \"'\")",
+        b.addStatement("throw $T.decodeError(\"unknown JSON field '\" + reader.fieldName() + \"'\")",
             PROTO_EXCEPTION);
         b.endControlFlow();
 
@@ -618,7 +618,7 @@ final class JsonReadEmitter {
         if (slotCount <= 64) {
             b.addStatement("long _bit = 1L << _slot");
             b.beginControlFlow("if ((_seen & _bit) != 0L)");
-            b.addStatement("throw $T.wireFormat(\"duplicate JSON field '\" + reader.fieldName() + \"'\")",
+            b.addStatement("throw $T.decodeError(\"duplicate JSON field '\" + reader.fieldName() + \"'\")",
                 PROTO_EXCEPTION);
             b.endControlFlow();
             b.addStatement("_seen |= _bit");
@@ -627,7 +627,7 @@ final class JsonReadEmitter {
         b.addStatement("int _wi = _slot >>> 6");
         b.addStatement("long _bit = 1L << _slot");
         b.beginControlFlow("if ((_seen[_wi] & _bit) != 0L)");
-        b.addStatement("throw $T.wireFormat(\"duplicate JSON field '\" + reader.fieldName() + \"'\")",
+        b.addStatement("throw $T.decodeError(\"duplicate JSON field '\" + reader.fieldName() + \"'\")",
             PROTO_EXCEPTION);
         b.endControlFlow();
         b.addStatement("_seen[_wi] |= _bit");
@@ -859,10 +859,10 @@ final class JsonReadEmitter {
             emitOneofCheckAndSet(b, slot, mode, oneofCount);
             b.addStatement("reader.beginObject()");
             b.beginControlFlow("while (reader.nextField())");
-            b.beginControlFlow("if (reader.options().ignoringUnknownFields())");
+            b.beginControlFlow("if (reader.options().ignoreUnknownFields())");
             b.addStatement("reader.skipValue()");
             b.nextControlFlow("else");
-            b.addStatement("throw $T.wireFormat(\"unknown JSON field '\" + reader.fieldName() + \"'\")",
+            b.addStatement("throw $T.decodeError(\"unknown JSON field '\" + reader.fieldName() + \"'\")",
                 PROTO_EXCEPTION);
             b.endControlFlow();
             b.endControlFlow();
@@ -907,7 +907,7 @@ final class JsonReadEmitter {
         if (oneofCount <= 64) {
             b.addStatement("long _obit = 1L << $L", oneofIndex);
             b.beginControlFlow("if (($L & _obit) != 0L)", oneofsRef);
-            b.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, msg);
+            b.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, msg);
             b.endControlFlow();
             b.addStatement("$L |= _obit", oneofsRef);
             return;
@@ -915,7 +915,7 @@ final class JsonReadEmitter {
         b.addStatement("int _ow = $L", oneofIndex >>> 6);
         b.addStatement("long _obit = 1L << $L", oneofIndex & 63);
         b.beginControlFlow("if (($L[_ow] & _obit) != 0L)", oneofsRef);
-        b.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, msg);
+        b.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, msg);
         b.endControlFlow();
         b.addStatement("$L[_ow] |= _obit", oneofsRef);
     }
@@ -928,7 +928,7 @@ final class JsonReadEmitter {
         b.addStatement("$T _v = $T.INSTANCE.readFrom(reader)",
             TypeName.get(adapter.targetType()), adapterClass);
         b.beginControlFlow("if (_v == null)");
-        b.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION,
+        b.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION,
             "JsonAdapter " + adapterClass.simpleName() + " returned null for " + contextLabel);
         b.endControlFlow();
     }

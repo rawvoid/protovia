@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
+import io.github.rawvoid.protovia.json.runtime.GeneratedJsonCodec;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -200,8 +201,8 @@ public class JsonCodecTest {
 
         JsonOptions pretty = JsonOptions.DEFAULT.withPrettyPrint(true);
         JsonOptions snakeAndDefaults = JsonOptions.DEFAULT
-            .withPreservingProtoFieldNames(true)
-            .withIncludingDefaultValues(true);
+            .withPreserveProtoFieldNames(true)
+            .withIncludeDefaultValues(true);
 
         JsonCodec<SampleItem> wrapped1 = root.withOptions(pretty);
         assertNotSame(root, wrapped1);
@@ -237,7 +238,7 @@ public class JsonCodecTest {
         assertEquals("{\"item_name\":\"\",\"count\":0}", wrapped2.toJson(new SampleItem("", 0)));
 
         // Non-default base options round-trip through DEFAULT and back to base codec.
-        JsonOptions baseOpts = JsonOptions.DEFAULT.withPreservingProtoFieldNames(true).withIgnoringUnknownFields(true);
+        JsonOptions baseOpts = JsonOptions.DEFAULT.withPreserveProtoFieldNames(true).withIgnoreUnknownFields(true);
         SampleItemCodec nonDefaultBase = new SampleItemCodec(baseOpts);
         assertSame(nonDefaultBase, nonDefaultBase.withOptions(baseOpts));
         JsonCodec<SampleItem> atDefault = nonDefaultBase.withOptions(JsonOptions.DEFAULT);
@@ -260,7 +261,7 @@ public class JsonCodecTest {
         byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
 
         assertEquals(expectedJson, codec.toJson(item));
-        assertArrayEquals(expectedUtf8, codec.toUtf8Bytes(item));
+        assertArrayEquals(expectedUtf8, codec.toBytes(item));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         codec.write(out, item);
@@ -301,15 +302,15 @@ public class JsonCodecTest {
         assertEquals(item, codec.fromJson("  " + expectedJson + "\n\t "));
 
         // Reject lone high and low surrogates with WIRE_FORMAT.
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"\uD800\"}")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"\uDC00\"}")).kind());
 
         // Reject trailing token with WIRE_FORMAT.
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"a\"} 123")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> codec.fromJson("{\"itemName\":\"a\"}{}")).kind());
 
         // Reject oversize input (multi-byte UTF-8 length exceeds cap even when char length fits).
@@ -322,7 +323,7 @@ public class JsonCodecTest {
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
             assertThrows(ProtoException.class, () -> capped20.toJson(item)).kind());
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
-            assertThrows(ProtoException.class, () -> capped20.toUtf8Bytes(item)).kind());
+            assertThrows(ProtoException.class, () -> capped20.toBytes(item)).kind());
 
         // Exact limit succeeds on decode.
         int exactLen = multiByteJson.getBytes(StandardCharsets.UTF_8).length;
@@ -334,9 +335,9 @@ public class JsonCodecTest {
     void fromUtf8BytesFullSliceAndBounds() {
         SampleItemCodec codec = SampleItemCodec.INSTANCE;
         SampleItem item = new SampleItem("slice", 9);
-        byte[] raw = codec.toUtf8Bytes(item);
+        byte[] raw = codec.toBytes(item);
 
-        assertEquals(item, codec.fromUtf8Bytes(raw));
+        assertEquals(item, codec.fromBytes(raw));
 
         // Slice surrounded by invalid bytes proves only [offset, offset + length) is parsed.
         byte[] padded = new byte[raw.length + 10];
@@ -346,30 +347,30 @@ public class JsonCodecTest {
         System.arraycopy(raw, 0, padded, 4, raw.length);
         padded[4 + raw.length] = '}';
         padded[5 + raw.length] = '?';
-        assertEquals(item, codec.fromUtf8Bytes(padded, 4, raw.length));
+        assertEquals(item, codec.fromBytes(padded, 4, raw.length));
 
         // Trailing token inside slice is rejected.
         byte[] trailing = "{\"itemName\":\"a\"} true".getBytes(StandardCharsets.UTF_8);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
-            assertThrows(ProtoException.class, () -> codec.fromUtf8Bytes(trailing)).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> codec.fromBytes(trailing)).kind());
 
         // Oversize slice is rejected.
         JsonCodec<SampleItem> tiny = codec.withOptions(JsonOptions.DEFAULT.withLimits(raw.length - 1, 16));
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
-            assertThrows(ProtoException.class, () -> tiny.fromUtf8Bytes(padded, 4, raw.length)).kind());
+            assertThrows(ProtoException.class, () -> tiny.fromBytes(padded, 4, raw.length)).kind());
 
         // Invalid offsets / lengths throw IndexOutOfBoundsException.
-        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, -1, 1));
-        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, 0, -1));
-        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, 2, raw.length));
-        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromUtf8Bytes(raw, raw.length + 1, 0));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromBytes(raw, -1, 1));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromBytes(raw, 0, -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromBytes(raw, 2, raw.length));
+        assertThrows(IndexOutOfBoundsException.class, () -> codec.fromBytes(raw, raw.length + 1, 0));
     }
 
     @Test
     void fromByteBufferHeapDirectReadOnlyZeroMutationAndLimits() {
         SampleItemCodec codec = SampleItemCodec.INSTANCE;
         SampleItem item = new SampleItem("buf", 11);
-        byte[] raw = codec.toUtf8Bytes(item);
+        byte[] raw = codec.toBytes(item);
 
         // 1. Plain heap buffer
         ByteBuffer heap = ByteBuffer.wrap(raw);
@@ -409,7 +410,7 @@ public class JsonCodecTest {
 
         // 5. Empty direct buffer yields WIRE_FORMAT for object codec
         ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> codec.fromByteBuffer(emptyDirect)).kind());
         assertEquals(0, emptyDirect.position());
         assertEquals(0, emptyDirect.limit());
@@ -442,7 +443,7 @@ public class JsonCodecTest {
     void readInputStreamTrickleIOExceptionAndMaxMessageSize() throws IOException {
         SampleItemCodec codec = SampleItemCodec.INSTANCE;
         SampleItem item = new SampleItem("stream-test", 55);
-        byte[] raw = codec.toUtf8Bytes(item);
+        byte[] raw = codec.toBytes(item);
 
         // Normal read
         assertEquals(item, codec.read(new ByteArrayInputStream(raw)));
@@ -482,9 +483,9 @@ public class JsonCodecTest {
 
     @Test
     void topLevelNullRejectedOnCustomAndAllBuiltInWktCodecs() {
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> SampleItemCodec.INSTANCE.fromJson("null")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> SampleItemCodec.INSTANCE.fromJson("  null  ")).kind());
 
         for (Map.Entry<Class<?>, JsonCodec<?>> entry : ProtoviaJsonTest.EXPECTED_BUILTINS.entrySet()) {
@@ -493,13 +494,13 @@ public class JsonCodecTest {
                 ProtoException.class,
                 () -> codec.fromJson("null"),
                 "expected WIRE_FORMAT for top-level null on " + entry.getKey().getSimpleName());
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), entry.getKey().getSimpleName());
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), entry.getKey().getSimpleName());
 
             ProtoException padded = assertThrows(
                 ProtoException.class,
                 () -> codec.fromJson(" \tnull\n "),
                 "expected WIRE_FORMAT for padded top-level null on " + entry.getKey().getSimpleName());
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, padded.kind(), entry.getKey().getSimpleName());
+            assertEquals(ProtoException.Kind.DECODE_ERROR, padded.kind(), entry.getKey().getSimpleName());
         }
     }
 
@@ -511,14 +512,39 @@ public class JsonCodecTest {
 
         assertThrows(NullPointerException.class, () -> codec.withOptions(null));
         assertThrows(NullPointerException.class, () -> codec.toJson(null));
-        assertThrows(NullPointerException.class, () -> codec.toUtf8Bytes(null));
+        assertThrows(NullPointerException.class, () -> codec.toBytes(null));
         assertThrows(NullPointerException.class, () -> codec.write(null, item));
         assertThrows(NullPointerException.class, () -> codec.write(out, null));
         assertThrows(NullPointerException.class, () -> codec.fromJson(null));
-        assertThrows(NullPointerException.class, () -> codec.fromUtf8Bytes(null));
-        assertThrows(NullPointerException.class, () -> codec.fromUtf8Bytes(null, 0, 0));
+        assertThrows(NullPointerException.class, () -> codec.fromBytes(null));
+        assertThrows(NullPointerException.class, () -> codec.fromBytes(null, 0, 0));
         assertThrows(NullPointerException.class, () -> codec.fromByteBuffer(null));
         assertThrows(NullPointerException.class, () -> codec.read(null));
+    }
+
+    @Test
+    void withLimitsPreservesOptionsEnforcesLimitsAndUnwraps() {
+        SampleItem item = new SampleItem("hello-world", 7);
+        JsonOptions baseOpts = JsonOptions.builder().prettyPrint(true).ignoreUnknownFields(true).build();
+        JsonCodec<SampleItem> base = SampleItemCodec.INSTANCE.withOptions(baseOpts);
+
+        JsonCodec<SampleItem> limited = base.withLimits(16, 4);
+        assertEquals(ProtoLimits.of(16, 4), limited.options().limits());
+        assertTrue(limited.options().prettyPrint());
+        assertTrue(limited.options().ignoreUnknownFields());
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
+            assertThrows(ProtoException.class, () -> limited.toJson(item)).kind());
+
+        JsonCodec<SampleItem> viaObj = base.withLimits(ProtoLimits.of(128, 8));
+        assertEquals(ProtoLimits.of(128, 8), viaObj.options().limits());
+        assertTrue(viaObj.options().prettyPrint());
+        assertEquals(item, viaObj.fromJson(viaObj.toJson(item)));
+
+        assertSame(SampleItemCodec.INSTANCE, limited.withOptions(JsonOptions.DEFAULT));
+        assertSame(SampleItemCodec.INSTANCE, SampleItemCodec.INSTANCE.withLimits(ProtoLimits.DEFAULT));
+        assertThrows(NullPointerException.class, () -> base.withLimits(null));
+        assertThrows(IllegalArgumentException.class, () -> base.withLimits(0, 4));
+        assertThrows(IllegalArgumentException.class, () -> base.withLimits(16, 0));
     }
 
     @Test
@@ -526,10 +552,6 @@ public class JsonCodecTest {
         SampleItem item = new SampleItem("ok", 1);
         String expectedJson = "{\"itemName\":\"ok\",\"count\":1}";
         byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
-
-        // Plain JsonCodec falls back to default 256 via GeneratedJsonCodec.estimateNestedJsonSize.
-        assertEquals(256, GeneratedJsonCodec.estimateNestedJsonSize(SampleItemCodec.INSTANCE, item, 0));
-        assertEquals(256, GeneratedJsonCodec.estimateNestedJsonSize(SampleItemCodec.INSTANCE, item, 5));
 
         // GeneratedJsonCodec default estimateJsonSize(T, depth) returns 256.
         GeneratedJsonCodec<SampleItem> minimalGen = new GeneratedJsonCodec<>() {
@@ -570,7 +592,7 @@ public class JsonCodecTest {
             }
 
             @Override
-            protected int estimateJsonSize(SampleItem value, int depth) {
+            public int estimateJsonSize(SampleItem value, int depth) {
                 callCount.incrementAndGet();
                 seenValue.set(value);
                 return configuredEstimate.get();
@@ -594,20 +616,13 @@ public class JsonCodecTest {
         };
 
         int[] rawEstimates = {-100, Integer.MIN_VALUE, 0, 1, 63, 1024, 100_000, 300_000, Integer.MAX_VALUE};
-        JsonOptions nonDefaultOpts = JsonOptions.DEFAULT.withIgnoringUnknownFields(true);
+        JsonOptions nonDefaultOpts = JsonOptions.DEFAULT.withIgnoreUnknownFields(true);
         JsonCodec<SampleItem> wrapped = hinted.withOptions(nonDefaultOpts);
         assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
 
         for (int rawEstimate : rawEstimates) {
             int expectedHint = Math.clamp(rawEstimate, 64, 262_144);
             configuredEstimate.set(rawEstimate);
-
-            // GeneratedJsonCodec.estimateNestedJsonSize unwraps ConfiguredJsonCodec directly to its delegate.
-            callCount.set(0);
-            seenValue.set(null);
-            assertEquals(rawEstimate, GeneratedJsonCodec.estimateNestedJsonSize(wrapped, item, 0));
-            assertEquals(1, callCount.get());
-            assertSame(item, seenValue.get());
 
             for (JsonCodec<SampleItem> target : List.of(hinted, wrapped)) {
                 callCount.set(0);
@@ -625,7 +640,7 @@ public class JsonCodecTest {
                 seenValue.set(null);
                 observedInitialBufLen.set(-1);
                 observedSizeHint.set(-1);
-                assertArrayEquals(expectedUtf8, target.toUtf8Bytes(item));
+                assertArrayEquals(expectedUtf8, target.toBytes(item));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
                 assertEquals(expectedHint, observedInitialBufLen.get());
@@ -652,7 +667,7 @@ public class JsonCodecTest {
             assertEquals(expectedJson, tight.toJson(item));
             assertEquals(Math.min(Math.min(expectedHint, tightFittingLimit), 512), observedInitialBufLen.get());
             assertEquals(Math.min(expectedHint, tightFittingLimit), observedSizeHint.get());
-            assertArrayEquals(expectedUtf8, tight.toUtf8Bytes(item));
+            assertArrayEquals(expectedUtf8, tight.toBytes(item));
             ByteArrayOutputStream tightOut = new ByteArrayOutputStream();
             tight.write(tightOut, item);
             assertArrayEquals(expectedUtf8, tightOut.toByteArray());
@@ -661,7 +676,7 @@ public class JsonCodecTest {
             assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
                 assertThrows(ProtoException.class, () -> tooTight.toJson(item)).kind());
             assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
-                assertThrows(ProtoException.class, () -> tooTight.toUtf8Bytes(item)).kind());
+                assertThrows(ProtoException.class, () -> tooTight.toBytes(item)).kind());
             assertEquals(ProtoException.Kind.LIMIT_EXCEEDED,
                 assertThrows(ProtoException.class, () -> tooTight.write(new ByteArrayOutputStream(), item)).kind());
         }
@@ -683,7 +698,7 @@ public class JsonCodecTest {
             }
 
             @Override
-            protected int estimateJsonSize(SampleItem value, int depth) {
+            public int estimateJsonSize(SampleItem value, int depth) {
                 callCount.incrementAndGet();
                 seenValue.set(value);
                 seenDepth.set(depth);
@@ -701,7 +716,7 @@ public class JsonCodecTest {
             }
         };
 
-        JsonCodec<SampleItem> wrapped = depthAware.withOptions(JsonOptions.DEFAULT.withIgnoringUnknownFields(true));
+        JsonCodec<SampleItem> wrapped = depthAware.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
         assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
 
         for (JsonCodec<SampleItem> target : List.of(depthAware, wrapped)) {
@@ -714,7 +729,7 @@ public class JsonCodecTest {
 
             callCount.set(0);
             seenDepth.set(-1);
-            assertArrayEquals(expectedUtf8, target.toUtf8Bytes(item));
+            assertArrayEquals(expectedUtf8, target.toBytes(item));
             assertEquals(1, callCount.get());
             assertEquals(0, seenDepth.get());
 
@@ -725,17 +740,6 @@ public class JsonCodecTest {
             assertArrayEquals(expectedUtf8, out.toByteArray());
             assertEquals(1, callCount.get());
             assertEquals(0, seenDepth.get());
-
-            // GeneratedJsonCodec.estimateNestedJsonSize forwards exact depth directly (unwrapping ConfiguredJsonCodec).
-            for (int depth : new int[]{0, 1, 3, 7}) {
-                callCount.set(0);
-                seenValue.set(null);
-                seenDepth.set(-1);
-                assertEquals(100 + depth * 10, GeneratedJsonCodec.estimateNestedJsonSize(target, item, depth));
-                assertEquals(1, callCount.get());
-                assertSame(item, seenValue.get());
-                assertEquals(depth, seenDepth.get());
-            }
         }
     }
 
@@ -816,8 +820,8 @@ final class SampleItemCodec extends JsonCodec<SampleItem> {
     public void writeTo(JsonWriter writer, SampleItem value) {
         Objects.requireNonNull(value, "value");
         writer.beginObject();
-        boolean includeDefaults = writer.options().includingDefaultValues();
-        boolean preserveNames = writer.options().preservingProtoFieldNames();
+        boolean includeDefaults = writer.options().includeDefaultValues();
+        boolean preserveNames = writer.options().preserveProtoFieldNames();
         if (includeDefaults || (value.name() != null && !value.name().isEmpty())) {
             writer.writeFieldName(preserveNames ? "item_name" : "itemName");
             writer.writeString(value.name() == null ? "" : value.name());
@@ -840,10 +844,10 @@ final class SampleItemCodec extends JsonCodec<SampleItem> {
                 case "itemName", "item_name" -> name = reader.readString();
                 case "count" -> count = reader.readInt32();
                 default -> {
-                    if (reader.options().ignoringUnknownFields()) {
+                    if (reader.options().ignoreUnknownFields()) {
                         reader.skipValue();
                     } else {
-                        throw ProtoException.wireFormat("unknown field: " + field);
+                        throw ProtoException.decodeError("unknown field: " + field);
                     }
                 }
             }

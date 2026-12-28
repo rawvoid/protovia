@@ -65,11 +65,11 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
-            .contains("TimestampCodec.INSTANCE");
+            .contains("TimestampProtoCodec.INSTANCE");
         assertThat(compilation)
             .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
-            .doesNotContain("TimestampCodec.INSTANCE.writeTo(writer, f_created)");
+            .doesNotContain("TimestampProtoCodec.INSTANCE.writeTo(writer, f_created)");
     }
 
     @Test
@@ -326,11 +326,11 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.EventProtoCodec")
             .contentsAsUtf8String()
-            .doesNotContain("TimestampCodec");
+            .doesNotContain("TimestampProtoCodec");
         assertThat(compilation)
             .generatedSourceFile("demo.TimedProtoCodec")
             .contentsAsUtf8String()
-            .contains("TimestampCodec.INSTANCE");
+            .contains("TimestampProtoCodec.INSTANCE");
         assertThat(compilation)
             .generatedSourceFile("demo.TimedProtoCodec")
             .contentsAsUtf8String()

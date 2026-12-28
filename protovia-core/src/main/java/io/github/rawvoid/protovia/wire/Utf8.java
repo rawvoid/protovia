@@ -347,6 +347,6 @@ final class Utf8 {
     }
 
     private static ProtoException invalidUtf8() {
-        return ProtoException.wireFormat("invalid UTF-8 in string field");
+        return ProtoException.decodeError("invalid UTF-8 in string field");
     }
 }

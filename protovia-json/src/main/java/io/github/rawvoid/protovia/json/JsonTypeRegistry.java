@@ -17,17 +17,16 @@
 package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoCodec;
-import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
+import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.DurationJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs;
-import io.github.rawvoid.protovia.runtime.CodecLookup;
-import io.github.rawvoid.protovia.runtime.CodecSupport;
-import io.github.rawvoid.protovia.wkt.AnyCodec;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
-import io.github.rawvoid.protovia.wkt.WrapperCodecs;
+import io.github.rawvoid.protovia.wkt.AnyProtoCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
+import io.github.rawvoid.protovia.wkt.WrapperProtoCodecs;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -151,10 +150,8 @@ public final class JsonTypeRegistry {
         public <T> Builder add(ProtoCodec<T> protoCodec, JsonCodec<T> jsonCodec) {
             Objects.requireNonNull(protoCodec, "protoCodec");
             Objects.requireNonNull(jsonCodec, "jsonCodec");
-            ProtoCodec<T> rootProto = CodecSupport.unwrap(protoCodec);
-            JsonCodec<T> rootJson = jsonCodec instanceof ConfiguredJsonCodec<T> c
-                ? c.delegate()
-                : jsonCodec;
+            ProtoCodec<T> rootProto = protoCodec.withLimits(ProtoLimits.DEFAULT);
+            JsonCodec<T> rootJson = jsonCodec.withOptions(JsonOptions.DEFAULT);
 
             Class<?> protoType = Objects.requireNonNull(rootProto.type(), "protoCodec.type()");
             Class<?> jsonType = Objects.requireNonNull(rootJson.type(), "jsonCodec.type()");
@@ -203,8 +200,8 @@ public final class JsonTypeRegistry {
         }
 
         /**
-         * Resolves and registers {@code type} via {@link CodecLookup#get(Class)} and
-         * {@link JsonCodecLookup#get(Class)}.
+         * Resolves and registers {@code type} via {@link Protovia#codec(Class)} and
+         * {@link ProtoviaJson#codec(Class)}.
          *
          * @param type entity class
          * @param <T>  entity type
@@ -212,7 +209,7 @@ public final class JsonTypeRegistry {
          */
         public <T> Builder add(Class<T> type) {
             Objects.requireNonNull(type, "type");
-            return add(CodecLookup.get(type), JsonCodecLookup.get(type));
+            return add(Protovia.codec(type), JsonCodecLookup.get(type));
         }
 
         /**
@@ -258,18 +255,18 @@ public final class JsonTypeRegistry {
 
         private static Map<String, Entry<?>> createByName() {
             return Map.ofEntries(
-                entry(TimestampCodec.INSTANCE, TimestampJsonCodec.INSTANCE),
-                entry(DurationCodec.INSTANCE, DurationJsonCodec.INSTANCE),
-                entry(AnyCodec.INSTANCE, AnyJsonCodec.INSTANCE),
-                entry(WrapperCodecs.DOUBLE, WrapperJsonCodecs.DOUBLE),
-                entry(WrapperCodecs.FLOAT, WrapperJsonCodecs.FLOAT),
-                entry(WrapperCodecs.INT64, WrapperJsonCodecs.INT64),
-                entry(WrapperCodecs.UINT64, WrapperJsonCodecs.UINT64),
-                entry(WrapperCodecs.INT32, WrapperJsonCodecs.INT32),
-                entry(WrapperCodecs.UINT32, WrapperJsonCodecs.UINT32),
-                entry(WrapperCodecs.BOOL, WrapperJsonCodecs.BOOL),
-                entry(WrapperCodecs.STRING, WrapperJsonCodecs.STRING),
-                entry(WrapperCodecs.BYTES, WrapperJsonCodecs.BYTES));
+                entry(TimestampProtoCodec.INSTANCE, TimestampJsonCodec.INSTANCE),
+                entry(DurationProtoCodec.INSTANCE, DurationJsonCodec.INSTANCE),
+                entry(AnyProtoCodec.INSTANCE, AnyJsonCodec.INSTANCE),
+                entry(WrapperProtoCodecs.DOUBLE, WrapperJsonCodecs.DOUBLE),
+                entry(WrapperProtoCodecs.FLOAT, WrapperJsonCodecs.FLOAT),
+                entry(WrapperProtoCodecs.INT64, WrapperJsonCodecs.INT64),
+                entry(WrapperProtoCodecs.UINT64, WrapperJsonCodecs.UINT64),
+                entry(WrapperProtoCodecs.INT32, WrapperJsonCodecs.INT32),
+                entry(WrapperProtoCodecs.UINT32, WrapperJsonCodecs.UINT32),
+                entry(WrapperProtoCodecs.BOOL, WrapperJsonCodecs.BOOL),
+                entry(WrapperProtoCodecs.STRING, WrapperJsonCodecs.STRING),
+                entry(WrapperProtoCodecs.BYTES, WrapperJsonCodecs.BYTES));
         }
 
         private static <T> Map.Entry<String, Entry<?>> entry(

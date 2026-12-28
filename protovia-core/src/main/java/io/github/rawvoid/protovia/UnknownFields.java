@@ -153,7 +153,7 @@ public final class UnknownFields {
     /**
      * Creates a new empty {@link Builder}.
      */
-    public static Builder newBuilder() {
+    public static Builder builder() {
         return new Builder(EMPTY);
     }
 
@@ -163,7 +163,7 @@ public final class UnknownFields {
      *
      * @param existing initial unknown fields; {@code null} is treated as {@link #EMPTY}
      */
-    public static Builder newBuilder(UnknownFields existing) {
+    public static Builder builder(UnknownFields existing) {
         return new Builder(existing == null ? EMPTY : existing);
     }
 
@@ -193,23 +193,14 @@ public final class UnknownFields {
         return ProtoReader.of(data, UNLIMITED);
     }
 
-    private static void validateFieldTag(int tag) {
-        int wireType = WireType.getWireType(tag);
-        if (WireType.fieldNumber(tag) == 0
-            || wireType == WireType.END_GROUP
-            || wireType > WireType.I32) {
-            throw ProtoException.invalidTag(tag);
-        }
-    }
-
     private static void validateVarintTag(int tag) {
-        if (WireType.fieldNumber(tag) == 0 || WireType.getWireType(tag) != WireType.VARINT) {
+        if (WireType.fieldNumber(tag) == 0 || WireType.wireType(tag) != WireType.VARINT) {
             throw ProtoException.invalidTag(tag);
         }
     }
 
     private static void validateLengthDelimitedTag(int tag) {
-        if (WireType.fieldNumber(tag) == 0 || WireType.getWireType(tag) != WireType.LEN) {
+        if (WireType.fieldNumber(tag) == 0 || WireType.wireType(tag) != WireType.LEN) {
             throw ProtoException.invalidTag(tag);
         }
     }
@@ -281,8 +272,10 @@ public final class UnknownFields {
         public Builder merge(ProtoReader reader) {
             Objects.requireNonNull(reader, "reader");
             int tag = reader.lastTag();
-            validateFieldTag(tag);
-            WireSpi.captureField(reader, ensureBuffer());
+            WireSpi.RawFieldSink sink = buffer != null
+                ? buffer
+                : (t, src, off, len) -> ensureBuffer().appendRawField(t, src, off, len);
+            WireSpi.captureField(reader, sink);
             presentMask |= fieldBit(WireType.fieldNumber(tag));
             return this;
         }
@@ -452,7 +445,7 @@ public final class UnknownFields {
         }
     }
 
-    private static final class RawBuffer implements WireSpi.RawFieldSink {
+    static final class RawBuffer implements WireSpi.RawFieldSink {
 
         private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
@@ -468,7 +461,8 @@ public final class UnknownFields {
                 return;
             }
             if (needed > MAX_ARRAY_SIZE - pos) {
-                throw ProtoException.encodeError("unknown fields buffer overflow: need " + needed + " bytes at " + pos);
+                throw ProtoException.limitExceeded(
+                    "unknown fields buffer overflow: need " + needed + " bytes at " + pos);
             }
             int minCap = pos + needed;
             int doubled = buf.length > (MAX_ARRAY_SIZE >>> 1) ? MAX_ARRAY_SIZE : buf.length << 1;

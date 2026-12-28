@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.json.runtime;
+package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.json.JsonCodec;
+import io.github.rawvoid.protovia.internal.CodecLookupSupport;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.DurationJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs;
-import io.github.rawvoid.protovia.runtime.CodecLookupSupport;
 import io.github.rawvoid.protovia.wkt.BoolValue;
 import io.github.rawvoid.protovia.wkt.BytesValue;
 import io.github.rawvoid.protovia.wkt.DoubleValue;
@@ -38,18 +37,14 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * Resolves a {@link JsonCodec} from built-in well-known types, compile-time generated
- * {@code <TypeName>JsonCodec.INSTANCE} classes in the same package, or optional custom fallback
- * codecs registered via {@link #register(Class, JsonCodec)} for unannotated third-party types.
+ * Package-private resolver backing {@link ProtoviaJson}. Resolves a {@link JsonCodec} from
+ * built-in well-known types, compile-time generated {@code <TypeName>JsonCodec.INSTANCE} classes
+ * in the same package, or optional custom fallback codecs registered via
+ * {@link #register(Class, JsonCodec)}.
  *
- * <p>Built-in and generated codecs are cached per-class via {@link ClassValue} so dynamically
- * loaded classes can be unloaded cleanly, and cannot be overridden by {@link #register}.
- *
- * @implNote Runtime SPI supporting {@code ProtoviaJson}; prefer
- *     {@code ProtoviaJson.codec/register/unregister} in application code.
  * @author Rawvoid
  */
-public final class JsonCodecLookup {
+final class JsonCodecLookup {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static final CodecLookupSupport<JsonCodec<?>> SUPPORT = new CodecLookupSupport<>(
@@ -74,47 +69,20 @@ public final class JsonCodecLookup {
     private JsonCodecLookup() {
     }
 
-    /**
-     * @param type entity class
-     * @param <T>  entity type
-     * @return built-in, generated, or registered fallback codec
-     */
     @SuppressWarnings("unchecked")
-    public static <T> JsonCodec<T> get(Class<T> type) {
+    static <T> JsonCodec<T> get(Class<T> type) {
         return (JsonCodec<T>) SUPPORT.get(type);
     }
 
-    /**
-     * Registers a fallback codec for an unannotated third-party {@code type}.
-     * Refuses to override any built-in well-known or compile-time generated codec so top-level
-     * lookup and statically dispatched nested codec calls stay consistent.
-     *
-     * @param type  entity class
-     * @param codec codec to register
-     * @param <T>   entity type
-     * @throws IllegalArgumentException if {@code codec.type()} does not match {@code type}, or if
-     *                                  {@code type} already has a built-in or generated codec
-     */
-    public static <T> void register(Class<T> type, JsonCodec<T> codec) {
+    static <T> void register(Class<T> type, JsonCodec<T> codec) {
         SUPPORT.register(type, codec);
     }
 
-    /**
-     * Removes a custom fallback codec registered for {@code type}.
-     *
-     * @param type entity class
-     * @return {@code true} if a custom codec was present and removed
-     */
-    public static boolean unregister(Class<?> type) {
+    static boolean unregister(Class<?> type) {
         return SUPPORT.unregister(type);
     }
 
-    /**
-     * Drops custom fallback registrations while keeping built-in and generated codecs intact.
-     *
-     * @implNote Intended for test cleanup and lifecycle teardown.
-     */
-    public static void clear() {
+    static void clear() {
         SUPPORT.clear();
     }
 }

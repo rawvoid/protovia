@@ -167,7 +167,7 @@ class NativeMetadataProcessorTest {
             [
               {
                 "condition": {
-                  "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup"
+                  "typeReachable": "io.github.rawvoid.protovia.CodecLookup"
                 },
                 "name": "%s",
                 "fields": [

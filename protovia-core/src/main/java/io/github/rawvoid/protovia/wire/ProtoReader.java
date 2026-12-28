@@ -190,7 +190,7 @@ public final class ProtoReader {
     }
 
     public int wireType() {
-        return WireType.getWireType(lastTag);
+        return WireType.wireType(lastTag);
     }
 
     public void skipField() {
@@ -198,7 +198,7 @@ public final class ProtoReader {
     }
 
     public void skipField(int tag) {
-        switch (WireType.getWireType(tag)) {
+        switch (WireType.wireType(tag)) {
             case WireType.VARINT -> skipRawVarint();
             case WireType.I64 -> skipRaw(8);
             case WireType.LEN -> {
@@ -207,15 +207,15 @@ public final class ProtoReader {
                 skipRaw(length);
             }
             case WireType.START_GROUP -> skipGroup(WireType.fieldNumber(tag));
-            case WireType.END_GROUP -> throw ProtoException.wireFormat("unexpected end group");
+            case WireType.END_GROUP -> throw ProtoException.decodeError("unexpected end group");
             case WireType.I32 -> skipRaw(4);
-            default -> throw ProtoException.wireFormat("invalid wire type " + WireType.getWireType(tag));
+            default -> throw ProtoException.decodeError("invalid wire type " + WireType.wireType(tag));
         }
     }
 
     void captureField(WireSpi.RawFieldSink sink) {
         int tag = lastTag;
-        int wireType = WireType.getWireType(tag);
+        int wireType = WireType.wireType(tag);
         if (WireType.fieldNumber(tag) == 0
             || wireType == WireType.END_GROUP
             || wireType > WireType.I32) {
@@ -430,7 +430,7 @@ public final class ProtoReader {
     }
 
     private static void throwNotFullyConsumed() {
-        throw ProtoException.wireFormat("nested message was not fully consumed");
+        throw ProtoException.decodeError("nested message was not fully consumed");
     }
 
     private void throwMaxDepth() {
@@ -664,11 +664,11 @@ public final class ProtoReader {
             while (true) {
                 int tag = readTag();
                 if (tag == 0) {
-                    throw ProtoException.wireFormat("truncated group");
+                    throw ProtoException.decodeError("truncated group");
                 }
-                if (WireType.getWireType(tag) == WireType.END_GROUP) {
+                if (WireType.wireType(tag) == WireType.END_GROUP) {
                     if (WireType.fieldNumber(tag) != fieldNumber) {
-                        throw ProtoException.wireFormat("end group field mismatch");
+                        throw ProtoException.decodeError("end group field mismatch");
                     }
                     return;
                 }

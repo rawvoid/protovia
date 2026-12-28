@@ -59,9 +59,9 @@ class TimestampJsonCodecTest {
         assertEquals("\"2024-02-29T12:30:45Z\"", TimestampJsonCodec.INSTANCE.toJson(y2024));
         assertEquals(y2024, TimestampJsonCodec.INSTANCE.fromJson("\"2024-02-29T12:30:45Z\""));
 
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> TimestampJsonCodec.INSTANCE.fromJson("\"1900-02-29T00:00:00Z\""));
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> TimestampJsonCodec.INSTANCE.fromJson("\"2023-02-29T00:00:00Z\""));
     }
 
@@ -144,7 +144,7 @@ class TimestampJsonCodecTest {
         "[]"
     })
     void invalidTimestampsRejectedWithWireFormat(String json) {
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> TimestampJsonCodec.INSTANCE.fromJson(json));
     }
 

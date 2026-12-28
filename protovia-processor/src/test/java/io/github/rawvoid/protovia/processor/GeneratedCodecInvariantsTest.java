@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.processor;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,7 @@ import java.util.regex.Pattern;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -77,12 +79,23 @@ class GeneratedCodecInvariantsTest {
                 "demo." + model + "ProtoCodec", protoSrc, !"Nested".equals(model));
             assertAllPrivateMethodsUnderscorePrefixed("demo." + model + "JsonCodec", jsonSrc, true);
 
+            assertTrue(protoSrc.contains("public static final ProtoCodec<" + model + "> INSTANCE ="),
+                model + "ProtoCodec.INSTANCE must be declared as ProtoCodec<" + model + ">");
+            assertTrue(jsonSrc.contains("public static final JsonCodec<" + model + "> INSTANCE ="),
+                model + "JsonCodec.INSTANCE must be declared as JsonCodec<" + model + ">");
+
             assertFalse(jsonSrc.contains("private static byte[] _ascii"),
-                model + "JsonCodec must delegate ASCII encoding to JsonSpi.ascii");
+                model + "JsonCodec must delegate ASCII encoding to JsonRuntime.ascii");
             assertFalse(jsonSrc.contains("private static byte[] _utf8"),
-                model + "JsonCodec must delegate UTF-8 encoding to JsonSpi.utf8");
+                model + "JsonCodec must delegate UTF-8 encoding to JsonRuntime.utf8");
             assertFalse(jsonSrc.contains("private static int _compareUtf8"),
-                model + "JsonCodec must delegate UTF-8 comparison to JsonSpi.UTF8_COMPARATOR");
+                model + "JsonCodec must delegate UTF-8 comparison to JsonRuntime.UTF8_COMPARATOR");
+            assertFalse(jsonSrc.contains("JsonSpi.ascii"),
+                model + "JsonCodec must use JsonRuntime.ascii, not JsonSpi.ascii");
+            assertFalse(jsonSrc.contains("JsonSpi.utf8"),
+                model + "JsonCodec must use JsonRuntime.utf8, not JsonSpi.utf8");
+            assertFalse(jsonSrc.contains("JsonSpi.UTF8_COMPARATOR"),
+                model + "JsonCodec must use JsonRuntime.UTF8_COMPARATOR, not JsonSpi.UTF8_COMPARATOR");
             assertFalse(jsonSrc.contains("_JsonReadState"),
                 model + "JsonCodec must use _ReadState, not _JsonReadState");
             assertFalse(jsonSrc.contains("Objects.requireNonNull"),
@@ -91,8 +104,8 @@ class GeneratedCodecInvariantsTest {
 
         for (String mappedModel : List.of("RichPojo", "RichRecord", "WidePojo", "WideRecord")) {
             String jsonSrc = generated(compilation, "demo." + mappedModel + "JsonCodec");
-            assertTrue(jsonSrc.contains("JsonSpi.UTF8_COMPARATOR"),
-                mappedModel + "JsonCodec must use JsonSpi.UTF8_COMPARATOR for string-keyed maps");
+            assertTrue(jsonSrc.contains("JsonRuntime.UTF8_COMPARATOR"),
+                mappedModel + "JsonCodec must use JsonRuntime.UTF8_COMPARATOR for string-keyed maps");
         }
 
         assertTrue(generated(compilation, "demo.WideRecordProtoCodec").contains("class _ReadState"));
@@ -105,8 +118,14 @@ class GeneratedCodecInvariantsTest {
         assertTrue(hasOnlyUnderscorePrefixedPrivateMethods(
             "    private RichPojoProtoCodec() {}\n    private static int _ok() { return 0; }"));
 
-        // Verify public JsonCodec null-check contract still throws NPE via JsonCodecOperations.
-        JsonCodec<Object> richJsonCodec = loadJsonCodec(compilation, "demo.RichPojoJsonCodec");
+        // Verify public JsonCodec null-check contract still throws NPE via JsonCodecOperations
+        // and declared INSTANCE field types are ProtoCodec / JsonCodec (narrowed public contract).
+        ClassLoader loader = generatedClassLoader(compilation);
+        assertEquals(ProtoCodec.class, loader.loadClass("demo.RichPojoProtoCodec").getField("INSTANCE").getType());
+        assertEquals(JsonCodec.class, loader.loadClass("demo.RichPojoJsonCodec").getField("INSTANCE").getType());
+        @SuppressWarnings("unchecked")
+        JsonCodec<Object> richJsonCodec = (JsonCodec<Object>) loader
+            .loadClass("demo.RichPojoJsonCodec").getField("INSTANCE").get(null);
         assertThrows(NullPointerException.class, () -> richJsonCodec.toJson(null));
         assertThrows(NullPointerException.class, () -> richJsonCodec.fromJson(null));
     }
@@ -291,9 +310,7 @@ class GeneratedCodecInvariantsTest {
             .toString();
     }
 
-    @SuppressWarnings("unchecked")
-    private static JsonCodec<Object> loadJsonCodec(Compilation compilation, String codecFqcn)
-        throws ReflectiveOperationException, IOException {
+    private static ClassLoader generatedClassLoader(Compilation compilation) throws IOException {
         Map<String, byte[]> classes = new LinkedHashMap<>();
         for (JavaFileObject file : compilation.generatedFiles()) {
             if (file.getKind() != JavaFileObject.Kind.CLASS) {
@@ -310,7 +327,7 @@ class GeneratedCodecInvariantsTest {
                 classes.put(binaryName, in.readAllBytes());
             }
         }
-        ClassLoader loader = new ClassLoader(GeneratedCodecInvariantsTest.class.getClassLoader()) {
+        return new ClassLoader(GeneratedCodecInvariantsTest.class.getClassLoader()) {
             @Override
             protected Class<?> findClass(String name) throws ClassNotFoundException {
                 byte[] bytes = classes.get(name);
@@ -320,8 +337,5 @@ class GeneratedCodecInvariantsTest {
                 return super.findClass(name);
             }
         };
-        Class<?> codecClass = loader.loadClass(codecFqcn);
-        Field instance = codecClass.getField("INSTANCE");
-        return (JsonCodec<Object>) instance.get(null);
     }
 }

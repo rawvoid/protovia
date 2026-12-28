@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.gen;
 
-import io.github.rawvoid.protovia.runtime.CodecLookup;
-
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
@@ -45,9 +43,9 @@ public final class NativeMetadataWriter {
     public static final String NATIVE_METADATA_OPTION = "protovia.nativeMetadata";
 
     private static final String RESOURCE_ROOT = "META-INF/native-image/io.github.rawvoid.protovia/";
-    private static final String CONDITION_TYPE = CodecLookup.class.getName();
+    static final String CONDITION_TYPE = "io.github.rawvoid.protovia.CodecLookup";
     private static final String JSON_RESOURCE_ROOT = "META-INF/native-image/io.github.rawvoid.protovia.json/";
-    private static final String JSON_CONDITION_TYPE = "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup";
+    static final String JSON_CONDITION_TYPE = "io.github.rawvoid.protovia.json.JsonCodecLookup";
 
     private final ProcessingEnvironment env;
     private final boolean enabled;

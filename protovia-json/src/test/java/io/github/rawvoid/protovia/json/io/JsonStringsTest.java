@@ -67,7 +67,7 @@ class JsonStringsTest {
         assertTrue(r.nextField());
         assertEquals("k\u007F", r.fieldName());
         assertTrue(r.fieldNameEquals(new byte[]{'k', 0x7F}));
-        assertEquals(JsonReader.hashFieldName("k\u007F"), r.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName("k\u007F"), r.fieldNameHash());
         assertEquals(1, r.readInt32());
         assertFalse(r.nextField());
         r.endObject();
@@ -114,7 +114,7 @@ class JsonStringsTest {
             assertTrue(r.nextField());
             assertEquals(s, r.fieldName(), s);
             assertTrue(r.fieldNameEquals(utf8(s)), s);
-            assertEquals(JsonReader.hashFieldName(s), r.fieldNameHash(), s);
+            assertEquals(JsonSpi.hashFieldName(s), r.fieldNameHash(), s);
             assertEquals(s, r.readString(), s);
             assertFalse(r.nextField());
             r.endObject();
@@ -142,8 +142,8 @@ class JsonStringsTest {
         r2.beginObject();
         assertTrue(r2.nextField());
         assertTrue(r2.fieldNameEquals(expectedEmojiUtf8));
-        assertEquals(JsonReader.hashFieldName(expectedEmojiUtf8), r2.fieldNameHash());
-        assertEquals(JsonReader.hashFieldName("😀"), r2.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName(expectedEmojiUtf8), r2.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName("😀"), r2.fieldNameHash());
         assertEquals("😀", r2.fieldName());
         assertEquals("😀", r2.readString());
         assertFalse(r2.nextField());
@@ -156,7 +156,7 @@ class JsonStringsTest {
         r3.beginObject();
         assertTrue(r3.nextField());
         assertTrue(r3.fieldNameEquals(utf8(keyWithPrefix)));
-        assertEquals(JsonReader.hashFieldName(keyWithPrefix), r3.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName(keyWithPrefix), r3.fieldNameHash());
         assertEquals(keyWithPrefix, r3.fieldName());
         assertEquals(1, r3.readInt32());
         r3.endObject();
@@ -330,7 +330,7 @@ class JsonStringsTest {
         String[] names = {"", "name", "@type", "é", "café", "中", "€", "😀", "aé中😀", "x\uD800y"};
         for (String name : names) {
             byte[] utf8 = utf8(name);
-            assertEquals(JsonReader.hashFieldName(utf8), JsonReader.hashFieldName(name), name);
+            assertEquals(JsonSpi.hashFieldName(utf8), JsonSpi.hashFieldName(name), name);
         }
     }
 
@@ -340,7 +340,7 @@ class JsonStringsTest {
         r.beginObject();
         assertTrue(r.nextField());
         assertTrue(r.fieldNameEquals(utf8("name")));
-        assertEquals(JsonReader.hashFieldName("name"), r.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName("name"), r.fieldNameHash());
         assertEquals("name", r.fieldName());
         assertEquals("alice", r.readString());
         assertFalse(r.nextField());
@@ -499,7 +499,7 @@ class JsonStringsTest {
                 ProtoException.class,
                 () -> JsonStrings.decodeUtf8Char(padded, 3, padded.length, 1),
                 label);
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label);
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label);
             assertTrue(
                 ex.getMessage().contains("at byte 2"),
                 label + ": " + ex.getMessage());
@@ -518,7 +518,7 @@ class JsonStringsTest {
 
     private static void assertWireFormat(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
     }
 
     private static void assertEncodeError(Executable action, String label) {

@@ -86,7 +86,7 @@ public class JsonBench {
 
     @Benchmark
     public byte[] protoviaSerializeSmall() {
-        return ProtoviaJson.toUtf8Bytes(protoviaSmall);
+        return ProtoviaJson.toBytes(protoviaSmall);
     }
 
     @Benchmark
@@ -111,7 +111,7 @@ public class JsonBench {
 
     @Benchmark
     public byte[] protoviaSerializeCjk() {
-        return ProtoviaJson.toUtf8Bytes(protoviaCjk);
+        return ProtoviaJson.toBytes(protoviaCjk);
     }
 
     @Benchmark
@@ -136,7 +136,7 @@ public class JsonBench {
 
     @Benchmark
     public byte[] protoviaSerializePacked() {
-        return ProtoviaJson.toUtf8Bytes(protoviaPacked);
+        return ProtoviaJson.toBytes(protoviaPacked);
     }
 
     @Benchmark
@@ -161,7 +161,7 @@ public class JsonBench {
 
     @Benchmark
     public User protoviaDeserializeSmall() {
-        return ProtoviaJson.fromUtf8Bytes(smallUtf8, User.class);
+        return ProtoviaJson.fromBytes(smallUtf8, User.class);
     }
 
     @Benchmark
@@ -190,7 +190,7 @@ public class JsonBench {
 
     @Benchmark
     public User protoviaDeserializeCjk() {
-        return ProtoviaJson.fromUtf8Bytes(cjkUtf8, User.class);
+        return ProtoviaJson.fromBytes(cjkUtf8, User.class);
     }
 
     @Benchmark
@@ -219,7 +219,7 @@ public class JsonBench {
 
     @Benchmark
     public User protoviaDeserializePacked() {
-        return ProtoviaJson.fromUtf8Bytes(packedUtf8, User.class);
+        return ProtoviaJson.fromBytes(packedUtf8, User.class);
     }
 
     @Benchmark

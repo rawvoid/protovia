@@ -50,6 +50,7 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_RUNTIME;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
@@ -111,7 +112,7 @@ final class JsonHelperEmitter {
 
     private static MethodSpec buildEnumJsonWrite(EnumModel enumModel) {
         CodeBlock.Builder body = CodeBlock.builder();
-        body.beginControlFlow("if (writer.options().printingEnumsAsInts())");
+        body.beginControlFlow("if (writer.options().printEnumsAsInts())");
         body.addStatement("writer.writeInt32($L(value))", Names.enumNumberOf(enumModel));
         body.nextControlFlow("else");
         body.addStatement("$T.writeRawQuotedAscii(writer, $L(value))", JSON_SPI, Names.enumJsonNameOf(enumModel));
@@ -162,10 +163,10 @@ final class JsonHelperEmitter {
             body.addStatement("return _e");
             body.endControlFlow();
         }
-        body.beginControlFlow("if (reader.options().ignoringUnknownFields())");
+        body.beginControlFlow("if (reader.options().ignoreUnknownFields())");
         body.addStatement("return null");
         body.endControlFlow();
-        body.addStatement("throw $T.wireFormat(\"unknown enum value '\" + $T.stringSlice(reader) + $S)",
+        body.addStatement("throw $T.decodeError(\"unknown enum value '\" + $T.stringSlice(reader) + $S)",
             PROTO_EXCEPTION,
             JSON_SPI,
             "' for " + enumModel.typeName);
@@ -185,7 +186,7 @@ final class JsonHelperEmitter {
         body.unindent();
         body.add("};\n");
         body.endControlFlow();
-        body.addStatement("throw $T.wireFormat($S)",
+        body.addStatement("throw $T.decodeError($S)",
             PROTO_EXCEPTION,
             "expected enum string or int32 for " + enumModel.typeName);
         return MethodSpec.methodBuilder(Names.enumJsonRead(enumModel))
@@ -202,7 +203,7 @@ final class JsonHelperEmitter {
         if (field.deterministic) {
             emitSortedMapWrite(body, field, plan);
         } else {
-            body.beginControlFlow("if (writer.options().sortingMapKeys())");
+            body.beginControlFlow("if (writer.options().sortMapKeys())");
             emitSortedMapWrite(body, field, plan);
             body.nextControlFlow("else");
             emitUnsortedMapWrite(body, field, plan);
@@ -233,7 +234,7 @@ final class JsonHelperEmitter {
                 ArrayTypeName.of(entryType),
                 PROTO_MAPS,
                 ClassName.get(keyAdapter.adapterType()),
-                JSON_SPI);
+                JSON_RUNTIME);
             body.beginControlFlow("for ($T _e : _entries)", entryType);
             body.addStatement("writer.writeFieldName(_e.wireKey())");
             emitWriteMapValue(body, field, "_e.value()", valAdapter);
@@ -307,7 +308,7 @@ final class JsonHelperEmitter {
 
     private static CodeBlock mapKeyComparator(ProtoType keyType) {
         return switch (keyType) {
-            case STRING -> CodeBlock.of("$T.UTF8_COMPARATOR", JSON_SPI);
+            case STRING -> CodeBlock.of("$T.UTF8_COMPARATOR", JSON_RUNTIME);
             case BOOL -> CodeBlock.of("$T::compare", Boolean.class);
             case UINT32, FIXED32 -> CodeBlock.of("$T::compareUnsigned", Integer.class);
             case UINT64, FIXED64 -> CodeBlock.of("$T::compareUnsigned", Long.class);
@@ -373,7 +374,7 @@ final class JsonHelperEmitter {
             body.addStatement("$T _k = $T.INSTANCE.fromJsonString(reader.fieldName())",
                 boxedKey, ClassName.get(keyAdapter.adapterType()));
             body.beginControlFlow("if (_k == null)");
-            body.addStatement("throw $T.wireFormat($S)",
+            body.addStatement("throw $T.decodeError($S)",
                 PROTO_EXCEPTION,
                 keyAdapter.adapterType().getQualifiedName() + ".fromJsonString returned null for field " + field.name);
             body.endControlFlow();
@@ -395,21 +396,21 @@ final class JsonHelperEmitter {
                 body.beginControlFlow("if (_v == null)");
             }
             body.beginControlFlow("if (_map.containsKey(_k))");
-            body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
+            body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
             body.beginControlFlow("if (_skipped == null)");
             body.addStatement("_skipped = new $T<>()", HASH_SET);
             body.endControlFlow();
             body.beginControlFlow("if (!_skipped.add(_k))");
-            body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
+            body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
             body.nextControlFlow("else if (_map.put(_k, _v) != null || (_skipped != null && _skipped.contains(_k)))");
-            body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
+            body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
         } else {
             emitReadNonEnumMapValue(body, field, mapValue, valAdapter);
             body.beginControlFlow("if (_map.put(_k, _v) != null)");
-            body.addStatement("throw $T.wireFormat($S)", PROTO_EXCEPTION, "duplicate map key");
+            body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
         }
         body.endControlFlow();
@@ -441,7 +442,7 @@ final class JsonHelperEmitter {
             body.addStatement("$T _v = $T.INSTANCE.readFrom(reader)",
                 TypeName.get(valAdapter.targetType()), ClassName.get(valAdapter.adapterType()));
             body.beginControlFlow("if (_v == null)");
-            body.addStatement("throw $T.wireFormat($S)",
+            body.addStatement("throw $T.decodeError($S)",
                 PROTO_EXCEPTION,
                 valAdapter.adapterType().getQualifiedName() + ".readFrom returned null for field " + field.name);
             body.endControlFlow();

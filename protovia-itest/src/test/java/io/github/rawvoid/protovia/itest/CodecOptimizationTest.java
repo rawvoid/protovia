@@ -282,7 +282,7 @@ class CodecOptimizationTest {
 
     private static boolean codecNeedsSizeCache(Class<?> entityType) throws Exception {
         Object codec = Protovia.codec(entityType);
-        java.lang.reflect.Method m = io.github.rawvoid.protovia.GeneratedProtoCodec.class
+        java.lang.reflect.Method m = io.github.rawvoid.protovia.runtime.GeneratedProtoCodec.class
             .getDeclaredMethod("needsSizeCache");
         m.setAccessible(true);
         return (boolean) m.invoke(codec);
@@ -644,7 +644,7 @@ class CodecOptimizationTest {
 
         // Also seed an envelope carrying stale unknowns for ALL 4 enum cases (10, 11, 12, 13) + 999.
         MultiEnumOneofEnvelope withUnknown = new MultiEnumOneofEnvelope();
-        withUnknown.unknownFields = UnknownFields.newBuilder()
+        withUnknown.unknownFields = UnknownFields.builder()
             .mergeVarint(WireType.tag(10, WireType.VARINT), 99)
             .mergeVarint(WireType.tag(11, WireType.VARINT), 88)
             .mergeVarint(WireType.tag(12, WireType.VARINT), 77)

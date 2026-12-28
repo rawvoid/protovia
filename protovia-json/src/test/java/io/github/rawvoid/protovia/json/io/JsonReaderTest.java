@@ -1770,7 +1770,7 @@ class JsonReaderTest {
 
         assertTrue(r.nextField());
         assertTrue(r.fieldNameEquals(utf8("日本語キー")));
-        assertEquals(JsonReader.hashFieldName("日本語キー"), r.fieldNameHash());
+        assertEquals(JsonSpi.hashFieldName("日本語キー"), r.fieldNameHash());
         assertEquals("日本語キー", r.fieldName());
         assertEquals("値😀", r.readString());
 
@@ -1798,7 +1798,7 @@ class JsonReaderTest {
             assertTrue(rs.nextField());
             rs.readInt32();
         });
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, exStr.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, exStr.kind());
         assertTrue(exBytes.getMessage().contains("at byte 13"), exBytes.getMessage());
         assertTrue(exStr.getMessage().contains("at byte 13"), exStr.getMessage());
 
@@ -2071,7 +2071,7 @@ class JsonReaderTest {
 
             assertTrue(r.nextElement(), mode);
             assertTrue(r.tryReadStringSlice(), mode);
-            assertEquals(JsonReader.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
+            assertEquals(JsonSpi.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
             assertTrue(r.stringSliceEqualsQuoted(quotedOk), mode);
             assertFalse(r.stringSliceEqualsQuoted(quotedEmpty), mode);
             assertFalse(r.stringSliceEqualsQuoted(quotedUtf8), mode);
@@ -2081,19 +2081,19 @@ class JsonReaderTest {
 
             assertTrue(r.nextElement(), mode);
             assertTrue(r.tryReadStringSlice(), mode);
-            assertEquals(JsonReader.hashFieldName(""), r.stringSliceHash(), mode);
+            assertEquals(JsonSpi.hashFieldName(""), r.stringSliceHash(), mode);
             assertTrue(r.stringSliceEqualsQuoted(quotedEmpty), mode);
             assertEquals("", r.stringSlice(), mode);
 
             assertTrue(r.nextElement(), mode);
             assertTrue(r.tryReadStringSlice(), mode);
-            assertEquals(JsonReader.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
+            assertEquals(JsonSpi.hashFieldName("METRIC_STATE_OK"), r.stringSliceHash(), mode);
             assertTrue(r.stringSliceEqualsQuoted(quotedOk), mode);
             assertEquals("METRIC_STATE_OK", r.stringSlice(), mode);
 
             assertTrue(r.nextElement(), mode);
             assertTrue(r.tryReadStringSlice(), mode);
-            assertEquals(JsonReader.hashFieldName("标签🚀"), r.stringSliceHash(), mode);
+            assertEquals(JsonSpi.hashFieldName("标签🚀"), r.stringSliceHash(), mode);
             assertTrue(r.stringSliceEqualsQuoted(quotedUtf8), mode);
             assertEquals("标签🚀", r.stringSlice(), mode);
 
@@ -2288,24 +2288,24 @@ class JsonReaderTest {
             case NUMBER -> r.readDouble();
             case BOOLEAN -> r.readBool();
             case NULL -> assertTrue(r.tryConsumeNull());
-            case END_OBJECT, END_ARRAY, EOF -> throw ProtoException.wireFormat("unexpected token");
+            case END_OBJECT, END_ARRAY, EOF -> throw ProtoException.decodeError("unexpected token");
         }
         r.ensureEnd();
     }
 
     private static void assertWireFormat(Executable action) {
         ProtoException ex = assertThrows(ProtoException.class, action);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), ex.getMessage());
     }
 
     private static void assertWireFormat(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
     }
 
     private static void assertWireFormatAtByte(Executable action, int expectedOffset, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
         assertTrue(
             ex.getMessage().contains("at byte " + expectedOffset),
             label + ": expected 'at byte " + expectedOffset + "' in '" + ex.getMessage() + "'");

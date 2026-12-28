@@ -69,7 +69,7 @@ class RealisticJsonParityTest {
     private static final ObjectMapper BLACKBIRD_MAPPER =
         new ObjectMapper().registerModule(new BlackbirdModule());
     private static final JsonOptions INCLUDE_DEFAULTS =
-        JsonOptions.DEFAULT.withIncludingDefaultValues(true);
+        JsonOptions.DEFAULT.withIncludeDefaultValues(true);
 
     private static final List<Class<?>> SYNTHETIC_POJOS = List.of(
         CatalogEnvelope.class,
@@ -182,7 +182,7 @@ class RealisticJsonParityTest {
 
         // Initial serialization across all four engines (UTF-8 bytes and String)
         Map<String, byte[]> utf8Outputs = new LinkedHashMap<>();
-        utf8Outputs.put("protovia", protoviaCodec.toUtf8Bytes(sample));
+        utf8Outputs.put("protovia", protoviaCodec.toBytes(sample));
         utf8Outputs.put("jackson", jacksonWriter.writeValueAsBytes(sample));
         utf8Outputs.put("blackbird", blackbirdWriter.writeValueAsBytes(sample));
         utf8Outputs.put("fastjson2", toFastjson2Bytes(sample, omitDefaults));
@@ -222,7 +222,7 @@ class RealisticJsonParityTest {
             assertEquals(
                 canonicalTree,
                 JACKSON_MAPPER.readTree(
-                    protoviaCodec.toUtf8Bytes(protoviaCodec.fromUtf8Bytes(srcBytes))),
+                    protoviaCodec.toBytes(protoviaCodec.fromBytes(srcBytes))),
                 label + " utf8 round-trip " + srcName + " -> protovia");
             assertEquals(
                 canonicalTree,

@@ -20,8 +20,8 @@ import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.itest.model.*;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -160,7 +160,7 @@ class AdapterRoundTripTest {
         byte[] publishedBytes = Protovia.toBytes(onlyPublished);
         assertEquals((byte) 0x1A, publishedBytes[0]);
         assertArrayEquals(
-            encode(TimestampCodec.INSTANCE, published),
+            encode(TimestampProtoCodec.INSTANCE, published),
             slice(publishedBytes, 2, publishedBytes.length));
     }
 
@@ -199,10 +199,10 @@ class AdapterRoundTripTest {
         Timed back = Protovia.fromBytes(bytes, Timed.class);
         assertEquals(at, back.at);
         assertEquals(wait, back.wait);
-        assertArrayEquals(encode(TimestampCodec.INSTANCE, at),
-            encode(TimestampCodec.INSTANCE, back.at));
-        assertArrayEquals(encode(DurationCodec.INSTANCE, wait),
-            encode(DurationCodec.INSTANCE, back.wait));
+        assertArrayEquals(encode(TimestampProtoCodec.INSTANCE, at),
+            encode(TimestampProtoCodec.INSTANCE, back.at));
+        assertArrayEquals(encode(DurationProtoCodec.INSTANCE, wait),
+            encode(DurationProtoCodec.INSTANCE, back.wait));
     }
 
     @Test

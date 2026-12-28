@@ -16,7 +16,7 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.runtime.CodecLookup;
+import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.support.BrokenCodecTarget;
 import io.github.rawvoid.protovia.support.MismatchedTypeTarget;
 import io.github.rawvoid.protovia.support.MissingInstanceTarget;
@@ -27,11 +27,11 @@ import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.SizeCache;
-import io.github.rawvoid.protovia.wkt.AnyCodec;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
+import io.github.rawvoid.protovia.wkt.AnyProtoCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
 import io.github.rawvoid.protovia.wkt.Int32Value;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
-import io.github.rawvoid.protovia.wkt.WrapperCodecs;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
+import io.github.rawvoid.protovia.wkt.WrapperProtoCodecs;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -930,10 +930,10 @@ class ProtoviaTest {
         // Overriding generated or built-in codecs is strictly rejected
         assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
         assertThrows(IllegalArgumentException.class, () -> Protovia.register(User.class, UserProtoCodec.INSTANCE));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Instant.class, TimestampCodec.INSTANCE));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Duration.class, DurationCodec.INSTANCE));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.register(ProtoAny.class, AnyCodec.INSTANCE));
-        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Int32Value.class, WrapperCodecs.INT32));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Instant.class, TimestampProtoCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Duration.class, DurationProtoCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(ProtoAny.class, AnyProtoCodec.INSTANCE));
+        assertThrows(IllegalArgumentException.class, () -> Protovia.register(Int32Value.class, WrapperProtoCodecs.INT32));
 
         // Broken *ProtoCodec class (non-ProtoCodec INSTANCE) throws ProtoException, never cached as NONE
         ProtoException broken = assertThrows(ProtoException.class, () -> CodecLookup.get(BrokenCodecTarget.class));
@@ -964,10 +964,10 @@ class ProtoviaTest {
         CodecLookup.clear();
         assertThrows(ProtoException.class, () -> CodecLookup.get(TempType.class));
         assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
-        assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
-        assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
-        assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
-        assertSame(WrapperCodecs.INT32, CodecLookup.get(Int32Value.class));
+        assertSame(TimestampProtoCodec.INSTANCE, CodecLookup.get(Instant.class));
+        assertSame(DurationProtoCodec.INSTANCE, CodecLookup.get(Duration.class));
+        assertSame(AnyProtoCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
+        assertSame(WrapperProtoCodecs.INT32, CodecLookup.get(Int32Value.class));
 
         int readerCount = 4;
         ExecutorService pool = Executors.newFixedThreadPool(readerCount + 1);
@@ -980,10 +980,10 @@ class ProtoviaTest {
                     start.await();
                     while (running.get()) {
                         assertSame(UserProtoCodec.INSTANCE, CodecLookup.get(User.class));
-                        assertSame(TimestampCodec.INSTANCE, CodecLookup.get(Instant.class));
-                        assertSame(DurationCodec.INSTANCE, CodecLookup.get(Duration.class));
-                        assertSame(AnyCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
-                        assertSame(WrapperCodecs.INT32, CodecLookup.get(Int32Value.class));
+                        assertSame(TimestampProtoCodec.INSTANCE, CodecLookup.get(Instant.class));
+                        assertSame(DurationProtoCodec.INSTANCE, CodecLookup.get(Duration.class));
+                        assertSame(AnyProtoCodec.INSTANCE, CodecLookup.get(ProtoAny.class));
+                        assertSame(WrapperProtoCodecs.INT32, CodecLookup.get(Int32Value.class));
                     }
                     return null;
                 }));
@@ -1012,12 +1012,12 @@ class ProtoviaTest {
 
     @Test
     void generatedSizeCacheDispatchAndZeroSizeFastPath() {
-        assertFalse(GeneratedProtoCodec.class.isInstance(TimestampCodec.INSTANCE));
-        assertFalse(GeneratedProtoCodec.class.isInstance(DurationCodec.INSTANCE));
-        assertFalse(GeneratedProtoCodec.class.isInstance(AnyCodec.INSTANCE));
-        assertFalse(WrapperCodecs.INT32 instanceof GeneratedProtoCodec<?>);
-        assertFalse(WrapperCodecs.STRING instanceof GeneratedProtoCodec<?>);
-        assertFalse(WrapperCodecs.BYTES instanceof GeneratedProtoCodec<?>);
+        assertFalse(GeneratedProtoCodec.class.isInstance(TimestampProtoCodec.INSTANCE));
+        assertFalse(GeneratedProtoCodec.class.isInstance(DurationProtoCodec.INSTANCE));
+        assertFalse(GeneratedProtoCodec.class.isInstance(AnyProtoCodec.INSTANCE));
+        assertFalse(WrapperProtoCodecs.INT32 instanceof GeneratedProtoCodec<?>);
+        assertFalse(WrapperProtoCodecs.STRING instanceof GeneratedProtoCodec<?>);
+        assertFalse(WrapperProtoCodecs.BYTES instanceof GeneratedProtoCodec<?>);
 
         class FlatValue {
             final int v;
@@ -1097,7 +1097,7 @@ class ProtoviaTest {
             }
 
             @Override
-            protected boolean needsSizeCache() {
+            public boolean needsSizeCache() {
                 return true;
             }
 
@@ -1363,21 +1363,21 @@ class ProtoviaTest {
             () -> new ProtoException(null, "msg", new RuntimeException()));
 
         // WIRE_FORMAT
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.invalidTag(0).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.malformedVarint().kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.truncatedVarint().kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.truncated(4).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.truncated("bad").kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.negativeSize().kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ProtoException.wireFormat("bad").kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.invalidTag(0).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.malformedVarint().kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncatedVarint().kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncated(4).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncated("bad").kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.negativeSize().kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.decodeError("bad").kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class,
                 () -> io.github.rawvoid.protovia.adapter.UuidStringAdapter.INSTANCE.fromWire("not-a-uuid")).kind());
         ProtoWriter badTs = ProtoWriter.of(CodedSize.int32(2, 1_000_000_000));
         badTs.writeInt32(2, 1_000_000_000);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class,
-                () -> TimestampCodec.INSTANCE.readFrom(ProtoReader.of(badTs.finish()))).kind());
+                () -> TimestampProtoCodec.INSTANCE.readFrom(ProtoReader.of(badTs.finish()))).kind());
 
         // ENCODE_ERROR
         assertEquals(ProtoException.Kind.ENCODE_ERROR,

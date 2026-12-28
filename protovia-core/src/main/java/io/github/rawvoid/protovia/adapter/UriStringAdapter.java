@@ -47,7 +47,7 @@ public final class UriStringAdapter implements ProtoAdapter<URI, String> {
         try {
             return URI.create(wire);
         } catch (IllegalArgumentException e) {
-            throw ProtoException.wireFormat("invalid URI string: " + wire, e);
+            throw ProtoException.decodeError("invalid URI string: " + wire, e);
         }
     }
 }

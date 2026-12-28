@@ -448,7 +448,7 @@ class PackedWireTest {
         java.util.function.Consumer<ProtoWriter> writeOp,
         int payloadLen,
         java.util.function.Consumer<ProtoReader> readAndAssert) {
-        int lenSize = CodedSize.uint32(payloadLen);
+        int lenSize = CodedSize.uint32NoTag(payloadLen);
         ProtoWriter w = ProtoWriter.of(63 + lenSize + payloadLen);
         for (int i = 0; i < 63; i++) {
             w.writeRawByte(0x5A);
@@ -791,14 +791,14 @@ class PackedWireTest {
         prim.addInt(123);
         ProtoReader r1 = ProtoReader.of(withTrailer);
         ProtoException ex1 = assertThrows(ProtoException.class, () -> readPrim.accept(r1, prim));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex1.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex1.kind());
         assertEquals(List.of(123), prim);
         assertOuterLimitRestored(r1, withTrailer.length);
 
         List<Integer> boxed = new ArrayList<>();
         ProtoReader r2 = ProtoReader.of(withTrailer);
         ProtoException ex2 = assertThrows(ProtoException.class, () -> readBoxed.accept(r2, boxed));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex2.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex2.kind());
         assertOuterLimitRestored(r2, withTrailer.length);
     }
 
@@ -812,14 +812,14 @@ class PackedWireTest {
         prim.addLong(456L);
         ProtoReader r1 = ProtoReader.of(withTrailer);
         ProtoException ex1 = assertThrows(ProtoException.class, () -> readPrim.accept(r1, prim));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex1.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex1.kind());
         assertEquals(List.of(456L), prim);
         assertOuterLimitRestored(r1, withTrailer.length);
 
         List<Long> boxed = new ArrayList<>();
         ProtoReader r2 = ProtoReader.of(withTrailer);
         ProtoException ex2 = assertThrows(ProtoException.class, () -> readBoxed.accept(r2, boxed));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex2.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex2.kind());
         assertOuterLimitRestored(r2, withTrailer.length);
     }
 
@@ -830,13 +830,13 @@ class PackedWireTest {
         prim.addFloat(1.5f);
         ProtoReader r1 = ProtoReader.of(withTrailer);
         ProtoException ex1 = assertThrows(ProtoException.class, () -> PackedWire.readFloat(r1, prim));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex1.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex1.kind());
         assertEquals(List.of(1.5f), prim);
         assertOuterLimitRestored(r1, withTrailer.length);
 
         ProtoReader r2 = ProtoReader.of(withTrailer);
         ProtoException ex2 = assertThrows(ProtoException.class, () -> PackedWire.readFloat(r2, new LinkedList<>()));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex2.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex2.kind());
         assertOuterLimitRestored(r2, withTrailer.length);
     }
 
@@ -847,13 +847,13 @@ class PackedWireTest {
         prim.addDouble(2.5d);
         ProtoReader r1 = ProtoReader.of(withTrailer);
         ProtoException ex1 = assertThrows(ProtoException.class, () -> PackedWire.readDouble(r1, prim));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex1.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex1.kind());
         assertEquals(List.of(2.5d), prim);
         assertOuterLimitRestored(r1, withTrailer.length);
 
         ProtoReader r2 = ProtoReader.of(withTrailer);
         ProtoException ex2 = assertThrows(ProtoException.class, () -> PackedWire.readDouble(r2, new LinkedList<>()));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex2.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex2.kind());
         assertOuterLimitRestored(r2, withTrailer.length);
     }
 
@@ -864,13 +864,13 @@ class PackedWireTest {
         prim.addBoolean(true);
         ProtoReader r1 = ProtoReader.of(withTrailer);
         ProtoException ex1 = assertThrows(ProtoException.class, () -> PackedWire.readBool(r1, prim));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex1.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex1.kind());
         assertEquals(List.of(true), prim);
         assertOuterLimitRestored(r1, withTrailer.length);
 
         ProtoReader r2 = ProtoReader.of(withTrailer);
         ProtoException ex2 = assertThrows(ProtoException.class, () -> PackedWire.readBool(r2, new ArrayList<>()));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex2.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex2.kind());
         assertOuterLimitRestored(r2, withTrailer.length);
     }
 
@@ -887,6 +887,59 @@ class PackedWireTest {
     private static void assertOuterLimitRestored(ProtoReader reader, int totalLength) {
         assertEquals(totalLength - reader.position(), reader.remaining());
         assertTrue(reader.remaining() >= TRAILER_BYTES);
+    }
+
+    @Test
+    void fixedWidthSizeRejectsShiftOverflowWithEncodeError() {
+        List<Integer> tooMany32 = new java.util.AbstractList<>() {
+            @Override
+            public Integer get(int index) {
+                throw new AssertionError("must fail before element access");
+            }
+
+            @Override
+            public int size() {
+                return (Integer.MAX_VALUE >>> 2) + 1;
+            }
+        };
+        List<Float> tooManyFloat = new java.util.AbstractList<>() {
+            @Override
+            public Float get(int index) {
+                throw new AssertionError("must fail before element access");
+            }
+
+            @Override
+            public int size() {
+                return (Integer.MAX_VALUE >>> 2) + 1;
+            }
+        };
+        List<Long> tooMany64 = new java.util.AbstractList<>() {
+            @Override
+            public Long get(int index) {
+                throw new AssertionError("must fail before element access");
+            }
+
+            @Override
+            public int size() {
+                return (Integer.MAX_VALUE >>> 3) + 1;
+            }
+        };
+        List<Double> tooManyDouble = new java.util.AbstractList<>() {
+            @Override
+            public Double get(int index) {
+                throw new AssertionError("must fail before element access");
+            }
+
+            @Override
+            public int size() {
+                return (Integer.MAX_VALUE >>> 3) + 1;
+            }
+        };
+
+        assertEncodeError(() -> PackedWire.sizeFixed32(tooMany32, "f32"));
+        assertEncodeError(() -> PackedWire.sizeFloat(tooManyFloat, "fl"));
+        assertEncodeError(() -> PackedWire.sizeFixed64(tooMany64, "f64"));
+        assertEncodeError(() -> PackedWire.sizeDouble(tooManyDouble, "db"));
     }
 
     private static void assertEncodeError(Runnable action) {
@@ -909,7 +962,7 @@ class PackedWireTest {
     }
 
     private static byte[] frame(byte[] payload) {
-        ProtoWriter w = ProtoWriter.of(CodedSize.uint32(payload.length) + payload.length);
+        ProtoWriter w = ProtoWriter.of(CodedSize.uint32NoTag(payload.length) + payload.length);
         w.writeUInt32NoTag(payload.length);
         w.writeRawBytes(payload, 0, payload.length);
         return w.finish();

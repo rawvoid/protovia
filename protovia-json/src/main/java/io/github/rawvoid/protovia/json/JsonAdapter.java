@@ -29,19 +29,19 @@ import io.github.rawvoid.protovia.json.io.JsonWriter;
  * {@code google.protobuf.Any} consumers.
  *
  * <p>Adapted implicit reference fields use null-based presence on write: non-null values are always
- * written (even if the value is a proto default and {@link JsonOptions#includingDefaultValues()} is
+ * written (even if the value is a proto default and {@link JsonOptions#includeDefaultValues()} is
  * {@code false}), and {@code null} (or {@code Optional.empty()}) values are omitted even if
- * {@link JsonOptions#includingDefaultValues()} is {@code true}.
+ * {@link JsonOptions#includeDefaultValues()} is {@code true}.
  *
  * <p>Binding a {@code JsonAdapter} completely bypasses
  * {@link io.github.rawvoid.protovia.ProtoAdapter}, well-known type codecs,
  * {@link io.github.rawvoid.protovia.annotation.ProtoEnum} encoding/decoding (ignoring
- * {@link JsonOptions#printingEnumsAsInts()}), and nested {@code XxxJsonCodec}.
+ * {@link JsonOptions#printEnumsAsInts()}), and nested {@code XxxJsonCodec}.
  *
  * <p>On read, field-level JSON {@code null} is handled as absent by generated codecs before
  * calling {@link #readFrom(JsonReader)}, whereas JSON {@code null} inside repeated elements or map
  * values is passed to {@link #readFrom(JsonReader)} (returning {@code null} throws
- * {@link io.github.rawvoid.protovia.ProtoException} with kind {@code WIRE_FORMAT}).
+ * {@link io.github.rawvoid.protovia.ProtoException} with kind {@code DECODE_ERROR}).
  *
  * @param <T> Java value type
  * @author Rawvoid
@@ -64,8 +64,8 @@ public interface JsonAdapter<T> {
      *
      * @param reader source reader positioned at the value to decode
      * @return decoded value; must not be {@code null}
-     * @throws io.github.rawvoid.protovia.ProtoException with kind {@code WIRE_FORMAT} on invalid
-     *     input (via {@link io.github.rawvoid.protovia.ProtoException#wireFormat(String)})
+     * @throws io.github.rawvoid.protovia.ProtoException with kind {@code DECODE_ERROR} on invalid
+     *     input (via {@link io.github.rawvoid.protovia.ProtoException#decodeError(String)})
      */
     T readFrom(JsonReader reader);
 

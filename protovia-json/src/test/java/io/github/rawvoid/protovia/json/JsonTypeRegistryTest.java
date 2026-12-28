@@ -22,28 +22,28 @@ import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
-import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
+import io.github.rawvoid.protovia.json.JsonCodecLookup;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.DurationJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs;
-import io.github.rawvoid.protovia.runtime.CodecLookup;
+import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
-import io.github.rawvoid.protovia.wkt.AnyCodec;
+import io.github.rawvoid.protovia.wkt.AnyProtoCodec;
 import io.github.rawvoid.protovia.wkt.BoolValue;
 import io.github.rawvoid.protovia.wkt.BytesValue;
 import io.github.rawvoid.protovia.wkt.DoubleValue;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
 import io.github.rawvoid.protovia.wkt.FloatValue;
 import io.github.rawvoid.protovia.wkt.Int32Value;
 import io.github.rawvoid.protovia.wkt.Int64Value;
 import io.github.rawvoid.protovia.wkt.StringValue;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import io.github.rawvoid.protovia.wkt.UInt32Value;
 import io.github.rawvoid.protovia.wkt.UInt64Value;
-import io.github.rawvoid.protovia.wkt.WrapperCodecs;
+import io.github.rawvoid.protovia.wkt.WrapperProtoCodecs;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -65,18 +65,18 @@ class JsonTypeRegistryTest {
     @Test
     void emptyRegistryResolvesAllTwelveBuiltInWkts() {
         List<JsonTypeRegistry.Entry<?>> expected = List.of(
-            new JsonTypeRegistry.Entry<>(TimestampCodec.INSTANCE, TimestampJsonCodec.INSTANCE),
-            new JsonTypeRegistry.Entry<>(DurationCodec.INSTANCE, DurationJsonCodec.INSTANCE),
-            new JsonTypeRegistry.Entry<>(AnyCodec.INSTANCE, AnyJsonCodec.INSTANCE),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.DOUBLE, WrapperJsonCodecs.DOUBLE),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.FLOAT, WrapperJsonCodecs.FLOAT),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.INT64, WrapperJsonCodecs.INT64),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.UINT64, WrapperJsonCodecs.UINT64),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.INT32, WrapperJsonCodecs.INT32),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.UINT32, WrapperJsonCodecs.UINT32),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.BOOL, WrapperJsonCodecs.BOOL),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.STRING, WrapperJsonCodecs.STRING),
-            new JsonTypeRegistry.Entry<>(WrapperCodecs.BYTES, WrapperJsonCodecs.BYTES));
+            new JsonTypeRegistry.Entry<>(TimestampProtoCodec.INSTANCE, TimestampJsonCodec.INSTANCE),
+            new JsonTypeRegistry.Entry<>(DurationProtoCodec.INSTANCE, DurationJsonCodec.INSTANCE),
+            new JsonTypeRegistry.Entry<>(AnyProtoCodec.INSTANCE, AnyJsonCodec.INSTANCE),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.DOUBLE, WrapperJsonCodecs.DOUBLE),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.FLOAT, WrapperJsonCodecs.FLOAT),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.INT64, WrapperJsonCodecs.INT64),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.UINT64, WrapperJsonCodecs.UINT64),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.INT32, WrapperJsonCodecs.INT32),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.UINT32, WrapperJsonCodecs.UINT32),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.BOOL, WrapperJsonCodecs.BOOL),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.STRING, WrapperJsonCodecs.STRING),
+            new JsonTypeRegistry.Entry<>(WrapperProtoCodecs.BYTES, WrapperJsonCodecs.BYTES));
 
         for (JsonTypeRegistry.Entry<?> entry : expected) {
             String fullName = entry.protoCodec().protoFullName();
@@ -117,7 +117,7 @@ class JsonTypeRegistryTest {
     @Test
     void addByClassAndAddAllWork() {
         try {
-            CodecLookup.register(SampleMsg.class, SAMPLE_PROTO_CODEC);
+            Protovia.register(SampleMsg.class, SAMPLE_PROTO_CODEC);
             JsonCodecLookup.register(SampleMsg.class, SAMPLE_JSON_CODEC);
 
             JsonTypeRegistry r1 = JsonTypeRegistry.builder().add(SampleMsg.class).build();
@@ -138,7 +138,7 @@ class JsonTypeRegistryTest {
             assertEquals(r2, r3);
             assertEquals(r2.hashCode(), r3.hashCode());
         } finally {
-            CodecLookup.unregister(SampleMsg.class);
+            Protovia.unregister(SampleMsg.class);
             JsonCodecLookup.unregister(SampleMsg.class);
         }
     }
@@ -158,8 +158,8 @@ class JsonTypeRegistryTest {
             .add(BoolValue.class)
             .add(StringValue.class)
             .add(BytesValue.class)
-            .add(TimestampCodec.INSTANCE, TimestampJsonCodec.INSTANCE)
-            .add(TimestampCodec.INSTANCE.withLimits(1024, 16), TimestampJsonCodec.INSTANCE.withOptions(
+            .add(TimestampProtoCodec.INSTANCE, TimestampJsonCodec.INSTANCE)
+            .add(TimestampProtoCodec.INSTANCE.withLimits(1024, 16), TimestampJsonCodec.INSTANCE.withOptions(
                 JsonOptions.builder().prettyPrint(true).build()))
             .build();
         assertEquals(JsonTypeRegistry.EMPTY, built);
@@ -176,7 +176,7 @@ class JsonTypeRegistryTest {
             JsonTypeRegistry.builder().add(altTimestampProto, TimestampJsonCodec.INSTANCE));
         // Override by protoFullName with different jsonCodec
         assertThrows(IllegalArgumentException.class, () ->
-            JsonTypeRegistry.builder().add(TimestampCodec.INSTANCE, altTimestampJson));
+            JsonTypeRegistry.builder().add(TimestampProtoCodec.INSTANCE, altTimestampJson));
         // Override by Java class even with custom protoFullName
         ProtoCodec<Instant> renamedInstantProto = new NoOpProtoCodec<>(Instant.class, "custom.Instant");
         JsonCodec<Instant> renamedInstantJson = new NoOpJsonCodec<>(Instant.class, "custom.Instant");
@@ -393,10 +393,10 @@ class JsonTypeRegistryTest {
                     case "name" -> name = r.readString();
                     case "count" -> count = r.readInt32();
                     default -> {
-                        if (r.options().ignoringUnknownFields()) {
+                        if (r.options().ignoreUnknownFields()) {
                             r.skipValue();
                         } else {
-                            throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                            throw ProtoException.decodeError("unknown field: " + r.fieldName());
                         }
                     }
                 }

@@ -66,10 +66,10 @@ final class JsonWriteEmitter {
             body.addStatement("$T _opts = writer.options()", JSON_OPTIONS);
         }
         if (allFlags.needIncDef()) {
-            body.addStatement("boolean _incDef = _opts.includingDefaultValues()");
+            body.addStatement("boolean _incDef = _opts.includeDefaultValues()");
         }
         if (allFlags.needPresNames()) {
-            body.addStatement("boolean _presNames = _opts.preservingProtoFieldNames()");
+            body.addStatement("boolean _presNames = _opts.preserveProtoFieldNames()");
         }
         body.addStatement("writer.beginObject()");
 

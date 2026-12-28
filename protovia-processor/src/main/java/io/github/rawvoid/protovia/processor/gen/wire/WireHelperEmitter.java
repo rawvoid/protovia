@@ -329,7 +329,7 @@ final class WireHelperEmitter {
             body.beginControlFlow("if (_unknownEnum)");
             if (lazyCapture) {
                 body.beginControlFlow("if (_ub == null)");
-                body.addStatement("_ub = $T.newBuilder(_existingUnknown)", UNKNOWN_FIELDS);
+                body.addStatement("_ub = $T.builder(_existingUnknown)", UNKNOWN_FIELDS);
                 body.endControlFlow();
                 body.addStatement("_ub.mergeLengthDelimited($L, _entryBytes)", fp.unpackedTagConst());
                 body.addStatement("return _ub");
@@ -596,7 +596,7 @@ final class WireHelperEmitter {
         if (needsMergeVarint) {
             CodeBlock.Builder body = CodeBlock.builder();
             body.beginControlFlow("if (ub == null)");
-            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.addStatement("ub = $T.builder(existing)", UNKNOWN_FIELDS);
             body.endControlFlow();
             body.addStatement("return ub.mergeVarint(tag, value)");
             methods.add(MethodSpec.methodBuilder("_mergeUnknownVarint")
@@ -615,7 +615,7 @@ final class WireHelperEmitter {
             body.beginControlFlow("if (existing == null || existing.isEmpty())");
             body.addStatement("return null");
             body.endControlFlow();
-            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.addStatement("ub = $T.builder(existing)", UNKNOWN_FIELDS);
             body.endControlFlow();
             body.addStatement("return ub.removeField(fieldNumber)");
             methods.add(MethodSpec.methodBuilder("_removeUnknownField")
@@ -633,7 +633,7 @@ final class WireHelperEmitter {
             body.beginControlFlow("if (existing == null || existing.isEmpty())");
             body.addStatement("return null");
             body.endControlFlow();
-            body.addStatement("ub = $T.newBuilder(existing)", UNKNOWN_FIELDS);
+            body.addStatement("ub = $T.builder(existing)", UNKNOWN_FIELDS);
             body.endControlFlow();
             body.addStatement("return ub.removeFields(fieldNumbers)");
             methods.add(MethodSpec.methodBuilder("_removeUnknownFields")

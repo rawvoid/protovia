@@ -52,7 +52,7 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.EnvProtoCodec")
             .contentsAsUtf8String()
-            .contains("UnknownFields.newBuilder");
+            .contains("UnknownFields.builder");
         assertThat(compilation)
             .generatedSourceFile("demo.EnvProtoCodec")
             .contentsAsUtf8String()

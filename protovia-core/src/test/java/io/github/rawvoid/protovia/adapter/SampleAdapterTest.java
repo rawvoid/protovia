@@ -454,11 +454,11 @@ class SampleAdapterTest {
     @Test
     void zoneOffsetSecondsRoundTrip() {
         ZoneOffset offset = ZoneOffset.ofHours(8);
-        int wire = ZoneOffsetSecondsAdapter.INSTANCE.toWire(offset);
+        int wire = ZoneOffsetSecondAdapter.INSTANCE.toWire(offset);
         assertEquals(28800, wire);
-        assertEquals(offset, ZoneOffsetSecondsAdapter.INSTANCE.fromWire(wire));
+        assertEquals(offset, ZoneOffsetSecondAdapter.INSTANCE.fromWire(wire));
 
-        assertThrows(ProtoException.class, () -> ZoneOffsetSecondsAdapter.INSTANCE.fromWire(1000000));
+        assertThrows(ProtoException.class, () -> ZoneOffsetSecondAdapter.INSTANCE.fromWire(1000000));
     }
 
     @Test

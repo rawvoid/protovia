@@ -46,11 +46,13 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.boxedType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireLocalType;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.CODED_SIZE;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.COMPARATOR;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.GENERATED_PROTO_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PACKED_WIRE;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_SPI;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.protoCodecInstance;
@@ -432,7 +434,9 @@ final class WireExprs {
         if (field.wellKnownType != null) {
             return CodeBlock.of("$L.computeSize($L)", protoCodecInstance(field), valueVar);
         }
-        return CodeBlock.of("$L.computeSize($L, cache)", protoCodecInstance(field), valueVar);
+        TypeName targetType = field.javaOptional ? optionalValueType(field) : javaType(field);
+        return CodeBlock.of("(($T<$T>) $L).computeSize($L, cache)",
+            GENERATED_PROTO_CODEC, targetType, protoCodecInstance(field), valueVar);
     }
 
     static String oneofScalarPayload(CodeBlock.Builder b, OneofCaseModel c, String value) {
@@ -589,7 +593,7 @@ final class WireExprs {
             }
         } else if (packedFixedWidth(field.element) == 0) {
             if (field.element.kind == FieldKind.ENUM) {
-                b.addStatement("_packed += $T.enumValue($L(_item))",
+                b.addStatement("_packed += $T.enumValueNoTag($L(_item))",
                     CODED_SIZE, enumNumberOf(field.element.enumModel));
             } else {
                 b.addStatement("_packed += $L", sizeNoTag(field.element, value));
@@ -603,23 +607,23 @@ final class WireExprs {
     static CodeBlock sizeCall(FieldModel field, int number, String value) {
         int tagSize = CodedSize.tag(number);
         return switch (field.protoType) {
-            case INT32 -> CodeBlock.of("$L + $T.int32($L)", tagSize, CODED_SIZE, value);
-            case UINT32 -> CodeBlock.of("$L + $T.uint32($L)", tagSize, CODED_SIZE, value);
-            case SINT32 -> CodeBlock.of("$L + $T.sint32($L)", tagSize, CODED_SIZE, value);
-            case INT64 -> CodeBlock.of("$L + $T.int64($L)", tagSize, CODED_SIZE, value);
-            case UINT64 -> CodeBlock.of("$L + $T.uint64($L)", tagSize, CODED_SIZE, value);
-            case SINT64 -> CodeBlock.of("$L + $T.sint64($L)", tagSize, CODED_SIZE, value);
+            case INT32 -> CodeBlock.of("$L + $T.int32NoTag($L)", tagSize, CODED_SIZE, value);
+            case UINT32 -> CodeBlock.of("$L + $T.uint32NoTag($L)", tagSize, CODED_SIZE, value);
+            case SINT32 -> CodeBlock.of("$L + $T.sint32NoTag($L)", tagSize, CODED_SIZE, value);
+            case INT64 -> CodeBlock.of("$L + $T.int64NoTag($L)", tagSize, CODED_SIZE, value);
+            case UINT64 -> CodeBlock.of("$L + $T.uint64NoTag($L)", tagSize, CODED_SIZE, value);
+            case SINT64 -> CodeBlock.of("$L + $T.sint64NoTag($L)", tagSize, CODED_SIZE, value);
             case BOOL -> CodeBlock.of("$L", tagSize + 1);
             case FIXED32, SFIXED32, FLOAT -> CodeBlock.of("$L", tagSize + 4);
             case FIXED64, SFIXED64, DOUBLE -> CodeBlock.of("$L", tagSize + 8);
             case STRING -> CodeBlock.of("$L + $T.stringNoTag($L)", tagSize, CODED_SIZE, value);
             case BYTES -> CodeBlock.of("$L + $T.bytesNoTag($L)", tagSize, CODED_SIZE, value);
-            default -> CodeBlock.of("$L + $T.int32($L)", tagSize, CODED_SIZE, value);
+            default -> CodeBlock.of("$L + $T.int32NoTag($L)", tagSize, CODED_SIZE, value);
         };
     }
 
     static CodeBlock enumSizeCall(int number, CodeBlock numExpr) {
-        return CodeBlock.of("$L + $T.int32($L)", CodedSize.tag(number), CODED_SIZE, numExpr);
+        return CodeBlock.of("$L + $T.int32NoTag($L)", CodedSize.tag(number), CODED_SIZE, numExpr);
     }
 
     static CodeBlock lengthDelimitedSizeCall(int number, Object dataSizeExpr) {
@@ -631,12 +635,12 @@ final class WireExprs {
      */
     static CodeBlock sizeNoTag(FieldModel field, String value) {
         return switch (field.protoType) {
-            case INT32 -> CodeBlock.of("$T.int32($L)", CODED_SIZE, value);
-            case UINT32 -> CodeBlock.of("$T.uint32($L)", CODED_SIZE, value);
-            case SINT32 -> CodeBlock.of("$T.sint32($L)", CODED_SIZE, value);
-            case INT64 -> CodeBlock.of("$T.int64($L)", CODED_SIZE, value);
-            case UINT64 -> CodeBlock.of("$T.uint64($L)", CODED_SIZE, value);
-            case SINT64 -> CodeBlock.of("$T.sint64($L)", CODED_SIZE, value);
+            case INT32 -> CodeBlock.of("$T.int32NoTag($L)", CODED_SIZE, value);
+            case UINT32 -> CodeBlock.of("$T.uint32NoTag($L)", CODED_SIZE, value);
+            case SINT32 -> CodeBlock.of("$T.sint32NoTag($L)", CODED_SIZE, value);
+            case INT64 -> CodeBlock.of("$T.int64NoTag($L)", CODED_SIZE, value);
+            case UINT64 -> CodeBlock.of("$T.uint64NoTag($L)", CODED_SIZE, value);
+            case SINT64 -> CodeBlock.of("$T.sint64NoTag($L)", CODED_SIZE, value);
             default -> throw new IllegalStateException("unexpected non-varint packed type: " + field.protoType);
         };
     }

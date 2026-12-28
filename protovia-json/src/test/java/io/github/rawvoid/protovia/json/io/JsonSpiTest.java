@@ -18,9 +18,13 @@ package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
+import io.github.rawvoid.protovia.json.runtime.JsonRuntime;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -75,16 +79,28 @@ class JsonSpiTest {
         assertEquals("hello", reader.readString());
         assertTrue(JsonSpi.tryMatchField(reader, keyEnum) > 0);
         assertTrue(JsonSpi.tryReadStringSlice(reader));
-        assertEquals(JsonReader.hashFieldName("ACTIVE"), JsonSpi.stringSliceHash(reader));
+        assertEquals(JsonSpi.hashFieldName("ACTIVE"), JsonSpi.stringSliceHash(reader));
         assertTrue(JsonSpi.stringSliceEqualsQuoted(reader, valEnum));
         assertEquals("ACTIVE", JsonSpi.stringSlice(reader));
         assertTrue(JsonSpi.tryEndObject(reader));
         assertFalse(JsonSpi.tryEndObject(reader));
+
+        JsonReader hashReader = JsonReader.of("{\"alpha\":1}");
+        hashReader.beginObject();
+        assertTrue(hashReader.nextField());
+        assertEquals(JsonSpi.hashFieldName("alpha"), JsonSpi.fieldNameHash(hashReader));
+        assertEquals(JsonSpi.hashFieldName("alpha".getBytes(StandardCharsets.UTF_8)),
+            JsonSpi.fieldNameHash(hashReader));
+        assertTrue(JsonSpi.fieldNameEquals(hashReader, "alpha".getBytes(StandardCharsets.UTF_8)));
+        assertFalse(JsonSpi.fieldNameEquals(hashReader, "beta".getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
-    void jsonApiAndSpiEncapsulationBoundaries() {
+    void jsonApiAndSpiEncapsulationBoundaries() throws Exception {
         assertNoPublicMethods(JsonReader.class, Set.of(
+            "hashFieldName",
+            "fieldNameHash",
+            "fieldNameEquals",
             "tryMatchField",
             "tryEndObject",
             "tryReadStringSlice",
@@ -102,7 +118,28 @@ class JsonSpiTest {
             "writeRawFieldName",
             "writeRawQuotedAscii",
             "beginAnyObject",
-            "endAnyObject"));
+            "endAnyObject",
+            "abortAnyObject"));
+
+        assertNoPublicMethods(JsonSpi.class, Set.of("ascii", "utf8", "compareUtf8"));
+        for (Field field : JsonSpi.class.getFields()) {
+            assertFalse("UTF8_COMPARATOR".equals(field.getName()),
+                "JsonSpi must not expose UTF8_COMPARATOR (moved to JsonRuntime)");
+        }
+
+        Constructor<JsonCodec> ctor = JsonCodec.class.getDeclaredConstructor(JsonOptions.class);
+        assertFalse(Modifier.isPublic(ctor.getModifiers()));
+        assertFalse(Modifier.isProtected(ctor.getModifiers()));
+        assertFalse(Modifier.isPrivate(ctor.getModifiers()));
+
+        Class<?> lookupClass = Class.forName("io.github.rawvoid.protovia.json.JsonCodecLookup");
+        assertFalse(Modifier.isPublic(lookupClass.getModifiers()));
+        assertFalse(Modifier.isProtected(lookupClass.getModifiers()));
+        assertFalse(Modifier.isPrivate(lookupClass.getModifiers()));
+        for (Method method : lookupClass.getDeclaredMethods()) {
+            assertFalse(Modifier.isPublic(method.getModifiers()),
+                "JsonCodecLookup must not declare public method " + method.getName());
+        }
 
         Set<String> removedJsonCodecMethods = Set.of("estimateJsonSize", "estimateNestedJsonSize");
         for (Method method : JsonCodec.class.getDeclaredMethods()) {
@@ -115,42 +152,42 @@ class JsonSpiTest {
     void asciiUtf8AndCompareUtf8MatchStandardEncodings() {
         assertArrayEquals(
             new byte[]{'"', 'n', 'a', 'm', 'e', '"', ':'},
-            JsonSpi.ascii("\"name\":"));
-        assertArrayEquals(new byte[0], JsonSpi.ascii(""));
+            JsonRuntime.ascii("\"name\":"));
+        assertArrayEquals(new byte[0], JsonRuntime.ascii(""));
         assertArrayEquals(
             new byte[]{'c', 'a', 'f', (byte) 0xC3, (byte) 0xA9},
-            JsonSpi.utf8("café"));
+            JsonRuntime.utf8("café"));
         assertArrayEquals(
             new byte[]{(byte) 0xEE, (byte) 0x80, (byte) 0x80},
-            JsonSpi.utf8("\uE000"));
+            JsonRuntime.utf8("\uE000"));
         assertArrayEquals(
             new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x9A, (byte) 0x80},
-            JsonSpi.utf8("\uD83D\uDE80"));
+            JsonRuntime.utf8("\uD83D\uDE80"));
         assertArrayEquals(
             "\"中文😀\":".getBytes(StandardCharsets.UTF_8),
-            JsonSpi.utf8("\"中文😀\":"));
+            JsonRuntime.utf8("\"中文😀\":"));
 
         // UTF-16 order reverses U+E000 (0xE000) vs supplementary U+1F680 (lead 0xD83D);
         // UTF-8 unsigned bytes are EE 80 80 < F0 9F 9A 80.
         String pua = "\uE000";
         String rocket = "\uD83D\uDE80";
         assertTrue(pua.compareTo(rocket) > 0, "sanity: UTF-16 order must be reversed");
-        assertTrue(JsonSpi.compareUtf8(pua, rocket) < 0);
-        assertTrue(JsonSpi.compareUtf8(rocket, pua) > 0);
-        assertTrue(JsonSpi.UTF8_COMPARATOR.compare(pua, rocket) < 0);
-        assertTrue(JsonSpi.UTF8_COMPARATOR.compare(rocket, pua) > 0);
+        assertTrue(JsonRuntime.compareUtf8(pua, rocket) < 0);
+        assertTrue(JsonRuntime.compareUtf8(rocket, pua) > 0);
+        assertTrue(JsonRuntime.UTF8_COMPARATOR.compare(pua, rocket) < 0);
+        assertTrue(JsonRuntime.UTF8_COMPARATOR.compare(rocket, pua) > 0);
 
         // Identical strings and prefix-length ties.
         for (String s : List.of("", "hello", pua, rocket)) {
-            assertEquals(0, JsonSpi.compareUtf8(s, s));
-            assertEquals(0, JsonSpi.UTF8_COMPARATOR.compare(s, s));
+            assertEquals(0, JsonRuntime.compareUtf8(s, s));
+            assertEquals(0, JsonRuntime.UTF8_COMPARATOR.compare(s, s));
         }
-        assertTrue(JsonSpi.compareUtf8("", "a") < 0);
-        assertTrue(JsonSpi.compareUtf8("a", "") > 0);
-        assertTrue(JsonSpi.compareUtf8("abc", "abcd") < 0);
-        assertTrue(JsonSpi.compareUtf8("abcd", "abc") > 0);
-        assertTrue(JsonSpi.UTF8_COMPARATOR.compare(pua, pua + rocket) < 0);
-        assertTrue(JsonSpi.UTF8_COMPARATOR.compare(pua + rocket, pua) > 0);
+        assertTrue(JsonRuntime.compareUtf8("", "a") < 0);
+        assertTrue(JsonRuntime.compareUtf8("a", "") > 0);
+        assertTrue(JsonRuntime.compareUtf8("abc", "abcd") < 0);
+        assertTrue(JsonRuntime.compareUtf8("abcd", "abc") > 0);
+        assertTrue(JsonRuntime.UTF8_COMPARATOR.compare(pua, pua + rocket) < 0);
+        assertTrue(JsonRuntime.UTF8_COMPARATOR.compare(pua + rocket, pua) > 0);
 
         // Full matrix check across ASCII, BMP < U+D800, U+E000..U+FFFF, and U+10000+ supplementary.
         List<String> samples = List.of(
@@ -174,9 +211,9 @@ class JsonSpiTest {
             for (String b : samples) {
                 byte[] bb = b.getBytes(StandardCharsets.UTF_8);
                 int expectedSign = Integer.signum(Arrays.compareUnsigned(ba, bb));
-                assertEquals(expectedSign, Integer.signum(JsonSpi.compareUtf8(a, b)),
+                assertEquals(expectedSign, Integer.signum(JsonRuntime.compareUtf8(a, b)),
                     () -> "compareUtf8 mismatch for " + a + " vs " + b);
-                assertEquals(expectedSign, Integer.signum(JsonSpi.UTF8_COMPARATOR.compare(a, b)),
+                assertEquals(expectedSign, Integer.signum(JsonRuntime.UTF8_COMPARATOR.compare(a, b)),
                     () -> "UTF8_COMPARATOR mismatch for " + a + " vs " + b);
             }
         }
@@ -189,12 +226,12 @@ class JsonSpiTest {
             for (int j = 0; j < surrogateSamples.size(); j++) {
                 String b = surrogateSamples.get(j);
                 int expected = Integer.compare(i, j);
-                assertEquals(expected, Integer.signum(JsonSpi.compareUtf8(a, b)),
+                assertEquals(expected, Integer.signum(JsonRuntime.compareUtf8(a, b)),
                     () -> "compareUtf8 surrogate order mismatch for " + a + " vs " + b);
-                assertEquals(expected, Integer.signum(JsonSpi.UTF8_COMPARATOR.compare(a, b)),
+                assertEquals(expected, Integer.signum(JsonRuntime.UTF8_COMPARATOR.compare(a, b)),
                     () -> "UTF8_COMPARATOR surrogate order mismatch for " + a + " vs " + b);
-                assertEquals(0, Integer.signum(JsonSpi.compareUtf8(a, b))
-                    + Integer.signum(JsonSpi.compareUtf8(b, a)));
+                assertEquals(0, Integer.signum(JsonRuntime.compareUtf8(a, b))
+                    + Integer.signum(JsonRuntime.compareUtf8(b, a)));
             }
         }
     }

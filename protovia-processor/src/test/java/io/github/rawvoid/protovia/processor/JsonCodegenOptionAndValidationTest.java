@@ -919,7 +919,7 @@ class JsonCodegenOptionAndValidationTest {
             [
               {
                 "condition": {
-                  "typeReachable": "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup"
+                  "typeReachable": "io.github.rawvoid.protovia.json.JsonCodecLookup"
                 },
                 "name": "%s",
                 "fields": [

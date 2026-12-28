@@ -51,15 +51,17 @@ JsonCodec<User> codec = UserJsonCodec.INSTANCE;
 String json = codec.toJson(user);
 User back = codec.fromJson(json);
 
-byte[] utf8 = codec.toUtf8Bytes(user);
-User fromBytes = codec.fromUtf8Bytes(utf8);
-User fromSlice = codec.fromUtf8Bytes(utf8, offset, length);
+byte[] utf8 = codec.toBytes(user);                   // UTF-8 encoded JSON bytes
+User fromBytes = codec.fromBytes(utf8);
+User fromSlice = codec.fromBytes(utf8, offset, length);
 User fromBuf = codec.fromByteBuffer(byteBuffer);   // position/limit unchanged; zero-copy for heap buffers
 
 codec.write(outputStream, user);                   // throws IOException
 User fromStream = codec.read(inputStream);         // capped at limits().maxMessageSize(); throws IOException
 
 JsonCodec<User> configured = codec.withOptions(options);
+JsonCodec<User> limited = codec.withLimits(1024 * 1024, 32);  // preserves all other options
+JsonCodec<User> bounded = codec.withLimits(ProtoLimits.of(1024 * 1024, 32));
 JsonOptions active = configured.options();
 Class<User> javaType = codec.type();
 String fullName = codec.protoFullName();           // @ProtoMessage(packageName, name); google.protobuf.* for WKTs
@@ -80,12 +82,12 @@ User decoded = codec.readFrom(jsonReader);
 ```java
 JsonCodec<User> codec = ProtoviaJson.codec(User.class);
 String json = ProtoviaJson.toJson(user);
-byte[] utf8 = ProtoviaJson.toUtf8Bytes(user);
+byte[] utf8 = ProtoviaJson.toBytes(user);                  // UTF-8 encoded JSON bytes
 ProtoviaJson.write(outputStream, user);                          // throws IOException
 
 User a = ProtoviaJson.fromJson(json, User.class);
-User b = ProtoviaJson.fromUtf8Bytes(utf8, User.class);
-User c = ProtoviaJson.fromUtf8Bytes(utf8, offset, length, User.class);
+User b = ProtoviaJson.fromBytes(utf8, User.class);
+User c = ProtoviaJson.fromBytes(utf8, offset, length, User.class);
 User d = ProtoviaJson.fromByteBuffer(byteBuffer, User.class);
 User e = ProtoviaJson.read(inputStream, User.class);             // throws IOException
 
@@ -93,13 +95,13 @@ ProtoviaJson.register(ThirdParty.class, thirdPartyCodec);        // fallback for
 ProtoviaJson.unregister(ThirdParty.class);
 ```
 
-- Instance-taking methods (`toJson`, `toUtf8Bytes`, `write`) look up by exact runtime `getClass()`. Unwrap dynamic proxy subclasses (e.g. Spring, Hibernate, Mockito) or invoke `XxxJsonCodec.INSTANCE` directly.
+- Instance-taking methods (`toJson`, `toBytes`, `write`) look up by exact runtime `getClass()`. Unwrap dynamic proxy subclasses (e.g. Spring, Hibernate, Mockito) or invoke `XxxJsonCodec.INSTANCE` directly.
 - `register(type, codec)` is strictly for **unannotated third-party types** without a built-in or generated codec. It throws `IllegalArgumentException` if `codec.type()` does not match `type` or if `type` already has a built-in well-known or compile-time generated codec, preventing divergence between top-level lookup and statically dispatched nested calls.
 
 ### Error Handling (`IOException` vs. `ProtoException`)
 
 - Stream methods (`write`, `read`) declare `throws IOException` so underlying transport failures propagate directly as `IOException`.
-- Malformed JSON, invalid UTF-8/Base64/WKT values, unknown or duplicate fields, safety-limit violations, missing codecs, and encode errors throw unchecked `ProtoException` with a non-null `kind()` (`WIRE_FORMAT`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
+- Malformed JSON, invalid UTF-8/Base64/WKT values, unknown or duplicate fields, safety-limit violations, missing codecs, and encode errors throw unchecked `ProtoException` with a non-null `kind()` (`DECODE_ERROR`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
 - `String`, `byte[]`, and `ByteBuffer` methods remain completely unchecked.
 
 ## `JsonOptions`
@@ -109,31 +111,31 @@ ProtoviaJson.unregister(ThirdParty.class);
 | Option | Default | Behavior |
 |---|---|---|
 | `limits` | `ProtoLimits.DEFAULT` (64 MiB / depth 100) | Safety caps for JSON input/output, embedded `Any` binary payloads, and nesting depth. Also settable via `withLimits(int, int)` / `builder().limits(int, int)`. |
-| `includingDefaultValues` | `false` | Matches Proto3 `alwaysPrintFieldsWithNoPresence`: prints implicit-presence scalars (including enum zero), empty `[]`, and empty `{}`. Never prints unset `optional`, `oneof`, or message/WKT fields. |
-| `preservingProtoFieldNames` | `false` | Writes snake_case proto field names instead of lowerCamelCase (or `@JsonField.name`). Reading accepts both effective JSON names and proto names regardless of this setting. |
-| `printingEnumsAsInts` | `false` | Writes enum values as integer numbers instead of exported enum names. |
-| `ignoringUnknownFields` | `false` | Skips unknown JSON object fields (and yields `null` for unknown enum string names) during decoding. |
+| `includeDefaultValues` | `false` | Matches Proto3 `alwaysPrintFieldsWithNoPresence`: prints implicit-presence scalars (including enum zero), empty `[]`, and empty `{}`. Never prints unset `optional`, `oneof`, or message/WKT fields. |
+| `preserveProtoFieldNames` | `false` | Writes snake_case proto field names instead of lowerCamelCase (or `@JsonField.name`). Reading accepts both effective JSON names and proto names regardless of this setting. |
+| `printEnumsAsInts` | `false` | Writes enum values as integer numbers instead of exported enum names. |
+| `ignoreUnknownFields` | `false` | Skips unknown JSON object fields (and yields `null` for unknown enum string names) during decoding. |
 | `prettyPrint` | `false` | Formats output with 2-space indentation, `": "` after colons, `'\n'` line endings, and compact `{}` / `[]` for empty containers. Default is compact output. |
-| `sortingMapKeys` | `false` | Sorts map keys canonically on write (see sorting note below). |
+| `sortMapKeys` | `false` | Sorts map keys canonically on write (see sorting note below). |
 | `typeRegistry` | `JsonTypeRegistry.EMPTY` | Registry used to resolve `google.protobuf.Any` payload types (always includes all 12 built-in WKTs). |
 
-**`sortingMapKeys` ordering:** String map keys (and `JsonStringAdapter` keys) are sorted by unsigned UTF-8 / Unicode code point order (surrogate-adjusted UTF-16 comparison so supplementary characters `U+10000+` sort after `U+E000..U+FFFF`), `uint32`/`fixed32` via `Integer.compareUnsigned`, `uint64`/`fixed64` via `Long.compareUnsigned`, `int32`/`sint32`/`sfixed32` via `Integer.compare`, `int64`/`sint64`/`sfixed64` via `Long.compare`, and `bool` via `Boolean.compare`. This matches canonical Protobuf/C++ `JsonFormat`, unlike Java `protobuf-java-util`, whose raw `TreeMap` compares `String` in UTF-16 code-unit order and unsigned integer keys (`uint32`/`fixed32`, `uint64`/`fixed64`) as signed `Integer`/`Long`.
+**`sortMapKeys` ordering:** String map keys (and `JsonStringAdapter` keys) are sorted by unsigned UTF-8 / Unicode code point order (surrogate-adjusted UTF-16 comparison so supplementary characters `U+10000+` sort after `U+E000..U+FFFF`), `uint32`/`fixed32` via `Integer.compareUnsigned`, `uint64`/`fixed64` via `Long.compareUnsigned`, `int32`/`sint32`/`sfixed32` via `Integer.compare`, `int64`/`sint64`/`sfixed64` via `Long.compare`, and `bool` via `Boolean.compare`. This matches canonical Protobuf/C++ `JsonFormat`, unlike Java `protobuf-java-util`, whose raw `TreeMap` compares `String` in UTF-16 code-unit order and unsigned integer keys (`uint32`/`fixed32`, `uint64`/`fixed64`) as signed `Integer`/`Long`.
 
 ```java
 JsonOptions options = JsonOptions.builder()
     .limits(1024 * 1024, 32)
-    .includingDefaultValues(true)
-    .preservingProtoFieldNames(true)
-    .printingEnumsAsInts(true)
-    .ignoringUnknownFields(true)
+    .includeDefaultValues(true)
+    .preserveProtoFieldNames(true)
+    .printEnumsAsInts(true)
+    .ignoreUnknownFields(true)
     .prettyPrint(true)
-    .sortingMapKeys(true)
+    .sortMapKeys(true)
     .typeRegistry(registry)
     .build();
 
 // Or adjust from DEFAULT / an existing instance:
 JsonOptions compact = options.withPrettyPrint(false).withLimits(512 * 1024, 16);
-JsonOptions tweaked = compact.toBuilder().ignoringUnknownFields(false).build();
+JsonOptions tweaked = compact.toBuilder().ignoreUnknownFields(false).build();
 
 String out = UserJsonCodec.INSTANCE.withOptions(compact).toJson(user);
 User in = UserJsonCodec.INSTANCE.withOptions(compact).fromJson(out);
@@ -148,19 +150,19 @@ User in = UserJsonCodec.INSTANCE.withOptions(compact).fromJson(out);
 - **Floating point (`float`, `double`)**: Preserves `-0.0`; non-finite values encode and decode as `"NaN"`, `"Infinity"`, and `"-Infinity"`.
 - **`bytes`**: Encoded as standard RFC 4648 Base64 with padding (`+/` and `=`). Decoding accepts standard `+/` or URL-safe `-_`, padded or unpadded, while rejecting mixed alphabets, partial padding, whitespace, invalid characters, and non-zero trailing pad bits.
 - **Enums**:
-  - Encoded as exported prefixed names (e.g. `STATUS_ACTIVE`) by default, or as integer numbers when `printingEnumsAsInts(true)`.
+  - Encoded as exported prefixed names (e.g. `STATUS_ACTIVE`) by default, or as integer numbers when `printEnumsAsInts(true)`.
   - Decoding accepts both string names and `int32` numbers.
   - Unknown numeric values map to the `@ProtoUnrecognized` constant (e.g. `UNRECOGNIZED`) if declared, or `null` otherwise.
-  - Unknown string names throw `ProtoException` (`WIRE_FORMAT`), or yield `null` when `ignoringUnknownFields(true)`.
+  - Unknown string names throw `ProtoException` (`DECODE_ERROR`), or yield `null` when `ignoreUnknownFields(true)`.
   - Repeated enum elements and map entries whose enum value decodes as `null` or `@ProtoUnrecognized` are skipped rather than coerced to `0`.
 
 ### Presence, `null`, `oneof`, Repeated & Maps
 
-- **Explicit JSON `null`**: Top-level JSON `null` is rejected by `readFrom`. Field-level JSON `null` is treated as absent (skipped via `tryConsumeNull()`, while still counting toward duplicate-field detection). JSON `null` inside repeated elements or map values is passed through to element/value readers (and rejected with `WIRE_FORMAT` if an adapter returns `null`).
-- **`Optional<T>` / `optional` presence**: Present values (including zero/empty defaults) are always emitted; `Optional.empty()` / `null` is always omitted even when `includingDefaultValues(true)`.
-- **Implicit-presence fields**: Default values (`0`, `false`, `""`, empty `bytes`, enum zero) and empty `[]` / `{}` are omitted by default and printed when `includingDefaultValues(true)`.
+- **Explicit JSON `null`**: Top-level JSON `null` is rejected by `readFrom`. Field-level JSON `null` is treated as absent (skipped via `tryConsumeNull()`, while still counting toward duplicate-field detection). JSON `null` inside repeated elements or map values is passed through to element/value readers (and rejected with `DECODE_ERROR` if an adapter returns `null`).
+- **`Optional<T>` / `optional` presence**: Present values (including zero/empty defaults) are always emitted; `Optional.empty()` / `null` is always omitted even when `includeDefaultValues(true)`.
+- **Implicit-presence fields**: Default values (`0`, `false`, `""`, empty `bytes`, enum zero) and empty `[]` / `{}` are omitted by default and printed when `includeDefaultValues(true)`.
 - **`oneof`**: Active branch writes its case field (empty marker record cases encode and decode as `{}`). Unset `oneof` is always omitted.
-- **Repeated & maps**: Maps annotated with `@ProtoDeterministic` always sort keys canonically on write even when `sortingMapKeys()` is `false`.
+- **Repeated & maps**: Maps annotated with `@ProtoDeterministic` always sort keys canonically on write even when `sortMapKeys()` is `false`.
 
 ### Well-Known Types (12 Built-ins)
 
@@ -222,10 +224,10 @@ public final class MoneyJsonAdapter implements JsonAdapter<Money> {
                 case "amount" -> cents = reader.readInt64();
                 case "currency" -> currency = reader.readString();
                 default -> {
-                    if (reader.options().ignoringUnknownFields()) {
+                    if (reader.options().ignoreUnknownFields()) {
                         reader.skipValue();
                     } else {
-                        throw ProtoException.wireFormat("unknown field: " + reader.fieldName());
+                        throw ProtoException.decodeError("unknown field: " + reader.fieldName());
                     }
                 }
             }
@@ -244,20 +246,20 @@ public final class LocalDateJsonAdapter implements JsonStringAdapter<LocalDate> 
         try {
             return LocalDate.parse(value);
         } catch (DateTimeParseException e) {
-            throw ProtoException.wireFormat("invalid date: " + value);
+            throw ProtoException.decodeError("invalid date: " + value);
         }
     }
 }
 ```
 
 - `JsonAdapter.writeTo` must write exactly one non-null JSON value and **never** call `writer.writeNull()`.
-- `JsonAdapter.readFrom` must return a non-null value (returning `null` throws `ProtoException` with kind `WIRE_FORMAT`).
+- `JsonAdapter.readFrom` must return a non-null value (returning `null` throws `ProtoException` with kind `DECODE_ERROR`).
 - When used as a JSON map key adapter, `JsonStringAdapter.toJsonString` must be injective, and generated codecs invoke `toJsonString` / `fromJsonString` directly (ignoring any overridden `writeTo` / `readFrom`).
 
 ### `@JsonField` & `@JsonUseAdapters`
 
 - `@JsonField(name, adapter, keyAdapter, valueAdapter)` overrides a single `@ProtoField` member.
-  - `name`: overrides the canonical `jsonName` (aligned with Proto3 `[json_name]`): used on write when `preservingProtoFieldNames` is `false`; `protoName` is used on write when `true`; reading accepts both. Empty string keeps the default derived `jsonName`.
+  - `name`: overrides the canonical `jsonName` (aligned with Proto3 `[json_name]`): used on write when `preserveProtoFieldNames` is `false`; `protoName` is used on write when `true`; reading accepts both. Empty string keeps the default derived `jsonName`.
   - `adapter`: applies to singular, `Optional<T>`, and repeated element types.
   - `keyAdapter` / `valueAdapter`: applies to `Map` fields only (`keyAdapter` must implement `JsonStringAdapter`).
 - `@JsonUseAdapters({...})` declares scoped adapters on a `@ProtoMessage` class, mixin superclass, or `package-info.java`.
@@ -319,11 +321,11 @@ public record Invoice(
 
 Adapted singular reference fields use Java null-based presence on write:
 
-- Non-null values are **always written**, even if equal to a proto default and `includingDefaultValues` is `false`.
-- `null` (or `Optional.empty()`) is **always omitted**, even when `includingDefaultValues` is `true`.
+- Non-null values are **always written**, even if equal to a proto default and `includeDefaultValues` is `false`.
+- `null` (or `Optional.empty()`) is **always omitted**, even when `includeDefaultValues` is `true`.
 
 > [!WARNING]
-> **Compatibility Boundary:** Binding a `JsonAdapter` or `JsonStringAdapter` completely bypasses `ProtoAdapter`, well-known type codecs, `@ProtoEnum` rules (ignoring `printingEnumsAsInts`), and nested `XxxJsonCodec`. Fields using custom JSON adapters produce custom JSON that is **not** compatible with canonical `JsonFormat` or cross-language `google.protobuf.Any` consumers.
+> **Compatibility Boundary:** Binding a `JsonAdapter` or `JsonStringAdapter` completely bypasses `ProtoAdapter`, well-known type codecs, `@ProtoEnum` rules (ignoring `printEnumsAsInts`), and nested `XxxJsonCodec`. Fields using custom JSON adapters produce custom JSON that is **not** compatible with canonical `JsonFormat` or cross-language `google.protobuf.Any` consumers.
 
 ## GraalVM Native Image & Benchmarks
 
@@ -334,7 +336,7 @@ Adapted singular reference fields use Java null-based presence on write:
 
   ```json
   "condition": {
-    "typeReachable": "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup"
+    "typeReachable": "io.github.rawvoid.protovia.json.JsonCodecLookup"
   }
   ```
 

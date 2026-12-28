@@ -58,15 +58,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JsonCodecScalarsAndEnumsTest {
 
     private static final JsonOptions INCLUDE_DEFAULTS =
-        JsonOptions.builder().includingDefaultValues(true).build();
+        JsonOptions.builder().includeDefaultValues(true).build();
     private static final JsonOptions PRESERVE_NAMES =
-        JsonOptions.builder().preservingProtoFieldNames(true).build();
+        JsonOptions.builder().preserveProtoFieldNames(true).build();
     private static final JsonOptions IGNORE_UNKNOWN =
-        JsonOptions.builder().ignoringUnknownFields(true).build();
+        JsonOptions.builder().ignoreUnknownFields(true).build();
     private static final JsonOptions ENUMS_AS_INTS =
-        JsonOptions.builder().printingEnumsAsInts(true).build();
+        JsonOptions.builder().printEnumsAsInts(true).build();
     private static final JsonOptions DEFAULTS_AND_INTS =
-        JsonOptions.builder().includingDefaultValues(true).printingEnumsAsInts(true).build();
+        JsonOptions.builder().includeDefaultValues(true).printEnumsAsInts(true).build();
 
     private static final byte[] BINARY_SAMPLE = {(byte) 0xFB, (byte) 0xFF, (byte) 0xFE, 0x01};
     private static final String STANDARD_PADDED_B64 = "+//+AQ==";
@@ -207,7 +207,7 @@ class JsonCodecScalarsAndEnumsTest {
         assertEquals(Float.POSITIVE_INFINITY, getField(posInfNegInfDecoded, "flt"));
         assertEquals(Double.NEGATIVE_INFINITY, getField(posInfNegInfDecoded, "dbl"));
 
-        // Default false/empty values omitted by default and emitted when includingDefaultValues is true.
+        // Default false/empty values omitted by default and emitted when includeDefaultValues is true.
         Object zero = compiled.newInstance("demo.AllScalars");
         assertEquals("{}", codec.toJson(zero));
         assertEquals(
@@ -272,14 +272,14 @@ class JsonCodecScalarsAndEnumsTest {
         Object empty = compiled.newInstance("demo.Presence");
         assertEquals("{}", codec.toJson(empty));
 
-        // includingDefaultValues prints implicit defaults (including null boxed/ref fields), never unset optionals.
+        // includeDefaultValues prints implicit defaults (including null boxed/ref fields), never unset optionals.
         assertEquals(
             "{\"pInt\":0,\"pLong\":\"0\",\"pFloat\":0.0,\"pDouble\":0.0,\"pBool\":false,"
                 + "\"bInt\":0,\"bLong\":\"0\",\"bFloat\":0.0,\"bDouble\":0.0,\"bBool\":false,"
                 + "\"bStr\":\"\",\"bBytes\":\"\",\"bBuf\":\"\"}",
             incDefCodec.toJson(empty));
 
-        // Negative zero (-0.0f / -0.0d) has raw bits != 0, so it is preserved even without includingDefaultValues.
+        // Negative zero (-0.0f / -0.0d) has raw bits != 0, so it is preserved even without includeDefaultValues.
         Object negZero = compiled.newInstance("demo.Presence");
         setField(negZero, "pFloat", -0.0f);
         setField(negZero, "pDouble", -0.0d);
@@ -293,7 +293,7 @@ class JsonCodecScalarsAndEnumsTest {
         assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits((Float) getField(negZeroDecoded, "bFloat")));
         assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits((Double) getField(negZeroDecoded, "bDouble")));
 
-        // Explicitly set default values on optional and Optional<T> are emitted even without includingDefaultValues.
+        // Explicitly set default values on optional and Optional<T> are emitted even without includeDefaultValues.
         Object explicitDefaults = compiled.newInstance("demo.Presence");
         setField(explicitDefaults, "oInt", 0);
         setField(explicitDefaults, "oStr", "");
@@ -318,7 +318,7 @@ class JsonCodecScalarsAndEnumsTest {
     }
 
     @Test
-    void preservingProtoFieldNamesAndDualNameInput() throws Exception {
+    void preserveProtoFieldNamesAndDualNameInput() throws Exception {
         CompiledClasses compiled = compileAndLoad(JavaFileObjects.forSourceLines(
             "demo.Named",
             "package demo;",
@@ -372,11 +372,11 @@ class JsonCodecScalarsAndEnumsTest {
             "}"));
 
         JsonCodec<Object> codec = compiled.codec("demo.Dup");
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"a\":1,\"a\":2}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"foo_bar\":1,\"fooBar\":2}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"fooBar\":1,\"foo_bar\":2}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"a\":null,\"a\":1}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"a\":1,\"a\":null}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"a\":1,\"a\":2}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"foo_bar\":1,\"fooBar\":2}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"fooBar\":1,\"foo_bar\":2}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"a\":null,\"a\":1}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"a\":1,\"a\":null}"));
     }
 
     @Test
@@ -406,7 +406,7 @@ class JsonCodecScalarsAndEnumsTest {
             + "\"count\":9"
             + "}";
 
-        assertProtoError(Kind.WIRE_FORMAT, () -> strictCodec.fromJson(payload));
+        assertProtoError(Kind.DECODE_ERROR, () -> strictCodec.fromJson(payload));
 
         Object decoded = ignoreCodec.fromJson(payload);
         assertEquals("ok", getField(decoded, "name"));
@@ -514,7 +514,7 @@ class JsonCodecScalarsAndEnumsTest {
             "{\"status\":0,\"openStatus\":0,\"shiftedStatus\":0,\"statusA\":0,\"statusB\":0}",
             incDefIntCodec.toJson(zeros));
 
-        // Encodes exported .proto constant names and unquoted ints when printingEnumsAsInts is true.
+        // Encodes exported .proto constant names and unquoted ints when printEnumsAsInts is true.
         Object populated = compiled.newInstance("demo.EnumHolder");
         setField(populated, "status", statusActive);
         setField(populated, "optStatus", Optional.of(statusUnknown));
@@ -546,11 +546,11 @@ class JsonCodecScalarsAndEnumsTest {
         }
 
         // Rejects quoted integer, bare Java constant name, and unknown enum string when strict.
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"status\":\"1\"}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"status\":\"ACTIVE\"}"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"status\":\"STATUS_FUTURE\"}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"status\":\"1\"}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"status\":\"ACTIVE\"}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"status\":\"STATUS_FUTURE\"}"));
 
-        // Unknown enum string is ignored when ignoringUnknownFields is true (no NPE on Optional, POJO default kept).
+        // Unknown enum string is ignored when ignoreUnknownFields is true (no NPE on Optional, POJO default kept).
         Object ignored = ignoreCodec.fromJson(
             "{\"status\":\"STATUS_FUTURE\",\"optStatus\":\"STATUS_FUTURE\",\"optOpenStatus\":\"OPEN_STATUS_FUTURE\"}");
         assertEquals(statusActive, getField(ignored, "status"));
@@ -565,7 +565,7 @@ class JsonCodecScalarsAndEnumsTest {
         assertEquals(openUnrecognized, getField(unknownInts, "openStatus"));
         assertEquals(Optional.of(openUnrecognized), getField(unknownInts, "optOpenStatus"));
 
-        // Encoding @ProtoUnrecognized throws ENCODE_ERROR whether includingDefaultValues is false or true.
+        // Encoding @ProtoUnrecognized throws ENCODE_ERROR whether includeDefaultValues is false or true.
         assertProtoError(Kind.ENCODE_ERROR, () -> codec.toJson(unknownInts));
         assertProtoError(Kind.ENCODE_ERROR, () -> incDefCodec.toJson(unknownInts));
 
@@ -666,12 +666,12 @@ class JsonCodecScalarsAndEnumsTest {
         JsonCodec<Object> codec = compiled.codec("demo.Adapted");
         JsonCodec<Object> incDefCodec = codec.withOptions(INCLUDE_DEFAULTS);
 
-        // Implicit null adapted fields are omitted by default and emit wire defaults when includingDefaultValues is true.
+        // Implicit null adapted fields are omitted by default and emit wire defaults when includeDefaultValues is true.
         Object empty = compiled.newInstance("demo.Adapted");
         assertEquals("{}", codec.toJson(empty));
         assertEquals("{\"date\":0,\"id\":\"\",\"tag\":\"\"}", incDefCodec.toJson(empty));
 
-        // Non-null epoch day 0 is always emitted even without includingDefaultValues and roundtrips cleanly.
+        // Non-null epoch day 0 is always emitted even without includeDefaultValues and roundtrips cleanly.
         LocalDate epoch = LocalDate.ofEpochDay(0);
         UUID uuid = UUID.fromString("123e4567-e89b-12d3-a456-426614174000");
         Object tag = compiled.rawClass("demo.BytesTag").getConstructor(byte[].class).newInstance((Object) BINARY_SAMPLE);
@@ -816,7 +816,7 @@ class JsonCodecScalarsAndEnumsTest {
 
         Object withUnknown = ignoreCodec.fromJson("{\"extra\":1,\"_seen\":9}");
         assertEquals(9, getField(withUnknown, "_seen"));
-        assertProtoError(Kind.WIRE_FORMAT, () -> codec.fromJson("{\"_seen\":1,\"_seen\":2}"));
+        assertProtoError(Kind.DECODE_ERROR, () -> codec.fromJson("{\"_seen\":1,\"_seen\":2}"));
     }
 
     @Test

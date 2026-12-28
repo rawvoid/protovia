@@ -29,7 +29,7 @@ Map a Java reference type onto an existing proto3 scalar with a `ProtoAdapter<J,
 | | `Year` | `YearInt32Adapter` | `int32` | Integer year (e.g. 2026) |
 | | `Period` | `PeriodIsoStringAdapter` | `string` | ISO-8601 period format (`"P1Y2M3D"`) |
 | | `ZoneId` | `ZoneIdStringAdapter` | `string` | IANA zone ID (`"Asia/Shanghai"`) |
-| | `ZoneOffset` | `ZoneOffsetSecondsAdapter` | `int32` | Total seconds offset from UTC |
+| | `ZoneOffset` | `ZoneOffsetSecondAdapter` | `int32` | Total seconds offset from UTC |
 | | `Date` | `DateEpochMilliAdapter` | `int64` | Epoch milliseconds |
 | **Math** | `BigDecimal` | `BigDecimalStringAdapter` | `string` | Lossless canonical plain string (`toPlainString()`) |
 | | `BigInteger` | `BigIntegerStringAdapter` | `string` | Base-10 string |

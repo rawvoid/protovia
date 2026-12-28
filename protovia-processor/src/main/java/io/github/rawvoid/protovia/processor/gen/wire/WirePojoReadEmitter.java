@@ -371,7 +371,7 @@ final class WirePojoReadEmitter {
     }
 
     private static void unknownInit(CodeBlock.Builder b, MessageModel model) {
-        b.addStatement("$T _ub = $T.newBuilder($L)",
+        b.addStatement("$T _ub = $T.builder($L)",
             UNKNOWN_FIELDS_BUILDER, UNKNOWN_FIELDS, model.unknown.accessOn("msg"));
     }
 

@@ -20,7 +20,7 @@ import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
-import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
+import io.github.rawvoid.protovia.json.JsonCodecLookup;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.DurationJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec;
@@ -168,18 +168,18 @@ public class ProtoviaJsonTest {
         String expectedPretty = "{\n  \"label\": \"hi\"\n}";
         assertEquals(expectedPretty, ProtoviaJson.toJson(msg));
         byte[] expectedBytes = expectedPretty.getBytes(StandardCharsets.UTF_8);
-        assertArrayEquals(expectedBytes, ProtoviaJson.toUtf8Bytes(msg));
+        assertArrayEquals(expectedBytes, ProtoviaJson.toBytes(msg));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ProtoviaJson.write(out, msg);
         assertArrayEquals(expectedBytes, out.toByteArray());
 
         assertEquals(msg, ProtoviaJson.fromJson(expectedPretty, ThirdPartyMsg.class));
-        assertEquals(msg, ProtoviaJson.fromUtf8Bytes(expectedBytes, ThirdPartyMsg.class));
+        assertEquals(msg, ProtoviaJson.fromBytes(expectedBytes, ThirdPartyMsg.class));
 
         byte[] padded = new byte[expectedBytes.length + 6];
         System.arraycopy(expectedBytes, 0, padded, 3, expectedBytes.length);
-        assertEquals(msg, ProtoviaJson.fromUtf8Bytes(padded, 3, expectedBytes.length, ThirdPartyMsg.class));
+        assertEquals(msg, ProtoviaJson.fromBytes(padded, 3, expectedBytes.length, ThirdPartyMsg.class));
         assertEquals(msg, ProtoviaJson.fromByteBuffer(ByteBuffer.wrap(expectedBytes), ThirdPartyMsg.class));
         assertEquals(msg, ProtoviaJson.read(new ByteArrayInputStream(expectedBytes), ThirdPartyMsg.class));
 
@@ -361,15 +361,15 @@ public class ProtoviaJsonTest {
         assertThrows(NullPointerException.class, () -> ProtoviaJson.register(SampleItem.class, null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.unregister(null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.toJson(null));
-        assertThrows(NullPointerException.class, () -> ProtoviaJson.toUtf8Bytes(null));
+        assertThrows(NullPointerException.class, () -> ProtoviaJson.toBytes(null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.write(null, item));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.write(out, null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.fromJson(null, SampleItem.class));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.fromJson("{}", null));
-        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromUtf8Bytes(null, SampleItem.class));
-        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromUtf8Bytes(new byte[0], null));
-        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromUtf8Bytes(null, 0, 0, SampleItem.class));
-        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromUtf8Bytes(new byte[0], 0, 0, null));
+        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromBytes(null, SampleItem.class));
+        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromBytes(new byte[0], null));
+        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromBytes(null, 0, 0, SampleItem.class));
+        assertThrows(NullPointerException.class, () -> ProtoviaJson.fromBytes(new byte[0], 0, 0, null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.fromByteBuffer(null, SampleItem.class));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.fromByteBuffer(buf, null));
         assertThrows(NullPointerException.class, () -> ProtoviaJson.read(null, SampleItem.class));

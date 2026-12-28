@@ -16,6 +16,8 @@
 
 package io.github.rawvoid.protovia;
 
+import io.github.rawvoid.protovia.internal.StreamIoSupport;
+import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
@@ -34,11 +36,11 @@ import java.util.Objects;
  *
  * @author Rawvoid
  */
-final class CodecOperations {
+final class ProtoCodecOperations {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
 
-    private CodecOperations() {
+    private ProtoCodecOperations() {
     }
 
     static <T> ProtoCodec<T> unwrap(ProtoCodec<T> codec) {
@@ -93,7 +95,7 @@ final class CodecOperations {
                 buffer.remaining(),
                 limits);
         }
-        byte[] copy = readNonHeapBytes(buffer, limits.maxMessageSize());
+        byte[] copy = StreamIoSupport.readNonHeapBytes(buffer, limits.maxMessageSize());
         return readFrom(codec, copy, 0, copy.length, limits);
     }
 
@@ -121,7 +123,7 @@ final class CodecOperations {
                 existing,
                 limits);
         }
-        byte[] copy = readNonHeapBytes(buffer, limits.maxMessageSize());
+        byte[] copy = StreamIoSupport.readNonHeapBytes(buffer, limits.maxMessageSize());
         return mergeFrom(codec, copy, 0, copy.length, existing, limits);
     }
 
@@ -129,7 +131,7 @@ final class CodecOperations {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(existing, "existing");
         ProtoLimits limits = codec.limits();
-        byte[] data = readBounded(in, limits.maxMessageSize());
+        byte[] data = StreamIoSupport.readBounded(in, limits.maxMessageSize());
         return mergeFrom(codec, data, 0, data.length, existing, limits);
     }
 
@@ -142,7 +144,7 @@ final class CodecOperations {
     static <T> T read(ProtoCodec<T> codec, InputStream in) throws IOException {
         Objects.requireNonNull(in, "in");
         ProtoLimits limits = codec.limits();
-        byte[] data = readBounded(in, limits.maxMessageSize());
+        byte[] data = StreamIoSupport.readBounded(in, limits.maxMessageSize());
         return readFrom(codec, data, 0, data.length, limits);
     }
 
@@ -170,7 +172,7 @@ final class CodecOperations {
             out.write(0);
             return;
         }
-        int prefix = CodedSize.uint32(size);
+        int prefix = CodedSize.uint32NoTag(size);
         if (size > Integer.MAX_VALUE - prefix) {
             throw ProtoException.encodeError(
                 "delimited serialized size overflows int: " + ((long) size + prefix));
@@ -222,30 +224,6 @@ final class CodecOperations {
         ProtoLimits limits = codec.limits();
         byte[] bytes = any.value();
         return readFrom(codec, bytes, 0, bytes.length, limits);
-    }
-
-    private static byte[] readBounded(InputStream in, int max) throws IOException {
-        if (max == Integer.MAX_VALUE) {
-            return in.readAllBytes();
-        }
-        byte[] buf = in.readNBytes(max + 1);
-        if (buf.length > max) {
-            throw ProtoException.limitExceeded("input exceeds max message size " + max);
-        }
-        return buf;
-    }
-
-    private static byte[] readNonHeapBytes(ByteBuffer buffer, int maxMessageSize) {
-        int remaining = buffer.remaining();
-        if (remaining > maxMessageSize) {
-            throw ProtoException.limitExceeded("message exceeds max size " + maxMessageSize);
-        }
-        if (remaining == 0) {
-            return EMPTY_BYTES;
-        }
-        byte[] copy = new byte[remaining];
-        buffer.get(buffer.position(), copy, 0, remaining);
-        return copy;
     }
 
     private static <T> T readFrom(ProtoCodec<T> codec, byte[] data, int offset, int length, ProtoLimits limits) {

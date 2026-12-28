@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.runtime.CodecSupport;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 
@@ -48,10 +47,6 @@ import java.util.Objects;
  */
 public abstract class ProtoCodec<T> {
 
-    static {
-        CodecSupport.register(CodecOperations::unwrap);
-    }
-
     private final ProtoLimits limits;
 
     /**
@@ -61,12 +56,7 @@ public abstract class ProtoCodec<T> {
         this(ProtoLimits.DEFAULT);
     }
 
-    /**
-     * Constructs a codec enforcing {@code limits}.
-     *
-     * @param limits non-null safety limits for top-level operations
-     */
-    protected ProtoCodec(ProtoLimits limits) {
+    ProtoCodec(ProtoLimits limits) {
         this.limits = Objects.requireNonNull(limits, "limits");
     }
 
@@ -179,7 +169,7 @@ public abstract class ProtoCodec<T> {
      * @return wire bytes
      */
     public final byte[] toBytes(T value) {
-        return CodecOperations.toBytes(this, value);
+        return ProtoCodecOperations.toBytes(this, value);
     }
 
     /**
@@ -189,7 +179,7 @@ public abstract class ProtoCodec<T> {
      * @return decoded instance
      */
     public final T fromBytes(byte[] data) {
-        return CodecOperations.fromBytes(this, data);
+        return ProtoCodecOperations.fromBytes(this, data);
     }
 
     /**
@@ -201,7 +191,7 @@ public abstract class ProtoCodec<T> {
      * @return decoded instance
      */
     public final T fromBytes(byte[] data, int offset, int length) {
-        return CodecOperations.fromBytes(this, data, offset, length);
+        return ProtoCodecOperations.fromBytes(this, data, offset, length);
     }
 
     /**
@@ -214,7 +204,7 @@ public abstract class ProtoCodec<T> {
      * @return decoded instance
      */
     public final T fromByteBuffer(ByteBuffer buffer) {
-        return CodecOperations.fromByteBuffer(this, buffer);
+        return ProtoCodecOperations.fromByteBuffer(this, buffer);
     }
 
     /**
@@ -228,7 +218,7 @@ public abstract class ProtoCodec<T> {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public final T mergeFrom(byte[] data, T existing) {
-        return CodecOperations.mergeFrom(this, data, existing);
+        return ProtoCodecOperations.mergeFrom(this, data, existing);
     }
 
     /**
@@ -241,7 +231,7 @@ public abstract class ProtoCodec<T> {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public final T mergeFrom(byte[] data, int offset, int length, T existing) {
-        return CodecOperations.mergeFrom(this, data, offset, length, existing);
+        return ProtoCodecOperations.mergeFrom(this, data, offset, length, existing);
     }
 
     /**
@@ -255,7 +245,7 @@ public abstract class ProtoCodec<T> {
      * @return merged instance (may be {@code existing} or a new object)
      */
     public final T mergeFrom(ByteBuffer buffer, T existing) {
-        return CodecOperations.mergeFrom(this, buffer, existing);
+        return ProtoCodecOperations.mergeFrom(this, buffer, existing);
     }
 
     /**
@@ -268,7 +258,7 @@ public abstract class ProtoCodec<T> {
      * @throws IOException if reading from {@code in} fails
      */
     public final T mergeFrom(InputStream in, T existing) throws IOException {
-        return CodecOperations.mergeFrom(this, in, existing);
+        return ProtoCodecOperations.mergeFrom(this, in, existing);
     }
 
     /**
@@ -279,7 +269,7 @@ public abstract class ProtoCodec<T> {
      * @throws IOException if writing to {@code out} fails
      */
     public final void write(OutputStream out, T value) throws IOException {
-        CodecOperations.write(this, out, value);
+        ProtoCodecOperations.write(this, out, value);
     }
 
     /**
@@ -291,7 +281,7 @@ public abstract class ProtoCodec<T> {
      * @throws IOException if reading from {@code in} fails
      */
     public final T read(InputStream in) throws IOException {
-        return CodecOperations.read(this, in);
+        return ProtoCodecOperations.read(this, in);
     }
 
     /**
@@ -303,7 +293,7 @@ public abstract class ProtoCodec<T> {
      * @throws IOException if writing to {@code out} fails
      */
     public final void writeDelimited(OutputStream out, T value) throws IOException {
-        CodecOperations.writeDelimited(this, out, value);
+        ProtoCodecOperations.writeDelimited(this, out, value);
     }
 
     /**
@@ -315,7 +305,7 @@ public abstract class ProtoCodec<T> {
      * @throws IOException if reading from {@code in} fails
      */
     public final T readDelimited(InputStream in) throws IOException {
-        return CodecOperations.readDelimited(this, in);
+        return ProtoCodecOperations.readDelimited(this, in);
     }
 
     /**
@@ -326,7 +316,7 @@ public abstract class ProtoCodec<T> {
      * @return Any envelope
      */
     public final ProtoAny pack(T value) {
-        return CodecOperations.pack(this, value, ProtoAny.TYPE_URL_PREFIX);
+        return ProtoCodecOperations.pack(this, value, ProtoAny.TYPE_URL_PREFIX);
     }
 
     /**
@@ -337,7 +327,7 @@ public abstract class ProtoCodec<T> {
      * @return Any envelope
      */
     public final ProtoAny pack(T value, String typeUrlPrefix) {
-        return CodecOperations.pack(this, value, typeUrlPrefix);
+        return ProtoCodecOperations.pack(this, value, typeUrlPrefix);
     }
 
     /**
@@ -348,6 +338,6 @@ public abstract class ProtoCodec<T> {
      * @throws ProtoException if {@code any} does not match this codec
      */
     public final T unpack(ProtoAny any) {
-        return CodecOperations.unpack(this, any);
+        return ProtoCodecOperations.unpack(this, any);
     }
 }

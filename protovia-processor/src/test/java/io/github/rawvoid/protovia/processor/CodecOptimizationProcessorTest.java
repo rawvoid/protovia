@@ -209,10 +209,10 @@ class CodecOptimizationProcessorTest {
         assertFalse(flat.contains("SizeCache"));
         assertFalse(flat.contains("cachesNestedSizes"));
 
-        assertTrue(generated(compilation, "demo.HasNestedProtoCodec").contains("protected boolean needsSizeCache()"));
-        assertTrue(generated(compilation, "demo.HasMapProtoCodec").contains("protected boolean needsSizeCache()"));
-        assertTrue(generated(compilation, "demo.HasPackedProtoCodec").contains("protected boolean needsSizeCache()"));
-        assertTrue(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("protected boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasNestedProtoCodec").contains("public boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMapProtoCodec").contains("public boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasPackedProtoCodec").contains("public boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("public boolean needsSizeCache()"));
     }
 
     @Test
@@ -1126,13 +1126,13 @@ class CodecOptimizationProcessorTest {
 
         String m3 = methodBody(code, "_readMapEntry_3(");
         int m3Missing = m3.indexOf("if (_v == null)");
-        int m3Read = m3.lastIndexOf("TimestampCodec.INSTANCE.readFrom(reader);");
+        int m3Read = m3.lastIndexOf("TimestampProtoCodec.INSTANCE.readFrom(reader);");
         int m3Pop = m3.indexOf("reader.popLimit(_oldLimit)");
         assertTrue(m3Missing >= 0 && m3Read > m3Missing && m3Read < m3Pop, m3);
 
         String m4 = methodBody(code, "_readMapEntry_4(");
         int m4Missing = m4.indexOf("if (_v == null)");
-        int m4Read = m4.lastIndexOf("WrapperCodecs.INT32.readFrom(reader);");
+        int m4Read = m4.lastIndexOf("WrapperProtoCodecs.INT32.readFrom(reader);");
         int m4Pop = m4.indexOf("reader.popLimit(_oldLimit)");
         assertTrue(m4Missing >= 0 && m4Read > m4Missing && m4Read < m4Pop, m4);
     }

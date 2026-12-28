@@ -55,7 +55,7 @@ public final class UuidBytesAdapter implements ProtoAdapter<UUID, byte[]> {
     @Override
     public UUID fromWire(byte[] wire) {
         if (wire == null || wire.length != 16) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid UUID bytes: expected exactly 16 bytes, got " + (wire == null ? 0 : wire.length));
         }
         return new UUID((long) LONG_BE.get(wire, 0), (long) LONG_BE.get(wire, 8));

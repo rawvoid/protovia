@@ -162,7 +162,7 @@ final class JsonStrings {
      */
     static int parseHex4(byte[] buf, int pos, int limit, int baseOffset) {
         if (limit - pos < 4) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "truncated \\u escape sequence at byte " + (pos - baseOffset));
         }
         int d0 = HEX_VALUES[buf[pos] & 0xFF];
@@ -170,7 +170,7 @@ final class JsonStrings {
         int d2 = HEX_VALUES[buf[pos + 2] & 0xFF];
         int d3 = HEX_VALUES[buf[pos + 3] & 0xFF];
         if ((d0 | d1 | d2 | d3) < 0) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid hex digit in \\u escape sequence at byte " + (pos - baseOffset));
         }
         return (d0 << 12) | (d1 << 8) | (d2 << 4) | d3;
@@ -262,6 +262,6 @@ final class JsonStrings {
     }
 
     private static ProtoException invalidUtf8(int bytePos) {
-        return ProtoException.wireFormat("invalid UTF-8 sequence at byte " + bytePos);
+        return ProtoException.decodeError("invalid UTF-8 sequence at byte " + bytePos);
     }
 }

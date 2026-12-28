@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.CollectSpi;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
@@ -25,7 +26,6 @@ import io.github.rawvoid.protovia.collect.LongArrayList;
 
 import java.util.Collection;
 
-import static io.github.rawvoid.protovia.wire.PackedWire.COLLECT;
 import static io.github.rawvoid.protovia.wire.ProtoReader.INT_LE;
 import static io.github.rawvoid.protovia.wire.ProtoReader.LONG_LE;
 
@@ -71,12 +71,12 @@ final class PackedWireReader {
         byte[] buf = reader.buffer;
         int count = countPackedVarints(buf, p, limit);
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        int[] dst = COLLECT.rawArray(target);
+        int[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         while (p < limit) {
             byte b = buf[p];
@@ -100,7 +100,7 @@ final class PackedWireReader {
             }
         }
         reader.pos = p;
-        COLLECT.setSizeAfterAppend(target, dstIdx);
+        CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
 
@@ -133,12 +133,12 @@ final class PackedWireReader {
         byte[] buf = reader.buffer;
         int count = countPackedVarints(buf, p, limit);
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        int[] dst = COLLECT.rawArray(target);
+        int[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         while (p < limit) {
             byte b = buf[p];
@@ -162,7 +162,7 @@ final class PackedWireReader {
             }
         }
         reader.pos = p;
-        COLLECT.setSizeAfterAppend(target, dstIdx);
+        CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
 
@@ -199,19 +199,19 @@ final class PackedWireReader {
         }
         int count = rem >>> 2;
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        int[] dst = COLLECT.rawArray(target);
+        int[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         byte[] buf = reader.buffer;
         for (int i = 0; i < count; i++) {
             dst[dstIdx + i] = (int) INT_LE.get(buf, p + (i << 2));
         }
         reader.pos = limit;
-        COLLECT.setSizeAfterAppend(target, dstIdx + count);
+        CollectSpi.setSizeAfterAppend(target, dstIdx + count);
         reader.popLimit(oldLimit);
     }
 
@@ -259,19 +259,19 @@ final class PackedWireReader {
         }
         int count = rem >>> 2;
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        float[] dst = COLLECT.rawArray(target);
+        float[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         byte[] buf = reader.buffer;
         for (int i = 0; i < count; i++) {
             dst[dstIdx + i] = Float.intBitsToFloat((int) INT_LE.get(buf, p + (i << 2)));
         }
         reader.pos = limit;
-        COLLECT.setSizeAfterAppend(target, dstIdx + count);
+        CollectSpi.setSizeAfterAppend(target, dstIdx + count);
         reader.popLimit(oldLimit);
     }
 
@@ -315,12 +315,12 @@ final class PackedWireReader {
         byte[] buf = reader.buffer;
         int count = countPackedVarints(buf, p, limit);
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        long[] dst = COLLECT.rawArray(target);
+        long[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         while (p < limit) {
             byte b = buf[p];
@@ -344,7 +344,7 @@ final class PackedWireReader {
             }
         }
         reader.pos = p;
-        COLLECT.setSizeAfterAppend(target, dstIdx);
+        CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
 
@@ -377,12 +377,12 @@ final class PackedWireReader {
         byte[] buf = reader.buffer;
         int count = countPackedVarints(buf, p, limit);
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        long[] dst = COLLECT.rawArray(target);
+        long[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         while (p < limit) {
             byte b = buf[p];
@@ -406,7 +406,7 @@ final class PackedWireReader {
             }
         }
         reader.pos = p;
-        COLLECT.setSizeAfterAppend(target, dstIdx);
+        CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
 
@@ -443,19 +443,19 @@ final class PackedWireReader {
         }
         int count = rem >>> 3;
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        long[] dst = COLLECT.rawArray(target);
+        long[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         byte[] buf = reader.buffer;
         for (int i = 0; i < count; i++) {
             dst[dstIdx + i] = (long) LONG_LE.get(buf, p + (i << 3));
         }
         reader.pos = limit;
-        COLLECT.setSizeAfterAppend(target, dstIdx + count);
+        CollectSpi.setSizeAfterAppend(target, dstIdx + count);
         reader.popLimit(oldLimit);
     }
 
@@ -503,19 +503,19 @@ final class PackedWireReader {
         }
         int count = rem >>> 3;
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        double[] dst = COLLECT.rawArray(target);
+        double[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         byte[] buf = reader.buffer;
         for (int i = 0; i < count; i++) {
             dst[dstIdx + i] = Double.longBitsToDouble((long) LONG_LE.get(buf, p + (i << 3)));
         }
         reader.pos = limit;
-        COLLECT.setSizeAfterAppend(target, dstIdx + count);
+        CollectSpi.setSizeAfterAppend(target, dstIdx + count);
         reader.popLimit(oldLimit);
     }
 
@@ -559,12 +559,12 @@ final class PackedWireReader {
         byte[] buf = reader.buffer;
         int count = countPackedVarints(buf, p, limit);
         try {
-            COLLECT.ensureCapacityForAppend(target, count);
+            CollectSpi.ensureCapacityForAppend(target, count);
         } catch (Throwable t) {
             restoreLimit(reader, oldLimit);
             throw t;
         }
-        boolean[] dst = COLLECT.rawArray(target);
+        boolean[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
         while (p < limit) {
             byte b = buf[p];
@@ -578,7 +578,7 @@ final class PackedWireReader {
             }
         }
         reader.pos = p;
-        COLLECT.setSizeAfterAppend(target, dstIdx);
+        CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
 

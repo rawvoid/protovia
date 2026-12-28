@@ -35,7 +35,8 @@ import java.util.regex.Pattern;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_RUNTIME;
 
 /**
  * Emits a {@code XxxJsonCodec} source file from a {@link JsonMessagePlan}, mirroring
@@ -46,7 +47,7 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SP
 public final class JsonCodecGenerator {
 
     private static final Pattern BYTE_CONSTANTS_PATTERN = EmitSupport.staticFieldGroupPattern(
-        "private static final byte\\[\\] \\w+ = JsonSpi\\.(?:ascii|utf8)\\([^\\n]+;",
+        "private static final byte\\[\\] \\w+ = JsonRuntime\\.(?:ascii|utf8)\\([^\\n]+;",
         "private static final byte\\[\\] ");
 
     /**
@@ -66,7 +67,7 @@ public final class JsonCodecGenerator {
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
             .superclass(ParameterizedTypeName.get(GENERATED_JSON_CODEC, msgType));
 
-        type.addField(FieldSpec.builder(codecType, "INSTANCE")
+        type.addField(FieldSpec.builder(ParameterizedTypeName.get(JSON_CODEC, msgType), "INSTANCE")
             .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
             .initializer("new $T()", codecType)
             .build());
@@ -125,14 +126,14 @@ public final class JsonCodecGenerator {
         String fn = JsonSlots.isAscii(literal) ? "ascii" : "utf8";
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
-            .initializer("$T.$L($S)", JSON_SPI, fn, literal)
+            .initializer("$T.$L($S)", JSON_RUNTIME, fn, literal)
             .build();
     }
 
     private static FieldSpec asciiField(String name, String literal) {
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
-            .initializer("$T.ascii($S)", JSON_SPI, literal)
+            .initializer("$T.ascii($S)", JSON_RUNTIME, literal)
             .build();
     }
 }

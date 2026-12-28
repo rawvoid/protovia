@@ -90,7 +90,7 @@ final class JsonCharStrings {
 
     /**
      * Enforces {@code maxMessageSize} in UTF-8 bytes over {@code json} without allocating a
-     * {@code byte[]}. Does not throw {@code WIRE_FORMAT} on lone surrogates (counting them
+     * {@code byte[]}. Does not throw {@code DECODE_ERROR} on lone surrogates (counting them
      * conservatively as 3 bytes so {@link ProtoException.Kind} never drifts across
      * {@code maxMessageSize} settings; lone surrogates are rejected per-token on read/skip).
      */
@@ -181,7 +181,7 @@ final class JsonCharStrings {
      */
     static int parseHex4(String s, int pos, int limit) {
         if (limit - pos < 4) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "truncated \\u escape sequence at byte " + utf8ByteOffset(s, pos));
         }
         char c0 = s.charAt(pos);
@@ -189,7 +189,7 @@ final class JsonCharStrings {
         char c2 = s.charAt(pos + 2);
         char c3 = s.charAt(pos + 3);
         if ((c0 | c1 | c2 | c3) >= 128) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid hex digit in \\u escape sequence at byte " + utf8ByteOffset(s, pos));
         }
         int d0 = JsonStrings.hexValue(c0);
@@ -197,7 +197,7 @@ final class JsonCharStrings {
         int d2 = JsonStrings.hexValue(c2);
         int d3 = JsonStrings.hexValue(c3);
         if ((d0 | d1 | d2 | d3) < 0) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid hex digit in \\u escape sequence at byte " + utf8ByteOffset(s, pos));
         }
         return (d0 << 12) | (d1 << 8) | (d2 << 4) | d3;

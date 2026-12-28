@@ -88,7 +88,7 @@ User s = strict.readDelimited(in);
 ## Stream Error Handling (`IOException` vs. `ProtoException`)
 
 - Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so underlying transport failures (e.g. socket reset, timeout, or stream I/O errors) propagate directly as `IOException`.
-- Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException` with a non-null `kind()` (`WIRE_FORMAT`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
+- Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException` with a non-null `kind()` (`DECODE_ERROR`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
 - Programming argument errors (`ProtoReader` bad slices, `ProtoWriter.of(negative)`, and pre-tag nulls on `ProtoWriter`) throw standard JDK exceptions (`NullPointerException`, `IndexOutOfBoundsException`, `IllegalArgumentException`).
 - `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing `ProtoException` or standard JDK argument exceptions, never `IOException`).
 
@@ -130,7 +130,7 @@ Hand-written codecs that do not override `ProtoCodec.mergeFrom(ProtoReader, T)` 
 
 When a message declares `@ProtoUnknown UnknownFields`:
 
-- Call `unknownFields.toByteArray()` to obtain a defensive copy of the raw captured protobuf bytes (empty returns a shared empty array).
+- Call `UnknownFields.builder()` / `UnknownFields.builder(existing)` to accumulate captured fields, and `unknownFields.toByteArray()` to obtain a defensive copy of the raw captured protobuf bytes (empty returns a shared empty array).
 - `UnknownFields` exposes no generated-code SPI methods; filtered sizing/writing for overwritten unknown enums lives in `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`. Generated-code wire SPI helpers live on `io.github.rawvoid.protovia.wire.WireSpi` and `io.github.rawvoid.protovia.wire.SizeCache`, keeping `ProtoReader` and `ProtoWriter` strictly user-facing.
 
 ## GraalVM Native Image
@@ -138,10 +138,11 @@ When a message declares `@ProtoUnknown UnknownFields`:
 Protovia works out of the box with GraalVM Native Image (JDK 21+):
 
 - **Zero-reflection direct codec API (`UserProtoCodec.INSTANCE.*`):** Never references `Protovia` or `CodecLookup`, allowing GraalVM to tree-shake all reflection metadata and unused codecs completely.
-- **Zero-config convention API (`Protovia.fromBytes(bytes, User.class)`):** For each `@ProtoMessage`, the processor emits an Isolating-APT-safe `META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/reflect-config.json` into `CLASS_OUTPUT`. Each file registers only the generated `*ProtoCodec` class and its `INSTANCE` field (never the entity class) and is guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup" }`. Pass `-Aprotovia.nativeMetadata=false` to disable emitting these files.
+- **Zero-config convention API (`Protovia.fromBytes(bytes, User.class)`):** For each `@ProtoMessage`, the processor emits an Isolating-APT-safe `META-INF/native-image/io.github.rawvoid.protovia/<pkg>/<CodecSimpleName>/reflect-config.json` into `CLASS_OUTPUT`. Each file registers only the generated `*ProtoCodec` class and its `INSTANCE` field (never the entity class) and is guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.CodecLookup" }`. Pass `-Aprotovia.nativeMetadata=false` to disable emitting these files.
 
 ## JPMS & SPI Compatibility
 
 - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`.
 - `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
-- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.GeneratedProtoCodec`, `io.github.rawvoid.protovia.wire.WireSpi`, `io.github.rawvoid.protovia.wire.PackedWire`, `io.github.rawvoid.protovia.wire.SizeCache`, `io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.runtime.ProtoLists`, `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.
+- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.runtime.GeneratedProtoCodec`, `io.github.rawvoid.protovia.wire.WireSpi`, `io.github.rawvoid.protovia.wire.PackedWire`, `io.github.rawvoid.protovia.wire.SizeCache`, `io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.runtime.ProtoLists`, `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.
+- Low-level wire helpers follow consistent naming: `WireType.wireType(tag)` (mirroring `WireType.fieldNumber(tag)` and `ProtoReader.wireType()`), and `CodedSize.*NoTag(...)` for all tagless scalar sizes (so every non-`NoTag` method takes `int fieldNumber` first; `CodedSize.float32(int fieldNumber)` / `float64(int fieldNumber)` keep their names). Built-in binary WKT codecs use the `*ProtoCodec` suffix (`TimestampProtoCodec`, `DurationProtoCodec`, `AnyProtoCodec`, `WrapperProtoCodecs`).

@@ -206,7 +206,7 @@ final class JsonSlots {
 
     /**
      * Computes FNV-1a 32-bit hash over the UTF-8 bytes of {@code name}, matching
-     * {@code JsonReader.hashFieldName(String)} exactly (including multi-byte UTF-8 and
+     * {@code JsonSpi.hashFieldName(String)} exactly (including multi-byte UTF-8 and
      * unpaired-surrogate {@code '?'} replacement).
      */
     static int fnv1a32(String name) {
