@@ -61,7 +61,10 @@ final class JsonStringReaderOps {
     }
 
     static void beginObjectStr(JsonReader r) {
-        r.ensureValuePosition();
+        if (r.ensureValuePositionOrPendingAny()) {
+            r.setTopState(JsonReader.STATE_OBJECT_AFTER_VALUE);
+            return;
+        }
         skipWhitespaceStr(r);
         if (r.pos >= r.limit || r.str.charAt(r.pos) != '{') {
             throw ProtoException.decodeError("expected '{' at byte " + errByte(r, r.pos));

@@ -30,6 +30,7 @@ import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
+import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
@@ -47,13 +48,18 @@ import java.beans.PropertyDescriptor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,6 +172,81 @@ class RealisticJsonParityTest {
         for (Class<?> pojo : SYNTHETIC_POJOS) {
             assertBeanAccessors(pojo);
         }
+    }
+
+    @Test
+    void numericPayloadAndJsonGuardrailFixturesRoundTripCleanly() throws Exception {
+        JsonCodec<NumericPayload> numericCodec = ProtoviaJson.codec(NumericPayload.class);
+        NumericPayload numericSample = RealisticJsonSamples.numericPayload();
+        byte[] numericUtf8 = numericCodec.toBytes(numericSample);
+        String numericJson = numericCodec.toJson(numericSample);
+        JsonNode numericTree = JACKSON_MAPPER.readTree(numericUtf8);
+        assertEquals(numericTree, JACKSON_MAPPER.readTree(numericJson));
+        assertTrue(numericTree.get("id").isTextual());
+        assertEquals(Long.toString(numericSample.id), numericTree.get("id").asText());
+        assertTrue(numericTree.get("timestampMs").isTextual());
+        assertEquals(Long.toUnsignedString(numericSample.timestampMs), numericTree.get("timestampMs").asText());
+        assertTrue(numericTree.get("hash").isTextual());
+        assertEquals(Long.toUnsignedString(numericSample.hash), numericTree.get("hash").asText());
+        assertTrue(numericTree.get("payload").isTextual());
+        assertEquals(256, numericTree.get("intSeries").size());
+        assertEquals(128, numericTree.get("longSeries").size());
+        assertTrue(numericTree.get("longSeries").get(0).isTextual());
+        assertEquals(128, numericTree.get("doubleSeries").size());
+        NumericPayload fromUtf8 = numericCodec.fromBytes(numericUtf8);
+        NumericPayload fromString = numericCodec.fromJson(numericJson);
+        assertArrayEquals(numericUtf8, numericCodec.toBytes(fromUtf8));
+        assertEquals(numericJson, numericCodec.toJson(fromString));
+
+        JsonCodec<DocumentPayload> docCodec = ProtoviaJson.codec(DocumentPayload.class);
+        String canonicalDocJson = docCodec.toJson(RealisticJsonSamples.sparseDocumentSparse());
+        String reversedDocJson = RealisticJsonSamples.reverseTopLevelJsonFields(canonicalDocJson);
+        assertNotEquals(canonicalDocJson, reversedDocJson);
+        JsonNode canonicalDocTree = JACKSON_MAPPER.readTree(canonicalDocJson);
+        JsonNode reversedDocTree = JACKSON_MAPPER.readTree(reversedDocJson);
+        assertEquals(canonicalDocTree, reversedDocTree);
+        List<String> canonicalKeys = new ArrayList<>();
+        canonicalDocTree.fieldNames().forEachRemaining(canonicalKeys::add);
+        List<String> reversedKeys = new ArrayList<>();
+        reversedDocTree.fieldNames().forEachRemaining(reversedKeys::add);
+        Collections.reverse(canonicalKeys);
+        assertEquals(canonicalKeys, reversedKeys);
+        assertEquals(
+            canonicalDocTree,
+            JACKSON_MAPPER.readTree(
+                docCodec.toBytes(docCodec.fromBytes(reversedDocJson.getBytes(StandardCharsets.UTF_8)))));
+        assertEquals(
+            canonicalDocTree,
+            JACKSON_MAPPER.readTree(docCodec.toJson(docCodec.fromJson(reversedDocJson))));
+
+        CatalogEnvelope batch20 = RealisticJsonSamples.nestedCatalogBatch20();
+        JsonCodec<CatalogEnvelope> includeCodec =
+            ProtoviaJson.codec(CatalogEnvelope.class).withOptions(INCLUDE_DEFAULTS);
+        JsonCodec<CatalogEnvelope> defaultCodec = ProtoviaJson.codec(CatalogEnvelope.class);
+        JsonCodec<CatalogEnvelope> prettyCodec =
+            ProtoviaJson.codec(CatalogEnvelope.class).withOptions(INCLUDE_DEFAULTS.withPrettyPrint(true));
+        JsonCodec<CatalogEnvelope> preserveCodec =
+            ProtoviaJson.codec(CatalogEnvelope.class).withOptions(INCLUDE_DEFAULTS.withPreserveProtoFieldNames(true));
+
+        String includeJson = includeCodec.toJson(batch20);
+        String defaultJson = defaultCodec.toJson(batch20);
+        String prettyJson = prettyCodec.toJson(batch20);
+        String preserveJson = preserveCodec.toJson(batch20);
+
+        assertTrue(defaultJson.length() < includeJson.length(), "DEFAULT should omit default fields");
+        assertTrue(prettyJson.contains("\n") && prettyJson.length() > includeJson.length());
+        assertNotEquals(includeJson, preserveJson, "preserveProtoFieldNames should emit proto names");
+
+        JsonNode includeTree = JACKSON_MAPPER.readTree(includeJson);
+        assertEquals(
+            JACKSON_MAPPER.readTree(defaultJson),
+            JACKSON_MAPPER.readTree(defaultCodec.toJson(defaultCodec.fromJson(defaultJson))));
+        assertEquals(
+            includeTree,
+            JACKSON_MAPPER.readTree(prettyCodec.toJson(prettyCodec.fromJson(prettyJson))));
+        assertEquals(
+            JACKSON_MAPPER.readTree(preserveJson),
+            JACKSON_MAPPER.readTree(preserveCodec.toJson(preserveCodec.fromJson(preserveJson))));
     }
 
     private static <T> void verifyFixtureParity(Fixture<T> fixture) throws Exception {

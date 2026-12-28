@@ -531,7 +531,12 @@ final class JsonCharWriterOps {
             return;
         }
 
+        writeQuotedStringCharExactSlow(w, s, len, suffixLen);
+    }
+
+    private static void writeQuotedStringCharExactSlow(JsonWriter w, String s, int len, int suffixLen) {
         // Exact UTF-8 byte budget path (tight maxMessageSize or very large message).
+        long overhead = 1L + suffixLen;
         w.syncUtf8Count();
         long curUtf8 = (long) w.pos + w.utf8ExtraBytes;
         if (overhead > (long) w.maxMessageSize - curUtf8

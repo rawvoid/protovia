@@ -133,6 +133,18 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
 
     @Override
     public ProtoAny readFrom(JsonReader reader) {
+        String firstTypeUrl = JsonSpi.tryBeginAnyAtType(reader);
+        if (firstTypeUrl != null) {
+            if (firstTypeUrl.isEmpty()) {
+                return new ProtoAny("", EMPTY);
+            }
+            JsonTypeRegistry.Entry<?> entry = resolveEntry(reader, firstTypeUrl);
+            return readEntryAfterAtType(reader, firstTypeUrl, entry);
+        }
+        return readFromSlow(reader);
+    }
+
+    private static ProtoAny readFromSlow(JsonReader reader) {
         JsonSpi.Mark mark = JsonSpi.mark(reader);
         reader.beginObject();
         boolean anyField = false;
@@ -153,20 +165,46 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             throw ProtoException.decodeError("missing @type field in Any");
         }
 
+        JsonTypeRegistry.Entry<?> entry = resolveEntry(reader, typeUrl);
+        return readEntryFromMark(reader, mark, typeUrl, entry);
+    }
+
+    private static JsonTypeRegistry.Entry<?> resolveEntry(JsonReader reader, String typeUrl) {
         String typeName = ProtoAny.typeName(typeUrl);
         if (typeName.isEmpty()) {
             throw ProtoException.decodeError("invalid @type in Any: " + typeUrl);
         }
-
         JsonTypeRegistry.Entry<?> entry = reader.options().typeRegistry().find(typeName);
         if (entry == null) {
             throw ProtoException.typeMismatch("Unregistered Any type: " + typeUrl);
         }
-
-        return readEntry(reader, mark, typeUrl, entry);
+        return entry;
     }
 
-    private static <T> ProtoAny readEntry(
+    private static <T> ProtoAny readEntryAfterAtType(
+        JsonReader reader,
+        String typeUrl,
+        JsonTypeRegistry.Entry<T> entry) {
+        JsonCodec<T> jsonCodec = entry.jsonCodec();
+        if (jsonCodec.hasSpecialJsonMapping()) {
+            return readSpecialEntryBody(reader, typeUrl, entry, true);
+        }
+
+        int token = JsonSpi.beginOpenedAnyObject(reader);
+        boolean completed = false;
+        T decoded;
+        try {
+            decoded = jsonCodec.readFrom(reader);
+            completed = true;
+        } finally {
+            JsonSpi.endOpenedAnyObject(reader, token, completed);
+        }
+        return new ProtoAny(
+            typeUrl,
+            entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
+    }
+
+    private static <T> ProtoAny readEntryFromMark(
         JsonReader reader,
         JsonSpi.Mark mark,
         String typeUrl,
@@ -175,36 +213,7 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         if (jsonCodec.hasSpecialJsonMapping()) {
             JsonSpi.rewindTo(reader, mark);
             reader.beginObject();
-            boolean seenType = false;
-            boolean seenValue = false;
-            T decoded = null;
-            while (reader.nextField()) {
-                int hash = JsonSpi.fieldNameHash(reader);
-                if (hash == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
-                    if (seenType) {
-                        throw ProtoException.decodeError("duplicate @type field in Any");
-                    }
-                    reader.readString();
-                    seenType = true;
-                } else if (hash == HASH_VALUE && JsonSpi.fieldNameEquals(reader, NAME_VALUE)) {
-                    if (seenValue) {
-                        throw ProtoException.decodeError("duplicate value field in Any");
-                    }
-                    decoded = jsonCodec.readFrom(reader);
-                    seenValue = true;
-                } else if (reader.options().ignoreUnknownFields()) {
-                    reader.skipValue();
-                } else {
-                    throw ProtoException.decodeError("unknown field in Any: " + reader.fieldName());
-                }
-            }
-            reader.endObject();
-            if (!seenValue) {
-                return new ProtoAny(typeUrl, EMPTY);
-            }
-            return new ProtoAny(
-                typeUrl,
-                entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
+            return readSpecialEntryBody(reader, typeUrl, entry, false);
         }
 
         JsonSpi.rewindTo(reader, mark);
@@ -214,6 +223,44 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             decoded = jsonCodec.readFrom(reader);
         } finally {
             JsonSpi.popIgnoreAtType(reader, token);
+        }
+        return new ProtoAny(
+            typeUrl,
+            entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
+    }
+
+    private static <T> ProtoAny readSpecialEntryBody(
+        JsonReader reader,
+        String typeUrl,
+        JsonTypeRegistry.Entry<T> entry,
+        boolean alreadySeenType) {
+        JsonCodec<T> jsonCodec = entry.jsonCodec();
+        boolean seenType = alreadySeenType;
+        boolean seenValue = false;
+        T decoded = null;
+        while (reader.nextField()) {
+            int hash = JsonSpi.fieldNameHash(reader);
+            if (hash == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
+                if (seenType) {
+                    throw ProtoException.decodeError("duplicate @type field in Any");
+                }
+                reader.readString();
+                seenType = true;
+            } else if (hash == HASH_VALUE && JsonSpi.fieldNameEquals(reader, NAME_VALUE)) {
+                if (seenValue) {
+                    throw ProtoException.decodeError("duplicate value field in Any");
+                }
+                decoded = jsonCodec.readFrom(reader);
+                seenValue = true;
+            } else if (reader.options().ignoreUnknownFields()) {
+                reader.skipValue();
+            } else {
+                throw ProtoException.decodeError("unknown field in Any: " + reader.fieldName());
+            }
+        }
+        reader.endObject();
+        if (!seenValue) {
+            return new ProtoAny(typeUrl, EMPTY);
         }
         return new ProtoAny(
             typeUrl,

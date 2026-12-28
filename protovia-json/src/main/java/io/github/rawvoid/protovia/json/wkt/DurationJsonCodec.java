@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
 
@@ -39,6 +40,9 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
 
     /** Maximum absolute Duration whole seconds ({@code 315,576,000,000}, approx. 10,000 years). */
     public static final long MAX_SECONDS = 315_576_000_000L;
+
+    private static final JsonSpi.ByteSliceParser<Duration> BYTE_PARSER = DurationJsonCodec::parseBytes;
+    private static final JsonSpi.CharSliceParser<Duration> CHAR_PARSER = DurationJsonCodec::parseChars;
 
     private DurationJsonCodec() {
     }
@@ -91,94 +95,64 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
             fracValue = absNanos;
         }
 
-        int secDigits = decimalLength(absSeconds);
-        int totalLen = 2 + (negative ? 1 : 0) + secDigits + (fracDigits == 0 ? 0 : 1 + fracDigits) + 1;
-        byte[] buf = new byte[totalLen];
-        int pos = 0;
-        buf[pos++] = '"';
-        if (negative) {
-            buf[pos++] = '-';
-        }
-        long s = absSeconds;
-        for (int i = pos + secDigits - 1; i >= pos; i--) {
-            long q = s / 10L;
-            buf[i] = (byte) ('0' + (s - q * 10L));
-            s = q;
-        }
-        pos += secDigits;
-        if (fracDigits > 0) {
-            buf[pos++] = '.';
-            int v = fracValue;
-            for (int i = pos + fracDigits - 1; i >= pos; i--) {
-                int q = v / 10;
-                buf[i] = (byte) ('0' + (v - q * 10));
-                v = q;
-            }
-            pos += fracDigits;
-        }
-        buf[pos++] = 's';
-        buf[pos] = '"';
-        JsonSpi.writeRawQuotedAscii(writer, buf);
+        JsonSpi.writeDuration(writer, negative, absSeconds, fracValue, fracDigits);
     }
 
     @Override
     public Duration readFrom(JsonReader reader) {
-        String s = reader.readString();
-        int len = s.length();
-        if (len < 2 || s.charAt(len - 1) != 's') {
-            throw ProtoException.decodeError("Invalid Duration: " + s);
+        return JsonSpi.readStringSlice(reader, BYTE_PARSER, CHAR_PARSER);
+    }
+
+    private static Duration parseBytes(byte[] buf, int start, int end) {
+        if (end - start < 2 || buf[end - 1] != 's') {
+            throw invalidDuration(buf, start, end);
         }
 
-        int end = len - 1;
-        int pos = 0;
+        int last = end - 1;
+        int pos = start;
         boolean negative = false;
-        if (s.charAt(0) == '-') {
+        if (buf[pos] == '-') {
             negative = true;
-            pos = 1;
+            pos++;
         }
 
+        int intStart = pos;
         long seconds = 0L;
-        int intDigits = 0;
-        while (pos < end) {
-            char c = s.charAt(pos);
+        while (pos < last) {
+            byte c = buf[pos];
             if (c == '.') {
                 break;
             }
             int d = c - '0';
             if (d < 0 || d > 9) {
-                throw ProtoException.decodeError("Invalid Duration: " + s);
+                throw invalidDuration(buf, start, end);
             }
             seconds = seconds * 10L + d;
             if (seconds > MAX_SECONDS) {
-                throw ProtoException.decodeError("Duration out of range: " + s);
+                throw invalidDuration(buf, start, end);
             }
-            intDigits++;
             pos++;
         }
-        if (intDigits == 0) {
-            throw ProtoException.decodeError("Invalid Duration: " + s);
+        if (pos == intStart) {
+            throw invalidDuration(buf, start, end);
         }
 
         int nanos = 0;
-        if (pos < end) {
+        if (pos < last) {
             pos++; // skip '.'
-            int fracDigits = 0;
+            int fracStart = pos;
             int scale = 100_000_000;
-            while (pos < end) {
-                int d = s.charAt(pos) - '0';
-                if (d < 0 || d > 9) {
-                    throw ProtoException.decodeError("Invalid Duration: " + s);
-                }
-                fracDigits++;
-                if (fracDigits > 9) {
-                    throw ProtoException.decodeError("Duration fractional seconds exceed 9 digits: " + s);
+            while (pos < last) {
+                int d = buf[pos] - '0';
+                if (d < 0 || d > 9 || pos - fracStart >= 9) {
+                    throw invalidDuration(buf, start, end);
                 }
                 nanos += d * scale;
                 scale /= 10;
                 pos++;
             }
-            if (fracDigits == 0) {
-                throw ProtoException.decodeError("Invalid Duration: " + s);
+            if (pos == fracStart) {
+                throw invalidDuration(buf, start, end);
             }
         }
 
@@ -189,13 +163,72 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
         return Duration.ofSeconds(seconds, nanos);
     }
 
-    private static int decimalLength(long value) {
-        int len = 1;
-        long threshold = 10L;
-        while (value >= threshold) {
-            len++;
-            threshold *= 10L;
+    private static Duration parseChars(String s, int start, int end) {
+        if (end - start < 2 || s.charAt(end - 1) != 's') {
+            throw invalidDuration(s, start, end);
         }
-        return len;
+
+        int last = end - 1;
+        int pos = start;
+        boolean negative = false;
+        if (s.charAt(pos) == '-') {
+            negative = true;
+            pos++;
+        }
+
+        int intStart = pos;
+        long seconds = 0L;
+        while (pos < last) {
+            char c = s.charAt(pos);
+            if (c == '.') {
+                break;
+            }
+            int d = c - '0';
+            if (d < 0 || d > 9) {
+                throw invalidDuration(s, start, end);
+            }
+            seconds = seconds * 10L + d;
+            if (seconds > MAX_SECONDS) {
+                throw invalidDuration(s, start, end);
+            }
+            pos++;
+        }
+        if (pos == intStart) {
+            throw invalidDuration(s, start, end);
+        }
+
+        int nanos = 0;
+        if (pos < last) {
+            pos++; // skip '.'
+            int fracStart = pos;
+            int scale = 100_000_000;
+            while (pos < last) {
+                int d = s.charAt(pos) - '0';
+                if (d < 0 || d > 9 || pos - fracStart >= 9) {
+                    throw invalidDuration(s, start, end);
+                }
+                nanos += d * scale;
+                scale /= 10;
+                pos++;
+            }
+            if (pos == fracStart) {
+                throw invalidDuration(s, start, end);
+            }
+        }
+
+        if (negative) {
+            seconds = -seconds;
+            nanos = -nanos;
+        }
+        return Duration.ofSeconds(seconds, nanos);
+    }
+
+    private static ProtoException invalidDuration(byte[] buf, int start, int end) {
+        return ProtoException.decodeError(
+            "Invalid Duration: " + new String(buf, start, end - start, StandardCharsets.UTF_8));
+    }
+
+    private static ProtoException invalidDuration(String s, int start, int end) {
+        return ProtoException.decodeError("Invalid Duration: " + s.substring(start, end));
     }
 }

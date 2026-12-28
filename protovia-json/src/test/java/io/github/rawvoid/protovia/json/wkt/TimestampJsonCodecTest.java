@@ -17,14 +17,21 @@
 package io.github.rawvoid.protovia.json.wkt;
 
 import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.json.JsonOptions;
+import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
+import io.github.rawvoid.protovia.json.io.JsonWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -159,5 +166,150 @@ class TimestampJsonCodecTest {
             assertProtoFailure(ProtoException.Kind.ENCODE_ERROR,
                 () -> TimestampJsonCodec.INSTANCE.toJson(instant));
         }
+    }
+
+    @Test
+    void utf8ByteAndStringModesMatchAcrossContainersAndPromotedCharBuffer() {
+        Instant t0 = Instant.parse("2026-03-04T05:06:07Z");
+        Instant t3 = Instant.parse("2026-03-04T05:06:07.120Z");
+        Instant t6 = Instant.parse("2026-03-04T05:06:07.123456Z");
+        Instant t9 = Instant.parse("9999-12-31T23:59:59.999999999Z");
+
+        // UTF-8 byte[] round-trip
+        byte[] utf8 = TimestampJsonCodec.INSTANCE.toBytes(t9);
+        assertArrayEquals("\"9999-12-31T23:59:59.999999999Z\"".getBytes(StandardCharsets.UTF_8), utf8);
+        assertEquals(t9, TimestampJsonCodec.INSTANCE.fromBytes(utf8));
+
+        // Object fields and array elements (UTF-8 writer, compact + pretty)
+        for (boolean pretty : new boolean[]{false, true}) {
+            JsonOptions opts = JsonOptions.builder().prettyPrint(pretty).build();
+            JsonWriter byteWriter = JsonWriter.of(opts);
+            writeTimestampContainer(byteWriter, "ascii", t0, t3, t6, t9);
+            String expected = byteWriter.toJsonString();
+
+            // Promoted char[] buffer (non-Latin-1 prefix triggers cbuf promotion on String writer)
+            JsonWriter charWriter = JsonSpi.newStringWriter(opts, 64);
+            writeTimestampContainer(charWriter, "中文😀", t0, t3, t6, t9);
+            String charJson = charWriter.toJsonString();
+            assertEquals(expected.replace("\"ascii\"", "\"中文😀\""), charJson);
+
+            // Verify both UTF-8 and String readers decode every element identically
+            assertReadTimestampContainer(JsonReader.of(charJson.getBytes(StandardCharsets.UTF_8)), t0, t3, t6, t9);
+            assertReadTimestampContainer(JsonReader.of(charJson), t0, t3, t6, t9);
+        }
+    }
+
+    @Test
+    void escapedAndNonAsciiInputsInUtf8AndStringModes() {
+        Instant expectedZ = Instant.parse("2026-03-04T05:06:07Z");
+        Instant expectedOff = Instant.parse("2026-03-04T00:06:07.123Z");
+
+        String escapedZ = "\"2026-03-04T05:06:07\\u005a\"";
+        String escapedOff = "\"2026\\u002d03-04T05:06:07.123\\u002b05:00\"";
+
+        assertEquals(expectedZ, TimestampJsonCodec.INSTANCE.fromJson(escapedZ));
+        assertEquals(expectedZ,
+            TimestampJsonCodec.INSTANCE.fromBytes(escapedZ.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(expectedOff, TimestampJsonCodec.INSTANCE.fromJson(escapedOff));
+        assertEquals(expectedOff,
+            TimestampJsonCodec.INSTANCE.fromBytes(escapedOff.getBytes(StandardCharsets.UTF_8)));
+
+        for (String bad : List.of(
+            "\"2026-03-04T05:06:07😀\"",
+            "\"2026-03-04T05:06:07\\u0080\"",
+            "\"2026-03-04T05:06:07\\u007a\"",
+            "\"\\u0032026-03-04T05:06:07.1234567890Z\"",
+            "\"2026-03-04T05:06:07+05:60\"",
+            "null",
+            "123")) {
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+                () -> TimestampJsonCodec.INSTANCE.fromJson(bad));
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+                () -> TimestampJsonCodec.INSTANCE.fromBytes(bad.getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    @Test
+    void exactMaxMessageSizeAndPendingAnyGuard() {
+        Instant t0 = Instant.parse("2026-03-04T05:06:07Z"); // 22 bytes: "2026-03-04T05:06:07Z"
+        JsonOptions exact = JsonOptions.builder().limits(ProtoLimits.of(22, 10)).build();
+        JsonOptions tooSmall = JsonOptions.builder().limits(ProtoLimits.of(21, 10)).build();
+
+        assertEquals("\"2026-03-04T05:06:07Z\"",
+            TimestampJsonCodec.INSTANCE.withOptions(exact).toJson(t0));
+        assertArrayEquals("\"2026-03-04T05:06:07Z\"".getBytes(StandardCharsets.UTF_8),
+            TimestampJsonCodec.INSTANCE.withOptions(exact).toBytes(t0));
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> TimestampJsonCodec.INSTANCE.withOptions(tooSmall).toJson(t0));
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> TimestampJsonCodec.INSTANCE.withOptions(tooSmall).toBytes(t0));
+
+        // Exact limit in promoted char[] buffer mode: {"k":"中","t":"2026-03-04T05:06:07Z"}
+        // UTF-8 byte length: {"k":" (6) + 中 (3) + ","t": (6) + 22 + } (1) = 38 bytes
+        JsonWriter okChar = JsonSpi.newStringWriter(
+            JsonOptions.builder().limits(ProtoLimits.of(38, 10)).build(), 8);
+        okChar.beginObject();
+        okChar.writeFieldName("k");
+        okChar.writeString("中");
+        okChar.writeFieldName("t");
+        TimestampJsonCodec.INSTANCE.writeTo(okChar, t0);
+        okChar.endObject();
+        assertEquals("{\"k\":\"中\",\"t\":\"2026-03-04T05:06:07Z\"}", okChar.toJsonString());
+
+        JsonWriter smallChar = JsonSpi.newStringWriter(
+            JsonOptions.builder().limits(ProtoLimits.of(36, 10)).build(), 8);
+        smallChar.beginObject();
+        smallChar.writeFieldName("k");
+        smallChar.writeString("中");
+        smallChar.writeFieldName("t");
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> TimestampJsonCodec.INSTANCE.writeTo(smallChar, t0));
+
+        // Pending Any object guard rejects scalar Timestamp write
+        JsonWriter pendingAny = JsonWriter.of();
+        JsonSpi.beginAnyObject(pendingAny, "type.googleapis.com/test.X");
+        assertProtoFailure(ProtoException.Kind.ENCODE_ERROR,
+            () -> TimestampJsonCodec.INSTANCE.writeTo(pendingAny, t0));
+    }
+
+    private static void writeTimestampContainer(
+        JsonWriter w, String prefix, Instant t0, Instant t3, Instant t6, Instant t9) {
+        w.beginObject();
+        w.writeFieldName("p");
+        w.writeString(prefix);
+        w.writeFieldName("t0");
+        TimestampJsonCodec.INSTANCE.writeTo(w, t0);
+        w.writeFieldName("arr");
+        w.beginArray();
+        TimestampJsonCodec.INSTANCE.writeTo(w, t3);
+        TimestampJsonCodec.INSTANCE.writeTo(w, t6);
+        TimestampJsonCodec.INSTANCE.writeTo(w, t9);
+        w.endArray();
+        w.endObject();
+    }
+
+    private static void assertReadTimestampContainer(
+        JsonReader r, Instant t0, Instant t3, Instant t6, Instant t9) {
+        r.beginObject();
+        while (r.nextField()) {
+            switch (r.fieldName()) {
+                case "p" -> r.readString();
+                case "t0" -> assertEquals(t0, TimestampJsonCodec.INSTANCE.readFrom(r));
+                case "arr" -> {
+                    r.beginArray();
+                    assertEquals(true, r.nextElement());
+                    assertEquals(t3, TimestampJsonCodec.INSTANCE.readFrom(r));
+                    assertEquals(true, r.nextElement());
+                    assertEquals(t6, TimestampJsonCodec.INSTANCE.readFrom(r));
+                    assertEquals(true, r.nextElement());
+                    assertEquals(t9, TimestampJsonCodec.INSTANCE.readFrom(r));
+                    assertEquals(false, r.nextElement());
+                    r.endArray();
+                }
+                default -> throw new AssertionError("unexpected field: " + r.fieldName());
+            }
+        }
+        r.endObject();
+        r.ensureEnd();
     }
 }

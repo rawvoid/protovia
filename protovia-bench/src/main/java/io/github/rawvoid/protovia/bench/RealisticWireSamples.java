@@ -33,9 +33,6 @@ import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
-import io.github.rawvoid.protovia.collect.DoubleArrayList;
-import io.github.rawvoid.protovia.collect.IntArrayList;
-import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.WireType;
 
@@ -58,57 +55,7 @@ final class RealisticWireSamples {
     }
 
     static NumericPayload numericPayload() {
-        NumericPayload sample = new NumericPayload();
-        sample.id = -1_234_567_890_123L;
-        sample.timestampMs = 1_798_330_000_123L;
-        sample.delta = -98_765_432_109L;
-        sample.hash = 0x9E3779B97F4A7C15L;
-        sample.checksum = -0x5A3C2E1F;
-        sample.active = true;
-        sample.verified = true;
-
-        byte[] payload = new byte[64];
-        for (int i = 0; i < payload.length; i++) {
-            payload[i] = (byte) (i * 31 + 7);
-        }
-        sample.payload = payload;
-
-        IntArrayList intSeries = new IntArrayList(256);
-        for (int i = 0; i < 256; i++) {
-            int value = switch (i & 3) {
-                case 0 -> i >>> 2;
-                case 1 -> 128 + i * 37;
-                case 2 -> 20_000 + i * 199;
-                default -> -(i * 17 + 1);
-            };
-            intSeries.addInt(value);
-        }
-        sample.intSeries = intSeries;
-
-        LongArrayList longSeries = new LongArrayList(128);
-        for (int i = 0; i < 128; i++) {
-            long value = switch (i & 7) {
-                case 0 -> i;                                  // 1-byte varint
-                case 1 -> 1_000L + i;                         // 2-byte varint
-                case 2 -> 100_000L + i * 17L;                 // 3-byte varint
-                case 3 -> 10_000_000L + i * 1_009L;           // 4-byte varint
-                case 4 -> 1_000_000_000L + i * 100_003L;      // 5-byte varint
-                case 5 -> 1_798_330_000_000L + i * 1_000L;    // 6-byte varint
-                case 6 -> 10_000_000_000_000L + i * 1_000_003L; // 7-byte varint
-                default -> 1_000_000_000_000_000L + i * 100_000_007L; // 8-byte varint
-            };
-            longSeries.addLong(value);
-        }
-        sample.longSeries = longSeries;
-
-        DoubleArrayList doubleSeries = new DoubleArrayList(128);
-        for (int i = 0; i < 128; i++) {
-            doubleSeries.addDouble((i - 64) * 1.125 + (i % 7) * 0.015625 + (i % 3 == 0 ? 1000.25 : 0.0));
-        }
-        sample.doubleSeries = doubleSeries;
-
-        sample.label = "numeric-payload-benchmark-label-0123456789abcdef-wire-series-v01";
-        return sample;
+        return RealisticJsonSamples.numericPayload();
     }
 
     static io.github.rawvoid.protovia.bench.official.synthetic.CatalogEnvelope officialNestedCatalogSingle() {

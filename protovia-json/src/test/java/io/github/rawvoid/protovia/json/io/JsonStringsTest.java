@@ -509,6 +509,57 @@ class JsonStringsTest {
         }
     }
 
+    @Test
+    void decodeUtf8CharSignedByteBoundaryCases() {
+        // Positive ASCII bytes must be rejected by decodeUtf8Char (not misclassified as >= 0xE0).
+        for (byte ascii : new byte[]{0x00, 0x20, 0x41, 0x7F}) {
+            byte[] buf = {ascii, (byte) 0x80, (byte) 0x80, (byte) 0x80};
+            assertWireFormat(() -> JsonStrings.decodeUtf8Char(buf, 0, buf.length, 0), "ascii 0x" + Integer.toHexString(ascii));
+        }
+
+        // Exact valid boundary sequences across 2-, 3-, and 4-byte RFC 3629 ranges.
+        byte[][] validSeqs = {
+            {(byte) 0xC2, (byte) 0x80},                                     // U+0080 (min 2-byte)
+            {(byte) 0xDF, (byte) 0xBF},                                     // U+07FF (max 2-byte)
+            {(byte) 0xE0, (byte) 0xA0, (byte) 0x80},                        // U+0800 (min 3-byte)
+            {(byte) 0xE0, (byte) 0xBF, (byte) 0xBF},                        // U+0FFF
+            {(byte) 0xED, (byte) 0x9F, (byte) 0xBF},                        // U+D7FF (pre-surrogate)
+            {(byte) 0xEE, (byte) 0x80, (byte) 0x80},                        // U+E000 (post-surrogate)
+            {(byte) 0xEF, (byte) 0xBF, (byte) 0xBF},                        // U+FFFF (max 3-byte)
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0x80},           // U+10000 (min 4-byte)
+            {(byte) 0xF0, (byte) 0xBF, (byte) 0xBF, (byte) 0xBF},           // U+3FFFF
+            {(byte) 0xF4, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF}            // U+10FFFF (max Unicode)
+        };
+        int[] expectedCps = {
+            0x0080, 0x07FF, 0x0800, 0x0FFF, 0xD7FF, 0xE000, 0xFFFF, 0x10000, 0x3FFFF, 0x10FFFF
+        };
+        for (int i = 0; i < validSeqs.length; i++) {
+            int packed = JsonStrings.decodeUtf8Char(validSeqs[i], 0, validSeqs[i].length, 0);
+            assertEquals(validSeqs[i].length, packed >>> 24, "len idx=" + i);
+            assertEquals(expectedCps[i], packed & 0x00FF_FFFF, "cp idx=" + i);
+        }
+
+        // Exact continuation boundary failures (0x7F and 0xC0) in every byte position.
+        byte[][] invalidBoundaries = {
+            {(byte) 0xC1, (byte) 0xBF},
+            {(byte) 0xC2, (byte) 0x7F},
+            {(byte) 0xC2, (byte) 0xC0},
+            {(byte) 0xE0, (byte) 0x9F, (byte) 0xBF},
+            {(byte) 0xE0, (byte) 0xC0, (byte) 0x80},
+            {(byte) 0xE0, (byte) 0xA0, (byte) 0xC0},
+            {(byte) 0xED, (byte) 0xA0, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF},
+            {(byte) 0xF0, (byte) 0xC0, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0xC0, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0xC0},
+            {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF5, (byte) 0x80, (byte) 0x80, (byte) 0x80}
+        };
+        for (byte[] seq : invalidBoundaries) {
+            assertWireFormat(() -> JsonStrings.decodeUtf8Char(seq, 0, seq.length, 0), toHex(seq));
+        }
+    }
+
     // ---- Helpers ----
 
     private static void assertLimitExceeded(Executable action, String label) {

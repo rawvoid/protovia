@@ -680,6 +680,64 @@ class JsonNumbersTest {
         }
     }
 
+    @Test
+    void strictDecimalIntegerMapKeyExactErrorMessagesAndOffsets() {
+        // Exercises all cold decodeErrorAt branches in parseStrictDecimalInteger (byte[] + errSrc)
+        // and parseStrictDecimalIntegerStr (String) with exact message parity.
+        assertMapKeyExactError("", JsonReader::fieldNameAsInt32, "empty integer map key at byte ");
+        assertMapKeyExactError("-1", JsonReader::fieldNameAsUInt32, "negative unsigned integer map key at byte ");
+        assertMapKeyExactError("-0", JsonReader::fieldNameAsUInt64, "negative unsigned integer map key at byte ");
+        assertMapKeyExactError("-", JsonReader::fieldNameAsInt32, "invalid integer map key at byte ");
+        assertMapKeyExactError("-0", JsonReader::fieldNameAsInt32, "invalid integer map key at byte ");
+        assertMapKeyExactError("01", JsonReader::fieldNameAsInt64, "invalid integer map key at byte ");
+        assertMapKeyExactError("a1", JsonReader::fieldNameAsInt64, "invalid integer map key at byte ");
+        assertMapKeyExactError("12x", JsonReader::fieldNameAsInt32, "invalid integer map key at byte ");
+        // Over-long key containing a non-digit must still report syntax error ("invalid"), not range.
+        assertMapKeyExactError(
+            "123456789012345678901x", JsonReader::fieldNameAsUInt64, "invalid integer map key at byte ");
+        assertMapKeyExactError(
+            "18446744073709551616", JsonReader::fieldNameAsUInt64, "integer map key out of range at byte ");
+        assertMapKeyExactError(
+            "999999999999999999999", JsonReader::fieldNameAsUInt64, "integer map key out of range at byte ");
+        assertMapKeyExactError(
+            "12345678901", JsonReader::fieldNameAsInt32, "integer map key out of range at byte ");
+
+        // Escaped key path in String reader (uses byte[] + non-null errSrc).
+        String escapedOver = "{\"\\u00318446744073709551616\":1}";
+        int escapedExpectedByte = escapedOver.indexOf(':') + 1;
+        ProtoException ex = assertThrows(ProtoException.class, () -> {
+            JsonReader r = JsonReader.of(escapedOver);
+            r.beginObject();
+            assertTrue(r.nextField());
+            r.fieldNameAsUInt64();
+        });
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
+        assertEquals("integer map key out of range at byte " + escapedExpectedByte, ex.getMessage());
+    }
+
+    private static void assertMapKeyExactError(String key, KeyParser parser, String expectedPrefix) {
+        String json = "{\"" + key + "\":1}";
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        String expectedMessage = expectedPrefix + (json.indexOf(':') + 1);
+        ProtoException strEx = assertThrows(ProtoException.class, () -> {
+            JsonReader r = JsonReader.of(json);
+            r.beginObject();
+            assertTrue(r.nextField());
+            parser.parse(r);
+        }, "str key=" + key);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, strEx.kind());
+        assertEquals(expectedMessage, strEx.getMessage(), "str key=" + key);
+
+        ProtoException utf8Ex = assertThrows(ProtoException.class, () -> {
+            JsonReader r = JsonReader.of(bytes);
+            r.beginObject();
+            assertTrue(r.nextField());
+            parser.parse(r);
+        }, "utf8 key=" + key);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, utf8Ex.kind());
+        assertEquals(expectedMessage, utf8Ex.getMessage(), "utf8 key=" + key);
+    }
+
     // ---- Helpers ----
 
     private static void assertInt32LengthAndWrite(int v, byte[] buf) {

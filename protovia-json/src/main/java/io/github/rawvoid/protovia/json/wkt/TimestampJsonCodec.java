@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -47,6 +48,9 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
     private static final long SECONDS_PER_DAY = 86_400L;
     private static final int SECONDS_PER_DAY_INT = 86_400;
 
+    private static final JsonSpi.ByteSliceParser<Instant> BYTE_PARSER = TimestampJsonCodec::parseBytes;
+    private static final JsonSpi.CharSliceParser<Instant> CHAR_PARSER = TimestampJsonCodec::parseChars;
+
     private TimestampJsonCodec() {
     }
 
@@ -71,12 +75,15 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
         long seconds = value.getEpochSecond();
         int nanos = value.getNano();
         if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
-            throw ProtoException.encodeError("Timestamp out of range: " + value);
+            throw timestampOutOfRange(value);
         }
 
         long epochDay = Math.floorDiv(seconds, SECONDS_PER_DAY);
         int secOfDay = Math.floorMod(seconds, SECONDS_PER_DAY_INT);
+        writeCivilTimestamp(writer, epochDay, secOfDay, nanos);
+    }
 
+    private static void writeCivilTimestamp(JsonWriter writer, long epochDay, int secOfDay, int nanos) {
         // Howard Hinnant's civil-from-days algorithm (proleptic Gregorian calendar).
         long z = epochDay + 719_468L;
         long era = (z >= 0 ? z : z - 146_096L) / 146_097L;
@@ -110,109 +117,194 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
             fracValue = nanos;
         }
 
-        byte[] buf = new byte[fracDigits == 0 ? 22 : 23 + fracDigits];
-        buf[0] = '"';
-        putDigits(buf, 1, year, 4);
-        buf[5] = '-';
-        put2Digits(buf, 6, month);
-        buf[8] = '-';
-        put2Digits(buf, 9, day);
-        buf[11] = 'T';
-        put2Digits(buf, 12, hour);
-        buf[14] = ':';
-        put2Digits(buf, 15, minute);
-        buf[17] = ':';
-        put2Digits(buf, 18, second);
-        if (fracDigits > 0) {
-            buf[20] = '.';
-            putDigits(buf, 21, fracValue, fracDigits);
-            buf[21 + fracDigits] = 'Z';
-            buf[22 + fracDigits] = '"';
-        } else {
-            buf[20] = 'Z';
-            buf[21] = '"';
-        }
-        JsonSpi.writeRawQuotedAscii(writer, buf);
+        JsonSpi.writeTimestamp(writer, year, month, day, hour, minute, second, fracValue, fracDigits);
+    }
+
+    private static ProtoException timestampOutOfRange(Instant value) {
+        return ProtoException.encodeError("Timestamp out of range: " + value);
     }
 
     @Override
     public Instant readFrom(JsonReader reader) {
-        String s = reader.readString();
-        int len = s.length();
-        if (len < 20
-            || s.charAt(4) != '-'
-            || s.charAt(7) != '-'
-            || s.charAt(10) != 'T'
-            || s.charAt(13) != ':'
-            || s.charAt(16) != ':') {
-            throw ProtoException.decodeError("Invalid Timestamp: " + s);
+        return JsonSpi.readStringSlice(reader, BYTE_PARSER, CHAR_PARSER);
+    }
+
+    private static Instant parseBytes(byte[] buf, int start, int end) {
+        if (end - start < 20
+            || buf[start + 4] != '-'
+            || buf[start + 7] != '-'
+            || buf[start + 10] != 'T'
+            || buf[start + 13] != ':'
+            || buf[start + 16] != ':') {
+            throw invalidTimestamp(buf, start, end);
         }
 
-        int year = parse4Digits(s, 0);
-        int month = parse2Digits(s, 5);
-        int day = parse2Digits(s, 8);
-        int hour = parse2Digits(s, 11);
-        int minute = parse2Digits(s, 14);
-        int second = parse2Digits(s, 17);
+        int year = parse4Digits(buf, start);
+        int month = parse2Digits(buf, start + 5);
+        int day = parse2Digits(buf, start + 8);
+        int hour = parse2Digits(buf, start + 11);
+        int minute = parse2Digits(buf, start + 14);
+        int second = parse2Digits(buf, start + 17);
 
-        if (year < 1 || month < 1 || month > 12
-            || day < 1 || day > daysInMonth(year, month)
-            || hour > 23
-            || minute > 59
-            || second > 59) {
-            throw ProtoException.decodeError("Invalid Timestamp date/time: " + s);
+        int pos = start + 19;
+        int nanos = 0;
+        if (buf[pos] == '.') {
+            long packed = parseFractionBytes(buf, pos + 1, end, start);
+            nanos = (int) packed;
+            pos = (int) (packed >>> 32);
         }
 
-        int pos = 19;
+        if (pos >= end) {
+            throw invalidTimestamp(buf, start, end);
+        }
+
+        int offsetSeconds;
+        byte tz = buf[pos];
+        if (tz == 'Z') {
+            if (pos + 1 != end) {
+                throw invalidTimestamp(buf, start, end);
+            }
+            offsetSeconds = 0;
+        } else {
+            offsetSeconds = parseOffsetBytes(buf, pos, end, start);
+        }
+
+        Instant instant = buildInstant(year, month, day, hour, minute, second, nanos, offsetSeconds);
+        if (instant == null) {
+            throw invalidTimestamp(buf, start, end);
+        }
+        return instant;
+    }
+
+    private static long parseFractionBytes(byte[] buf, int fracStart, int end, int start) {
+        int pos = fracStart;
+        int nanos = 0;
+        int scale = 100_000_000;
+        while (pos < end) {
+            int d = buf[pos] - '0';
+            if (d < 0 || d > 9) {
+                break;
+            }
+            if (pos - fracStart >= 9) {
+                throw invalidTimestamp(buf, start, end);
+            }
+            nanos += d * scale;
+            scale /= 10;
+            pos++;
+        }
+        if (pos == fracStart) {
+            throw invalidTimestamp(buf, start, end);
+        }
+        return ((long) pos << 32) | (nanos & 0xFFFF_FFFFL);
+    }
+
+    private static int parseOffsetBytes(byte[] buf, int pos, int end, int start) {
+        byte tz = buf[pos];
+        if ((tz != '+' && tz != '-') || pos + 6 != end || buf[pos + 3] != ':') {
+            throw invalidTimestamp(buf, start, end);
+        }
+        int tzHour = parse2Digits(buf, pos + 1);
+        int tzMin = parse2Digits(buf, pos + 4);
+        if ((tzHour | tzMin) < 0 || tzHour > 23 || tzMin > 59) {
+            throw invalidTimestamp(buf, start, end);
+        }
+        int absOffset = tzHour * 3600 + tzMin * 60;
+        return tz == '+' ? absOffset : -absOffset;
+    }
+
+    private static Instant parseChars(String s, int start, int end) {
+        if (end - start < 20
+            || s.charAt(start + 4) != '-'
+            || s.charAt(start + 7) != '-'
+            || s.charAt(start + 10) != 'T'
+            || s.charAt(start + 13) != ':'
+            || s.charAt(start + 16) != ':') {
+            throw invalidTimestamp(s, start, end);
+        }
+
+        int year = parse4Digits(s, start);
+        int month = parse2Digits(s, start + 5);
+        int day = parse2Digits(s, start + 8);
+        int hour = parse2Digits(s, start + 11);
+        int minute = parse2Digits(s, start + 14);
+        int second = parse2Digits(s, start + 17);
+
+        int pos = start + 19;
         int nanos = 0;
         if (s.charAt(pos) == '.') {
-            pos++;
-            int fracDigits = 0;
-            int scale = 100_000_000;
-            while (pos < len) {
-                int d = s.charAt(pos) - '0';
-                if (d < 0 || d > 9) {
-                    break;
-                }
-                fracDigits++;
-                if (fracDigits > 9) {
-                    throw ProtoException.decodeError("Timestamp fractional seconds exceed 9 digits: " + s);
-                }
-                nanos += d * scale;
-                scale /= 10;
-                pos++;
-            }
-            if (fracDigits == 0) {
-                throw ProtoException.decodeError("Invalid Timestamp fractional seconds: " + s);
-            }
+            long packed = parseFractionChars(s, pos + 1, end, start);
+            nanos = (int) packed;
+            pos = (int) (packed >>> 32);
         }
 
-        if (pos >= len) {
-            throw ProtoException.decodeError("Timestamp missing timezone offset: " + s);
+        if (pos >= end) {
+            throw invalidTimestamp(s, start, end);
         }
 
         int offsetSeconds;
         char tz = s.charAt(pos);
         if (tz == 'Z') {
-            if (pos + 1 != len) {
-                throw ProtoException.decodeError("Invalid Timestamp trailing characters: " + s);
+            if (pos + 1 != end) {
+                throw invalidTimestamp(s, start, end);
             }
             offsetSeconds = 0;
-        } else if (tz == '+' || tz == '-') {
-            if (pos + 6 != len || s.charAt(pos + 3) != ':') {
-                throw ProtoException.decodeError("Invalid Timestamp timezone offset: " + s);
-            }
-            int tzHour = parse2Digits(s, pos + 1);
-            int tzMin = parse2Digits(s, pos + 4);
-            if (tzHour > 23 || tzMin > 59) {
-                throw ProtoException.decodeError("Invalid Timestamp timezone offset: " + s);
-            }
-            int absOffset = tzHour * 3600 + tzMin * 60;
-            offsetSeconds = tz == '+' ? absOffset : -absOffset;
         } else {
-            throw ProtoException.decodeError("Invalid Timestamp timezone designator: " + s);
+            offsetSeconds = parseOffsetChars(s, pos, end, start);
         }
 
+        Instant instant = buildInstant(year, month, day, hour, minute, second, nanos, offsetSeconds);
+        if (instant == null) {
+            throw invalidTimestamp(s, start, end);
+        }
+        return instant;
+    }
+
+    private static long parseFractionChars(String s, int fracStart, int end, int start) {
+        int pos = fracStart;
+        int nanos = 0;
+        int scale = 100_000_000;
+        while (pos < end) {
+            int d = s.charAt(pos) - '0';
+            if (d < 0 || d > 9) {
+                break;
+            }
+            if (pos - fracStart >= 9) {
+                throw invalidTimestamp(s, start, end);
+            }
+            nanos += d * scale;
+            scale /= 10;
+            pos++;
+        }
+        if (pos == fracStart) {
+            throw invalidTimestamp(s, start, end);
+        }
+        return ((long) pos << 32) | (nanos & 0xFFFF_FFFFL);
+    }
+
+    private static int parseOffsetChars(String s, int pos, int end, int start) {
+        char tz = s.charAt(pos);
+        if ((tz != '+' && tz != '-') || pos + 6 != end || s.charAt(pos + 3) != ':') {
+            throw invalidTimestamp(s, start, end);
+        }
+        int tzHour = parse2Digits(s, pos + 1);
+        int tzMin = parse2Digits(s, pos + 4);
+        if ((tzHour | tzMin) < 0 || tzHour > 23 || tzMin > 59) {
+            throw invalidTimestamp(s, start, end);
+        }
+        int absOffset = tzHour * 3600 + tzMin * 60;
+        return tz == '+' ? absOffset : -absOffset;
+    }
+
+    private static Instant buildInstant(
+        int year, int month, int day,
+        int hour, int minute, int second,
+        int nanos, int offsetSeconds) {
+        if ((hour | minute | second) < 0
+            || year < 1 || month < 1 || month > 12
+            || day < 1 || day > daysInMonth(year, month)
+            || hour > 23 || minute > 59 || second > 59) {
+            return null;
+        }
         long epochDay = daysFromCivil(year, month, day);
         long epochSecond = epochDay * SECONDS_PER_DAY
             + hour * 3600L
@@ -220,7 +312,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
             + second
             - offsetSeconds;
         if (epochSecond < MIN_SECONDS || epochSecond > MAX_SECONDS) {
-            throw ProtoException.decodeError("Timestamp out of range: " + s);
+            return null;
         }
         return Instant.ofEpochSecond(epochSecond, nanos);
     }
@@ -247,11 +339,31 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
         return (year & 3) == 0 && (year % 100 != 0 || year % 400 == 0);
     }
 
+    private static int parse2Digits(byte[] buf, int offset) {
+        int d0 = buf[offset] - '0';
+        int d1 = buf[offset + 1] - '0';
+        if ((d0 | d1) < 0 || d0 > 9 || d1 > 9) {
+            return -1;
+        }
+        return d0 * 10 + d1;
+    }
+
+    private static int parse4Digits(byte[] buf, int offset) {
+        int d0 = buf[offset] - '0';
+        int d1 = buf[offset + 1] - '0';
+        int d2 = buf[offset + 2] - '0';
+        int d3 = buf[offset + 3] - '0';
+        if ((d0 | d1 | d2 | d3) < 0 || d0 > 9 || d1 > 9 || d2 > 9 || d3 > 9) {
+            return -1;
+        }
+        return d0 * 1000 + d1 * 100 + d2 * 10 + d3;
+    }
+
     private static int parse2Digits(String s, int offset) {
         int d0 = s.charAt(offset) - '0';
         int d1 = s.charAt(offset + 1) - '0';
         if ((d0 | d1) < 0 || d0 > 9 || d1 > 9) {
-            throw ProtoException.decodeError("Invalid Timestamp: " + s);
+            return -1;
         }
         return d0 * 10 + d1;
     }
@@ -262,23 +374,17 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
         int d2 = s.charAt(offset + 2) - '0';
         int d3 = s.charAt(offset + 3) - '0';
         if ((d0 | d1 | d2 | d3) < 0 || d0 > 9 || d1 > 9 || d2 > 9 || d3 > 9) {
-            throw ProtoException.decodeError("Invalid Timestamp: " + s);
+            return -1;
         }
         return d0 * 1000 + d1 * 100 + d2 * 10 + d3;
     }
 
-    private static void put2Digits(byte[] buf, int offset, int value) {
-        int tens = value / 10;
-        buf[offset] = (byte) ('0' + tens);
-        buf[offset + 1] = (byte) ('0' + (value - tens * 10));
+    private static ProtoException invalidTimestamp(byte[] buf, int start, int end) {
+        return ProtoException.decodeError(
+            "Invalid Timestamp: " + new String(buf, start, end - start, StandardCharsets.UTF_8));
     }
 
-    private static void putDigits(byte[] buf, int offset, int value, int width) {
-        int v = value;
-        for (int i = offset + width - 1; i >= offset; i--) {
-            int q = v / 10;
-            buf[i] = (byte) ('0' + (v - q * 10));
-            v = q;
-        }
+    private static ProtoException invalidTimestamp(String s, int start, int end) {
+        return ProtoException.decodeError("Invalid Timestamp: " + s.substring(start, end));
     }
 }
