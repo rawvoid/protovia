@@ -16,9 +16,9 @@
 
 package io.github.rawvoid.protovia.wire;
 
+import io.github.rawvoid.protovia.GeneratedProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.GeneratedProtoCodec;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.wkt.TimestampCodec;
 import org.junit.jupiter.api.Test;
 
@@ -41,28 +41,38 @@ class SizeCacheTest {
         cache.set(parentSlot, 5);
         cache.push(7);
 
-        assertTrue(cache.hasNext());
-        assertEquals(5, cache.take());
-        assertEquals(3, cache.take());
-        assertEquals(7, cache.take());
-        assertFalse(cache.hasNext());
+        assertEquals(5, cache.takeOrNegative());
+        assertEquals(3, cache.takeOrNegative());
+        assertEquals(7, cache.takeOrNegative());
+        assertEquals(-1, cache.takeOrNegative());
     }
 
     @Test
-    void noopDiscardsWritesAndThrowsOnTake() {
-        assertFalse(SizeCache.NOOP.hasNext());
-        SizeCache.NOOP.push(4);
-        assertFalse(SizeCache.NOOP.hasNext());
-        assertThrows(IllegalStateException.class, SizeCache.NOOP::take);
+    void noopDiscardsWritesAndReturnsSentinels() throws Exception {
+        Field slotsField = SizeCache.class.getDeclaredField("slots");
+        slotsField.setAccessible(true);
+        Field objectsField = SizeCache.class.getDeclaredField("objects");
+        objectsField.setAccessible(true);
+        SizeCache fresh = new SizeCache();
+        Object emptyInts = slotsField.get(fresh);
+        Object emptyObjects = objectsField.get(fresh);
 
-        assertFalse(SizeCache.NOOP.hasNextObject());
+        assertEquals(-1, SizeCache.NOOP.takeOrNegative());
+        SizeCache.NOOP.push(4);
+        assertEquals(-1, SizeCache.NOOP.takeOrNegative());
+
+        assertNull(SizeCache.NOOP.takeObjectOrNull());
         SizeCache.NOOP.pushObject("ignored");
-        assertFalse(SizeCache.NOOP.hasNextObject());
-        assertThrows(IllegalStateException.class, SizeCache.NOOP::takeObject);
+        assertNull(SizeCache.NOOP.takeObjectOrNull());
 
         assertEquals(-1, SizeCache.NOOP.reserve());
         SizeCache.NOOP.set(-1, 99);
-        assertFalse(SizeCache.NOOP.hasNext());
+        assertEquals(-1, SizeCache.NOOP.takeOrNegative());
+
+        assertSame(emptyInts, slotsField.get(SizeCache.NOOP));
+        assertSame(emptyObjects, objectsField.get(SizeCache.NOOP));
+        assertEquals(0, ((int[]) slotsField.get(SizeCache.NOOP)).length);
+        assertEquals(0, ((Object[]) objectsField.get(SizeCache.NOOP)).length);
     }
 
     @Test
@@ -83,49 +93,48 @@ class SizeCacheTest {
             assertEquals(expectedCap, ((Object[]) objectsField.get(cache)).length, "objects i=" + i);
         }
         for (int i = 0; i < 70; i++) {
-            assertTrue(cache.hasNext());
-            assertEquals(i * 3 + 1, cache.take());
-            assertTrue(cache.hasNextObject());
-            assertEquals("item-" + i, cache.takeObject());
+            assertEquals(i * 3 + 1, cache.takeOrNegative());
+            assertEquals("item-" + i, cache.takeObjectOrNull());
         }
         Object[] objs = (Object[]) objectsField.get(cache);
         for (int i = 0; i < 70; i++) {
             assertNull(objs[i]);
         }
-        assertFalse(cache.hasNext());
-        assertFalse(cache.hasNextObject());
+        assertEquals(-1, cache.takeOrNegative());
+        assertNull(cache.takeObjectOrNull());
     }
 
     @Test
-    void lazyAllocationDefersBackingArraysUntilUsed() throws Exception {
+    void lazyAllocationSharesEmptySingletonsUntilUsed() throws Exception {
         Field slotsField = SizeCache.class.getDeclaredField("slots");
         slotsField.setAccessible(true);
         Field objectsField = SizeCache.class.getDeclaredField("objects");
         objectsField.setAccessible(true);
 
-        SizeCache unused = new SizeCache();
-        assertNull(slotsField.get(unused));
-        assertNull(objectsField.get(unused));
-        assertFalse(unused.hasNext());
-        assertFalse(unused.hasNextObject());
-        assertThrows(IllegalStateException.class, unused::take);
-        assertThrows(IllegalStateException.class, unused::takeObject);
+        SizeCache unused1 = new SizeCache();
+        SizeCache unused2 = new SizeCache();
+        assertEquals(0, ((int[]) slotsField.get(unused1)).length);
+        assertEquals(0, ((Object[]) objectsField.get(unused1)).length);
+        assertSame(slotsField.get(unused1), slotsField.get(unused2));
+        assertSame(objectsField.get(unused1), objectsField.get(unused2));
+        assertEquals(-1, unused1.takeOrNegative());
+        assertNull(unused1.takeObjectOrNull());
 
         SizeCache sizesOnly = new SizeCache();
         sizesOnly.push(42);
-        assertNotNull(slotsField.get(sizesOnly));
-        assertNull(objectsField.get(sizesOnly));
-        assertEquals(42, sizesOnly.take());
+        assertEquals(8, ((int[]) slotsField.get(sizesOnly)).length);
+        assertEquals(0, ((Object[]) objectsField.get(sizesOnly)).length);
+        assertEquals(42, sizesOnly.takeOrNegative());
 
         SizeCache objectsOnly = new SizeCache();
         objectsOnly.pushObject("hello");
-        assertNull(slotsField.get(objectsOnly));
-        assertNotNull(objectsField.get(objectsOnly));
-        assertEquals("hello", objectsOnly.takeObject());
+        assertEquals(0, ((int[]) slotsField.get(objectsOnly)).length);
+        assertEquals(8, ((Object[]) objectsField.get(objectsOnly)).length);
+        assertEquals("hello", objectsOnly.takeObjectOrNull());
     }
 
     @Test
-    void objectCacheFifoGrowthAndProtoWriterForwarding() {
+    void objectCacheFifoGrowthAndWireSpiForwarding() {
         SizeCache cache = new SizeCache();
         for (int i = 0; i < 20; i++) {
             cache.push(i * 10);
@@ -133,30 +142,23 @@ class SizeCacheTest {
         }
         cache.pushObject(null);
 
-        ProtoWriter writer = ProtoWriter.of(0, cache);
+        ProtoWriter writer = WireSpi.newExactWriter(0, cache);
         for (int i = 0; i < 20; i++) {
-            assertTrue(writer.hasCachedSize());
-            assertEquals(i * 10, writer.takeSize());
-            assertTrue(writer.hasCachedObject());
-            String value = writer.takeObject();
+            assertEquals(i * 10, WireSpi.takeSizeOrNegative(writer));
+            String value = WireSpi.takeObjectOrNull(writer);
             assertEquals("obj-" + i, value);
         }
-        assertTrue(writer.hasCachedObject());
-        assertNull(writer.takeObject());
-        assertFalse(writer.hasCachedSize());
-        assertFalse(writer.hasCachedObject());
-        assertThrows(IllegalStateException.class, writer::takeObject);
+        assertNull(WireSpi.takeObjectOrNull(writer));
+        assertEquals(-1, WireSpi.takeSizeOrNegative(writer));
+        assertNull(WireSpi.takeObjectOrNull(writer));
 
-        // ProtoWriter with SizeCache.NOOP or null SizeCache
         ProtoWriter noopWriter = ProtoWriter.of(0);
-        assertFalse(noopWriter.hasCachedObject());
-        assertThrows(IllegalStateException.class, noopWriter::takeObject);
+        assertEquals(-1, WireSpi.takeSizeOrNegative(noopWriter));
+        assertNull(WireSpi.takeObjectOrNull(noopWriter));
 
-        ProtoWriter nullCacheWriter = ProtoWriter.of(0, null);
-        assertFalse(nullCacheWriter.hasCachedSize());
-        assertFalse(nullCacheWriter.hasCachedObject());
-        assertThrows(IllegalStateException.class, nullCacheWriter::takeSize);
-        assertThrows(IllegalStateException.class, nullCacheWriter::takeObject);
+        ProtoWriter nullCacheWriter = WireSpi.newExactWriter(0, null);
+        assertEquals(-1, WireSpi.takeSizeOrNegative(nullCacheWriter));
+        assertNull(WireSpi.takeObjectOrNull(nullCacheWriter));
     }
 
     @Test
@@ -169,7 +171,7 @@ class SizeCacheTest {
 
         SizeCache cache = new SizeCache();
         int size = parent.computeSize(root, cache);
-        ProtoWriter writer = ProtoWriter.of(size, cache);
+        ProtoWriter writer = WireSpi.newExactWriter(size, cache);
         parent.writeTo(writer, root);
         writer.finish();
 
@@ -189,10 +191,10 @@ class SizeCacheTest {
         cache.set(slot, handwritten.computeSize(mid));
         cache.push(99);
 
-        ProtoWriter writer = ProtoWriter.of(64, cache);
+        ProtoWriter writer = WireSpi.newExactWriter(64, cache);
         writer.writeMessage(1, handwritten, mid);
-        assertEquals(handwritten.computeSize(mid), writer.takeSize());
-        assertEquals(99, writer.takeSize());
+        assertEquals(handwritten.computeSize(mid), WireSpi.takeSizeOrNegative(writer));
+        assertEquals(99, WireSpi.takeSizeOrNegative(writer));
     }
 
     @Test
@@ -204,12 +206,10 @@ class SizeCacheTest {
         cacheA.push(50);
         cacheA.pushObject("outer-map");
 
-        ProtoWriter writerA = ProtoWriter.of(tsFieldSize, cacheA);
+        ProtoWriter writerA = WireSpi.newExactWriter(tsFieldSize, cacheA);
         writerA.writeMessage(1, TimestampCodec.INSTANCE, ts);
-        assertTrue(writerA.hasCachedSize());
-        assertEquals(50, writerA.takeSize());
-        assertTrue(writerA.hasCachedObject());
-        assertEquals("outer-map", writerA.takeObject());
+        assertEquals(50, WireSpi.takeSizeOrNegative(writerA));
+        assertEquals("outer-map", WireSpi.takeObjectOrNull(writerA));
         ProtoReader readerA = ProtoReader.of(writerA.finish());
         assertEquals(WireType.tag(1, WireType.LEN), readerA.readTag());
         assertEquals(ts, readerA.readMessage(TimestampCodec.INSTANCE));
@@ -226,14 +226,12 @@ class SizeCacheTest {
         cacheB.push(50);
         cacheB.pushObject("outer-sorted-entries");
 
-        ProtoWriter writerB = ProtoWriter.of(structuredFieldSize, cacheB);
+        ProtoWriter writerB = WireSpi.newExactWriter(structuredFieldSize, cacheB);
         writerB.writeMessage(1, structuredChild, mid);
         assertFalse(structuredChild.sawCachedSize);
         assertFalse(structuredChild.sawCachedObject);
-        assertTrue(writerB.hasCachedSize());
-        assertEquals(50, writerB.takeSize());
-        assertTrue(writerB.hasCachedObject());
-        assertEquals("outer-sorted-entries", writerB.takeObject());
+        assertEquals(50, WireSpi.takeSizeOrNegative(writerB));
+        assertEquals("outer-sorted-entries", WireSpi.takeObjectOrNull(writerB));
 
         ProtoReader readerB = ProtoReader.of(writerB.finish());
         assertEquals(WireType.tag(1, WireType.LEN), readerB.readTag());
@@ -246,7 +244,7 @@ class SizeCacheTest {
         // Restore outer SizeCache even if child writeTo throws.
         SizeCache cacheC = new SizeCache();
         cacheC.push(77);
-        ProtoWriter writerC = ProtoWriter.of(16, cacheC);
+        ProtoWriter writerC = WireSpi.newExactWriter(16, cacheC);
         ProtoCodec<Nested> throwingChild = new ProtoCodec<>() {
             @Override
             public Class<Nested> type() {
@@ -269,13 +267,12 @@ class SizeCacheTest {
             }
         };
         assertThrows(IllegalStateException.class, () -> writerC.writeMessage(1, throwingChild, inner));
-        assertTrue(writerC.hasCachedSize());
-        assertEquals(77, writerC.takeSize());
+        assertEquals(77, WireSpi.takeSizeOrNegative(writerC));
 
         // Reject negative computed size before writing and preserve outer SizeCache.
         SizeCache cacheD = new SizeCache();
         cacheD.push(88);
-        ProtoWriter writerD = ProtoWriter.of(16, cacheD);
+        ProtoWriter writerD = WireSpi.newExactWriter(16, cacheD);
         ProtoCodec<Nested> negativeSizeChild = new ProtoCodec<>() {
             @Override
             public Class<Nested> type() {
@@ -297,11 +294,11 @@ class SizeCacheTest {
                 throw new UnsupportedOperationException();
             }
         };
-        ProtoException negEx = assertThrows(ProtoException.class, () -> writerD.writeMessage(1, negativeSizeChild, inner));
+        ProtoException negEx = assertThrows(
+            ProtoException.class, () -> writerD.writeMessage(1, negativeSizeChild, inner));
         assertEquals(ProtoException.Kind.ENCODE_ERROR, negEx.kind());
         assertTrue(negEx.getMessage().contains("negative computed size (possible overflow)"));
-        assertTrue(writerD.hasCachedSize());
-        assertEquals(88, writerD.takeSize());
+        assertEquals(88, WireSpi.takeSizeOrNegative(writerD));
     }
 
     @Test
@@ -309,11 +306,11 @@ class SizeCacheTest {
         Field objectsField = SizeCache.class.getDeclaredField("objects");
         objectsField.setAccessible(true);
 
-        // Empty cache returns -1 and null without allocating backing arrays.
+        // Empty cache returns -1 and null without allocating non-empty backing arrays.
         SizeCache empty = new SizeCache();
         assertEquals(-1, empty.takeOrNegative());
         assertNull(empty.takeObjectOrNull());
-        assertNull(objectsField.get(empty));
+        assertEquals(0, ((Object[]) objectsField.get(empty)).length);
 
         // NOOP discards writes and returns -1 and null.
         SizeCache.NOOP.push(123);
@@ -328,28 +325,19 @@ class SizeCacheTest {
             cache.push(i == 0 ? 0 : i * 5 + 1);
             cache.pushObject(i == 4 ? null : "v-" + i);
         }
-        ProtoWriter writer = ProtoWriter.of(0, cache);
+        ProtoWriter writer = WireSpi.newExactWriter(0, cache);
         for (int i = 0; i < 12; i++) {
             int expectedSize = i == 0 ? 0 : i * 5 + 1;
-            assertEquals(expectedSize, writer.takeSizeOrNegative());
+            assertEquals(expectedSize, WireSpi.takeSizeOrNegative(writer));
             String expected = i == 4 ? null : "v-" + i;
-            assertEquals(expected, writer.takeObjectOrNull());
+            assertEquals(expected, WireSpi.takeObjectOrNull(writer));
         }
         Object[] objs = (Object[]) objectsField.get(cache);
         for (int i = 0; i < 12; i++) {
             assertNull(objs[i], "slot " + i + " must be cleared after takeObjectOrNull");
         }
-        assertEquals(-1, writer.takeSizeOrNegative());
-        assertNull(writer.takeObjectOrNull());
-
-        // NOOP and null-cache ProtoWriter forwarding.
-        ProtoWriter noopWriter = ProtoWriter.of(0);
-        assertEquals(-1, noopWriter.takeSizeOrNegative());
-        assertNull(noopWriter.takeObjectOrNull());
-
-        ProtoWriter nullCacheWriter = ProtoWriter.of(0, null);
-        assertEquals(-1, nullCacheWriter.takeSizeOrNegative());
-        assertNull(nullCacheWriter.takeObjectOrNull());
+        assertEquals(-1, WireSpi.takeSizeOrNegative(writer));
+        assertNull(WireSpi.takeObjectOrNull(writer));
     }
 
     static final class Nested {
@@ -480,7 +468,10 @@ class SizeCacheTest {
             }
             if (value.child != null) {
                 writer.writeTag(2, WireType.LEN);
-                int childSize = writer.hasCachedSize() ? writer.takeSize() : child.computeSize(value.child);
+                int childSize = WireSpi.takeSizeOrNegative(writer);
+                if (childSize < 0) {
+                    childSize = child.computeSize(value.child);
+                }
                 writer.writeUInt32NoTag(childSize);
                 child.writeTo(writer, value.child);
             }
@@ -528,10 +519,11 @@ class SizeCacheTest {
 
         @Override
         public void writeTo(ProtoWriter writer, Nested value) {
-            if (writer.hasCachedSize()) {
+            int cached = WireSpi.takeSizeOrNegative(writer);
+            if (cached >= 0) {
                 sawCachedSize = true;
             }
-            if (writer.hasCachedObject()) {
+            if (WireSpi.takeObjectOrNull(writer) != null) {
                 sawCachedObject = true;
             }
             if (value.a != 0) {
@@ -539,7 +531,10 @@ class SizeCacheTest {
             }
             if (value.child != null) {
                 writer.writeTag(2, WireType.LEN);
-                int childSize = writer.hasCachedSize() ? writer.takeSize() : computeSize(value.child);
+                int childSize = WireSpi.takeSizeOrNegative(writer);
+                if (childSize < 0) {
+                    childSize = computeSize(value.child);
+                }
                 writer.writeUInt32NoTag(childSize);
                 writeTo(writer, value.child);
             }

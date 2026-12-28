@@ -18,7 +18,7 @@ package io.github.rawvoid.protovia.itest.model;
 
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
-import io.github.rawvoid.protovia.codec.ProtoAdapter;
+import io.github.rawvoid.protovia.ProtoAdapter;
 
 import java.util.concurrent.atomic.AtomicInteger;
 

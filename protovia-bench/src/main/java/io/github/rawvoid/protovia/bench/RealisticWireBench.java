@@ -16,13 +16,13 @@
 
 package io.github.rawvoid.protovia.bench;
 
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 import org.openjdk.jmh.annotations.*;
 
 import java.util.concurrent.TimeUnit;

@@ -527,11 +527,12 @@ public class JsonCodecTest {
         String expectedJson = "{\"itemName\":\"ok\",\"count\":1}";
         byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
 
-        // Default estimateJsonSize(T) and estimateJsonSize(T, depth) return 256.
-        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item));
-        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item, 0));
-        assertEquals(256, SampleItemCodec.INSTANCE.estimateJsonSize(item, 5));
-        JsonCodec<SampleItem> minimal = new JsonCodec<>() {
+        // Plain JsonCodec falls back to default 256 via GeneratedJsonCodec.estimateNestedJsonSize.
+        assertEquals(256, GeneratedJsonCodec.estimateNestedJsonSize(SampleItemCodec.INSTANCE, item, 0));
+        assertEquals(256, GeneratedJsonCodec.estimateNestedJsonSize(SampleItemCodec.INSTANCE, item, 5));
+
+        // GeneratedJsonCodec default estimateJsonSize(T, depth) returns 256.
+        GeneratedJsonCodec<SampleItem> minimalGen = new GeneratedJsonCodec<>() {
             @Override
             public Class<SampleItem> type() {
                 return SampleItem.class;
@@ -547,29 +548,29 @@ public class JsonCodecTest {
                 return SampleItemCodec.INSTANCE.readFrom(reader);
             }
         };
-        assertEquals(256, minimal.estimateJsonSize(item));
-        assertEquals(256, minimal.estimateJsonSize(item, 3));
+        assertEquals(256, minimalGen.estimateJsonSize(item, 0));
+        assertEquals(256, minimalGen.estimateJsonSize(item, 3));
 
         Field bufField = JsonWriter.class.getDeclaredField("buf");
         bufField.setAccessible(true);
         Field sizeHintField = JsonWriter.class.getDeclaredField("sizeHint");
         sizeHintField.setAccessible(true);
 
-        // Custom codec overriding estimateJsonSize receives exact value and passes clamped hint
+        // GeneratedJsonCodec overriding estimateJsonSize(T, int) receives exact value and passes clamped hint
         // across toJson, toUtf8Bytes, and write(OutputStream), both directly and via ConfiguredJsonCodec.
         AtomicInteger configuredEstimate = new AtomicInteger();
         AtomicInteger callCount = new AtomicInteger();
         AtomicReference<SampleItem> seenValue = new AtomicReference<>();
         AtomicInteger observedInitialBufLen = new AtomicInteger(-1);
         AtomicInteger observedSizeHint = new AtomicInteger(-1);
-        JsonCodec<SampleItem> hinted = new JsonCodec<>() {
+        GeneratedJsonCodec<SampleItem> hinted = new GeneratedJsonCodec<>() {
             @Override
             public Class<SampleItem> type() {
                 return SampleItem.class;
             }
 
             @Override
-            protected int estimateJsonSize(SampleItem value) {
+            protected int estimateJsonSize(SampleItem value, int depth) {
                 callCount.incrementAndGet();
                 seenValue.set(value);
                 return configuredEstimate.get();
@@ -601,10 +602,10 @@ public class JsonCodecTest {
             int expectedHint = Math.clamp(rawEstimate, 64, 262_144);
             configuredEstimate.set(rawEstimate);
 
-            // ConfiguredJsonCodec forwards estimateJsonSize directly to its delegate.
+            // GeneratedJsonCodec.estimateNestedJsonSize unwraps ConfiguredJsonCodec directly to its delegate.
             callCount.set(0);
             seenValue.set(null);
-            assertEquals(rawEstimate, wrapped.estimateJsonSize(item));
+            assertEquals(rawEstimate, GeneratedJsonCodec.estimateNestedJsonSize(wrapped, item, 0));
             assertEquals(1, callCount.get());
             assertSame(item, seenValue.get());
 
@@ -616,7 +617,7 @@ public class JsonCodecTest {
                 assertEquals(expectedJson, target.toJson(item));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
-                // forString uses Small-Start (capped at 512) for the initial Latin-1 byte[] while retaining sizeHint.
+                // newStringWriter uses Small-Start (capped at 512) for initial Latin-1 byte[] while keeping sizeHint.
                 assertEquals(Math.min(expectedHint, 512), observedInitialBufLen.get());
                 assertEquals(expectedHint, observedSizeHint.get());
 
@@ -675,7 +676,7 @@ public class JsonCodecTest {
         AtomicInteger callCount = new AtomicInteger();
         AtomicReference<SampleItem> seenValue = new AtomicReference<>();
         AtomicInteger seenDepth = new AtomicInteger(-1);
-        JsonCodec<SampleItem> depthAware = new JsonCodec<>() {
+        GeneratedJsonCodec<SampleItem> depthAware = new GeneratedJsonCodec<>() {
             @Override
             public Class<SampleItem> type() {
                 return SampleItem.class;
@@ -704,15 +705,6 @@ public class JsonCodecTest {
         assertInstanceOf(ConfiguredJsonCodec.class, wrapped);
 
         for (JsonCodec<SampleItem> target : List.of(depthAware, wrapped)) {
-            // 1-arg estimateJsonSize delegates to 2-arg with depth 0.
-            callCount.set(0);
-            seenValue.set(null);
-            seenDepth.set(-1);
-            assertEquals(100, target.estimateJsonSize(item));
-            assertEquals(1, callCount.get());
-            assertSame(item, seenValue.get());
-            assertEquals(0, seenDepth.get());
-
             // High-level encode paths call 2-arg with depth 0.
             callCount.set(0);
             seenDepth.set(-1);
@@ -734,20 +726,12 @@ public class JsonCodecTest {
             assertEquals(1, callCount.get());
             assertEquals(0, seenDepth.get());
 
-            // 2-arg estimateJsonSize and estimateNestedJsonSize forward exact depth directly.
+            // GeneratedJsonCodec.estimateNestedJsonSize forwards exact depth directly (unwrapping ConfiguredJsonCodec).
             for (int depth : new int[]{0, 1, 3, 7}) {
                 callCount.set(0);
                 seenValue.set(null);
                 seenDepth.set(-1);
-                assertEquals(100 + depth * 10, target.estimateJsonSize(item, depth));
-                assertEquals(1, callCount.get());
-                assertSame(item, seenValue.get());
-                assertEquals(depth, seenDepth.get());
-
-                callCount.set(0);
-                seenValue.set(null);
-                seenDepth.set(-1);
-                assertEquals(100 + depth * 10, JsonCodec.estimateNestedJsonSize(target, item, depth));
+                assertEquals(100 + depth * 10, GeneratedJsonCodec.estimateNestedJsonSize(target, item, depth));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
                 assertEquals(depth, seenDepth.get());

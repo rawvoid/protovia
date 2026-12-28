@@ -92,12 +92,12 @@ class CodecOptimizationProcessorTest {
         assertTrue(code.contains("writer.writeRawByte(TAG_13);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_14_PACKED);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_15);"));
-        assertTrue(code.contains("writer.writeRawShort(TAG_16_LE);"));
-        assertTrue(code.contains("writer.writeRawShort(TAG_17_PACKED_LE);"));
-        assertTrue(code.contains("writer.writeRawShort(TAG_18_LE);"));
-        assertTrue(code.contains("writer.writeRawShort(TAG_20_LE);"));
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_16_LE);"));
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_17_PACKED_LE);"));
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_18_LE);"));
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_20_LE);"));
         assertTrue(code.contains("TAG_2047_LE"));
-        assertTrue(code.contains("writer.writeRawShort(TAG_2047_LE);"));
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_2047_LE);"));
         assertFalse(code.contains("TAG_2048_LE"));
         assertTrue(code.contains("writer.writeUInt32NoTag(TAG_2048);"));
         // Map inner tags 1 (string -> 10) and 2 (int32 -> 16) must use writeRawByte.
@@ -266,7 +266,7 @@ class CodecOptimizationProcessorTest {
                     package demo;
                     import io.github.rawvoid.protovia.ProtoType;
                     import io.github.rawvoid.protovia.annotation.ProtoScalar;
-                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
                     import java.util.UUID;
                     @ProtoScalar(ProtoType.STRING)
                     public final class KeyAdapter implements ProtoAdapter<UUID, String> {
@@ -294,7 +294,7 @@ class CodecOptimizationProcessorTest {
         String code = generated(compilation, "demo.DetMapsProtoCodec");
         assertTrue(code.contains("ProtoMaps.sortedEntriesArray(f_plain, Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_1)"));
-        assertTrue(code.contains("Map.Entry<String, Integer>[] _sorted_1 = writer.takeObjectOrNull();"));
+        assertTrue(code.contains("Map.Entry<String, Integer>[] _sorted_1 = WireSpi.takeObjectOrNull(writer);"));
         assertTrue(code.contains("ProtoMaps.sortedAdaptedEntries(f_adapted, _k -> KeyAdapter.INSTANCE.toWire(_k), Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_2)"));
         assertTrue(code.contains("_e.wireKey(), _e.value()"));
@@ -1065,7 +1065,7 @@ class CodecOptimizationProcessorTest {
                 src("demo.UuidString", """
                     package demo;
                     import io.github.rawvoid.protovia.annotation.ProtoScalar;
-                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
                     import io.github.rawvoid.protovia.ProtoType;
                     import java.util.UUID;
                     @ProtoScalar(ProtoType.STRING)
@@ -1146,7 +1146,7 @@ class CodecOptimizationProcessorTest {
                 src("demo.UuidString", """
                     package demo;
                     import io.github.rawvoid.protovia.annotation.ProtoScalar;
-                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
                     import io.github.rawvoid.protovia.ProtoType;
                     import java.util.UUID;
                     @ProtoScalar(ProtoType.STRING)
@@ -1163,7 +1163,7 @@ class CodecOptimizationProcessorTest {
                 src("demo.LabelBytes", """
                     package demo;
                     import io.github.rawvoid.protovia.annotation.ProtoScalar;
-                    import io.github.rawvoid.protovia.codec.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
                     import io.github.rawvoid.protovia.ProtoType;
                     import java.nio.charset.StandardCharsets;
                     @ProtoScalar(ProtoType.BYTES)
@@ -1367,37 +1367,37 @@ class CodecOptimizationProcessorTest {
 
         String spec = generated(compilation, "demo.SpecPojoProtoCodec");
         String merge = methodBodyFromHeader(spec, "public SpecPojo mergeFrom(");
-        assertTrue(merge.contains("reader.matchTag1("), merge);
-        assertTrue(merge.contains("reader.matchTag2("), merge);
+        assertTrue(merge.contains("WireSpi.matchTag1(reader, "), merge);
+        assertTrue(merge.contains("WireSpi.matchTag2(reader, "), merge);
         assertTrue(merge.contains("if (reader.remaining() > 0)"), merge);
         assertTrue(merge.contains("_mergeFallback(reader, msg, _existingUnknown, _ub)"), merge);
         assertTrue(spec.contains("private static UnknownFields.Builder _mergeFallback("), spec);
 
         assertTrue(spec.contains("TAG_18_LE"), spec);
         // Interleaved @ProtoOneof cases emitted in ascending order: 1 -> 2 -> 5 -> 10 -> 16 -> 18 -> 2047.
-        int i1 = merge.indexOf("reader.matchTag1(TAG_1)");
-        int i2 = merge.indexOf("reader.matchTag1(TAG_2)");
-        int i5 = merge.indexOf("reader.matchTag1(TAG_5)");
-        int i10 = merge.indexOf("reader.matchTag1(TAG_10)");
-        int i12 = merge.indexOf("reader.matchTag1(TAG_12_PACKED)");
-        int i14 = merge.indexOf("reader.matchTag1(TAG_14)");
-        int i15 = merge.indexOf("reader.matchTag1(TAG_15)");
-        int i16 = merge.indexOf("reader.matchTag2(TAG_16_LE)");
-        int i18 = merge.indexOf("reader.matchTag2(TAG_18_LE)");
-        int i2047 = merge.indexOf("reader.matchTag2(TAG_2047_LE)");
+        int i1 = merge.indexOf("WireSpi.matchTag1(reader, TAG_1)");
+        int i2 = merge.indexOf("WireSpi.matchTag1(reader, TAG_2)");
+        int i5 = merge.indexOf("WireSpi.matchTag1(reader, TAG_5)");
+        int i10 = merge.indexOf("WireSpi.matchTag1(reader, TAG_10)");
+        int i12 = merge.indexOf("WireSpi.matchTag1(reader, TAG_12_PACKED)");
+        int i14 = merge.indexOf("WireSpi.matchTag1(reader, TAG_14)");
+        int i15 = merge.indexOf("WireSpi.matchTag1(reader, TAG_15)");
+        int i16 = merge.indexOf("WireSpi.matchTag2(reader, TAG_16_LE)");
+        int i18 = merge.indexOf("WireSpi.matchTag2(reader, TAG_18_LE)");
+        int i2047 = merge.indexOf("WireSpi.matchTag2(reader, TAG_2047_LE)");
         assertTrue(i1 >= 0 && i1 < i2 && i2 < i5 && i5 < i10 && i10 < i12
             && i12 < i14 && i14 < i15 && i15 < i16 && i16 < i18 && i18 < i2047, merge);
 
         // Map entry readEntry_14 emits matchTag1 fast path + fallback loop.
         String e14 = methodBody(spec, "readEntry_14(");
-        assertTrue(e14.contains("if (reader.matchTag1(10))"), e14);
-        assertTrue(e14.contains("if (reader.matchTag1(16))"), e14);
+        assertTrue(e14.contains("if (WireSpi.matchTag1(reader, 10))"), e14);
+        assertTrue(e14.contains("if (WireSpi.matchTag1(reader, 16))"), e14);
         assertTrue(e14.contains("if (reader.remaining() > 0)"), e14);
         assertTrue(e14.contains("while ((tag = reader.readTag()) != 0)"), e14);
 
         // Message-valued readEntry_15 uses fresh readFrom on speculative match and mergeFrom in fallback switch.
         String e15 = methodBody(spec, "readEntry_15(");
-        int specMsg = e15.indexOf("if (reader.matchTag1(18))");
+        int specMsg = e15.indexOf("if (WireSpi.matchTag1(reader, 18))");
         int fallbackLoop = e15.indexOf("while ((tag = reader.readTag()) != 0)");
         assertTrue(specMsg >= 0 && fallbackLoop > specMsg, e15);
         assertTrue(e15.substring(specMsg, fallbackLoop).contains("ItemProtoCodec.INSTANCE.readFrom(reader)"), e15);

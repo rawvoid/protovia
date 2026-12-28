@@ -16,7 +16,7 @@
 
 package io.github.rawvoid.protovia.annotation;
 
-import io.github.rawvoid.protovia.codec.ProtoAdapter;
+import io.github.rawvoid.protovia.ProtoAdapter;
 
 import java.lang.annotation.*;
 

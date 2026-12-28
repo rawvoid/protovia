@@ -19,7 +19,7 @@ package io.github.rawvoid.protovia.itest;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.UnknownFields;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
@@ -57,6 +57,7 @@ import io.github.rawvoid.protovia.itest.model.WideSplitRecordProtoCodec;
 import io.github.rawvoid.protovia.itest.model.WktAndPackedFixedModel;
 import io.github.rawvoid.protovia.itest.model.WktOneofOnly;
 import io.github.rawvoid.protovia.itest.model.WktOneofWithCacheFields;
+import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.SizeCache;
@@ -123,7 +124,7 @@ class CodecOptimizationTest {
         final int count = 100_000;
 
         // 100,000 packed doubles = 800,000 wire bytes -> exact backing array length 100,000 (NOT 800,000).
-        ProtoWriter dblPayload = ProtoWriter.growing();
+        ProtoWriter dblPayload = ProtoWriter.of(count * 8);
         for (int i = 0; i < count; i++) {
             dblPayload.writeDoubleNoTag(i * 0.5);
         }
@@ -135,7 +136,7 @@ class CodecOptimizationTest {
         assertEquals(42.5, dblDecoded.doubles.get(85));
 
         // 100,000 packed floats = 400,000 wire bytes -> exact backing array length 100,000 (NOT 400,000).
-        ProtoWriter fltPayload = ProtoWriter.growing();
+        ProtoWriter fltPayload = ProtoWriter.of(count * 4);
         for (int i = 0; i < count; i++) {
             fltPayload.writeFloatNoTag(i * 0.25f);
         }
@@ -147,7 +148,7 @@ class CodecOptimizationTest {
 
         // 100,000 packed 6-byte varint longs = 600,000 wire bytes -> exact SWAR countPackedVarints capacity 100,000.
         long sixByteValue = 1L << 38;
-        ProtoWriter varintPayload = ProtoWriter.growing();
+        ProtoWriter varintPayload = ProtoWriter.of(count * 6);
         for (int i = 0; i < count; i++) {
             varintPayload.writeUInt64NoTag(sixByteValue + i);
         }
@@ -280,7 +281,7 @@ class CodecOptimizationTest {
 
     private static boolean codecNeedsSizeCache(Class<?> entityType) throws Exception {
         Object codec = Protovia.codec(entityType);
-        java.lang.reflect.Method m = io.github.rawvoid.protovia.codec.GeneratedProtoCodec.class
+        java.lang.reflect.Method m = io.github.rawvoid.protovia.GeneratedProtoCodec.class
             .getDeclaredMethod("needsSizeCache");
         m.setAccessible(true);
         return (boolean) m.invoke(codec);
@@ -288,7 +289,7 @@ class CodecOptimizationTest {
 
     @Test
     void pojoDecodeCachesCollectionsAndInvokesSettersAtMostOnce() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(65536);
         List<Integer> expectedInts = new ArrayList<>();
         List<String> expectedStrings = new ArrayList<>();
         Map<String, Integer> expectedScores = new LinkedHashMap<>();
@@ -301,7 +302,7 @@ class CodecOptimizationTest {
         }
         // Two packed chunks of 50 ints each (field 1)
         for (int chunk = 0; chunk < 2; chunk++) {
-            ProtoWriter packed = ProtoWriter.growing();
+            ProtoWriter packed = ProtoWriter.of(65536);
             for (int i = 0; i < 50; i++) {
                 int v = 100 + chunk * 50 + i;
                 packed.writeInt32NoTag(v);
@@ -325,7 +326,7 @@ class CodecOptimizationTest {
         // 50 map entries (field 3)
         for (int i = 0; i < 50; i++) {
             String k = "k" + i;
-            ProtoWriter entry = ProtoWriter.growing();
+            ProtoWriter entry = ProtoWriter.of(65536);
             entry.writeString(1, k);
             entry.writeInt32(2, i * 10);
             wire.writeTag(3, WireType.LEN);
@@ -337,7 +338,7 @@ class CodecOptimizationTest {
             wire.writeInt32(4, i);
             expectedConcrete.addInt(i);
         }
-        ProtoWriter concretePacked = ProtoWriter.growing();
+        ProtoWriter concretePacked = ProtoWriter.of(65536);
         for (int i = 50; i < 100; i++) {
             concretePacked.writeInt32NoTag(i);
             expectedConcrete.addInt(i);
@@ -414,7 +415,7 @@ class CodecOptimizationTest {
         assertEquals("chunk2-tail", back.f85);
 
         // Unknown fields + enum exclusion across split chunks.
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(65536);
         wire.writeEnum(3, 99);    // unrecognized enum in chunk 0
         wire.writeEnum(56, 88);   // unrecognized enum in chunk 1
         wire.writeInt32(999, 777); // genuinely unknown field
@@ -442,7 +443,7 @@ class CodecOptimizationTest {
         assertTrue(hasDeclaredMethod(WideSplitRecordProtoCodec.class, "_readChunk_0"),
             "WideSplitRecordProtoCodec must take the split read path");
         // First decode from wire containing fields across all chunks + unknown enum + unknown field.
-        ProtoWriter wire1 = ProtoWriter.growing();
+        ProtoWriter wire1 = ProtoWriter.of(65536);
         wire1.writeInt32(1, 10);
         wire1.writeString(2, "first");
         wire1.writeEnum(3, 99);
@@ -489,7 +490,7 @@ class CodecOptimizationTest {
         assertEquals(rec1.f85(), rt.f85());
 
         // Merge second wire payload into rec1: arrays & lists append, f3 becomes ACTIVE and removes stale unknown 3.
-        ProtoWriter wire2 = ProtoWriter.growing();
+        ProtoWriter wire2 = ProtoWriter.of(65536);
         wire2.writeEnum(3, 1); // ACTIVE
         wire2.writeInt32(4, 2);
         wire2.writeInt32(5, 200);
@@ -558,7 +559,7 @@ class CodecOptimizationTest {
 
         // Direct writeTo with SizeCache.NOOP must produce byte-identical wire output.
         ProtoCodec<Wave2AdaptedModel> codec = Protovia.codec(Wave2AdaptedModel.class);
-        ProtoWriter noopWriter = ProtoWriter.of(codec.computeSize(msg), SizeCache.NOOP);
+        ProtoWriter noopWriter = ProtoWriter.of(codec.computeSize(msg));
         CountingStringValAdapter.reset();
         CountingBytesValAdapter.reset();
         codec.writeTo(noopWriter, msg);
@@ -630,7 +631,7 @@ class CodecOptimizationTest {
 
         // 2. Decode unrecognized enum values across all 4 enum cases plus a genuinely unknown field 999:
         // each subsequent oneof enum case clears prior sibling enum unknowns (last case 13 wins).
-        ProtoWriter unknownWire = ProtoWriter.growing();
+        ProtoWriter unknownWire = ProtoWriter.of(65536);
         unknownWire.writeEnum(10, 99);
         unknownWire.writeEnum(11, 88);
         unknownWire.writeEnum(12, 77);
@@ -656,14 +657,14 @@ class CodecOptimizationTest {
             readAllFieldNumbers(unknownBytes(afterEmptyMerge.unknownFields)));
 
         // 4. Merge known enum case 10 clears ALL oneof enum unknown fields (10, 11, 12, 13), keeps 999.
-        ProtoWriter knownCase10 = ProtoWriter.growing();
+        ProtoWriter knownCase10 = ProtoWriter.of(65536);
         knownCase10.writeEnum(10, 1); // Status.ACTIVE
         MultiEnumOneofEnvelope afterKnown = Protovia.mergeFrom(knownCase10.toByteArray(), withUnknown);
         assertEquals(new Picker.StatusPick(Status.ACTIVE), afterKnown.choice);
         assertEquals(List.of(999), readAllFieldNumbers(unknownBytes(afterKnown.unknownFields)));
 
         // 5. Merge unrecognized enum for case 10 clears sibling enum unknowns (11, 12, 13), records 10, keeps 999.
-        ProtoWriter unknownCase10 = ProtoWriter.growing();
+        ProtoWriter unknownCase10 = ProtoWriter.of(65536);
         unknownCase10.writeEnum(10, 123);
         MultiEnumOneofEnvelope afterUnknown10 = Protovia.mergeFrom(unknownCase10.toByteArray(), withUnknown);
         List<Integer> remaining = readAllFieldNumbers(unknownBytes(afterUnknown10.unknownFields));
@@ -674,7 +675,7 @@ class CodecOptimizationTest {
         assertTrue(remaining.contains(999));
 
         // 6. Merge non-enum case 16 clears all 4 enum unknown fields (10, 11, 12, 13) and preserves 999.
-        ProtoWriter textCase = ProtoWriter.growing();
+        ProtoWriter textCase = ProtoWriter.of(65536);
         textCase.writeString(16, "hello");
         MultiEnumOneofEnvelope afterText = Protovia.mergeFrom(textCase.toByteArray(), withUnknown);
         assertEquals("hello", afterText.choice);
@@ -716,7 +717,7 @@ class CodecOptimizationTest {
 
         // Ensure direct writeTo with SizeCache.NOOP matches encoded bytes identically.
         ProtoCodec<WktAndPackedFixedModel> codec = Protovia.codec(WktAndPackedFixedModel.class);
-        ProtoWriter direct = ProtoWriter.of(codec.computeSize(msg), SizeCache.NOOP);
+        ProtoWriter direct = ProtoWriter.of(codec.computeSize(msg));
         codec.writeTo(direct, msg);
         assertArrayEquals(encoded, direct.finish());
     }
@@ -740,7 +741,7 @@ class CodecOptimizationTest {
             msg.nums = List.of(1, 300, -5);
 
             byte[] encoded = Protovia.toBytes(msg);
-            ProtoWriter direct = ProtoWriter.of(mixedCodec.computeSize(msg), SizeCache.NOOP);
+            ProtoWriter direct = ProtoWriter.of(mixedCodec.computeSize(msg));
             mixedCodec.writeTo(direct, msg);
             assertArrayEquals(encoded, direct.finish());
 
@@ -769,7 +770,7 @@ class CodecOptimizationTest {
         assertTrue(hasDeclaredMethod(Wave3InterleavedOneofPojoProtoCodec.class, "_mergeFallback"));
 
         // Canonical [1, 2, 5, 16]
-        ProtoWriter w1 = ProtoWriter.growing();
+        ProtoWriter w1 = ProtoWriter.of(65536);
         w1.writeString(1, "alpha");
         w1.writeString(2, "oneof-text");
         w1.writeInt32(5, 55);
@@ -782,7 +783,7 @@ class CodecOptimizationTest {
         assertTrue(p1.unknown.isEmpty());
 
         // Canonical [1, 5, 10, 16]
-        ProtoWriter w2 = ProtoWriter.growing();
+        ProtoWriter w2 = ProtoWriter.of(65536);
         w2.writeString(1, "beta");
         w2.writeInt32(5, 66);
         w2.writeInt32(10, 1010);
@@ -794,21 +795,21 @@ class CodecOptimizationTest {
         assertEquals("wide-b", p2.f16);
 
         // Duplicate oneof [2, 10] -> 10 wins
-        ProtoWriter dup = ProtoWriter.growing();
+        ProtoWriter dup = ProtoWriter.of(65536);
         dup.writeString(2, "first");
         dup.writeInt32(10, 2020);
         assertEquals(new Wave3InterleavedOneofPojo.Num(2020),
             Protovia.fromBytes(dup.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
 
         // Reversed oneof [10, 2] -> 2 wins
-        ProtoWriter rev = ProtoWriter.growing();
+        ProtoWriter rev = ProtoWriter.of(65536);
         rev.writeInt32(10, 3030);
         rev.writeString(2, "second");
         assertEquals(new Wave3InterleavedOneofPojo.Text("second"),
             Protovia.fromBytes(rev.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
 
         // Triple oneof [2, 10, 2] -> final 2 wins
-        ProtoWriter tri = ProtoWriter.growing();
+        ProtoWriter tri = ProtoWriter.of(65536);
         tri.writeString(2, "one");
         tri.writeInt32(10, 4040);
         tri.writeString(2, "three");
@@ -816,7 +817,7 @@ class CodecOptimizationTest {
             Protovia.fromBytes(tri.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
 
         // Unknown fields interleaved [99, 1, 100, 10, 16] preserved in wire order
-        ProtoWriter unk = ProtoWriter.growing();
+        ProtoWriter unk = ProtoWriter.of(65536);
         unk.writeInt32(99, 111);
         unk.writeString(1, "gamma");
         unk.writeString(100, "mid");
@@ -840,7 +841,7 @@ class CodecOptimizationTest {
         assertTrue(hasDeclaredMethod(Wave3SpeculativePojoProtoCodec.class, "_mergeFallback"));
 
         // Split unpacked repeated [tags:"a", bio:"x", tags:"b"] -> ["a", "b"]
-        ProtoWriter splitUnpacked = ProtoWriter.growing();
+        ProtoWriter splitUnpacked = ProtoWriter.of(65536);
         splitUnpacked.writeString(3, "a");
         splitUnpacked.writeString(4, "x");
         splitUnpacked.writeString(3, "b");
@@ -849,14 +850,14 @@ class CodecOptimizationTest {
         assertEquals("x", pUnpacked.bio);
 
         // Consecutive packed chunks [ranks_packed:[1,2], ranks_packed:[3,4]] -> [1,2,3,4]
-        ProtoWriter consecPacked = ProtoWriter.growing();
+        ProtoWriter consecPacked = ProtoWriter.of(65536);
         writePackedInts(consecPacked, 5, 1, 2);
         writePackedInts(consecPacked, 5, 3, 4);
         assertEquals(List.of(1, 2, 3, 4),
             Protovia.fromBytes(consecPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
 
         // Split packed chunks [ranks_packed:[1,2], bio:"x", ranks_packed:[3,4]] -> [1,2,3,4]
-        ProtoWriter splitPacked = ProtoWriter.growing();
+        ProtoWriter splitPacked = ProtoWriter.of(65536);
         writePackedInts(splitPacked, 5, 1, 2);
         splitPacked.writeString(4, "x");
         writePackedInts(splitPacked, 5, 3, 4);
@@ -865,14 +866,14 @@ class CodecOptimizationTest {
         assertEquals("x", pSplitPacked.bio);
 
         // Unpacked wire elements for packed-by-default field [ranks:10, ranks:20] -> [10, 20]
-        ProtoWriter unpackedForPacked = ProtoWriter.growing();
+        ProtoWriter unpackedForPacked = ProtoWriter.of(65536);
         unpackedForPacked.writeInt32(5, 10);
         unpackedForPacked.writeInt32(5, 20);
         assertEquals(List.of(10, 20),
             Protovia.fromBytes(unpackedForPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
 
         // Mixed unpacked + packed [ranks:10, ranks_packed:[20,30], ranks:40] -> [10, 20, 30, 40]
-        ProtoWriter mixed = ProtoWriter.growing();
+        ProtoWriter mixed = ProtoWriter.of(65536);
         mixed.writeInt32(5, 10);
         writePackedInts(mixed, 5, 20, 30);
         mixed.writeInt32(5, 40);
@@ -880,7 +881,7 @@ class CodecOptimizationTest {
             Protovia.fromBytes(mixed.toByteArray(), Wave3SpeculativePojo.class).ranks);
 
         // 2-byte packed tag split + unpacked mixing on field 17
-        ProtoWriter wide = ProtoWriter.growing();
+        ProtoWriter wide = ProtoWriter.of(65536);
         writePackedLongs(wide, 17, 100L, 200L);
         wide.writeInt64(17, 300L);
         writePackedLongs(wide, 17, 400L);
@@ -890,7 +891,7 @@ class CodecOptimizationTest {
 
     @Test
     void wave3MapEntryFallbacksAndMessageMerging() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(65536);
         // Reversed [value, key]
         writeMapEntry(wire, 6, e -> {
             e.writeInt32(2, 42);
@@ -981,7 +982,7 @@ class CodecOptimizationTest {
         canonicalTarget.ranks = List.of(1);
         canonicalTarget.scores = Map.of("old", 1);
 
-        ProtoWriter canonicalWire = ProtoWriter.growing();
+        ProtoWriter canonicalWire = ProtoWriter.of(65536);
         canonicalWire.writeString(3, "new");
         writePackedInts(canonicalWire, 5, 2, 3);
         writeMapEntry(canonicalWire, 6, e -> {
@@ -999,7 +1000,7 @@ class CodecOptimizationTest {
         reversedTarget.ranks = List.of(1);
         reversedTarget.scores = Map.of("old", 1);
 
-        ProtoWriter reversedWire = ProtoWriter.growing();
+        ProtoWriter reversedWire = ProtoWriter.of(65536);
         writeMapEntry(reversedWire, 6, e -> {
             e.writeString(1, "new");
             e.writeInt32(2, 2);
@@ -1017,7 +1018,7 @@ class CodecOptimizationTest {
     @Test
     void wave3FullOutOfOrderAndReversedDecode() {
         ProtoCodec<Address> addrCodec = Protovia.codec(Address.class);
-        ProtoWriter rev = ProtoWriter.growing();
+        ProtoWriter rev = ProtoWriter.of(65536);
         rev.writeString(200, "unk-first");
         writePackedLongs(rev, 17, 17L, 18L);
         rev.writeInt64(16, 1600L);
@@ -1052,7 +1053,7 @@ class CodecOptimizationTest {
         assertEquals(List.of(200, 99), readAllFieldNumbers(unknownBytes(decoded.unknown)));
 
         // Merging a reversed update into an existing nested message merges fields cleanly.
-        ProtoWriter patch = ProtoWriter.growing();
+        ProtoWriter patch = ProtoWriter.of(65536);
         patch.writeMessage(8, addrCodec, new Address(null, "Umeda"));
         patch.writeString(1, "title-merged");
         Protovia.mergeFrom(patch.toByteArray(), decoded);
@@ -1061,7 +1062,7 @@ class CodecOptimizationTest {
     }
 
     private static void writePackedInts(ProtoWriter out, int fieldNumber, int... values) {
-        ProtoWriter payload = ProtoWriter.growing();
+        ProtoWriter payload = ProtoWriter.of(65536);
         for (int v : values) {
             payload.writeInt32NoTag(v);
         }
@@ -1070,7 +1071,7 @@ class CodecOptimizationTest {
     }
 
     private static void writePackedLongs(ProtoWriter out, int fieldNumber, long... values) {
-        ProtoWriter payload = ProtoWriter.growing();
+        ProtoWriter payload = ProtoWriter.of(65536);
         for (long v : values) {
             payload.writeUInt64NoTag(v);
         }
@@ -1079,7 +1080,7 @@ class CodecOptimizationTest {
     }
 
     private static void writeMapEntry(ProtoWriter out, int fieldNumber, java.util.function.Consumer<ProtoWriter> body) {
-        ProtoWriter entry = ProtoWriter.growing();
+        ProtoWriter entry = ProtoWriter.of(65536);
         body.accept(entry);
         out.writeTag(fieldNumber, WireType.LEN);
         out.writeBytesNoTag(entry.toByteArray());
@@ -1096,10 +1097,9 @@ class CodecOptimizationTest {
     }
 
     private static byte[] packedBytes(int fieldNumber, byte[] payload) {
-        ProtoWriter out = ProtoWriter.growing();
-        out.writeTag(fieldNumber, WireType.LEN);
-        out.writeBytesNoTag(payload);
-        return out.toByteArray();
+        ProtoWriter out = ProtoWriter.of(CodedSize.bytes(fieldNumber, payload));
+        out.writeBytes(fieldNumber, payload);
+        return out.finish();
     }
 
     private static int backingArrayLength(Object primitiveList) throws Exception {

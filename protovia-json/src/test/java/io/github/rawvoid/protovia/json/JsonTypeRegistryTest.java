@@ -18,8 +18,9 @@ package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
@@ -158,7 +159,7 @@ class JsonTypeRegistryTest {
             .add(StringValue.class)
             .add(BytesValue.class)
             .add(TimestampCodec.INSTANCE, TimestampJsonCodec.INSTANCE)
-            .add(TimestampCodec.INSTANCE, TimestampJsonCodec.INSTANCE.withOptions(
+            .add(TimestampCodec.INSTANCE.withLimits(1024, 16), TimestampJsonCodec.INSTANCE.withOptions(
                 JsonOptions.builder().prettyPrint(true).build()))
             .build();
         assertEquals(JsonTypeRegistry.EMPTY, built);
@@ -240,17 +241,19 @@ class JsonTypeRegistryTest {
     }
 
     @Test
-    void unwrapsConfiguredJsonCodec() {
+    void unwrapsBoundedProtoCodecAndConfiguredJsonCodec() {
+        ProtoCodec<SampleMsg> bounded = SAMPLE_PROTO_CODEC.withLimits(1024, 16);
         JsonOptions pretty = JsonOptions.builder().prettyPrint(true).build();
         JsonCodec<SampleMsg> configured = SAMPLE_JSON_CODEC.withOptions(pretty);
 
         JsonTypeRegistry registry = JsonTypeRegistry.builder()
-            .add(SAMPLE_PROTO_CODEC, configured)
+            .add(bounded, configured)
             .add(SAMPLE_PROTO_CODEC, SAMPLE_JSON_CODEC)
             .build();
 
         JsonTypeRegistry.Entry<?> entry = registry.find(SAMPLE_FULL_NAME);
         assertNotNull(entry);
+        assertSame(SAMPLE_PROTO_CODEC, entry.protoCodec());
         assertSame(SAMPLE_JSON_CODEC, entry.jsonCodec());
 
         // Compact active options must not inherit prettyPrint baked into the configured codec passed to add().
@@ -259,6 +262,38 @@ class JsonTypeRegistryTest {
         ProtoAny packed = SAMPLE_PROTO_CODEC.pack(new SampleMsg("ok", 3));
         assertEquals("{\"@type\":\"type.googleapis.com/test.SampleMsg\",\"name\":\"ok\",\"count\":3}",
             compactAny.toJson(packed));
+    }
+
+    @Test
+    void boundedProtoCodecUnwrapsForAnyPackAndUnpack() {
+        ProtoCodec<SampleMsg> tightlyBounded = SAMPLE_PROTO_CODEC.withLimits(4, 2);
+        JsonTypeRegistry registry = JsonTypeRegistry.builder()
+            .add(tightlyBounded, SAMPLE_JSON_CODEC)
+            .build();
+
+        JsonTypeRegistry.Entry<?> entry = registry.find(SAMPLE_FULL_NAME);
+        assertNotNull(entry);
+        assertSame(SAMPLE_PROTO_CODEC, entry.protoCodec());
+
+        SampleMsg msg = new SampleMsg("payload-longer-than-4-bytes", 99);
+        ProtoAny packed = SAMPLE_PROTO_CODEC.pack(msg);
+        assertTrue(packed.value().length > 4);
+
+        JsonCodec<ProtoAny> anyCodec = AnyJsonCodec.INSTANCE.withOptions(
+            JsonOptions.builder().typeRegistry(registry).build());
+        String json = anyCodec.toJson(packed);
+        assertEquals(
+            "{\"@type\":\"type.googleapis.com/test.SampleMsg\","
+                + "\"name\":\"payload-longer-than-4-bytes\",\"count\":99}",
+            json);
+        ProtoAny unpackedAny = anyCodec.fromJson(json);
+        assertEquals(msg, SAMPLE_PROTO_CODEC.unpack(unpackedAny));
+
+        // Active JsonOptions limits still apply dynamically when packing/unpacking via AnyJsonCodec.
+        JsonCodec<ProtoAny> limitedAny = AnyJsonCodec.INSTANCE.withOptions(
+            JsonOptions.builder().typeRegistry(registry).limits(4, 2).build());
+        ProtoException ex = assertThrows(ProtoException.class, () -> limitedAny.toJson(packed));
+        assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, ex.kind());
     }
 
     // ---- Hand-written test fixtures ----
@@ -338,11 +373,11 @@ class JsonTypeRegistryTest {
         public void writeTo(JsonWriter w, SampleMsg v) {
             w.beginObject();
             if (!v.name().isEmpty()) {
-                w.writeRawFieldName(KEY_NAME);
+                JsonSpi.writeRawFieldName(w, KEY_NAME);
                 w.writeString(v.name());
             }
             if (v.count() != 0) {
-                w.writeRawFieldName(KEY_COUNT);
+                JsonSpi.writeRawFieldName(w, KEY_COUNT);
                 w.writeInt32(v.count());
             }
             w.endObject();

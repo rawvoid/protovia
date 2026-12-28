@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.bench;
 
 import com.google.protobuf.ByteString;
+import io.github.rawvoid.protovia.UnknownFields;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
@@ -36,7 +37,6 @@ import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.wire.ProtoReader;
-import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import java.util.ArrayList;
@@ -145,22 +145,19 @@ final class RealisticWireSamples {
      */
     static byte[] reverseTopLevelFields(byte[] canonicalWireBytes) {
         ProtoReader reader = ProtoReader.of(canonicalWireBytes);
-        Map<Integer, List<byte[]>> chunksByField = new LinkedHashMap<>();
+        Map<Integer, UnknownFields.Builder> chunksByField = new LinkedHashMap<>();
         int tag;
         while ((tag = reader.readTag()) != 0) {
-            ProtoWriter chunk = ProtoWriter.growing();
-            reader.captureFieldTo(chunk);
-            chunksByField.computeIfAbsent(WireType.fieldNumber(tag), ignored -> new ArrayList<>())
-                .add(chunk.toByteArray());
+            chunksByField
+                .computeIfAbsent(WireType.fieldNumber(tag), ignored -> UnknownFields.newBuilder())
+                .merge(reader);
         }
-        List<List<byte[]>> groups = new ArrayList<>(chunksByField.values());
-        ProtoWriter out = ProtoWriter.growing();
+        List<UnknownFields.Builder> groups = new ArrayList<>(chunksByField.values());
+        UnknownFields.Builder out = UnknownFields.newBuilder();
         for (int i = groups.size() - 1; i >= 0; i--) {
-            for (byte[] fieldBytes : groups.get(i)) {
-                out.writeRawBytes(fieldBytes, 0, fieldBytes.length);
-            }
+            out.merge(groups.get(i).build());
         }
-        return out.toByteArray();
+        return out.build().toByteArray();
     }
 
     private static io.github.rawvoid.protovia.bench.official.synthetic.CatalogEnvelope toOfficial(

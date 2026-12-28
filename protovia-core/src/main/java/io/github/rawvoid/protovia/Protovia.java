@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 
 import java.io.IOException;
@@ -85,7 +84,7 @@ public final class Protovia {
      * @return encoded size in bytes
      */
     @SuppressWarnings("unchecked")
-    public static int sizeOf(Object message) {
+    public static int computeSize(Object message) {
         Objects.requireNonNull(message, "message");
         return CodecLookup.get((Class<Object>) message.getClass()).computeSize(message);
     }

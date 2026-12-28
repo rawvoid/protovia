@@ -38,6 +38,7 @@ import java.util.Map;
 
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.HASH_SET;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.MAP_ENTRY;
@@ -164,7 +165,7 @@ final class JsonHelperEmitter {
         body.beginControlFlow("if (writer.options().printingEnumsAsInts())");
         body.addStatement("writer.writeInt32($L(value))", Names.enumNumberOf(enumModel));
         body.nextControlFlow("else");
-        body.addStatement("writer.writeRawQuotedAscii($L(value))", Names.enumJsonNameOf(enumModel));
+        body.addStatement("$T.writeRawQuotedAscii(writer, $L(value))", JSON_SPI, Names.enumJsonNameOf(enumModel));
         body.endControlFlow();
         return MethodSpec.methodBuilder(Names.enumJsonWrite(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -185,9 +186,9 @@ final class JsonHelperEmitter {
         sortedHashes.sort(Integer::compare);
 
         CodeBlock.Builder body = CodeBlock.builder();
-        body.beginControlFlow("if (reader.tryReadStringSlice())");
+        body.beginControlFlow("if ($T.tryReadStringSlice(reader))", JSON_SPI);
         if (!sortedHashes.isEmpty()) {
-            body.add("$T _e = switch (reader.stringSliceHash()) {\n", enumType(enumModel));
+            body.add("$T _e = switch ($T.stringSliceHash(reader)) {\n", enumType(enumModel), JSON_SPI);
             body.indent();
             for (int hash : sortedHashes) {
                 List<EnumModel.Constant> entries = byHash.get(hash);
@@ -197,7 +198,8 @@ final class JsonHelperEmitter {
                     if (i > 0) {
                         expr.add(" : ");
                     }
-                    expr.add("reader.stringSliceEqualsQuoted($L) ? $L",
+                    expr.add("$T.stringSliceEqualsQuoted(reader, $L) ? $L",
+                        JSON_SPI,
                         Names.enumConstField(enumModel, c.name()),
                         enumConstant(enumModel, c.name()));
                 }
@@ -214,8 +216,9 @@ final class JsonHelperEmitter {
         body.beginControlFlow("if (reader.options().ignoringUnknownFields())");
         body.addStatement("return null");
         body.endControlFlow();
-        body.addStatement("throw $T.wireFormat(\"unknown enum value '\" + reader.stringSlice() + $S)",
+        body.addStatement("throw $T.wireFormat(\"unknown enum value '\" + $T.stringSlice(reader) + $S)",
             PROTO_EXCEPTION,
+            JSON_SPI,
             "' for " + enumModel.typeName);
         body.endControlFlow();
 

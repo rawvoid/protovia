@@ -16,9 +16,9 @@
 
 package io.github.rawvoid.protovia.wire;
 
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -36,7 +36,7 @@ public final class ProtoReader {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
-    private static final VarHandle SHORT_LE =
+    static final VarHandle SHORT_LE =
         MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
     static final VarHandle INT_LE =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
@@ -133,6 +133,13 @@ public final class ProtoReader {
     }
 
     /**
+     * @return current nested message and group depth ({@code 0} at root)
+     */
+    public int depth() {
+        return depth;
+    }
+
+    /**
      * Reads the next tag. Returns {@code 0} at the current limit / end of input.
      * Field number 0 is never valid (protobuf {@code ArrayDecoder.readTag}).
      *
@@ -174,42 +181,6 @@ public final class ProtoReader {
         return lastTag = tag;
     }
 
-    /**
-     * Speculatively matches a 1-byte wire tag at the current position without mutating
-     * {@link #lastTag()} or advancing on mismatch.
-     *
-     * @param tag expected 1-byte wire tag value ({@code 8..127})
-     * @return {@code true} if the next byte equals {@code tag} and the reader advanced by 1 byte
-     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
-     *     {@code protovia-core} must come from matching versions.
-     */
-    public boolean matchTag1(int tag) {
-        int p = pos;
-        if (p < currentLimit && buffer[p] == (byte) tag) {
-            pos = p + 1;
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * Speculatively matches a 2-byte varint wire tag in little-endian {@code short} order
-     * at the current position without mutating {@link #lastTag()} or advancing on mismatch.
-     *
-     * @param tagLE little-endian 2-byte varint encoding of the expected tag
-     * @return {@code true} if the next 2 bytes equal {@code tagLE} and the reader advanced by 2 bytes
-     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
-     *     {@code protovia-core} must come from matching versions.
-     */
-    public boolean matchTag2(int tagLE) {
-        int p = pos;
-        if (currentLimit - p >= 2 && (short) SHORT_LE.get(buffer, p) == (short) tagLE) {
-            pos = p + 2;
-            return true;
-        }
-        return false;
-    }
-
     public int lastTag() {
         return lastTag;
     }
@@ -242,13 +213,7 @@ public final class ProtoReader {
         }
     }
 
-    /**
-     * Writes the field at {@link #lastTag()} (tag varint + payload) into {@code out} and advances past it.
-     *
-     * @param out destination writer
-     */
-    public void captureFieldTo(ProtoWriter out) {
-        Objects.requireNonNull(out, "out");
+    void captureField(WireSpi.RawFieldSink sink) {
         int tag = lastTag;
         int wireType = WireType.getWireType(tag);
         if (WireType.fieldNumber(tag) == 0
@@ -258,11 +223,7 @@ public final class ProtoReader {
         }
         int payloadStart = pos;
         skipField(tag);
-        out.writeUInt32NoTag(tag);
-        int payloadLen = pos - payloadStart;
-        if (payloadLen > 0) {
-            out.writeRawBytes(buffer, payloadStart, payloadLen);
-        }
+        sink.appendRawField(tag, buffer, payloadStart, pos - payloadStart);
     }
 
     public int readInt32() {
@@ -338,12 +299,12 @@ public final class ProtoReader {
         int start = pos;
         if (length > 0 && length <= currentLimit - start) {
             if (length < 32) {
-                String s = new String(buffer, start, length, StandardCharsets.UTF_8);
-                if (s.indexOf('\uFFFD') < 0) {
+                String value = new String(buffer, start, length, StandardCharsets.UTF_8);
+                if (value.indexOf('\uFFFD') < 0) {
                     pos = start + length;
-                    return s;
+                    return value;
                 }
-                return readStringValidateShort(start, length, s);
+                return readStringValidateShort(start, length, value);
             }
             return readLongString(start, length);
         }
@@ -351,7 +312,7 @@ public final class ProtoReader {
     }
 
     private String readStringValidateShort(int start, int length, String candidate) {
-        Utf8.decodeNonAscii(buffer, start, length, 0, new char[length]);
+        Utf8.decodeNonAscii(buffer, start, length, 0, ensureCharScratch(length));
         pos = start + length;
         return candidate;
     }
@@ -444,16 +405,7 @@ public final class ProtoReader {
         currentLimit = oldLimit;
     }
 
-    /**
-     * Consumes a nested message length prefix, checks nesting depth, and restricts subsequent
-     * reads to the nested span. Every successful call must be paired with either
-     * {@link #exitMessage(int)} on normal completion or {@link #abortMessage(int)} on failure.
-     *
-     * @return previous limit, to pass to {@link #exitMessage(int)} or {@link #abortMessage(int)}
-     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
-     *     {@code protovia-core} must come from matching versions.
-     */
-    public int enterMessage() {
+    int enterMessage() {
         int length = readRawVarint32();
         if (depth >= maxDepth) {
             throwMaxDepth();
@@ -463,15 +415,7 @@ public final class ProtoReader {
         return old;
     }
 
-    /**
-     * Completes a nested message read opened by {@link #enterMessage()}, restoring {@code oldLimit}
-     * and decrementing nesting depth. Throws if the nested span was not fully consumed.
-     *
-     * @param oldLimit value returned by {@link #enterMessage()}
-     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
-     *     {@code protovia-core} must come from matching versions.
-     */
-    public void exitMessage(int oldLimit) {
+    void exitMessage(int oldLimit) {
         int end = currentLimit;
         currentLimit = oldLimit;
         depth--;
@@ -480,14 +424,7 @@ public final class ProtoReader {
         }
     }
 
-    /**
-     * Restores {@code oldLimit} and decrements nesting depth after a nested message read fails.
-     *
-     * @param oldLimit value returned by {@link #enterMessage()}
-     * @implNote Generated-code SPI; not a stable user API. Generated codecs and
-     *     {@code protovia-core} must come from matching versions.
-     */
-    public void abortMessage(int oldLimit) {
+    void abortMessage(int oldLimit) {
         depth--;
         currentLimit = oldLimit;
     }

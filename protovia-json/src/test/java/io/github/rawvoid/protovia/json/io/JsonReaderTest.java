@@ -430,7 +430,7 @@ class JsonReaderTest {
         // Mid-object mark and rewind.
         JsonReader r = JsonReader.of("{\"a\":1,\"@type\":\"type.googleapis.com/Outer\",\"b\":{\"@type\":\"inner\"}}");
         r.beginObject();
-        JsonReader.Mark midObject = r.mark();
+        JsonSpi.Mark midObject = r.mark();
         assertTrue(r.nextField());
         assertEquals("a", r.fieldName());
         assertEquals(1, r.readInt32());
@@ -616,7 +616,7 @@ class JsonReaderTest {
         assertTrue(objNested.nextField());
         assertEquals("outer", objNested.fieldName());
         objNested.beginObject();
-        JsonReader.Mark innerMark = objNested.mark();
+        JsonSpi.Mark innerMark = objNested.mark();
 
         // Advance out of inner object and mutate enclosing frame to STATE_OBJECT_VALUE.
         assertTrue(objNested.nextField());
@@ -659,7 +659,7 @@ class JsonReaderTest {
         arrNested.beginArray();
         assertTrue(arrNested.nextElement());
         arrNested.beginObject();
-        JsonReader.Mark arrInnerMark = arrNested.mark();
+        JsonSpi.Mark arrInnerMark = arrNested.mark();
 
         assertTrue(arrNested.nextField());
         assertEquals(1, arrNested.readInt32());
@@ -686,7 +686,7 @@ class JsonReaderTest {
         JsonReader ignoreBeforeObj = JsonReader.of("{\"@type\":\"type.googleapis.com/Foo\",\"x\":7}");
         int tok1 = ignoreBeforeObj.pushIgnoreAtTypeForNextObject();
         try {
-            JsonReader.Mark mBeforeBegin = ignoreBeforeObj.mark();
+            JsonSpi.Mark mBeforeBegin = ignoreBeforeObj.mark();
             ignoreBeforeObj.beginObject();
             assertTrue(ignoreBeforeObj.nextField());
             assertEquals("x", ignoreBeforeObj.fieldName());
@@ -709,7 +709,7 @@ class JsonReaderTest {
         int tok2 = ignoreInsideObj.pushIgnoreAtTypeForNextObject();
         try {
             ignoreInsideObj.beginObject();
-            JsonReader.Mark mInside = ignoreInsideObj.mark();
+            JsonSpi.Mark mInside = ignoreInsideObj.mark();
             assertTrue(ignoreInsideObj.nextField());
             assertEquals("x", ignoreInsideObj.fieldName());
             assertEquals(7, ignoreInsideObj.readInt32());
@@ -734,7 +734,7 @@ class JsonReaderTest {
             assertTrue(ignoreAfterSeen.nextField());
             assertEquals("x", ignoreAfterSeen.fieldName());
             assertEquals(7, ignoreAfterSeen.readInt32());
-            JsonReader.Mark mAfterSeen = ignoreAfterSeen.mark();
+            JsonSpi.Mark mAfterSeen = ignoreAfterSeen.mark();
             assertWireFormat(ignoreAfterSeen::nextField);
             ignoreAfterSeen.rewindTo(mAfterSeen);
             assertWireFormat(ignoreAfterSeen::nextField);
@@ -746,7 +746,7 @@ class JsonReaderTest {
         // cleanly without throwing duplicate @type.
         JsonReader ignorePushedAfterMark = JsonReader.of(
             "{\"@type\":\"type.googleapis.com/Foo\",\"x\":7}");
-        JsonReader.Mark mBeforePush = ignorePushedAfterMark.mark();
+        JsonSpi.Mark mBeforePush = ignorePushedAfterMark.mark();
         int pushedTok = ignorePushedAfterMark.pushIgnoreAtTypeForNextObject();
         try {
             ignorePushedAfterMark.beginObject();
@@ -776,7 +776,7 @@ class JsonReaderTest {
             ignoreNestedAfterMark.beginObject();
             assertTrue(ignoreNestedAfterMark.nextField());
             assertEquals("inner", ignoreNestedAfterMark.fieldName());
-            JsonReader.Mark mBeforeInnerPush = ignoreNestedAfterMark.mark();
+            JsonSpi.Mark mBeforeInnerPush = ignoreNestedAfterMark.mark();
             int innerTok = ignoreNestedAfterMark.pushIgnoreAtTypeForNextObject();
             try {
                 ignoreNestedAfterMark.beginObject();
@@ -989,7 +989,7 @@ class JsonReaderTest {
                 r.beginArray();
                 assertTrue(r.nextElement());
             }
-            JsonReader.Mark mark = r.mark();
+            JsonSpi.Mark mark = r.mark();
             assertEquals(d, r.depth());
 
             if (d == 0) {
@@ -1057,7 +1057,7 @@ class JsonReaderTest {
                 assertTrue(r.nextElement());
             }
             assertEquals(markDepth, r.depth());
-            JsonReader.Mark mark = r.mark();
+            JsonSpi.Mark mark = r.mark();
 
             // Pass 1: descend past 16 (allocating & populating overflowStack) and rewind directly
             // from depth > 16 back to depth <= 16.
@@ -1837,7 +1837,7 @@ class JsonReaderTest {
         // mark / rewind / pushIgnoreAtType / popIgnoreAtType parity on both String and byte[] modes
         String anyJson = "{\"a\":1,\"@type\":\"type.googleapis.com/Demo\",\"nested\":{\"@type\":\"inner\",\"x\":[1,true,null,\"中😀\"]},\"b\":\"ok\"}";
         for (JsonReader r : new JsonReader[]{JsonReader.of(anyJson), JsonReader.of(utf8(anyJson))}) {
-            JsonReader.Mark m = r.mark();
+            JsonSpi.Mark m = r.mark();
             r.beginObject();
             String typeUrl = null;
             while (r.nextField()) {
@@ -2117,7 +2117,7 @@ class JsonReaderTest {
 
             // 2. rewindTo invalidates active slice.
             JsonReader rr = stringMode ? JsonReader.of("\"OK\"") : JsonReader.of(utf8("\"OK\""));
-            JsonReader.Mark mark = rr.mark();
+            JsonSpi.Mark mark = rr.mark();
             assertTrue(rr.tryReadStringSlice(), mode);
             assertEquals("OK", rr.stringSlice(), mode);
             rr.rewindTo(mark);

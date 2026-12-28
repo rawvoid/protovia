@@ -40,6 +40,7 @@ import java.util.List;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.ARRAY_LIST;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OBJECTS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OPTIONAL;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_EXCEPTION;
@@ -544,7 +545,7 @@ final class JsonReadEmitter {
         b.beginControlFlow("_spec:");
         for (int i = 0; i < slotCount; i++) {
             JsonSlots.Slot slot = slotList.get(i);
-            b.beginControlFlow("if ((_m = reader.tryMatchField($L)) < 0)", slot.keyJsonConst());
+            b.beginControlFlow("if ((_m = $T.tryMatchField(reader, $L)) < 0)", JSON_SPI, slot.keyJsonConst());
             if (i > 0) {
                 b.addStatement("_seen = $LL", prefixMask(i));
             }
@@ -557,7 +558,7 @@ final class JsonReadEmitter {
         b.addStatement("_seen = $LL", prefixMask(slotCount));
         b.endControlFlow();
 
-        b.beginControlFlow("if (!reader.tryEndObject())");
+        b.beginControlFlow("if (!$T.tryEndObject(reader))", JSON_SPI);
         if (mode == ReadMode.POJO) {
             if (oneofCount > 0) {
                 b.addStatement("_readFallback(reader, msg, _seen, _oneofs)");

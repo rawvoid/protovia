@@ -17,7 +17,7 @@
 package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoLimits;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import org.junit.jupiter.api.Test;

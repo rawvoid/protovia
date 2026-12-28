@@ -329,29 +329,8 @@ class IntArrayListTest {
     }
 
     @Test
-    void isMutableChecksHandleNullAndImmutable() {
-        assertFalse(ProtoLists.isMutableList(null));
-        assertFalse(ProtoLists.isMutableList(List.of()));
-        assertFalse(ProtoLists.isMutableList(Arrays.asList(1, 2)));
-        assertTrue(ProtoLists.isMutableList(new IntArrayList()));
-        assertTrue(ProtoLists.isMutableList(new LongArrayList()));
-        assertTrue(ProtoLists.isMutableList(new FloatArrayList()));
-        assertTrue(ProtoLists.isMutableList(new DoubleArrayList()));
-        assertTrue(ProtoLists.isMutableList(new BooleanArrayList()));
-
-        assertFalse(ProtoLists.isMutableSet(null));
-        assertFalse(ProtoLists.isMutableSet(Set.of()));
-        assertTrue(ProtoLists.isMutableSet(new LinkedHashSet<>()));
-        assertTrue(ProtoLists.isMutableSet(new TreeSet<>()));
-
-        assertFalse(ProtoLists.isMutableCollection(null));
-        assertFalse(ProtoLists.isMutableCollection(List.of()));
-        assertTrue(ProtoLists.isMutableCollection(new ArrayDeque<>()));
-
-        assertFalse(ProtoLists.isMutableMap(null));
-        assertFalse(ProtoLists.isMutableMap(Map.of()));
-        assertTrue(ProtoLists.isMutableMap(new LinkedHashMap<>()));
-        assertTrue(ProtoLists.isMutableMap(new TreeMap<>()));
+    void primitiveListAccessRejectsNullCapabilityToken() {
+        assertThrows(NullPointerException.class, () -> PrimitiveListAccess.create(null));
     }
 
     @Test

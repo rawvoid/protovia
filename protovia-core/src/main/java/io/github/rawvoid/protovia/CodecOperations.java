@@ -14,15 +14,13 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.codec;
+package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import io.github.rawvoid.protovia.wire.SizeCache;
+import io.github.rawvoid.protovia.wire.WireSpi;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,34 +41,33 @@ final class CodecOperations {
     private CodecOperations() {
     }
 
-    private static <T> ProtoCodec<T> unwrap(ProtoCodec<T> codec) {
+    static <T> ProtoCodec<T> unwrap(ProtoCodec<T> codec) {
         return codec instanceof BoundedProtoCodec<T> b ? b.delegate() : codec;
     }
 
     static <T> byte[] toBytes(ProtoCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
-        ProtoLimits limits = codec.limits();
         ProtoCodec<T> root = unwrap(codec);
-        SizeCache sizes;
+        SizeCache sizes = SizeCache.NOOP;
         int size;
         if (root instanceof GeneratedProtoCodec<T> gen && gen.needsSizeCache()) {
             sizes = new SizeCache();
             size = gen.computeSize(value, sizes);
         } else {
-            sizes = SizeCache.NOOP;
             size = root.computeSize(value);
         }
         if (size < 0) {
             throw ProtoException.encodeError("negative computed size (possible overflow): " + size);
         }
-        if (size > limits.maxMessageSize()) {
+        int maxMessageSize = codec.limits().maxMessageSize();
+        if (size > maxMessageSize) {
             throw ProtoException.limitExceeded(
-                "serialized size " + size + " exceeds max " + limits.maxMessageSize());
+                "serialized size " + size + " exceeds max " + maxMessageSize);
         }
         if (size == 0) {
             return EMPTY_BYTES;
         }
-        ProtoWriter writer = ProtoWriter.of(size, sizes);
+        ProtoWriter writer = WireSpi.newExactWriter(size, sizes);
         root.writeTo(writer, value);
         return writer.finish();
     }
@@ -152,23 +149,22 @@ final class CodecOperations {
     static <T> void writeDelimited(ProtoCodec<T> codec, OutputStream out, T value) throws IOException {
         Objects.requireNonNull(out, "out");
         Objects.requireNonNull(value, "value");
-        ProtoLimits limits = codec.limits();
         ProtoCodec<T> root = unwrap(codec);
-        SizeCache sizes;
+        SizeCache sizes = SizeCache.NOOP;
         int size;
         if (root instanceof GeneratedProtoCodec<T> gen && gen.needsSizeCache()) {
             sizes = new SizeCache();
             size = gen.computeSize(value, sizes);
         } else {
-            sizes = SizeCache.NOOP;
             size = root.computeSize(value);
         }
         if (size < 0) {
             throw ProtoException.encodeError("negative computed size (possible overflow): " + size);
         }
-        if (size > limits.maxMessageSize()) {
+        int maxMessageSize = codec.limits().maxMessageSize();
+        if (size > maxMessageSize) {
             throw ProtoException.limitExceeded(
-                "serialized size " + size + " exceeds max " + limits.maxMessageSize());
+                "serialized size " + size + " exceeds max " + maxMessageSize);
         }
         if (size == 0) {
             out.write(0);
@@ -179,7 +175,7 @@ final class CodecOperations {
             throw ProtoException.encodeError(
                 "delimited serialized size overflows int: " + ((long) size + prefix));
         }
-        ProtoWriter writer = ProtoWriter.of(prefix + size, sizes);
+        ProtoWriter writer = WireSpi.newExactWriter(prefix + size, sizes);
         writer.writeUInt32NoTag(size);
         root.writeTo(writer, value);
         out.write(writer.finish());

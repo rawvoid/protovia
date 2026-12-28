@@ -16,11 +16,12 @@
 
 package io.github.rawvoid.protovia.wkt;
 
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
+import io.github.rawvoid.protovia.wire.WireSpi;
 
 import java.time.DateTimeException;
 import java.time.Duration;
@@ -100,10 +101,10 @@ public final class DurationCodec extends ProtoCodec<Duration> {
                 nanos -= 1_000_000_000;
             }
         }
-        if (reader.matchTag1(8)) {
+        if (WireSpi.matchTag1(reader, 8)) {
             seconds = reader.readInt64();
         }
-        if (reader.matchTag1(16)) {
+        if (WireSpi.matchTag1(reader, 16)) {
             nanos = reader.readInt32();
         }
         if (reader.remaining() > 0) {

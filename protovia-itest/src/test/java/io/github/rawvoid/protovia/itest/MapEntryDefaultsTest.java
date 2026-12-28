@@ -58,17 +58,17 @@ class MapEntryDefaultsTest {
 
     @Test
     void missingMessageValuesCreateFreshInstancesAndPreserveOuterStream() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         // Field 1: pojos — key-only, empty 0-length entry, key+unknown tag 3, and present value entry.
         writeLenEntry(wire, 1, entryWithKeyOnly("a"));
         writeLenEntry(wire, 1, new byte[0]);
-        ProtoWriter withUnknown = ProtoWriter.growing();
+        ProtoWriter withUnknown = ProtoWriter.of(4096);
         withUnknown.writeString(1, "unk");
         withUnknown.writeInt32(3, 777);
         writeLenEntry(wire, 1, withUnknown.toByteArray());
         MutableMapValuePojo presentPojo = new MutableMapValuePojo();
         presentPojo.label = "present";
-        ProtoWriter presentEntry = ProtoWriter.growing();
+        ProtoWriter presentEntry = ProtoWriter.of(4096);
         presentEntry.writeString(1, "p");
         writeLenField(presentEntry, 2, Protovia.toBytes(presentPojo));
         writeLenEntry(wire, 1, presentEntry.toByteArray());
@@ -151,15 +151,15 @@ class MapEntryDefaultsTest {
         // Two-level tree with maxDepth = 1:
         // - root (depth 0) contains a PRESENT child "mid" (readMessage increments depth to 1 == maxDepth)
         // - "mid" (depth 1) contains a key-only entry "leaf" (missing tag 2) -> reused reader succeeds at depth 1
-        ProtoWriter mid = ProtoWriter.growing();
+        ProtoWriter mid = ProtoWriter.of(4096);
         writeLenEntry(mid, 1, entryWithKeyOnly("leaf"));
         mid.writeInt32(2, 7);
 
-        ProtoWriter rootEntry = ProtoWriter.growing();
+        ProtoWriter rootEntry = ProtoWriter.of(4096);
         rootEntry.writeString(1, "mid");
         writeLenField(rootEntry, 2, mid.toByteArray());
 
-        ProtoWriter rootWire = ProtoWriter.growing();
+        ProtoWriter rootWire = ProtoWriter.of(4096);
         writeLenEntry(rootWire, 1, rootEntry.toByteArray());
         rootWire.writeInt32(2, 42);
         byte[] bytes = rootWire.toByteArray();
@@ -179,12 +179,12 @@ class MapEntryDefaultsTest {
 
         // Companion proof that depth == maxDepth (1) was genuinely hit:
         // a PRESENT 0-length tag 2 inside "mid" calls readMessage and must throw "exceeds max depth 1".
-        ProtoWriter badMid = ProtoWriter.growing();
+        ProtoWriter badMid = ProtoWriter.of(4096);
         writeLenEntry(badMid, 1, entryWithKeyAndBytes("leaf", new byte[0]));
-        ProtoWriter badRootEntry = ProtoWriter.growing();
+        ProtoWriter badRootEntry = ProtoWriter.of(4096);
         badRootEntry.writeString(1, "mid");
         writeLenField(badRootEntry, 2, badMid.toByteArray());
-        ProtoWriter badRootWire = ProtoWriter.growing();
+        ProtoWriter badRootWire = ProtoWriter.of(4096);
         writeLenEntry(badRootWire, 1, badRootEntry.toByteArray());
         byte[] badBytes = badRootWire.toByteArray();
 
@@ -197,17 +197,17 @@ class MapEntryDefaultsTest {
 
     @Test
     void lazyBytesByteBufferAndAdaptedBytesMapValuesPreserveDefaultsAndLastWins() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         // Field 11: Map<String, byte[]>
         writeLenEntry(wire, 11, entryWithKeyOnly("missing"));
         writeLenEntry(wire, 11, entryWithKeyAndBytes("explicitEmpty", new byte[0]));
         writeLenEntry(wire, 11, entryWithKeyAndBytes("nonEmpty", new byte[]{1, 2, 3}));
-        ProtoWriter dupBytes1 = ProtoWriter.growing();
+        ProtoWriter dupBytes1 = ProtoWriter.of(4096);
         dupBytes1.writeString(1, "nonEmptyThenEmpty");
         writeLenField(dupBytes1, 2, new byte[]{9});
         writeLenField(dupBytes1, 2, new byte[0]);
         writeLenEntry(wire, 11, dupBytes1.toByteArray());
-        ProtoWriter dupBytes2 = ProtoWriter.growing();
+        ProtoWriter dupBytes2 = ProtoWriter.of(4096);
         dupBytes2.writeString(1, "emptyThenNonEmpty");
         writeLenField(dupBytes2, 2, new byte[0]);
         writeLenField(dupBytes2, 2, new byte[]{7, 8});
@@ -218,7 +218,7 @@ class MapEntryDefaultsTest {
         writeLenEntry(wire, 12, entryWithKeyOnly("m2"));
         writeLenEntry(wire, 12, entryWithKeyAndBytes("explicitEmpty", new byte[0]));
         writeLenEntry(wire, 12, entryWithKeyAndBytes("nonEmpty", new byte[]{4, 5}));
-        ProtoWriter dupBuf = ProtoWriter.growing();
+        ProtoWriter dupBuf = ProtoWriter.of(4096);
         dupBuf.writeString(1, "nonEmptyThenEmpty");
         writeLenField(dupBuf, 2, new byte[]{9});
         writeLenField(dupBuf, 2, new byte[0]);
@@ -287,9 +287,9 @@ class MapEntryDefaultsTest {
         assertEquals(Map.of(false, 0L, true, -9876543210123L), back.boolLong);
 
         // Hand-crafted entries with missing key/value and duplicate tags (last-wins).
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeLenEntry(wire, 14, new byte[0]); // missing int key (0) and float val (0F)
-        ProtoWriter dupFloat = ProtoWriter.growing();
+        ProtoWriter dupFloat = ProtoWriter.of(4096);
         dupFloat.writeInt32(1, 5);
         dupFloat.writeInt32(1, 100_000);
         dupFloat.writeFloat(2, 1.5F);
@@ -305,13 +305,13 @@ class MapEntryDefaultsTest {
     }
 
     private static byte[] entryWithKeyOnly(String key) {
-        ProtoWriter entry = ProtoWriter.growing();
+        ProtoWriter entry = ProtoWriter.of(4096);
         entry.writeString(1, key);
         return entry.toByteArray();
     }
 
     private static byte[] entryWithKeyAndBytes(String key, byte[] val) {
-        ProtoWriter entry = ProtoWriter.growing();
+        ProtoWriter entry = ProtoWriter.of(4096);
         entry.writeString(1, key);
         writeLenField(entry, 2, val);
         return entry.toByteArray();
