@@ -16,12 +16,16 @@
 
 package io.github.rawvoid.protovia.processor.gen;
 
+import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
+import com.palantir.javapoet.FieldSpec;
+import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
+import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
+import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
-import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Instantiation;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
@@ -31,8 +35,10 @@ import javax.lang.model.element.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
@@ -49,6 +55,72 @@ public final class EmitSupport {
     public static final int CHUNK_SIZE = 40;
 
     private EmitSupport() {
+    }
+
+    /**
+     * Creates a {@link TypeSpec.Builder} pre-populated with the shared codec skeleton in strict
+     * declaration order: {@code INSTANCE -> private ctor -> static constants -> type() ->
+     * protoFullName()} (with format-specific methods appended by the caller afterwards).
+     *
+     * @param model          parsed message model
+     * @param codecType      generated codec class name
+     * @param baseCodec      runtime base class ({@code GeneratedProtoCodec} or {@code GeneratedJsonCodec})
+     * @param codecInterface narrowed public type for {@code INSTANCE} ({@code ProtoCodec} or {@code JsonCodec})
+     * @param emitConstants  callback adding format-specific static constant fields
+     * @return pre-populated codec {@link TypeSpec.Builder}
+     */
+    public static TypeSpec.Builder codecClassBuilder(
+        MessageModel model,
+        ClassName codecType,
+        ClassName baseCodec,
+        ClassName codecInterface,
+        Consumer<TypeSpec.Builder> emitConstants) {
+        TypeName msgType = messageType(model);
+        TypeSpec.Builder type = TypeSpec.classBuilder(codecType.simpleName())
+            .addAnnotation(GENERATED)
+            .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
+            .superclass(ParameterizedTypeName.get(baseCodec, msgType));
+
+        type.addField(FieldSpec.builder(ParameterizedTypeName.get(codecInterface, msgType), "INSTANCE")
+            .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
+            .initializer("new $T()", codecType)
+            .build());
+        type.addMethod(MethodSpec.constructorBuilder()
+            .addModifiers(Modifier.PRIVATE)
+            .build());
+
+        emitConstants.accept(type);
+
+        type.addMethod(MethodSpec.methodBuilder("type")
+            .addAnnotation(Override.class)
+            .addModifiers(Modifier.PUBLIC)
+            .returns(ParameterizedTypeName.get(ClassName.get(Class.class), msgType))
+            .addStatement("return $T.class", msgType)
+            .build());
+        type.addMethod(MethodSpec.methodBuilder("protoFullName")
+            .addAnnotation(Override.class)
+            .addModifiers(Modifier.PUBLIC)
+            .returns(ClassName.get(String.class))
+            .addStatement("return $S", model.protoFullName())
+            .build());
+        return type;
+    }
+
+    /**
+     * Renders a generated codec {@link TypeSpec} to Java source and compacts consecutive static
+     * constant field declarations matching {@code staticFieldPattern}.
+     *
+     * @param packageName        target Java package
+     * @param type               generated codec type
+     * @param staticFieldPattern pattern compiled via {@link #staticFieldGroupPattern(String, String)}
+     * @return formatted Java source text
+     */
+    public static String renderCodecFile(String packageName, TypeSpec type, Pattern staticFieldPattern) {
+        JavaFile file = JavaFile.builder(packageName, type)
+            .skipJavaLangImports(true)
+            .indent("    ")
+            .build();
+        return compactStaticFieldGroup(file.toString(), staticFieldPattern);
     }
 
     /**
@@ -111,16 +183,6 @@ public final class EmitSupport {
             case Instantiation.Mutable() -> throw new IllegalStateException(
                 "locals path requires a constructor, factory, or builder");
         }
-    }
-
-    /**
-     * Returns {@code true} iff {@code field} is a non-array repeated collection or a map.
-     *
-     * @param field field model
-     * @return {@code true} for {@code Collection} / {@code List} / {@code Set} / {@code Map} fields
-     */
-    public static boolean isCollection(FieldModel field) {
-        return (field.kind == FieldKind.REPEATED && !field.array) || field.kind == FieldKind.MAP;
     }
 
     /**

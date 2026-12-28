@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.gen;
 
-import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 
 /**
@@ -40,75 +39,10 @@ public enum ReadMode {
     }
 
     /**
-     * @return {@code true} when POJO collection/map fields are cached in local {@code _col_<n>} variables
-     */
-    public boolean usesColCache() {
-        return this == POJO;
-    }
-
-    /**
      * @param field target field
      * @return local or {@code _s.<local>} reference for {@code field}
      */
     public String localRef(FieldModel field) {
         return this == LOCALS_SPLIT ? "_s." + field.localName : field.localName;
-    }
-
-    /**
-     * @param field array field
-     * @return array-builder reference for {@code field} in this mode
-     */
-    public String arrayBuilderRef(FieldModel field) {
-        String var = arrayBuilderVar(field);
-        return switch (this) {
-            case POJO, LOCALS -> var;
-            case POJO_SPLIT -> "_arr." + var;
-            case LOCALS_SPLIT -> "_s." + var;
-        };
-    }
-
-    /**
-     * @param field repeated field
-     * @return mutable target variable expression for appending repeated elements
-     */
-    public String repeatedVar(FieldModel field) {
-        if (field.array) {
-            return arrayBuilderRef(field);
-        }
-        return switch (this) {
-            case POJO -> collectionCacheVar(field);
-            case POJO_SPLIT -> field.accessKind == AccessKind.FIELD ? field.accessOn("msg") : field.localName;
-            case LOCALS -> field.localName;
-            case LOCALS_SPLIT -> "_s." + field.localName;
-        };
-    }
-
-    /**
-     * @param field map field
-     * @return mutable target variable expression for inserting map entries
-     */
-    public String mapVar(FieldModel field) {
-        return switch (this) {
-            case POJO -> collectionCacheVar(field);
-            case POJO_SPLIT -> field.accessKind == AccessKind.FIELD ? field.accessOn("msg") : field.localName;
-            case LOCALS -> field.localName;
-            case LOCALS_SPLIT -> "_s." + field.localName;
-        };
-    }
-
-    /**
-     * @param field collection or map field
-     * @return local cache variable name {@code _col_<n>}
-     */
-    public static String collectionCacheVar(FieldModel field) {
-        return "_col_" + field.number;
-    }
-
-    /**
-     * @param field array field
-     * @return builder variable name {@code _builder_<n>}
-     */
-    public static String arrayBuilderVar(FieldModel field) {
-        return "_builder_" + field.number;
     }
 }

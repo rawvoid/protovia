@@ -18,12 +18,27 @@ package io.github.rawvoid.protovia.processor;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
+import io.github.rawvoid.protovia.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoException;
 import org.junit.jupiter.api.Test;
+
+import javax.tools.JavaFileObject;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
 import static io.github.rawvoid.protovia.processor.ProcessorTestSupport.localDateAdapter;
 import static io.github.rawvoid.protovia.processor.ProcessorTestSupport.uuidAdapter;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests field-level scalar adapter validation and code generation for singular fields, lists, optionals, and oneof cases.
@@ -737,6 +752,243 @@ class AdapterProcessorTest {
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
             .doesNotContain("oneof case count payload cannot be null");
+    }
+
+    @Test
+    void abstractAdapterFails() {
+        Compilation compilation = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.AbsAdapter",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.ProtoAdapter;",
+                    "import io.github.rawvoid.protovia.ProtoType;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
+                    "import java.time.LocalDate;",
+                    "@ProtoScalar(ProtoType.INT32)",
+                    "public abstract class AbsAdapter implements ProtoAdapter<LocalDate, Integer> {",
+                    "  public static final AbsAdapter INSTANCE = null;",
+                    "}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.Person",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "@ProtoMessage public class Person {",
+                    "  @ProtoField(number = 1, adapter = AbsAdapter.class) public LocalDate birthDate;",
+                    "}"));
+        assertThat(compilation).hadErrorContaining("adapter AbsAdapter must be a concrete class");
+    }
+
+    @Test
+    void nonPublicInstanceSubtypeAdapterFails() {
+        Compilation compilation = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.MyAdapter",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.ProtoAdapter;",
+                    "import io.github.rawvoid.protovia.ProtoType;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
+                    "import java.time.LocalDate;",
+                    "@ProtoScalar(ProtoType.INT32)",
+                    "public class MyAdapter implements ProtoAdapter<LocalDate, Integer> {",
+                    "  static final class Impl extends MyAdapter {}",
+                    "  public static final Impl INSTANCE = new Impl();",
+                    "  public Integer toWire(LocalDate value) { return (int) value.toEpochDay(); }",
+                    "  public LocalDate fromWire(Integer wire) { return LocalDate.ofEpochDay(wire); }",
+                    "}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.Person",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "@ProtoMessage public class Person {",
+                    "  @ProtoField(number = 1, adapter = MyAdapter.class) public LocalDate birthDate;",
+                    "}"));
+        assertThat(compilation).hadErrorContaining(
+            "adapter MyAdapter INSTANCE field type Impl must be a public type");
+    }
+
+    @Test
+    void rawAndParameterizedInstanceSubtypeAdapters() {
+        Compilation rejected = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.RawSubAdapter",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.ProtoAdapter;",
+                    "import io.github.rawvoid.protovia.ProtoType;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
+                    "import java.time.LocalDate;",
+                    "@ProtoScalar(ProtoType.INT32)",
+                    "public class RawSubAdapter implements ProtoAdapter<LocalDate, Integer> {",
+                    "  public static final class Sub<X> extends RawSubAdapter {}",
+                    "  public static final Sub INSTANCE = new Sub();",
+                    "  public Integer toWire(LocalDate value) { return (int) value.toEpochDay(); }",
+                    "  public LocalDate fromWire(Integer wire) { return LocalDate.ofEpochDay(wire); }",
+                    "}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.Person",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "@ProtoMessage public class Person {",
+                    "  @ProtoField(number = 1, adapter = RawSubAdapter.class) public LocalDate birthDate;",
+                    "}"));
+        assertThat(rejected).hadErrorContaining(
+            "adapter RawSubAdapter INSTANCE field type cannot be a raw generic type: Sub");
+
+        Compilation accepted = javac()
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.ParamSubAdapter",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.ProtoAdapter;",
+                    "import io.github.rawvoid.protovia.ProtoType;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
+                    "import java.time.LocalDate;",
+                    "@ProtoScalar(ProtoType.INT32)",
+                    "public class ParamSubAdapter implements ProtoAdapter<LocalDate, Integer> {",
+                    "  public static final class Sub<X> extends ParamSubAdapter {}",
+                    "  public static final Sub<String> INSTANCE = new Sub<>();",
+                    "  public Integer toWire(LocalDate value) { return (int) value.toEpochDay(); }",
+                    "  public LocalDate fromWire(Integer wire) { return LocalDate.ofEpochDay(wire); }",
+                    "}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.Person",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.time.LocalDate;",
+                    "@ProtoMessage public class Person {",
+                    "  @ProtoField(number = 1, adapter = ParamSubAdapter.class) public LocalDate birthDate;",
+                    "}"));
+        assertThat(accepted).succeeded();
+        assertThat(accepted)
+            .generatedSourceFile("demo.PersonProtoCodec")
+            .contentsAsUtf8String()
+            .contains("ParamSubAdapter.INSTANCE");
+    }
+
+    @Test
+    void fixedWidthAdaptedPackedSkipsToWireDuringComputeSizeAndValidatesNulls() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                JavaFileObjects.forSourceLines(
+                    "demo.Stamp",
+                    "package demo;",
+                    "public record Stamp(long epochMillis) {}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.CountingFixed64Adapter",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.ProtoAdapter;",
+                    "import io.github.rawvoid.protovia.ProtoType;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoScalar;",
+                    "@ProtoScalar(ProtoType.FIXED64)",
+                    "public final class CountingFixed64Adapter implements ProtoAdapter<Stamp, Long> {",
+                    "  public static final CountingFixed64Adapter INSTANCE = new CountingFixed64Adapter();",
+                    "  public int toWireCalls;",
+                    "  public Long toWire(Stamp value) { toWireCalls++; return value.epochMillis(); }",
+                    "  public Stamp fromWire(Long wire) { return new Stamp(wire); }",
+                    "}"),
+                JavaFileObjects.forSourceLines(
+                    "demo.Batch",
+                    "package demo;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoField;",
+                    "import io.github.rawvoid.protovia.annotation.ProtoMessage;",
+                    "import java.util.List;",
+                    "@ProtoMessage",
+                    "public class Batch {",
+                    "  @ProtoField(number = 1, adapter = CountingFixed64Adapter.class)",
+                    "  public List<Stamp> stamps;",
+                    "}"));
+        assertThat(compilation).succeeded();
+
+        String source = compilation.generatedSourceFile("demo.BatchProtoCodec")
+            .orElseThrow()
+            .getCharContent(false)
+            .toString();
+        int helperStart = source.indexOf("private static int _packedSize_1(");
+        assertTrue(helperStart >= 0, "expected _packedSize_1 helper in:\n" + source);
+        int helperEnd = source.indexOf("}\n", helperStart);
+        String helperBody = source.substring(helperStart, helperEnd);
+        assertTrue(helperBody.contains("if (_item == null)"), helperBody);
+        assertFalse(helperBody.contains("toWire"), "_packedSize_1 must not call toWire:\n" + helperBody);
+
+        ClassLoader loader = loadGeneratedClasses(compilation);
+        Class<?> stampCls = loader.loadClass("demo.Stamp");
+        Class<?> adapterCls = loader.loadClass("demo.CountingFixed64Adapter");
+        Class<?> batchCls = loader.loadClass("demo.Batch");
+        Class<?> codecCls = loader.loadClass("demo.BatchProtoCodec");
+
+        Object adapterInstance = adapterCls.getField("INSTANCE").get(null);
+        Field callsField = adapterCls.getField("toWireCalls");
+        @SuppressWarnings("unchecked")
+        ProtoCodec<Object> codec = (ProtoCodec<Object>) codecCls.getField("INSTANCE").get(null);
+
+        Object s1 = stampCls.getConstructor(long.class).newInstance(100L);
+        Object s2 = stampCls.getConstructor(long.class).newInstance(200L);
+        Object s3 = stampCls.getConstructor(long.class).newInstance(300L);
+
+        Object batch = batchCls.getConstructor().newInstance();
+        batchCls.getField("stamps").set(batch, List.of(s1, s2, s3));
+
+        callsField.setInt(adapterInstance, 0);
+        assertEquals(26, codec.computeSize(batch));
+        assertEquals(0, callsField.getInt(adapterInstance), "computeSize must not invoke toWire");
+
+        byte[] wire = codec.toBytes(batch);
+        assertEquals(26, wire.length);
+        assertEquals(3, callsField.getInt(adapterInstance), "toBytes must invoke toWire once per element");
+
+        Object decoded = codec.fromBytes(wire);
+        assertEquals(List.of(s1, s2, s3), batchCls.getField("stamps").get(decoded));
+
+        Object nullBatch = batchCls.getConstructor().newInstance();
+        batchCls.getField("stamps").set(nullBatch, Arrays.asList(s1, null, s3));
+        callsField.setInt(adapterInstance, 0);
+        ProtoException ex = assertThrows(ProtoException.class, () -> codec.computeSize(nullBatch));
+        assertTrue(ex.getMessage().contains("null element in field stamps"), ex.getMessage());
+        assertEquals(0, callsField.getInt(adapterInstance));
+    }
+
+    private static ClassLoader loadGeneratedClasses(Compilation compilation) throws IOException {
+        Map<String, byte[]> classes = new LinkedHashMap<>();
+        for (JavaFileObject file : compilation.generatedFiles()) {
+            if (file.getKind() != JavaFileObject.Kind.CLASS) {
+                continue;
+            }
+            String path = file.toUri().getPath();
+            int marker = path.indexOf("/CLASS_OUTPUT/");
+            String relative = marker >= 0 ? path.substring(marker + "/CLASS_OUTPUT/".length()) : path;
+            if (relative.startsWith("/")) {
+                relative = relative.substring(1);
+            }
+            String binaryName = relative.substring(0, relative.length() - ".class".length()).replace('/', '.');
+            try (InputStream in = file.openInputStream()) {
+                classes.put(binaryName, in.readAllBytes());
+            }
+        }
+        return new ClassLoader(AdapterProcessorTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] bytes = classes.get(name);
+                if (bytes != null) {
+                    return defineClass(name, bytes, 0, bytes.length);
+                }
+                return super.findClass(name);
+            }
+        };
     }
 
     private static javax.tools.JavaFileObject localDateAdapterWithoutInstance() {

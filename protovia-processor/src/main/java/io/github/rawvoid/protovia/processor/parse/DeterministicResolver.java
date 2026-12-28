@@ -17,13 +17,12 @@
 package io.github.rawvoid.protovia.processor.parse;
 
 import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
-import javax.lang.model.type.TypeKind;
-import javax.lang.model.type.TypeMirror;
 
 /**
  * Resolves {@link ProtoDeterministic}: field → leaf type → mixin chain
@@ -66,17 +65,11 @@ final class DeterministicResolver {
         if (onLeaf != null) {
             return onLeaf;
         }
-        TypeMirror superType = leaf.getSuperclass();
-        while (superType.getKind() != TypeKind.NONE) {
-            TypeElement el = env.asTypeElement(superType);
-            if (el == null || ModelElements.isSkippedSuper(el)) {
-                break;
-            }
-            Boolean onSuper = read(el);
+        for (TypeElement ancestor : ModelElements.classAncestorsFarToNear(env.types, leaf).reversed()) {
+            Boolean onSuper = read(ancestor);
             if (onSuper != null) {
                 return onSuper;
             }
-            superType = el.getSuperclass();
         }
         Boolean pkg = read(env.elements.getPackageOf(leaf));
         return pkg != null && pkg;

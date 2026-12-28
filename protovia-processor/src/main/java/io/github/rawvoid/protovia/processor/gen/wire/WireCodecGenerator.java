@@ -16,11 +16,8 @@
 
 package io.github.rawvoid.protovia.processor.gen.wire;
 
-import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
-import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
-import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
@@ -32,13 +29,12 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.INT_ARRAY;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.encodeTwoByteVarintLe;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumConstName;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumExcludedConstName;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.GENERATED_PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.INT_ARRAY;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.encodeTwoByteVarintLe;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.oneofEnumConst;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.oneofEnumExcludedConst;
 
 /**
  * Emits a {@code XxxProtoCodec} source file from a {@link WireMessagePlan}, mirroring
@@ -49,7 +45,7 @@ import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_C
 public final class WireCodecGenerator {
 
     private static final Pattern TAG_CONSTANTS_PATTERN = EmitSupport.staticFieldGroupPattern(
-        "private static final int TAG_\\w+ = \\d+;",
+        "private static final int TAG_\\w+ = -?\\d+;",
         "private static final int TAG_");
 
     /**
@@ -71,37 +67,13 @@ public final class WireCodecGenerator {
      */
     public String generate(WireMessagePlan plan) {
         MessageModel model = plan.model();
-        TypeName msgType = plan.msgType();
-        ClassName codecType = plan.codecType();
+        TypeSpec.Builder type = EmitSupport.codecClassBuilder(
+            model, plan.codecType(), GENERATED_PROTO_CODEC, PROTO_CODEC,
+            t -> {
+                emitTags(t, plan);
+                emitOneofEnumExclusionConstants(t, plan);
+            });
 
-        TypeSpec.Builder type = TypeSpec.classBuilder(model.protoCodecSimpleName)
-            .addAnnotation(GENERATED)
-            .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
-            .superclass(ParameterizedTypeName.get(GENERATED_PROTO_CODEC, msgType));
-
-        type.addField(FieldSpec.builder(ParameterizedTypeName.get(PROTO_CODEC, msgType), "INSTANCE")
-            .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
-            .initializer("new $T()", codecType)
-            .build());
-        type.addMethod(MethodSpec.constructorBuilder()
-            .addModifiers(Modifier.PRIVATE)
-            .build());
-
-        emitTags(type, plan);
-        emitOneofEnumExclusionConstants(type, plan);
-
-        type.addMethod(MethodSpec.methodBuilder("type")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(ParameterizedTypeName.get(ClassName.get(Class.class), msgType))
-            .addStatement("return $T.class", msgType)
-            .build());
-        type.addMethod(MethodSpec.methodBuilder("protoFullName")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(ClassName.get(String.class))
-            .addStatement("return $S", model.protoFullName())
-            .build());
         if (plan.needsSizeCache()) {
             type.addMethod(MethodSpec.methodBuilder("needsSizeCache")
                 .addAnnotation(Override.class)
@@ -111,16 +83,12 @@ public final class WireCodecGenerator {
                 .build());
         }
 
-        WireSizeEmitter.computeSizeMethods(plan).forEach(type::addMethod);
-        WireWriteEmitter.writeToMethods(plan).forEach(type::addMethod);
+        WireSizeEmitter.emit(type, plan);
+        WireWriteEmitter.emit(type, plan);
         WireReadEmitter.emit(type, plan);
-        WireHelperEmitter.helpers(plan).forEach(type::addMethod);
+        WireHelperEmitter.emit(type, plan);
 
-        JavaFile file = JavaFile.builder(model.packageName, type.build())
-            .skipJavaLangImports(true)
-            .indent("    ")
-            .build();
-        return EmitSupport.compactStaticFieldGroup(file.toString(), TAG_CONSTANTS_PATTERN);
+        return EmitSupport.renderCodecFile(model.packageName, type.build(), TAG_CONSTANTS_PATTERN);
     }
 
     private static void emitTags(TypeSpec.Builder type, WireMessagePlan plan) {
@@ -160,11 +128,11 @@ public final class WireCodecGenerator {
                 continue;
             }
             int first = enumNums.getFirst();
-            type.addField(intArrayConst(oneofEnumConstName(first), enumNums));
+            type.addField(intArrayConst(oneofEnumConst(first), enumNums));
             if (enumNums.size() >= 3) {
                 for (int excluded : enumNums) {
                     List<Integer> others = enumNums.stream().filter(n -> n != excluded).toList();
-                    type.addField(intArrayConst(oneofEnumExcludedConstName(first, excluded), others));
+                    type.addField(intArrayConst(oneofEnumExcludedConst(first, excluded), others));
                 }
             }
         }

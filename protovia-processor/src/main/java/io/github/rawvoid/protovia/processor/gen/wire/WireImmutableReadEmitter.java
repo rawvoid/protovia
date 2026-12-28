@@ -41,11 +41,12 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultVal
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
-import static io.github.rawvoid.protovia.processor.gen.ReadMode.arrayBuilderVar;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readCases;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readLoop;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_BUILDER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderRef;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderVar;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.finalizeArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.initArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.mergeFromSpec;
@@ -198,7 +199,7 @@ final class WireImmutableReadEmitter {
                     String target = "_s." + Names.safeLocal(component.name());
                     String fromExisting = "existing." + component.name() + "()";
                     FieldModel field = component.field();
-                    if (field != null && EmitSupport.isCollection(field)) {
+                    if (field != null && field.isCollection()) {
                         assignCollectionState(b, field, target, fromExisting);
                     } else {
                         b.addStatement("$L = existing != null ? $L : $L",
@@ -214,7 +215,7 @@ final class WireImmutableReadEmitter {
                 for (FieldModel field : chunks.get(i)) {
                     String target = "_s." + field.localName;
                     String fromExisting = field.accessOn("existing");
-                    if (EmitSupport.isCollection(field)) {
+                    if (field.isCollection()) {
                         assignCollectionState(b, field, target, fromExisting);
                     } else {
                         b.addStatement("$L = existing != null ? $L : $L",
@@ -282,7 +283,7 @@ final class WireImmutableReadEmitter {
         CodeBlock.Builder b = CodeBlock.builder();
         for (WireFieldPlan fp : fields) {
             FieldModel field = fp.field();
-            String builderVar = ReadMode.LOCALS_SPLIT.arrayBuilderRef(field);
+            String builderVar = arrayBuilderRef(ReadMode.LOCALS_SPLIT, field);
             b.beginControlFlow("if ($L != null)", builderVar);
             b.addStatement("$L = $L", ReadMode.LOCALS_SPLIT.localRef(field), toArray(field, builderVar));
             b.endControlFlow();
@@ -305,7 +306,7 @@ final class WireImmutableReadEmitter {
     private static void fieldLocalInit(CodeBlock.Builder b, FieldModel field) {
         String local = field.localName;
         String fromExisting = field.accessOn("existing");
-        if (EmitSupport.isCollection(field)) {
+        if (field.isCollection()) {
             initCollectionLocal(b, field, javaType(field), local, fromExisting);
             return;
         }
@@ -323,7 +324,7 @@ final class WireImmutableReadEmitter {
             return;
         }
         FieldModel field = component.field();
-        if (field != null && EmitSupport.isCollection(field)) {
+        if (field != null && field.isCollection()) {
             initCollectionLocal(b, field, javaType(component.type()), local, fromExisting);
             return;
         }

@@ -20,11 +20,16 @@ import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.ListRandomAccessStrategy;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.MapEntryPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.SpecStep;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
+import io.github.rawvoid.protovia.processor.model.FieldKind;
+import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
+import io.github.rawvoid.protovia.processor.model.WellKnownType;
 import io.github.rawvoid.protovia.processor.parse.SchemaParser;
+import io.github.rawvoid.protovia.wire.WireType;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.processing.AbstractProcessor;
@@ -523,6 +528,191 @@ class WireMessagePlanTest {
         // No @ProtoUnknown -> false
         assertFalse(plans.get("demo.PojoNoUnknown").usesLazyUnknown());
         assertFalse(plans.get("demo.RecordNoUnknown").usesLazyUnknown());
+    }
+
+    @Test
+    void mapEntryPlanPrecomputesTagsCachingAndLaziness() {
+        Map<String, WireMessagePlan> plans = compilePlans(
+            JavaFileObjects.forSourceString("demo.StrAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAdapter;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                @ProtoScalar(ProtoType.STRING)
+                public final class StrAdapter implements ProtoAdapter<StrVal, String> {
+                  public static final StrAdapter INSTANCE = new StrAdapter();
+                  public String toWire(StrVal value) { return value.v(); }
+                  public StrVal fromWire(String wire) { return new StrVal(wire); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.StrVal", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoAdapted;
+                @ProtoAdapted(StrAdapter.class)
+                public record StrVal(String v) {}
+                """),
+            JavaFileObjects.forSourceString("demo.BytesAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAdapter;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                @ProtoScalar(ProtoType.BYTES)
+                public final class BytesAdapter implements ProtoAdapter<BytesVal, byte[]> {
+                  public static final BytesAdapter INSTANCE = new BytesAdapter();
+                  public byte[] toWire(BytesVal value) { return value.v(); }
+                  public BytesVal fromWire(byte[] wire) { return new BytesVal(wire); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.BytesVal", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoAdapted;
+                @ProtoAdapted(BytesAdapter.class)
+                public record BytesVal(byte[] v) {}
+                """),
+            JavaFileObjects.forSourceString("demo.LongAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAdapter;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                @ProtoScalar(ProtoType.INT64)
+                public final class LongAdapter implements ProtoAdapter<LongVal, Long> {
+                  public static final LongAdapter INSTANCE = new LongAdapter();
+                  public Long toWire(LongVal value) { return value.v(); }
+                  public LongVal fromWire(Long wire) { return new LongVal(wire); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.LongVal", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoAdapted;
+                @ProtoAdapted(LongAdapter.class)
+                public record LongVal(long v) {}
+                """),
+            JavaFileObjects.forSourceString("demo.Child", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                @ProtoMessage
+                public class Child {
+                  @ProtoField(number = 1) public int x;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.AllMaps", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.wkt.StringValue;
+                import java.time.Instant;
+                import java.util.Map;
+                @ProtoMessage
+                public class AllMaps {
+                  @ProtoField(number = 1) public int scalar;
+                  @ProtoField(number = 2) public Map<String, Integer> plain;
+                  @ProtoField(number = 3) public Map<Integer, byte[]> bytesVal;
+                  @ProtoField(number = 4) public Map<String, Child> msgVal;
+                  @ProtoField(number = 5) public Map<String, Instant> o1WktVal;
+                  @ProtoField(number = 6) public Map<String, StringValue> cachedWktVal;
+                  @ProtoField(number = 7) public Map<StrVal, BytesVal> adaptedUnsorted;
+                  @ProtoField(number = 8) @ProtoDeterministic public Map<StrVal, LongVal> adaptedDeterministic;
+                }
+                """));
+
+        Map<Integer, WireFieldPlan> byNum = byFieldNumber(plans.get("demo.AllMaps"));
+        assertNull(byNum.get(1).mapEntryPlan());
+
+        MapEntryPlan plain = byNum.get(2).mapEntryPlan();
+        assertNotNull(plain);
+        assertEquals(WireType.tag(1, WireType.LEN), plain.keyTag());
+        assertEquals(WireType.tag(2, WireType.VARINT), plain.valueTag());
+        assertFalse(plain.preAdaptedKey());
+        assertFalse(plain.cachesKeyObject());
+        assertFalse(plain.cachesValueSize());
+        assertFalse(plain.cachesValueObject());
+        assertFalse(plain.lazyValue());
+        assertTrue(byNum.get(2).cachesIntSize());
+        assertFalse(byNum.get(2).cachesObject());
+
+        MapEntryPlan bytesVal = byNum.get(3).mapEntryPlan();
+        assertEquals(WireType.tag(1, WireType.VARINT), bytesVal.keyTag());
+        assertEquals(WireType.tag(2, WireType.LEN), bytesVal.valueTag());
+        assertTrue(bytesVal.lazyValue());
+        assertFalse(bytesVal.cachesValueSize());
+
+        MapEntryPlan msgVal = byNum.get(4).mapEntryPlan();
+        assertTrue(msgVal.cachesValueSize());
+        assertTrue(msgVal.lazyValue());
+
+        MapEntryPlan o1Wkt = byNum.get(5).mapEntryPlan();
+        assertFalse(o1Wkt.cachesValueSize());
+        assertTrue(o1Wkt.lazyValue());
+
+        MapEntryPlan cachedWkt = byNum.get(6).mapEntryPlan();
+        assertTrue(cachedWkt.cachesValueSize());
+        assertTrue(cachedWkt.lazyValue());
+
+        MapEntryPlan adaptedUnsorted = byNum.get(7).mapEntryPlan();
+        assertFalse(adaptedUnsorted.preAdaptedKey());
+        assertTrue(adaptedUnsorted.cachesKeyObject());
+        assertTrue(adaptedUnsorted.cachesValueObject());
+        assertTrue(byNum.get(7).cachesObject());
+
+        MapEntryPlan adaptedDet = byNum.get(8).mapEntryPlan();
+        assertTrue(adaptedDet.preAdaptedKey());
+        assertFalse(adaptedDet.cachesKeyObject());
+        assertFalse(adaptedDet.cachesValueObject());
+        assertTrue(byNum.get(8).cachesObject());
+    }
+
+    @Test
+    void wellKnownTypeCachingAndSizeCachePassThroughAreExhaustive() {
+        FieldModel userMessage = FieldModel.builder()
+            .number(1)
+            .name("child")
+            .localName("f_child")
+            .kind(FieldKind.MESSAGE)
+            .build();
+        assertTrue(WireMessagePlan.cachesMessageSize(userMessage));
+        assertTrue(WireMessagePlan.passesSizeCache(userMessage));
+
+        Set<WellKnownType> cachedWkts = Set.of(WellKnownType.STRING_VALUE, WellKnownType.ANY);
+        for (WellKnownType wkt : WellKnownType.values()) {
+            FieldModel field = FieldModel.builder()
+                .number(1)
+                .name("w")
+                .localName("f_w")
+                .kind(FieldKind.MESSAGE)
+                .wellKnownType(wkt)
+                .protoCodec(wkt.protoCodec())
+                .build();
+            assertEquals(cachedWkts.contains(wkt), WireMessagePlan.cachesMessageSize(field),
+                () -> "unexpected cachesMessageSize for " + wkt);
+            assertFalse(WireMessagePlan.passesSizeCache(field),
+                () -> "unexpected passesSizeCache for " + wkt);
+            String nestedSizeCode = WireExprs.computeNestedSize(field, "v").toString();
+            assertFalse(nestedSizeCode.contains("cache"),
+                () -> "WKT " + wkt + " must not pass SizeCache: " + nestedSizeCode);
+        }
+    }
+
+    @Test
+    void negativeIntTagConstantsAreCompactedWithoutBlankLines() {
+        Map<String, WireMessagePlan> plans = compilePlans(
+            JavaFileObjects.forSourceString("demo.HighTags", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                @ProtoMessage
+                public class HighTags {
+                  @ProtoField(number = 268435456) public int firstNeg;
+                  @ProtoField(number = 536870911) public int maxField;
+                }
+                """));
+
+        String source = new WireCodecGenerator().generate(plans.get("demo.HighTags"));
+        assertTrue(source.contains(
+            "private static final int TAG_268435456 = -2147483648;\n"
+                + "    private static final int TAG_536870911 = -8;"),
+            () -> "expected compacted negative TAG constants in:\n" + source);
     }
 
     private static WireMessagePlan compileEmptyPlan() {

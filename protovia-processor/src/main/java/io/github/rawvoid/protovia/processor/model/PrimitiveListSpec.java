@@ -20,6 +20,9 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
+
 /**
  * Specialized primitive list types from {@code protovia-core}.
  *
@@ -93,6 +96,26 @@ public enum PrimitiveListSpec {
             return forElement(field);
         }
         return null;
+    }
+
+    /**
+     * Returns {@code true} iff {@code field}'s declared Java type is the concrete
+     * {@code protovia.collect.*ArrayList} class matching its element spec (rather than an array,
+     * {@code List}, or {@code Collection}).
+     *
+     * @param field repeated field model
+     * @return {@code true} if the declared type is a concrete primitive list class
+     */
+    public static boolean isConcreteList(FieldModel field) {
+        if (field == null || field.array || !(field.javaType instanceof DeclaredType declared)) {
+            return false;
+        }
+        PrimitiveListSpec spec = of(field);
+        if (spec == null) {
+            return false;
+        }
+        return declared.asElement() instanceof TypeElement te
+            && te.getQualifiedName().contentEquals(spec.fqcn());
     }
 
     private static boolean isPrimitiveListImpl(FieldModel field) {

@@ -96,6 +96,10 @@ public final class FieldModel {
         return Names.rewriteReceiver(readExpr, fieldName, instance);
     }
 
+    public boolean isCollection() {
+        return (kind == FieldKind.REPEATED && !array) || kind == FieldKind.MAP;
+    }
+
     public boolean packable() {
         return kind == FieldKind.REPEATED && isPackableElement(element);
     }

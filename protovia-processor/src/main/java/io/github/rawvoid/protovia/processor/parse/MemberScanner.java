@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.processor.parse;
 
 import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.*;
@@ -122,8 +123,8 @@ final class MemberScanner {
 
     private AnnotationMirror resolveRecordOneof(
         RecordComponentElement component, ExecutableElement accessor) {
-        AnnotationMirror onComponent = protoOneofMirror(component);
-        AnnotationMirror onAccessor = protoOneofMirror(accessor);
+        AnnotationMirror onComponent = ModelElements.findAnnotation(component, AdapterResolver.PROTO_ONEOF_ANN);
+        AnnotationMirror onAccessor = ModelElements.findAnnotation(accessor, AdapterResolver.PROTO_ONEOF_ANN);
         if (onComponent != null && onAccessor != null
             && !onComponent.toString().equals(onAccessor.toString())) {
             diag.error(component,
@@ -164,7 +165,7 @@ final class MemberScanner {
                 false,
                 roles,
                 field.getAnnotation(ProtoField.class),
-                protoOneofMirror(field)));
+                ModelElements.findAnnotation(field, AdapterResolver.PROTO_ONEOF_ANN)));
         }
         for (ExecutableElement method : instanceMethods) {
             Roles roles = Roles.of(method);
@@ -179,7 +180,7 @@ final class MemberScanner {
                 false,
                 roles,
                 method.getAnnotation(ProtoField.class),
-                protoOneofMirror(method)));
+                ModelElements.findAnnotation(method, AdapterResolver.PROTO_ONEOF_ANN)));
         }
         return new ScanResult(members, methods);
     }
@@ -310,19 +311,5 @@ final class MemberScanner {
             }
         }
         return method.getParameters().getFirst().asType();
-    }
-
-    private static AnnotationMirror protoOneofMirror(Element element) {
-        if (element == null) {
-            return null;
-        }
-        for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
-            Element annotation = mirror.getAnnotationType().asElement();
-            if (annotation instanceof TypeElement type
-                && type.getQualifiedName().contentEquals(AdapterResolver.PROTO_ONEOF_ANN)) {
-                return mirror;
-            }
-        }
-        return null;
     }
 }

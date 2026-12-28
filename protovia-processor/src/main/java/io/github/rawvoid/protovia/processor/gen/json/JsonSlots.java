@@ -36,8 +36,6 @@ import java.util.Set;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultValue;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.CHUNK_SIZE;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.SPLIT_THRESHOLD;
 
@@ -397,8 +395,7 @@ final class JsonSlots {
             }
             case REPEATED -> {
                 PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
-                boolean dualLoop = spec != null && !field.array
-                    && !javaType(field).equals(primitiveListType(spec));
+                boolean dualLoop = spec != null && !field.array && !PrimitiveListSpec.isConcreteList(field);
                 boolean adapted = adaptedElementNumbers.contains(field.number)
                     || (field.element != null && field.element.adapterType != null);
                 yield (dualLoop || adapted) ? 3 : 2;

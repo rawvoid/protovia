@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.processor.parse;
 
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
@@ -34,9 +35,6 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -146,7 +144,7 @@ final class TypeEnv {
         Element origin,
         String what,
         Diagnostics diag) {
-        DeclaredType target = findSupertype(type, targetErasure);
+        DeclaredType target = ModelElements.findSupertype(types, type, targetErasure);
         if (target == null) {
             diag.error(origin, "raw " + what + " is not supported; use a parameterized type");
             return null;
@@ -162,32 +160,6 @@ final class TypeEnv {
             return null;
         }
         return arg;
-    }
-
-    private DeclaredType findSupertype(TypeMirror start, TypeMirror targetErasure) {
-        if (!(start instanceof DeclaredType)) {
-            return null;
-        }
-        Deque<TypeMirror> queue = new ArrayDeque<>();
-        Set<TypeElement> visited = new HashSet<>();
-        queue.add(start);
-        while (!queue.isEmpty()) {
-            TypeMirror current = queue.poll();
-            if (!(current instanceof DeclaredType declared)) {
-                continue;
-            }
-            if (types.isSameType(types.erasure(declared), targetErasure)) {
-                return declared;
-            }
-            TypeElement element = asTypeElement(declared);
-            if (element != null && !visited.add(element)) {
-                continue;
-            }
-            for (TypeMirror sup : types.directSupertypes(declared)) {
-                queue.add(sup);
-            }
-        }
-        return null;
     }
 
     TypeElement collectionImpl(

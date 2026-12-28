@@ -409,7 +409,7 @@ final class JsonReadEmitter {
                     continue;
                 }
                 String local = Names.safeLocal(component.name());
-                if (EmitSupport.isCollection(field)) {
+                if (field.isCollection()) {
                     b.addStatement("$T $L = null", javaType(component.type()), local);
                 } else {
                     b.addStatement("$T $L = $L",
@@ -419,7 +419,7 @@ final class JsonReadEmitter {
             return;
         }
         for (FieldModel field : model.fields) {
-            if (EmitSupport.isCollection(field)) {
+            if (field.isCollection()) {
                 b.addStatement("$T $L = null", javaType(field), field.localName);
             } else {
                 b.addStatement("$T $L = $L", javaType(field), field.localName, defaultValue(field.javaType));
@@ -709,7 +709,7 @@ final class JsonReadEmitter {
             case SCALAR -> store(b, field, mode, wrapOptional(field, readScalar(field)));
             case ENUM -> {
                 EnumModel enumModel = field.enumModel;
-                b.addStatement("$T _e = $L(reader)", enumType(enumModel), Names.enumJsonRead(enumModel));
+                b.addStatement("$T _e = $L(reader)", enumType(enumModel), JsonNames.enumJsonRead(enumModel));
                 b.beginControlFlow("if (_e != null)");
                 store(b, field, mode, wrapOptional(field, "_e"));
                 b.endControlFlow();
@@ -718,12 +718,12 @@ final class JsonReadEmitter {
                 wrapOptional(field, CodeBlock.of("$L.readFrom(reader)", jsonCodecInstance(field))));
             case REPEATED -> {
                 if (useRepeatedHelpers) {
-                    store(b, field, mode, CodeBlock.of("_readRepeated_$L(reader)", field.number));
+                    store(b, field, mode, CodeBlock.of("$L(reader)", JsonNames.repeatedRead(field)));
                 } else {
                     emitRepeatedDecode(b, field, plan, mode);
                 }
             }
-            case MAP -> store(b, field, mode, CodeBlock.of("$L(reader)", Names.jsonMapRead(field)));
+            case MAP -> store(b, field, mode, CodeBlock.of("$L(reader)", JsonNames.mapRead(field)));
             case ONEOF -> throw new IllegalStateException("oneof field must be represented as case slots");
         }
     }
@@ -735,7 +735,7 @@ final class JsonReadEmitter {
             }
             CodeBlock.Builder b = CodeBlock.builder();
             emitRepeatedDecodeBody(b, field, plan, null);
-            type.addMethod(MethodSpec.methodBuilder("_readRepeated_" + field.number)
+            type.addMethod(MethodSpec.methodBuilder(JsonNames.repeatedRead(field))
                 .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                 .returns(javaType(field))
                 .addParameter(JSON_READER, "reader")
@@ -821,7 +821,7 @@ final class JsonReadEmitter {
         switch (element.kind) {
             case ENUM -> {
                 EnumModel enumModel = element.enumModel;
-                b.addStatement("$T _e = $L(reader)", enumType(enumModel), Names.enumJsonRead(enumModel));
+                b.addStatement("$T _e = $L(reader)", enumType(enumModel), JsonNames.enumJsonRead(enumModel));
                 if (enumModel.unrecognized != null) {
                     b.beginControlFlow("if (_e != null && _e != $L)",
                         enumConstant(enumModel, enumModel.unrecognized));
@@ -883,7 +883,7 @@ final class JsonReadEmitter {
         }
         if (c.payload.kind == FieldKind.ENUM) {
             EnumModel enumModel = c.payload.enumModel;
-            b.addStatement("$T _e = $L(reader)", enumType(enumModel), Names.enumJsonRead(enumModel));
+            b.addStatement("$T _e = $L(reader)", enumType(enumModel), JsonNames.enumJsonRead(enumModel));
             b.beginControlFlow("if (_e != null)");
             emitOneofCheckAndSet(b, slot, mode, oneofCount);
             store(b, field, mode,
@@ -970,7 +970,7 @@ final class JsonReadEmitter {
     private static List<FieldModel> collectionFields(MessageModel model) {
         List<FieldModel> result = new ArrayList<>();
         for (FieldModel field : model.fields) {
-            if (EmitSupport.isCollection(field)) {
+            if (field.isCollection()) {
                 result.add(field);
             }
         }

@@ -18,12 +18,11 @@ package io.github.rawvoid.protovia.processor.gen.wire;
 
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.TypeName;
-import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
-import io.github.rawvoid.protovia.processor.model.Names;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 import io.github.rawvoid.protovia.wire.WireType;
@@ -33,22 +32,21 @@ import java.util.Comparator;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LINKED_LIST;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.rawTypeName;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.CHUNK_SIZE;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.SPLIT_THRESHOLD;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.LINKED_LIST;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.rawTypeName;
 
 /**
  * Immutable two-phase planning model for binary protobuf codec generation ({@code XxxProtoCodec}),
  * mirroring {@link io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan}.
  *
  * <p>Computes all wire codegen policy once per {@link MessageModel}—including tag constants,
- * 2-byte little-endian tag eligibility, {@code SizeCache} requirements, lazy unknown-field
- * capture, wide-DTO chunk splits, speculative POJO matching steps, and list traversal
- * strategies—so every emitter consumes a single source of truth.
+ * 2-byte little-endian tag eligibility, {@code SizeCache} requirements, map-entry layout, lazy
+ * unknown-field capture, wide-DTO chunk splits, speculative POJO matching steps, and list
+ * traversal strategies—so every emitter consumes a single source of truth.
  *
  * @author Rawvoid
  */
@@ -57,7 +55,7 @@ public final class WireMessagePlan {
     /**
      * Traversal strategy for unpacked repeated fields during {@code computeSize} / {@code writeTo}.
      */
-    public enum ListRandomAccessStrategy {
+    enum ListRandomAccessStrategy {
         /** Known {@code RandomAccess} list ({@code ArrayList} or concrete {@code *ArrayList}): direct indexed loop. */
         DIRECT_RANDOM_ACCESS,
         /** Non-list, array, or known sequential list ({@code LinkedList}): direct enhanced-for loop. */
@@ -66,6 +64,27 @@ public final class WireMessagePlan {
         DISPATCH_WITH_FALLBACK,
         /** Not an unpacked repeated field (packed repeated or non-repeated). */
         NONE
+    }
+
+    /**
+     * Precomputed wire policy for a {@code map<K, V>} entry.
+     *
+     * @param keyTag            wire tag of map entry key (field 1)
+     * @param valueTag          wire tag of map entry value (field 2)
+     * @param preAdaptedKey     {@code true} when deterministic sorting pre-converts adapted keys
+     * @param cachesKeyObject   {@code true} when {@code _sizeMapEntry} caches adapted key in {@code SizeCache}
+     * @param cachesValueSize   {@code true} when nested message map value caches its size in {@code SizeCache}
+     * @param cachesValueObject {@code true} when map value caches an adapted wire object in {@code SizeCache}
+     * @param lazyValue         {@code true} when map read defers missing-value allocation after entry loop
+     */
+    record MapEntryPlan(
+        int keyTag,
+        int valueTag,
+        boolean preAdaptedKey,
+        boolean cachesKeyObject,
+        boolean cachesValueSize,
+        boolean cachesValueObject,
+        boolean lazyValue) {
     }
 
     /**
@@ -79,7 +98,7 @@ public final class WireMessagePlan {
      * @param cachesIntSize {@code true} if case caches a nested message length in {@code SizeCache}
      * @param cachesObject  {@code true} if case caches an adapted reference wire value in {@code SizeCache}
      */
-    public record WireOneofCasePlan(
+    record WireOneofCasePlan(
         OneofCaseModel oneofCase,
         int number,
         int tag,
@@ -87,13 +106,6 @@ public final class WireMessagePlan {
         String tagLeConst,
         boolean cachesIntSize,
         boolean cachesObject) {
-
-        /**
-         * @return {@code true} if encoding this case uses {@code SizeCache}
-         */
-        public boolean needsSizeCache() {
-            return cachesIntSize || cachesObject;
-        }
     }
 
     /**
@@ -113,10 +125,11 @@ public final class WireMessagePlan {
      * @param cachesObject             {@code true} when field pushes cached objects into {@code SizeCache}
      * @param listFallbackNeedsCache   {@code true} when {@code _sizeList_<n>} fallback needs {@code SizeCache}
      * @param listRandomAccessStrategy unpacked repeated traversal strategy
+     * @param mapEntryPlan             precomputed map-entry policy, or {@code null} for non-map fields
      * @param oneofCasePlans           immutable case plans (empty for non-oneofs)
      * @param oneofEnumNumbers         field numbers of enum cases within a oneof (empty for non-oneofs)
      */
-    public record WireFieldPlan(
+    record WireFieldPlan(
         FieldModel field,
         boolean writesPacked,
         int unpackedTag,
@@ -131,20 +144,15 @@ public final class WireMessagePlan {
         boolean cachesObject,
         boolean listFallbackNeedsCache,
         ListRandomAccessStrategy listRandomAccessStrategy,
+        MapEntryPlan mapEntryPlan,
         List<WireOneofCasePlan> oneofCasePlans,
         List<Integer> oneofEnumNumbers) {
 
-        /**
-         * @return {@code true} if encoding this field uses {@code SizeCache}
-         */
-        public boolean needsSizeCache() {
+        boolean needsSizeCache() {
             return cachesIntSize || cachesObject;
         }
 
-        /**
-         * @return {@code true} if this repeated field accepts packed wire input
-         */
-        public boolean acceptsPacked() {
+        boolean acceptsPacked() {
             return packedTagConst != null;
         }
     }
@@ -152,11 +160,11 @@ public final class WireMessagePlan {
     /**
      * One canonical ascending wire-number step in speculative POJO decoding.
      *
-     * @param number         wire field number
-     * @param fieldPlan      owning field plan
-     * @param oneofCasePlan  oneof case plan, or {@code null} for regular fields
+     * @param number        wire field number
+     * @param fieldPlan     owning field plan
+     * @param oneofCasePlan oneof case plan, or {@code null} for regular fields
      */
-    public record SpecStep(int number, WireFieldPlan fieldPlan, WireOneofCasePlan oneofCasePlan) {
+    record SpecStep(int number, WireFieldPlan fieldPlan, WireOneofCasePlan oneofCasePlan) {
     }
 
     private final MessageModel model;
@@ -240,7 +248,7 @@ public final class WireMessagePlan {
             if (field.array) {
                 arrayFields.add(fp);
             }
-            if (EmitSupport.isCollection(field)) {
+            if (field.isCollection()) {
                 collectionFields.add(fp);
             }
             if (field.kind == FieldKind.ENUM) {
@@ -292,6 +300,101 @@ public final class WireMessagePlan {
             List.copyOf(collectionFields));
     }
 
+    // ---- Wire layout & SizeCache policy predicates ----
+
+    static int oneofWire(OneofCaseModel c) {
+        if (c.empty() || c.selfMessage) {
+            return WireType.LEN;
+        }
+        return unpackedWire(c.payload);
+    }
+
+    static int unpackedWire(FieldModel field) {
+        if (field.kind == FieldKind.MAP || field.kind == FieldKind.MESSAGE) {
+            return WireType.LEN;
+        }
+        FieldModel target = field.kind == FieldKind.REPEATED ? field.element : field;
+        if (target != null && target.kind == FieldKind.ENUM) {
+            return WireType.VARINT;
+        }
+        if (target == null || target.kind == FieldKind.MESSAGE || target.protoType == null
+            || target.protoType == ProtoType.STRING || target.protoType == ProtoType.BYTES) {
+            return WireType.LEN;
+        }
+        return switch (target.protoType) {
+            case FIXED32, SFIXED32, FLOAT -> WireType.I32;
+            case FIXED64, SFIXED64, DOUBLE -> WireType.I64;
+            default -> WireType.VARINT;
+        };
+    }
+
+    static int packedFixedWidth(FieldModel element) {
+        if (element.kind != FieldKind.SCALAR || element.protoType == null) {
+            return 0;
+        }
+        return switch (element.protoType) {
+            case BOOL -> 1;
+            case FIXED32, SFIXED32, FLOAT -> 4;
+            case FIXED64, SFIXED64, DOUBLE -> 8;
+            default -> 0;
+        };
+    }
+
+    static boolean isOneOrTwoByteTag(int tagValue) {
+        return (tagValue & ~0x3FFF) == 0;
+    }
+
+    static boolean isTwoByteTag(int tagValue) {
+        return (tagValue & ~0x7F) != 0 && (tagValue & ~0x3FFF) == 0;
+    }
+
+    static int encodeTwoByteVarintLe(int tagValue) {
+        return ((tagValue & 0x7F) | 0x80) | ((tagValue >>> 7) << 8);
+    }
+
+    static boolean cachesMessageSize(FieldModel field) {
+        if (field.wellKnownType == null) {
+            return true;
+        }
+        return switch (field.wellKnownType) {
+            case STRING_VALUE, ANY -> true;
+            case TIMESTAMP, DURATION, DOUBLE_VALUE, FLOAT_VALUE, INT64_VALUE, UINT64_VALUE,
+                 INT32_VALUE, UINT32_VALUE, BOOL_VALUE, BYTES_VALUE -> false;
+        };
+    }
+
+    static boolean passesSizeCache(FieldModel field) {
+        if (field.wellKnownType == null) {
+            return true;
+        }
+        return switch (field.wellKnownType) {
+            case TIMESTAMP, DURATION, ANY, DOUBLE_VALUE, FLOAT_VALUE, INT64_VALUE, UINT64_VALUE,
+                 INT32_VALUE, UINT32_VALUE, BOOL_VALUE, STRING_VALUE, BYTES_VALUE -> false;
+        };
+    }
+
+    static boolean cachesPackedSize(FieldModel field) {
+        return packedFixedWidth(field.element) == 0;
+    }
+
+    static boolean cachesAdaptedWire(FieldModel field) {
+        return field.adapterType != null
+            && (field.protoType == ProtoType.STRING || field.protoType == ProtoType.BYTES);
+    }
+
+    static boolean usesPackedWire(FieldModel field) {
+        if (field.kind != FieldKind.REPEATED || !field.packable()) {
+            return false;
+        }
+        FieldModel el = field.element;
+        if (el.kind != FieldKind.SCALAR || el.adapterType != null) {
+            return false;
+        }
+        return !field.array || el.primitive;
+    }
+
+    // ---- Field planning ----
+
     private static WireFieldPlan planField(FieldModel field) {
         if (field.kind == FieldKind.ONEOF) {
             List<WireOneofCasePlan> casePlans = new ArrayList<>(field.oneofCases.size());
@@ -299,15 +402,16 @@ public final class WireMessagePlan {
             boolean cachesInt = false;
             boolean cachesObj = false;
             for (OneofCaseModel c : field.oneofCases) {
-                int tag = WireType.tag(c.number, WireExprs.oneofWire(c));
-                String leConst = WireExprs.isTwoByteTag(tag) ? c.tagConstant + "_LE" : null;
+                int tag = WireType.tag(c.number, oneofWire(c));
+                String tagConst = WireNames.tagConstant(c.number);
+                String leConst = isTwoByteTag(tag) ? WireNames.twoByteLeConstant(tagConst) : null;
                 boolean cInt = !c.empty()
                     && c.payload.kind == FieldKind.MESSAGE
-                    && WireExprs.cachesMessageSize(c.payload);
+                    && cachesMessageSize(c.payload);
                 boolean cObj = !c.empty()
                     && c.payload.kind == FieldKind.SCALAR
-                    && WireExprs.cachesAdaptedWire(c.payload);
-                casePlans.add(new WireOneofCasePlan(c, c.number, tag, c.tagConstant, leConst, cInt, cObj));
+                    && cachesAdaptedWire(c.payload);
+                casePlans.add(new WireOneofCasePlan(c, c.number, tag, tagConst, leConst, cInt, cObj));
                 if (c.payload != null && c.payload.kind == FieldKind.ENUM) {
                     enumNums.add(c.number);
                 }
@@ -329,28 +433,30 @@ public final class WireMessagePlan {
                 cachesObj,
                 false,
                 ListRandomAccessStrategy.NONE,
+                null,
                 List.copyOf(casePlans),
                 List.copyOf(enumNums));
         }
 
         boolean acceptsPacked = field.kind == FieldKind.REPEATED && field.packable();
         boolean writesPacked = acceptsPacked && field.packed;
-        int unpackedTag = WireType.tag(field.number, WireExprs.unpackedWire(field));
+        int unpackedTag = WireType.tag(field.number, unpackedWire(field));
         int packedTag = acceptsPacked ? WireType.tag(field.number, WireType.LEN) : 0;
-        String unpackedTagConst = Names.tagConstant(field.number);
-        String packedTagConst = acceptsPacked ? unpackedTagConst + "_PACKED" : null;
-        String unpackedLeConst = !writesPacked && WireExprs.isTwoByteTag(unpackedTag)
-            ? unpackedTagConst + "_LE"
+        String unpackedTagConst = WireNames.tagConstant(field.number);
+        String packedTagConst = acceptsPacked ? WireNames.packedTagConstant(field.number) : null;
+        String unpackedLeConst = !writesPacked && isTwoByteTag(unpackedTag)
+            ? WireNames.twoByteLeConstant(unpackedTagConst)
             : null;
-        String packedLeConst = writesPacked && WireExprs.isTwoByteTag(packedTag)
-            ? packedTagConst + "_LE"
+        String packedLeConst = writesPacked && isTwoByteTag(packedTag)
+            ? WireNames.twoByteLeConstant(packedTagConst)
             : null;
-        boolean usesPackedWire = WireExprs.usesPackedWire(field);
-        boolean cachesPackedSize = writesPacked && WireExprs.cachesPackedSize(field);
+        boolean usesPackedWire = usesPackedWire(field);
+        boolean cachesPackedSize = writesPacked && cachesPackedSize(field);
 
         ListRandomAccessStrategy strategy = listRandomAccessStrategy(field, writesPacked);
+        MapEntryPlan mapEntryPlan = field.kind == FieldKind.MAP ? planMapEntry(field) : null;
         boolean cachesInt = computeCachesIntSize(field, cachesPackedSize);
-        boolean cachesObj = computeCachesObject(field);
+        boolean cachesObj = computeCachesObject(field, mapEntryPlan);
         boolean listFallbackNeedsCache = strategy == ListRandomAccessStrategy.DISPATCH_WITH_FALLBACK
             && (cachesInt || cachesObj);
 
@@ -369,8 +475,28 @@ public final class WireMessagePlan {
             cachesObj,
             listFallbackNeedsCache,
             strategy,
+            mapEntryPlan,
             List.of(),
             List.of());
+    }
+
+    private static MapEntryPlan planMapEntry(FieldModel field) {
+        int keyTag = WireType.tag(1, unpackedWire(field.mapKey));
+        int valueTag = WireType.tag(2, unpackedWire(field.mapValue));
+        boolean preAdaptedKey = field.deterministic && field.mapKey.adapterType != null;
+        boolean cachesKeyObject = !preAdaptedKey && cachesAdaptedWire(field.mapKey);
+        boolean cachesValueSize = field.mapValue.kind == FieldKind.MESSAGE && cachesMessageSize(field.mapValue);
+        boolean cachesValueObject = field.mapValue.kind == FieldKind.SCALAR && cachesAdaptedWire(field.mapValue);
+        boolean lazyValue = field.mapValue.kind == FieldKind.MESSAGE
+            || field.mapValue.protoType == ProtoType.BYTES;
+        return new MapEntryPlan(
+            keyTag,
+            valueTag,
+            preAdaptedKey,
+            cachesKeyObject,
+            cachesValueSize,
+            cachesValueObject,
+            lazyValue);
     }
 
     private static ListRandomAccessStrategy listRandomAccessStrategy(FieldModel field, boolean writesPacked) {
@@ -390,12 +516,8 @@ public final class WireMessagePlan {
     }
 
     private static boolean isKnownRandomAccessList(FieldModel field) {
-        TypeName raw = rawTypeName(javaType(field));
-        if (ARRAY_LIST.equals(raw)) {
-            return true;
-        }
-        PrimitiveListSpec spec = PrimitiveListSpec.of(field);
-        return spec != null && primitiveListType(spec).equals(raw);
+        return PrimitiveListSpec.isConcreteList(field)
+            || ARRAY_LIST.equals(rawTypeName(javaType(field)));
     }
 
     private static boolean isKnownNonRandomAccessList(FieldModel field) {
@@ -404,21 +526,21 @@ public final class WireMessagePlan {
 
     private static boolean computeCachesIntSize(FieldModel field, boolean cachesPackedSize) {
         return switch (field.kind) {
-            case MESSAGE -> WireExprs.cachesMessageSize(field);
+            case MESSAGE -> cachesMessageSize(field);
             case MAP -> true;
             case REPEATED -> cachesPackedSize
-                || (field.element.kind == FieldKind.MESSAGE && WireExprs.cachesMessageSize(field.element));
+                || (field.element.kind == FieldKind.MESSAGE && cachesMessageSize(field.element));
             case SCALAR, ENUM, ONEOF -> false;
         };
     }
 
-    private static boolean computeCachesObject(FieldModel field) {
+    private static boolean computeCachesObject(FieldModel field, MapEntryPlan mapEntryPlan) {
         return switch (field.kind) {
-            case SCALAR -> WireExprs.cachesAdaptedWire(field);
-            case REPEATED -> field.element.kind == FieldKind.SCALAR && WireExprs.cachesAdaptedWire(field.element);
+            case SCALAR -> cachesAdaptedWire(field);
+            case REPEATED -> field.element.kind == FieldKind.SCALAR && cachesAdaptedWire(field.element);
             case MAP -> field.deterministic
-                || WireExprs.cachesAdaptedWire(field.mapKey)
-                || (field.mapValue.kind == FieldKind.SCALAR && WireExprs.cachesAdaptedWire(field.mapValue));
+                || mapEntryPlan.cachesKeyObject()
+                || mapEntryPlan.cachesValueObject();
             case MESSAGE, ENUM, ONEOF -> false;
         };
     }
@@ -443,7 +565,7 @@ public final class WireMessagePlan {
             int tag = step.oneofCasePlan() != null
                 ? step.oneofCasePlan().tag()
                 : (step.fieldPlan().writesPacked() ? step.fieldPlan().packedTag() : step.fieldPlan().unpackedTag());
-            if (!WireExprs.isOneOrTwoByteTag(tag)) {
+            if (!isOneOrTwoByteTag(tag)) {
                 return false;
             }
         }
@@ -490,105 +612,75 @@ public final class WireMessagePlan {
         };
     }
 
-    /** @return source message model */
-    public MessageModel model() {
+    MessageModel model() {
         return model;
     }
 
-    /** @return JavaPoet type name of the entity message */
-    public TypeName msgType() {
+    TypeName msgType() {
         return msgType;
     }
 
-    /** @return JavaPoet class name of the generated {@code XxxProtoCodec} */
-    public ClassName codecType() {
+    ClassName codecType() {
         return codecType;
     }
 
-    /** @return per-field wire plans in model order */
-    public List<WireFieldPlan> fieldPlans() {
+    List<WireFieldPlan> fieldPlans() {
         return fieldPlans;
     }
 
-    /** @return {@code true} if {@code computeSize} and {@code writeTo} are split into chunks */
-    public boolean split() {
+    boolean split() {
         return split;
     }
 
-    /** @return {@code true} if {@code mergeFrom} is split into chunks */
-    public boolean splitRead() {
+    boolean splitRead() {
         return splitRead;
     }
 
-    /** @return chunked field plans for split {@code computeSize} / {@code writeTo} */
-    public List<List<WireFieldPlan>> fieldChunks() {
+    List<List<WireFieldPlan>> fieldChunks() {
         return fieldChunks;
     }
 
-    /** @return chunked field plans for split {@code mergeFrom} */
-    public List<List<WireFieldPlan>> readChunks() {
+    List<List<WireFieldPlan>> readChunks() {
         return readChunks;
     }
 
-    /**
-     * @return {@code true} if unknown-field sizing/writing is outlined into {@code _unknownSize} /
-     *     {@code _writeUnknown}
-     */
-    public boolean outlineUnknown() {
+    boolean outlineUnknown() {
         return outlineUnknown;
     }
 
-    /** @return upper bound on excluded unknown enum field numbers */
-    public int maxUnknownExclusions() {
+    int maxUnknownExclusions() {
         return maxUnknownExclusions;
     }
 
-    /** @return enum and enum-bearing oneof field plans participating in unknown-field exclusion */
-    public List<WireFieldPlan> unknownExclusionFields() {
+    List<WireFieldPlan> unknownExclusionFields() {
         return unknownExclusionFields;
     }
 
-    /**
-     * Single authoritative policy for lazy {@code UnknownFields.Builder} allocation during decode.
-     *
-     * @return {@code true} if {@code UnknownFields.Builder} is lazily instantiated on first capture
-     */
-    public boolean usesLazyUnknown() {
+    boolean usesLazyUnknown() {
         return usesLazyUnknown;
     }
 
-    /**
-     * Derived directly from {@link #fieldPlans()} so {@code needsSizeCache()} cannot drift from
-     * {@code WireSizeEmitter} or {@code WireWriteEmitter}.
-     *
-     * @return {@code true} if any field or oneof case uses {@code SizeCache}
-     */
-    public boolean needsSizeCache() {
+    boolean needsSizeCache() {
         return needsSizeCache;
     }
 
-    /** @return {@code true} if POJO {@code mergeFrom} emits the speculative ordered-tag fast path */
-    public boolean speculativePojo() {
+    boolean speculativePojo() {
         return speculativePojo;
     }
 
-    /** @return flattened field/oneof-case steps sorted in ascending canonical wire-number order */
-    public List<SpecStep> specSteps() {
+    List<SpecStep> specSteps() {
         return specSteps;
     }
 
-    /** @return repeated array field plans */
-    public List<WireFieldPlan> arrayFields() {
+    List<WireFieldPlan> arrayFields() {
         return arrayFields;
     }
 
-    /** @return non-array repeated collection and map field plans */
-    public List<WireFieldPlan> collectionFields() {
+    List<WireFieldPlan> collectionFields() {
         return collectionFields;
     }
 
-    /** @return {@code true} if the message has any array fields */
-    public boolean hasArrays() {
+    boolean hasArrays() {
         return hasArrays;
     }
 }

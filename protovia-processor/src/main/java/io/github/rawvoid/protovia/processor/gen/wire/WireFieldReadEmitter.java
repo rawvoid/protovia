@@ -34,12 +34,7 @@ import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.HASH_MAP;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.HASH_SET;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LINKED_HASH_MAP;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LINKED_HASH_SET;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.LIST;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.MAP;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.OPTIONAL;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.SET;
@@ -47,29 +42,36 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FI
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuilderType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implConstructorRef;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.rawTypeName;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wrapOptional;
-import static io.github.rawvoid.protovia.processor.gen.ReadMode.collectionCacheVar;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageFresh;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageMerge;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.fromWire;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.isConcretePrimitiveList;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumConstName;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumExcludedConstName;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.packedFixedWidth;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.packedWireReadCall;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.readCall;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.HASH_MAP;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.LINKED_HASH_MAP;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.LINKED_HASH_SET;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.LIST;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.MAP;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_LISTS;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_TYPE;
-import static io.github.rawvoid.protovia.processor.model.Names.enumFrom;
-import static io.github.rawvoid.protovia.processor.model.Names.mapEntryRead;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.implConstructorRef;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.implType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.optionalValueType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.rawTypeName;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.packedFixedWidth;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.enumFrom;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.mapEntryRead;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.oneofEnumConst;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.oneofEnumExcludedConst;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderRef;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.collectionCacheVar;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.mapVar;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.repeatedVar;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.usesColCache;
 
 /**
  * Emits per-field wire-read primitives shared by POJO and immutable read paths.
@@ -137,15 +139,15 @@ final class WireFieldReadEmitter {
                 b.addStatement("$L = $L(reader, $L, $L, $L)",
                     unknownBuilderRef(mode),
                     mapEntryRead(field),
-                    mode.mapVar(field),
-                    unknownBuilderRef(mode),
-                    existingUnknownRef(mode));
+                    mapVar(mode, field),
+                    existingUnknownRef(mode),
+                    unknownBuilderRef(mode));
             } else {
                 b.addStatement("$L(reader, $L, $L)",
-                    mapEntryRead(field), mode.mapVar(field), unknownBuilderRef(mode));
+                    mapEntryRead(field), mapVar(mode, field), unknownBuilderRef(mode));
             }
         } else {
-            b.addStatement("$L(reader, $L)", mapEntryRead(field), mode.mapVar(field));
+            b.addStatement("$L(reader, $L)", mapEntryRead(field), mapVar(mode, field));
         }
     }
 
@@ -319,7 +321,7 @@ final class WireFieldReadEmitter {
             b.beginControlFlow("case $L, $L ->", fp.unpackedTagConst(), fp.packedTagConst());
             ensureRepeated(b, field, mode);
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
-            b.addStatement("$L", packedWireReadCall(field, mode.repeatedVar(field)));
+            b.addStatement("$L", packedWireReadCall(field, repeatedVar(mode, field)));
             b.nextControlFlow("else");
             repeatedAdd(b, fp, mode, plan);
             b.endControlFlow();
@@ -347,7 +349,7 @@ final class WireFieldReadEmitter {
         FieldModel field = fp.field();
         if (fp.usesPackedWire()) {
             ensureRepeatedDirect(b, field);
-            b.addStatement("$L", packedWireReadCall(field, ReadMode.POJO.repeatedVar(field)));
+            b.addStatement("$L", packedWireReadCall(field, repeatedVar(ReadMode.POJO, field)));
             return;
         }
         emitPackedNonWireBody(b, fp, ReadMode.POJO, plan, true);
@@ -361,13 +363,17 @@ final class WireFieldReadEmitter {
         if (width == 8) {
             b.addStatement("int _rem = reader.remaining()");
             b.beginControlFlow("if ((_rem & 7) != 0)");
-            b.addStatement("throw $T.truncated(\"packed fixed64 length \" + _rem + \" is not a multiple of 8\")",
+            b.addStatement(
+                "throw $T.decodeError(\"truncated message: packed fixed64 length \" + _rem"
+                    + " + \" is not a multiple of 8\")",
                 PROTO_EXCEPTION);
             b.endControlFlow();
         } else if (width == 4) {
             b.addStatement("int _rem = reader.remaining()");
             b.beginControlFlow("if ((_rem & 3) != 0)");
-            b.addStatement("throw $T.truncated(\"packed fixed32 length \" + _rem + \" is not a multiple of 4\")",
+            b.addStatement(
+                "throw $T.decodeError(\"truncated message: packed fixed32 length \" + _rem"
+                    + " + \" is not a multiple of 4\")",
                 PROTO_EXCEPTION);
             b.endControlFlow();
         }
@@ -390,7 +396,7 @@ final class WireFieldReadEmitter {
 
     private static void ensureRepeated(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         if (field.array) {
-            String builderVar = mode.arrayBuilderRef(field);
+            String builderVar = arrayBuilderRef(mode, field);
             b.beginControlFlow("if ($L == null)", builderVar);
             b.addStatement("$L = new $T()", builderVar, arrayBuilderType(field));
             seedArrayBuilder(b, field, mode);
@@ -400,7 +406,7 @@ final class WireFieldReadEmitter {
         if (mode.usesLocals()) {
             return;
         }
-        if (mode.usesColCache()) {
+        if (usesColCache(mode)) {
             String col = collectionCacheVar(field);
             b.beginControlFlow("if ($L == null)", col);
             ensureRepeatedDirect(b, field);
@@ -423,7 +429,7 @@ final class WireFieldReadEmitter {
             return;
         }
         b.addStatement("$T _cur = $L", javaType(field), field.accessOn("msg"));
-        if (isConcretePrimitiveList(field)) {
+        if (PrimitiveListSpec.isConcreteList(field)) {
             b.addStatement("$L = _cur != null ? _cur : $L", col, newImpl(field));
             return;
         }
@@ -464,7 +470,7 @@ final class WireFieldReadEmitter {
         String existing = mode.usesLocals()
             ? mode.localRef(field)
             : field.accessOn("msg");
-        String builderVar = mode.arrayBuilderRef(field);
+        String builderVar = arrayBuilderRef(mode, field);
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
         b.beginControlFlow("if ($L != null)", existing);
         b.beginControlFlow("for ($T _item : $L)", javaType(field.element), existing);
@@ -525,9 +531,9 @@ final class WireFieldReadEmitter {
     }
 
     private static void repeatedAddValue(CodeBlock.Builder b, FieldModel field, ReadMode mode, CodeBlock addend) {
-        String target = mode.repeatedVar(field);
+        String target = repeatedVar(mode, field);
         PrimitiveListSpec spec = PrimitiveListSpec.of(field);
-        if (spec != null && (field.array || javaType(field).equals(primitiveListType(spec)))) {
+        if (spec != null && (field.array || PrimitiveListSpec.isConcreteList(field))) {
             b.addStatement("$L.$L($L)", target, spec.add(), addend);
             return;
         }
@@ -549,7 +555,7 @@ final class WireFieldReadEmitter {
         if (mode.usesLocals()) {
             return;
         }
-        if (mode.usesColCache()) {
+        if (usesColCache(mode)) {
             String col = collectionCacheVar(field);
             b.beginControlFlow("if ($L == null)", col);
             ensureMapDirect(b, field);
@@ -717,7 +723,7 @@ final class WireFieldReadEmitter {
             removeUnknownField(b, plan, mode, enumCaseNumbers.getFirst());
             return;
         }
-        removeUnknownFieldsConst(b, plan, mode, oneofEnumConstName(enumCaseNumbers.getFirst()));
+        removeUnknownFieldsConst(b, plan, mode, oneofEnumConst(enumCaseNumbers.getFirst()));
     }
 
     private static void removeOtherOneofUnknowns(
@@ -730,7 +736,7 @@ final class WireFieldReadEmitter {
             removeUnknownField(b, plan, mode, other);
             return;
         }
-        removeUnknownFieldsConst(b, plan, mode, oneofEnumExcludedConstName(enumCaseNumbers.getFirst(), excluded));
+        removeUnknownFieldsConst(b, plan, mode, oneofEnumExcludedConst(enumCaseNumbers.getFirst(), excluded));
     }
 
     private static void removeUnknownFieldsConst(

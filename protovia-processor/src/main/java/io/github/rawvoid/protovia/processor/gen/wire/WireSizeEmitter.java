@@ -19,6 +19,8 @@ package io.github.rawvoid.protovia.processor.gen.wire;
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
+import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.MapEntryPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
@@ -28,22 +30,21 @@ import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.wire.CodedSize;
 
 import javax.lang.model.element.Modifier;
-import java.util.ArrayList;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.*;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.RANDOM_ACCESS;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.SIZE_CACHE;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_SUPPORT;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.optionalValueType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.mapEntrySizeOf;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.packedSizeOf;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.unpackedListSize;
 import static io.github.rawvoid.protovia.processor.model.Names.enumNumberOf;
-import static io.github.rawvoid.protovia.processor.model.Names.mapEntrySizeOf;
-import static io.github.rawvoid.protovia.processor.model.Names.packedSizeOf;
-import static io.github.rawvoid.protovia.processor.model.Names.unpackedListSize;
 
 /**
  * Emits {@code computeSize} methods and related field-size logic from a {@link WireMessagePlan}.
@@ -55,8 +56,7 @@ final class WireSizeEmitter {
     private WireSizeEmitter() {
     }
 
-    static List<MethodSpec> computeSizeMethods(WireMessagePlan plan) {
-        List<MethodSpec> methods = new ArrayList<>();
+    static void emit(TypeSpec.Builder type, WireMessagePlan plan) {
         MessageModel model = plan.model();
         TypeName msgType = plan.msgType();
         boolean cached = plan.needsSizeCache();
@@ -76,7 +76,7 @@ final class WireSizeEmitter {
                     emitUnknown(body, plan, true);
                 }
                 body.addStatement("return _size");
-                methods.add(MethodSpec.methodBuilder("computeSize")
+                type.addMethod(MethodSpec.methodBuilder("computeSize")
                     .addAnnotation(Override.class)
                     .addModifiers(Modifier.PUBLIC)
                     .returns(TypeName.INT)
@@ -84,9 +84,9 @@ final class WireSizeEmitter {
                     .addCode(body.build())
                     .build());
                 if (outlinedUnknown) {
-                    methods.add(unknownSizeMethod(plan));
+                    type.addMethod(unknownSizeMethod(plan));
                 }
-                return methods;
+                return;
             }
             List<List<WireFieldPlan>> chunks = plan.fieldChunks();
             CodeBlock.Builder body = CodeBlock.builder();
@@ -98,7 +98,7 @@ final class WireSizeEmitter {
                 body.addStatement("_size += _unknownSize(value)");
             }
             body.addStatement("return _size");
-            methods.add(MethodSpec.methodBuilder("computeSize")
+            type.addMethod(MethodSpec.methodBuilder("computeSize")
                 .addAnnotation(Override.class)
                 .addModifiers(Modifier.PUBLIC)
                 .returns(TypeName.INT)
@@ -106,15 +106,15 @@ final class WireSizeEmitter {
                 .addCode(body.build())
                 .build());
             for (int i = 0; i < chunks.size(); i++) {
-                methods.add(computeSizeChunk(i, chunks.get(i), msgType, false));
+                type.addMethod(computeSizeChunk(i, chunks.get(i), msgType, false));
             }
             if (model.unknown != null) {
-                methods.add(unknownSizeMethod(plan));
+                type.addMethod(unknownSizeMethod(plan));
             }
-            return methods;
+            return;
         }
 
-        methods.add(MethodSpec.methodBuilder("computeSize")
+        type.addMethod(MethodSpec.methodBuilder("computeSize")
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.INT)
@@ -122,11 +122,11 @@ final class WireSizeEmitter {
             .addStatement("return computeSize(value, $T.NOOP)", SIZE_CACHE)
             .build());
         if (!split) {
-            methods.add(computeSizeWithCache(plan));
+            type.addMethod(computeSizeWithCache(plan));
             if (outlinedUnknown) {
-                methods.add(unknownSizeMethod(plan));
+                type.addMethod(unknownSizeMethod(plan));
             }
-            return methods;
+            return;
         }
         List<List<WireFieldPlan>> chunks = plan.fieldChunks();
         CodeBlock.Builder body = CodeBlock.builder();
@@ -138,7 +138,7 @@ final class WireSizeEmitter {
             body.addStatement("_size += _unknownSize(value)");
         }
         body.addStatement("return _size");
-        methods.add(MethodSpec.methodBuilder("computeSize")
+        type.addMethod(MethodSpec.methodBuilder("computeSize")
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.INT)
@@ -147,12 +147,11 @@ final class WireSizeEmitter {
             .addCode(body.build())
             .build());
         for (int i = 0; i < chunks.size(); i++) {
-            methods.add(computeSizeChunk(i, chunks.get(i), msgType, true));
+            type.addMethod(computeSizeChunk(i, chunks.get(i), msgType, true));
         }
         if (model.unknown != null) {
-            methods.add(unknownSizeMethod(plan));
+            type.addMethod(unknownSizeMethod(plan));
         }
-        return methods;
     }
 
     private static MethodSpec computeSizeWithCache(WireMessagePlan plan) {
@@ -223,24 +222,25 @@ final class WireSizeEmitter {
         FieldModel field = fp.field();
         loadField(b, field);
         switch (field.kind) {
-            case SCALAR -> computeScalar(b, field, field.localName, field.number, field.optional, field.javaOptional);
+            case SCALAR -> computeScalar(b, fp);
             case ENUM -> computeEnum(b, field, field.localName, field.number, field.optional);
             case MESSAGE -> computeMessage(b, fp);
             case REPEATED -> computeRepeated(b, fp);
-            case MAP -> computeMap(b, field);
+            case MAP -> computeMap(b, fp);
             case ONEOF -> computeOneof(b, fp);
         }
     }
 
-    private static void computeScalar(
-        CodeBlock.Builder b, FieldModel field, String var, int number, boolean optional, boolean javaOptional) {
-        String valueExpr = javaOptional ? var + ".get()" : var;
-        b.beginControlFlow("if ($L)", presentCondition(field, var, optional, javaOptional));
+    private static void computeScalar(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
+        String var = field.localName;
+        String valueExpr = field.javaOptional ? var + ".get()" : var;
+        b.beginControlFlow("if ($L)", presentCondition(field, var, field.optional, field.javaOptional));
         if (field.adapterType != null) {
-            assignToWireForSize(b, field, valueExpr, wireLocal(field));
-            b.addStatement("_size += $L", sizeCall(field, number, wireLocal(field)));
+            assignToWireForSize(b, field, valueExpr, wireLocal(field), fp.cachesObject());
+            b.addStatement("_size += $L", sizeCall(field, field.number, wireLocal(field)));
         } else {
-            b.addStatement("_size += $L", sizeCall(field, number, valueExpr));
+            b.addStatement("_size += $L", sizeCall(field, field.number, valueExpr));
         }
         b.endControlFlow();
     }
@@ -329,14 +329,14 @@ final class WireSizeEmitter {
                 case DIRECT_RANDOM_ACCESS -> {
                     b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
                     b.addStatement("$T _item = $L.get(_i)", javaType(field.element), field.localName);
-                    emitUnpackedElementSize(b, field);
+                    emitUnpackedElementSize(b, fp);
                     b.endControlFlow();
                 }
                 case DISPATCH_WITH_FALLBACK -> {
                     b.beginControlFlow("if ($L instanceof $T)", field.localName, RANDOM_ACCESS);
                     b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
                     b.addStatement("$T _item = $L.get(_i)", javaType(field.element), field.localName);
-                    emitUnpackedElementSize(b, field);
+                    emitUnpackedElementSize(b, fp);
                     b.endControlFlow();
                     b.nextControlFlow("else");
                     if (fp.listFallbackNeedsCache()) {
@@ -348,7 +348,7 @@ final class WireSizeEmitter {
                 }
                 case DIRECT_SEQUENTIAL -> {
                     b.beginControlFlow("for ($T _item : $L)", javaType(field.element), field.localName);
-                    emitUnpackedElementSize(b, field);
+                    emitUnpackedElementSize(b, fp);
                     b.endControlFlow();
                 }
                 case NONE -> throw new IllegalStateException("expected unpacked list strategy for " + field.name);
@@ -357,11 +357,13 @@ final class WireSizeEmitter {
         b.endControlFlow();
     }
 
-    private static void computeMap(CodeBlock.Builder b, FieldModel field) {
+    private static void computeMap(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
+        MapEntryPlan mp = fp.mapEntryPlan();
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", field.localName, field.localName);
-        beginMapLoop(b, field, true);
+        beginMapLoop(b, fp, true);
         CodeBlock entrySize = CodeBlock.of("$L($L, $L, cache)",
-            mapEntrySizeOf(field), mapEntryKeyExpr(field), mapEntryValueExpr(field));
+            mapEntrySizeOf(field), mapEntryKeyExpr(mp), mapEntryValueExpr(mp));
         b.addStatement("_size += $L", lengthDelimitedSizeCall(field.number, entrySize));
         b.endControlFlow();
         b.endControlFlow();
@@ -411,7 +413,7 @@ final class WireSizeEmitter {
             String scalarValue = oneofScalarPayload(b, c, value);
             if (c.payload.adapterType != null) {
                 String w = oneofWireLocal(c);
-                assignToWireForSize(b, c.payload, scalarValue, w);
+                assignToWireForSize(b, c.payload, scalarValue, w, cp.cachesObject());
                 b.addStatement("_size += $L", sizeCall(c.payload, c.number, w));
             } else {
                 b.addStatement("_size += $L", sizeCall(c.payload, c.number, scalarValue));

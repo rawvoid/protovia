@@ -20,6 +20,7 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
+import io.github.rawvoid.protovia.processor.model.ModelElements;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.*;
@@ -185,11 +186,23 @@ final class AdapterResolver {
             diag.error("adapter must be a concrete type, not ProtoAdapter", origins);
             return null;
         }
+        if (adapter.getModifiers().contains(Modifier.ABSTRACT)) {
+            diag.error("adapter " + adapterName + " must be a concrete class", origins);
+            return null;
+        }
+        if (!adapter.getTypeParameters().isEmpty()) {
+            diag.error("adapter " + adapterName + " cannot declare type parameters", origins);
+            return null;
+        }
+        if (Names.packageName(adapter).isEmpty()) {
+            diag.error("adapter " + adapterName + " cannot be in the unnamed package", origins);
+            return null;
+        }
         if (!env.isPublicType(adapter)) {
             diag.error("adapter " + adapterName + " must be a public type", origins);
             return null;
         }
-        DeclaredType iface = findProtoAdapterIface(adapter);
+        DeclaredType iface = ModelElements.findSupertype(env.types, adapter.asType(), env.protoAdapterType);
         if (iface == null) {
             diag.error("adapter " + adapterName + " must implement ProtoAdapter", origins);
             return null;
@@ -204,8 +217,7 @@ final class AdapterResolver {
             diag.error("@ProtoScalar must name a scalar ProtoType", origins);
             return null;
         }
-        if (!hasInstance(adapter)) {
-            diag.error("adapter " + adapterName + " must declare public static final INSTANCE", origins);
+        if (!validateInstanceField(adapter, adapterName, origins)) {
             return null;
         }
         List<? extends TypeMirror> args = iface.getTypeArguments();
@@ -363,32 +375,8 @@ final class AdapterResolver {
         return declared;
     }
 
-    private DeclaredType findProtoAdapterIface(TypeElement adapter) {
-        if (env.protoAdapterType == null) {
-            return null;
-        }
-        TypeMirror target = env.types.erasure(env.protoAdapterType.asType());
-        Deque<TypeMirror> queue = new ArrayDeque<>();
-        queue.add(adapter.asType());
-        Set<String> seen = new HashSet<>();
-        while (!queue.isEmpty()) {
-            TypeMirror current = queue.removeFirst();
-            if (!(current instanceof DeclaredType declared)) {
-                continue;
-            }
-            TypeElement element = env.asTypeElement(declared);
-            if (element == null || !seen.add(element.getQualifiedName().toString())) {
-                continue;
-            }
-            if (env.types.isSameType(env.types.erasure(declared), target)) {
-                return declared;
-            }
-            queue.addAll(env.types.directSupertypes(declared));
-        }
-        return null;
-    }
-
-    private boolean hasInstance(TypeElement adapter) {
+    private boolean validateInstanceField(TypeElement adapter, String adapterName, Element... origins) {
+        DeclaredType matchedFieldType = null;
         for (VariableElement field : ElementFilter.fieldsIn(adapter.getEnclosedElements())) {
             if (!field.getSimpleName().contentEquals("INSTANCE")) {
                 continue;
@@ -397,11 +385,30 @@ final class AdapterResolver {
             if (mods.contains(Modifier.PUBLIC)
                 && mods.contains(Modifier.STATIC)
                 && mods.contains(Modifier.FINAL)
-                && env.types.isAssignable(field.asType(), adapter.asType())) {
-                return true;
+                && field.asType() instanceof DeclaredType fieldDecl
+                && fieldDecl.getKind() == TypeKind.DECLARED
+                && env.types.isAssignable(fieldDecl, adapter.asType())) {
+                matchedFieldType = fieldDecl;
+                break;
             }
         }
-        return false;
+        if (matchedFieldType == null) {
+            diag.error("adapter " + adapterName + " must declare public static final INSTANCE", origins);
+            return false;
+        }
+        TypeElement fieldTypeEl = env.asTypeElement(matchedFieldType);
+        if (fieldTypeEl == null || !env.isPublicType(fieldTypeEl)) {
+            diag.error("adapter " + adapterName + " INSTANCE field type "
+                + (fieldTypeEl != null ? fieldTypeEl.getSimpleName() : matchedFieldType)
+                + " must be a public type", origins);
+            return false;
+        }
+        if (ModelElements.isRawDeclaredType(env.types, matchedFieldType)) {
+            diag.error("adapter " + adapterName
+                + " INSTANCE field type cannot be a raw generic type: " + fieldTypeEl.getSimpleName(), origins);
+            return false;
+        }
+        return true;
     }
 
     private boolean isRequiredWireType(TypeMirror w, ProtoType protoType) {

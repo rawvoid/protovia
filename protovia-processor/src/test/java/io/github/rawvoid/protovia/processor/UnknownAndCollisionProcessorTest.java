@@ -416,23 +416,38 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static final int[] _ONEOF_ENUMS_10 = { 10, 11, 12, 13 };");
+            .contains("_mergeUnknownVarint(UnknownFields.Builder _ub,\n"
+                + "            UnknownFields _existingUnknown, int tag, int value)");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static final int[] _ONEOF_ENUMS_10_EX_10 = { 11, 12, 13 };");
+            .contains("_removeUnknownField(UnknownFields.Builder _ub,\n"
+                + "            UnknownFields _existingUnknown, int fieldNumber)");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static final int[] _ONEOF_ENUMS_10_EX_11 = { 10, 12, 13 };");
+            .contains("_removeUnknownFields(UnknownFields.Builder _ub,\n"
+                + "            UnknownFields _existingUnknown, int[] fieldNumbers)");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static final int[] _ONEOF_ENUMS_10_EX_12 = { 10, 11, 13 };");
+            .contains("private static final int[] ONEOF_ENUMS_10 = { 10, 11, 12, 13 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
-            .contains("private static final int[] _ONEOF_ENUMS_10_EX_13 = { 10, 11, 12 };");
+            .contains("private static final int[] ONEOF_ENUMS_10_EX_10 = { 11, 12, 13 };");
+        assertThat(compilation)
+            .generatedSourceFile("demo.RichRecordProtoCodec")
+            .contentsAsUtf8String()
+            .contains("private static final int[] ONEOF_ENUMS_10_EX_11 = { 10, 12, 13 };");
+        assertThat(compilation)
+            .generatedSourceFile("demo.RichRecordProtoCodec")
+            .contentsAsUtf8String()
+            .contains("private static final int[] ONEOF_ENUMS_10_EX_12 = { 10, 11, 13 };");
+        assertThat(compilation)
+            .generatedSourceFile("demo.RichRecordProtoCodec")
+            .contentsAsUtf8String()
+            .contains("private static final int[] ONEOF_ENUMS_10_EX_13 = { 10, 11, 12 };");
         assertThat(compilation)
             .generatedSourceFile("demo.RichRecordProtoCodec")
             .contentsAsUtf8String()
@@ -584,7 +599,7 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub = _readMapEntry_1(reader, _col_1, _ub, _existingUnknown)");
+            .contains("_ub = _readMapEntry_1(reader, _col_1, _existingUnknown, _ub)");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()

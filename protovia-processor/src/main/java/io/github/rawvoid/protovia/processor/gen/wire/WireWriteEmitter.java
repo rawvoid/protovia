@@ -19,6 +19,8 @@ package io.github.rawvoid.protovia.processor.gen.wire;
 import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
+import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.MapEntryPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
@@ -27,23 +29,22 @@ import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 
 import javax.lang.model.element.Modifier;
-import java.util.ArrayList;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.optionalValueType;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.*;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.RANDOM_ACCESS;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_SUPPORT;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.WIRE_SPI;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.optionalValueType;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.mapEntryWrite;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.packedSizeOf;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireNames.unpackedListWrite;
 import static io.github.rawvoid.protovia.processor.model.Names.enumNumberOf;
-import static io.github.rawvoid.protovia.processor.model.Names.mapEntryWrite;
-import static io.github.rawvoid.protovia.processor.model.Names.packedSizeOf;
-import static io.github.rawvoid.protovia.processor.model.Names.unpackedListWrite;
 
 /**
  * Emits {@code writeTo} and related field-write logic from a {@link WireMessagePlan}.
@@ -55,16 +56,16 @@ final class WireWriteEmitter {
     private WireWriteEmitter() {
     }
 
-    static List<MethodSpec> writeToMethods(WireMessagePlan plan) {
+    static void emit(TypeSpec.Builder type, WireMessagePlan plan) {
         MessageModel model = plan.model();
         TypeName msgType = plan.msgType();
         if (!plan.split()) {
-            if (!plan.outlineUnknown()) {
-                return List.of(writeTo(plan));
+            type.addMethod(writeTo(plan));
+            if (plan.outlineUnknown()) {
+                type.addMethod(writeUnknownMethod(plan));
             }
-            return List.of(writeTo(plan), writeUnknownMethod(plan));
+            return;
         }
-        List<MethodSpec> methods = new ArrayList<>();
         List<List<WireFieldPlan>> chunks = plan.fieldChunks();
         CodeBlock.Builder body = CodeBlock.builder();
         for (int i = 0; i < chunks.size(); i++) {
@@ -73,7 +74,7 @@ final class WireWriteEmitter {
         if (model.unknown != null) {
             body.addStatement("_writeUnknown(writer, value)");
         }
-        methods.add(MethodSpec.methodBuilder("writeTo")
+        type.addMethod(MethodSpec.methodBuilder("writeTo")
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.VOID)
@@ -82,12 +83,11 @@ final class WireWriteEmitter {
             .addCode(body.build())
             .build());
         for (int i = 0; i < chunks.size(); i++) {
-            methods.add(writeToChunk(i, chunks.get(i), msgType));
+            type.addMethod(writeToChunk(i, chunks.get(i), msgType));
         }
         if (model.unknown != null) {
-            methods.add(writeUnknownMethod(plan));
+            type.addMethod(writeUnknownMethod(plan));
         }
-        return methods;
     }
 
     private static MethodSpec writeTo(WireMessagePlan plan) {
@@ -159,7 +159,7 @@ final class WireWriteEmitter {
                 b.beginControlFlow("if ($L)",
                     presentCondition(field, field.localName, field.optional, field.javaOptional));
                 if (field.adapterType != null) {
-                    assignToWireForWrite(b, field, valueExpr, wireLocal(field));
+                    assignToWireForWrite(b, field, valueExpr, wireLocal(field), fp.cachesObject());
                     writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                     b.addStatement("$L", writeNoTag("writer", field, wireLocal(field)));
                 } else {
@@ -171,7 +171,7 @@ final class WireWriteEmitter {
             case ENUM -> writeEnum(b, fp);
             case MESSAGE -> writeMessage(b, fp);
             case REPEATED -> writeRepeated(b, fp);
-            case MAP -> writeMap(b, field);
+            case MAP -> writeMap(b, fp);
             case ONEOF -> writeOneof(b, fp);
         }
     }
@@ -184,12 +184,12 @@ final class WireWriteEmitter {
             b.beginControlFlow("if ($L != null && $L.isPresent())", field.localName, field.localName);
             b.addStatement("$T $L = $L.get()", optionalValueType(field), msgVar, field.localName);
             writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field, msgVar, sz);
+            writeMessagePayload(b, field, msgVar, sz, fp.cachesIntSize());
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", field.localName);
             writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field, field.localName, sz);
+            writeMessagePayload(b, field, field.localName, sz, fp.cachesIntSize());
             b.endControlFlow();
         }
     }
@@ -296,12 +296,12 @@ final class WireWriteEmitter {
             b.addStatement("writer.writeRawByte(0)");
         } else if (c.selfMessage) {
             writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            writeMessagePayload(b, c.payload, "_c", "_sz_" + c.number);
+            writeMessagePayload(b, c.payload, "_c", "_sz_" + c.number, cp.cachesIntSize());
         } else if (c.payload.kind == FieldKind.MESSAGE) {
             b.addStatement("$T _p = $L", javaType(c.payload), value);
             b.beginControlFlow("if (_p != null)");
             writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            writeMessagePayload(b, c.payload, "_p", "_sz_" + c.number);
+            writeMessagePayload(b, c.payload, "_p", "_sz_" + c.number, cp.cachesIntSize());
             b.endControlFlow();
         } else if (c.payload.kind == FieldKind.ENUM) {
             b.beginControlFlow("if ($L)", enumPresent(c.payload, value));
@@ -312,7 +312,7 @@ final class WireWriteEmitter {
             String scalarValue = oneofScalarPayload(b, c, value);
             if (c.payload.adapterType != null) {
                 String w = oneofWireLocal(c);
-                assignToWireForWrite(b, c.payload, scalarValue, w);
+                assignToWireForWrite(b, c.payload, scalarValue, w, cp.cachesObject());
                 writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
                 b.addStatement("$L", writeNoTag("writer", c.payload, w));
             } else {
@@ -322,10 +322,12 @@ final class WireWriteEmitter {
         }
     }
 
-    private static void writeMap(CodeBlock.Builder b, FieldModel field) {
+    private static void writeMap(CodeBlock.Builder b, WireFieldPlan fp) {
+        FieldModel field = fp.field();
+        MapEntryPlan mp = fp.mapEntryPlan();
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", field.localName, field.localName);
-        beginMapLoop(b, field, false);
-        b.addStatement("$L(writer, $L, $L)", mapEntryWrite(field), mapEntryKeyExpr(field), mapEntryValueExpr(field));
+        beginMapLoop(b, fp, false);
+        b.addStatement("$L(writer, $L, $L)", mapEntryWrite(field), mapEntryKeyExpr(mp), mapEntryValueExpr(mp));
         b.endControlFlow();
         b.endControlFlow();
     }

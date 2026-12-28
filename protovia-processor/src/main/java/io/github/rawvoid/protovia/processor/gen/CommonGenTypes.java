@@ -44,18 +44,11 @@ public final class CommonGenTypes {
     public static final ClassName PROTO_MAPS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoMaps");
     public static final ClassName PROTO_MAPS_KEYED_ENTRY = PROTO_MAPS.nestedClass("KeyedEntry");
     public static final ClassName OPTIONAL = ClassName.get("java.util", "Optional");
-    public static final ClassName MAP = ClassName.get("java.util", "Map");
-    public static final ClassName MAP_ENTRY = MAP.nestedClass("Entry");
-    public static final ClassName LIST = ClassName.get("java.util", "List");
+    public static final ClassName MAP_ENTRY = ClassName.get("java.util", "Map", "Entry");
     public static final ClassName SET = ClassName.get("java.util", "Set");
     public static final ClassName ARRAY_LIST = ClassName.get("java.util", "ArrayList");
-    public static final ClassName LINKED_LIST = ClassName.get("java.util", "LinkedList");
-    public static final ClassName HASH_MAP = ClassName.get("java.util", "HashMap");
-    public static final ClassName LINKED_HASH_MAP = ClassName.get("java.util", "LinkedHashMap");
     public static final ClassName HASH_SET = ClassName.get("java.util", "HashSet");
-    public static final ClassName LINKED_HASH_SET = ClassName.get("java.util", "LinkedHashSet");
     public static final ClassName BYTE_BUFFER = ClassName.get("java.nio", "ByteBuffer");
-    public static final TypeName INT_ARRAY = ArrayTypeName.of(TypeName.INT);
 
     private static final String COLLECT_PACKAGE = "io.github.rawvoid.protovia.collect";
 
@@ -106,26 +99,6 @@ public final class CommonGenTypes {
     }
 
     /**
-     * @param name candidate type name
-     * @return raw {@link ClassName} if parameterized, otherwise {@code name}
-     */
-    public static TypeName rawTypeName(TypeName name) {
-        return name instanceof ParameterizedTypeName p ? p.rawType() : name;
-    }
-
-    /**
-     * @param field {@code Optional<T>} field model
-     * @return unwrapped {@code T} type name
-     */
-    public static TypeName optionalValueType(FieldModel field) {
-        TypeName name = javaType(field);
-        if (name instanceof ParameterizedTypeName parameterized && !parameterized.typeArguments().isEmpty()) {
-            return parameterized.typeArguments().getFirst();
-        }
-        return name;
-    }
-
-    /**
      * @param field field model
      * @return boxed JavaPoet {@link TypeName} (preserving enum types)
      */
@@ -170,27 +143,11 @@ public final class CommonGenTypes {
     }
 
     /**
-     * @param field collection or map field model
-     * @return concrete implementation {@link ClassName}
-     */
-    public static ClassName implType(FieldModel field) {
-        return ClassName.get(field.implType);
-    }
-
-    /**
      * @param spec primitive list specialization
      * @return {@code io.github.rawvoid.protovia.collect.*ArrayList} class name
      */
     public static ClassName primitiveListType(PrimitiveListSpec spec) {
         return ClassName.get(COLLECT_PACKAGE, spec.simpleName());
-    }
-
-    /**
-     * @param field collection or map field model
-     * @return {@code ImplType::new} constructor reference
-     */
-    public static CodeBlock implConstructorRef(FieldModel field) {
-        return CodeBlock.of("$T::new", implType(field));
     }
 
     /**
@@ -207,7 +164,7 @@ public final class CommonGenTypes {
      * @return instantiation expression for {@code field.implType}
      */
     public static CodeBlock newImpl(FieldModel field, String copyFrom) {
-        ClassName impl = implType(field);
+        ClassName impl = ClassName.get(field.implType);
         boolean diamond = !field.implType.getTypeParameters().isEmpty();
         if (copyFrom == null) {
             return diamond ? CodeBlock.of("new $T<>()", impl) : CodeBlock.of("new $T()", impl);
