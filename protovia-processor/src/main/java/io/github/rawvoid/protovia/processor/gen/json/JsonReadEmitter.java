@@ -24,6 +24,8 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.ReadMode;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
@@ -37,27 +39,26 @@ import javax.lang.model.element.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.ARRAY_LIST;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.OPTIONAL;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.adapterInstance;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuilderType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.boxedType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultValue;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wrapOptional;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OBJECTS;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OPTIONAL;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_EXCEPTION;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.UNKNOWN_FIELDS;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.adapterInstance;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.arrayBuilderType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.boxedType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.defaultValue;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumConstant;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.newImpl;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.oneofCaseType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.primitiveListType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.toArray;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.wrapOptional;
 
 /**
  * Emits {@code _matchField}, {@code readFrom}, and wide-DTO split helpers for generated JSON codecs.
@@ -66,16 +67,9 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.wrapOpt
  */
 final class JsonReadEmitter {
 
-    private static final String STATE_CLASS_NAME = "_JsonReadState";
+    private static final String STATE_CLASS_NAME = "_ReadState";
     private static final int SPEC_MAX_SLOTS = 64;
     private static final int SPEC_MAX_UNITS = 64;
-
-    private enum ReadMode {
-        POJO,
-        POJO_SPLIT,
-        LOCALS,
-        LOCALS_SPLIT
-    }
 
     private JsonReadEmitter() {
     }
@@ -120,7 +114,7 @@ final class JsonReadEmitter {
             type.addMethod(m.build());
             return;
         }
-        List<List<JsonSlots.HashBucket>> chunks = JsonSlots.chunkList(buckets);
+        List<List<JsonSlots.HashBucket>> chunks = EmitSupport.chunkList(buckets);
         CodeBlock.Builder b = CodeBlock.builder();
         b.addStatement("int _h = reader.fieldNameHash()");
         for (int i = 0; i < chunks.size() - 1; i++) {
@@ -183,7 +177,6 @@ final class JsonReadEmitter {
         boolean speculate = canSpeculate(plan);
         CodeBlock.Builder b = CodeBlock.builder();
         if (speculate) {
-            b.addStatement("$T.requireNonNull(reader, \"reader\")", OBJECTS);
             b.addStatement("$T msg = new $T()", msgType, msgType);
             b.addStatement("int _m");
             b.addStatement("long _seen = 0L");
@@ -198,7 +191,7 @@ final class JsonReadEmitter {
         }
         for (FieldModel field : collectionFields(model)) {
             b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
-            JsonSlots.assign(b, field, "msg", newImpl(field));
+            EmitSupport.assign(b, field, "msg", newImpl(field));
             b.endControlFlow();
         }
         emitPojoUnknownEmpty(b, model);
@@ -234,7 +227,7 @@ final class JsonReadEmitter {
         JsonSlots slots = plan.slots();
         int slotCount = slots.slots().size();
         int oneofCount = slots.oneofCount();
-        List<List<JsonSlots.Slot>> chunks = JsonSlots.chunkSlots(slots.slots());
+        List<List<JsonSlots.Slot>> chunks = EmitSupport.chunkList(slots.slots());
         List<List<FieldModel>> collectionChunks = chunkCollections(model);
 
         CodeBlock.Builder b = CodeBlock.builder();
@@ -283,7 +276,7 @@ final class JsonReadEmitter {
         CodeBlock.Builder b = CodeBlock.builder();
         for (FieldModel field : fields) {
             b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
-            JsonSlots.assign(b, field, "msg", newImpl(field));
+            EmitSupport.assign(b, field, "msg", newImpl(field));
             b.endControlFlow();
         }
         return MethodSpec.methodBuilder("_fillAbsent_" + index)
@@ -316,7 +309,6 @@ final class JsonReadEmitter {
         boolean speculate = canSpeculate(plan);
         CodeBlock.Builder b = CodeBlock.builder();
         if (speculate) {
-            b.addStatement("$T.requireNonNull(reader, \"reader\")", OBJECTS);
             b.addStatement("int _m");
             b.addStatement("long _seen = 0L");
             if (oneofCount > 0) {
@@ -354,7 +346,7 @@ final class JsonReadEmitter {
         type.addType(buildReadStateType(model, oneofCount));
 
         List<List<String>> optionalInitChunks = chunkOptionalLocals(model);
-        List<List<JsonSlots.Slot>> chunks = JsonSlots.chunkSlots(slots.slots());
+        List<List<JsonSlots.Slot>> chunks = EmitSupport.chunkList(slots.slots());
         List<List<FieldModel>> collectionChunks = chunkCollections(model);
 
         CodeBlock.Builder b = CodeBlock.builder();
@@ -417,7 +409,7 @@ final class JsonReadEmitter {
                     continue;
                 }
                 String local = Names.safeLocal(component.name());
-                if (JsonSlots.isCollection(field)) {
+                if (EmitSupport.isCollection(field)) {
                     b.addStatement("$T $L = null", javaType(component.type()), local);
                 } else {
                     b.addStatement("$T $L = $L",
@@ -427,7 +419,7 @@ final class JsonReadEmitter {
             return;
         }
         for (FieldModel field : model.fields) {
-            if (JsonSlots.isCollection(field)) {
+            if (EmitSupport.isCollection(field)) {
                 b.addStatement("$T $L = null", javaType(field), field.localName);
             } else {
                 b.addStatement("$T $L = $L", javaType(field), field.localName, defaultValue(field.javaType));
@@ -496,7 +488,6 @@ final class JsonReadEmitter {
         int slotCount,
         int oneofCount,
         boolean declareOneofs) {
-        b.addStatement("$T.requireNonNull(reader, \"reader\")", OBJECTS);
         b.addStatement("boolean _ignoreUnknown = reader.options().ignoringUnknownFields()");
         if (slotCount > 0 && slotCount <= 64) {
             b.addStatement("long _seen = 0L");
@@ -943,10 +934,10 @@ final class JsonReadEmitter {
     }
 
     private static void store(CodeBlock.Builder b, FieldModel field, ReadMode mode, CodeBlock expr) {
-        switch (mode) {
-            case POJO, POJO_SPLIT -> JsonSlots.assign(b, field, "msg", expr);
-            case LOCALS -> b.addStatement("$L = $L", field.localName, expr);
-            case LOCALS_SPLIT -> b.addStatement("_s.$L = $L", field.localName, expr);
+        if (mode.usesLocals()) {
+            b.addStatement("$L = $L", mode.localRef(field), expr);
+        } else {
+            EmitSupport.assign(b, field, "msg", expr);
         }
     }
 
@@ -979,7 +970,7 @@ final class JsonReadEmitter {
     private static List<FieldModel> collectionFields(MessageModel model) {
         List<FieldModel> result = new ArrayList<>();
         for (FieldModel field : model.fields) {
-            if (JsonSlots.isCollection(field)) {
+            if (EmitSupport.isCollection(field)) {
                 result.add(field);
             }
         }
@@ -988,7 +979,7 @@ final class JsonReadEmitter {
 
     private static List<List<FieldModel>> chunkCollections(MessageModel model) {
         List<FieldModel> collections = collectionFields(model);
-        return collections.isEmpty() ? List.of() : JsonSlots.chunkList(collections);
+        return collections.isEmpty() ? List.of() : EmitSupport.chunkList(collections);
     }
 
     private static List<List<String>> chunkOptionalLocals(MessageModel model) {
@@ -1007,7 +998,7 @@ final class JsonReadEmitter {
                 }
             }
         }
-        return optionalLocals.isEmpty() ? List.of() : JsonSlots.chunkList(optionalLocals);
+        return optionalLocals.isEmpty() ? List.of() : EmitSupport.chunkList(optionalLocals);
     }
 
     private static int bitsetWords(int bitCount) {

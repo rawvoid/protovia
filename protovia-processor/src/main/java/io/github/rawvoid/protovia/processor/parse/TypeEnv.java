@@ -96,8 +96,7 @@ final class TypeEnv {
     }
 
     TypeElement asTypeElement(TypeMirror type) {
-        Element e = types.asElement(type);
-        return e instanceof TypeElement te ? te : null;
+        return ModelElements.asTypeElement(types, type);
     }
 
     boolean isByteArray(TypeMirror type) {
@@ -360,25 +359,11 @@ final class TypeEnv {
     }
 
     String simpleTypeName(TypeMirror type) {
-        if (type.getKind() == TypeKind.ARRAY) {
-            return simpleTypeName(((ArrayType) type).getComponentType()) + "[]";
-        }
-        TypeElement element = asTypeElement(type);
-        return element != null ? element.getSimpleName().toString() : type.toString();
+        return ModelElements.simpleTypeName(types, type);
     }
 
     boolean isPublicType(TypeElement type) {
-        if (!type.getModifiers().contains(Modifier.PUBLIC)) {
-            return false;
-        }
-        Element enclosing = type.getEnclosingElement();
-        if (enclosing.getKind() == ElementKind.PACKAGE) {
-            return true;
-        }
-        if (enclosing instanceof TypeElement parent) {
-            return type.getModifiers().contains(Modifier.STATIC) && isPublicType(parent);
-        }
-        return false;
+        return ModelElements.isPublicType(type);
     }
 
     /**

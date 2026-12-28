@@ -24,40 +24,40 @@ import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Modifier;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.HASH_SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.HASH_SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.MAP_ENTRY;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_MAPS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_MAPS_KEYED_ENTRY;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.SET;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.adapterInstance;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.boxedType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConstant;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.MAP_ENTRY;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_EXCEPTION;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_MAPS;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_MAPS_KEYED_ENTRY;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.SET;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.STANDARD_CHARSETS;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.adapterInstance;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.boxedType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumConstant;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.enumType;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.wireBoxedType;
 
 /**
- * Emits private helper methods (ASCII/UTF-8 constant encoding, enum conversion, map read/write,
- * and UTF-8 string key comparison) for a generated {@code XxxJsonCodec}.
+ * Emits private helper methods (enum conversion and map read/write) for a generated
+ * {@code XxxJsonCodec}.
  *
  * @author Rawvoid
  */
@@ -69,72 +69,21 @@ final class JsonHelperEmitter {
     /**
      * Emits all required private helper methods onto {@code type}.
      *
-     * @param type      target codec class builder
-     * @param codecType generated codec class name
-     * @param plan      precomputed JSON plan containing slots and resolved adapter bindings
+     * @param type target codec class builder
+     * @param plan precomputed JSON plan containing slots and resolved adapter bindings
      */
-    static void emit(TypeSpec.Builder type, ClassName codecType, JsonMessagePlan plan) {
+    static void emit(TypeSpec.Builder type, JsonMessagePlan plan) {
         JsonSlots slots = plan.slots();
-        if (slots.hasAnyAsciiConstants()) {
-            type.addMethod(buildAsciiHelper());
-        }
-        if (slots.hasAnyUtf8Constants()) {
-            type.addMethod(buildUtf8Helper());
-        }
         for (EnumModel enumModel : slots.uniqueEnums()) {
-            type.addMethod(buildEnumNumberOf(enumModel));
+            type.addMethod(EmitSupport.buildEnumNumberOf(enumModel));
             type.addMethod(buildEnumJsonNameOf(enumModel));
             type.addMethod(buildEnumJsonWrite(enumModel));
             type.addMethod(buildEnumJsonRead(enumModel));
         }
         for (FieldModel field : slots.mapFields()) {
-            type.addMethod(buildMapWrite(field, plan, codecType));
+            type.addMethod(buildMapWrite(field, plan));
             type.addMethod(buildMapRead(field, plan));
         }
-        if (slots.hasStringKeyMap()) {
-            type.addMethod(buildCompareUtf8());
-        }
-    }
-
-    private static MethodSpec buildAsciiHelper() {
-        return MethodSpec.methodBuilder("_ascii")
-            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(ArrayTypeName.of(TypeName.BYTE))
-            .addParameter(String.class, "s")
-            .addStatement("return s.getBytes($T.US_ASCII)", STANDARD_CHARSETS)
-            .build();
-    }
-
-    private static MethodSpec buildUtf8Helper() {
-        return MethodSpec.methodBuilder("_utf8")
-            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(ArrayTypeName.of(TypeName.BYTE))
-            .addParameter(String.class, "s")
-            .addStatement("return s.getBytes($T.UTF_8)", STANDARD_CHARSETS)
-            .build();
-    }
-
-    private static MethodSpec buildEnumNumberOf(EnumModel enumModel) {
-        CodeBlock.Builder body = CodeBlock.builder();
-        body.add("return switch (value) {\n");
-        body.indent();
-        for (EnumModel.Constant c : enumModel.constants) {
-            body.addStatement("case $L -> $L", c.name(), c.number());
-        }
-        if (enumModel.unrecognized != null) {
-            body.addStatement("case $L -> throw $T.encodeError($S)",
-                enumModel.unrecognized,
-                PROTO_EXCEPTION,
-                enumModel.typeName + "." + enumModel.unrecognized + " has no wire number");
-        }
-        body.unindent();
-        body.add("};\n");
-        return MethodSpec.methodBuilder(Names.enumNumberOf(enumModel))
-            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(TypeName.INT)
-            .addParameter(enumType(enumModel), "value")
-            .addCode(body.build())
-            .build();
     }
 
     private static MethodSpec buildEnumJsonNameOf(EnumModel enumModel) {
@@ -247,14 +196,14 @@ final class JsonHelperEmitter {
             .build();
     }
 
-    private static MethodSpec buildMapWrite(FieldModel field, JsonMessagePlan plan, ClassName codecType) {
+    private static MethodSpec buildMapWrite(FieldModel field, JsonMessagePlan plan) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("writer.beginObject()");
         if (field.deterministic) {
-            emitSortedMapWrite(body, field, plan, codecType);
+            emitSortedMapWrite(body, field, plan);
         } else {
             body.beginControlFlow("if (writer.options().sortingMapKeys())");
-            emitSortedMapWrite(body, field, plan, codecType);
+            emitSortedMapWrite(body, field, plan);
             body.nextControlFlow("else");
             emitUnsortedMapWrite(body, field, plan);
             body.endControlFlow();
@@ -269,8 +218,7 @@ final class JsonHelperEmitter {
             .build();
     }
 
-    private static void emitSortedMapWrite(
-        CodeBlock.Builder body, FieldModel field, JsonMessagePlan plan, ClassName codecType) {
+    private static void emitSortedMapWrite(CodeBlock.Builder body, FieldModel field, JsonMessagePlan plan) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
         JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
@@ -281,17 +229,17 @@ final class JsonHelperEmitter {
             TypeName entryType = ParameterizedTypeName.get(
                 PROTO_MAPS_KEYED_ENTRY, ClassName.get(String.class), boxedVal);
             body.addStatement(
-                "$T _entries = $T.sortedAdaptedEntries(map, _k -> $T.INSTANCE.toJsonString(_k), $T::_compareUtf8)",
+                "$T _entries = $T.sortedAdaptedEntries(map, _k -> $T.INSTANCE.toJsonString(_k), $T.UTF8_COMPARATOR)",
                 ArrayTypeName.of(entryType),
                 PROTO_MAPS,
                 ClassName.get(keyAdapter.adapterType()),
-                codecType);
+                JSON_SPI);
             body.beginControlFlow("for ($T _e : _entries)", entryType);
             body.addStatement("writer.writeFieldName(_e.wireKey())");
             emitWriteMapValue(body, field, "_e.value()", valAdapter);
             body.endControlFlow();
         } else {
-            CodeBlock comparator = mapKeyComparator(codecType, mapKey.protoType);
+            CodeBlock comparator = mapKeyComparator(mapKey.protoType);
             if (mapKey.adapterType != null) {
                 TypeName entryType = ParameterizedTypeName.get(
                     PROTO_MAPS_KEYED_ENTRY, wireBoxedType(mapKey), boxedVal);
@@ -357,9 +305,9 @@ final class JsonHelperEmitter {
         body.endControlFlow();
     }
 
-    private static CodeBlock mapKeyComparator(ClassName codecType, ProtoType keyType) {
+    private static CodeBlock mapKeyComparator(ProtoType keyType) {
         return switch (keyType) {
-            case STRING -> CodeBlock.of("$T::_compareUtf8", codecType);
+            case STRING -> CodeBlock.of("$T.UTF8_COMPARATOR", JSON_SPI);
             case BOOL -> CodeBlock.of("$T::compare", Boolean.class);
             case UINT32, FIXED32 -> CodeBlock.of("$T::compareUnsigned", Integer.class);
             case UINT64, FIXED64 -> CodeBlock.of("$T::compareUnsigned", Long.class);
@@ -415,7 +363,7 @@ final class JsonHelperEmitter {
         boolean unadaptedEnum = valAdapter == null && mapValue.kind == FieldKind.ENUM;
         TypeName boxedKey = boxedType(mapKey);
         CodeBlock.Builder body = CodeBlock.builder();
-        body.addStatement("$T _map = $L", javaType(field), JsonGenTypes.newImpl(field));
+        body.addStatement("$T _map = $L", javaType(field), newImpl(field));
         if (unadaptedEnum) {
             body.addStatement("$T<$T> _skipped = null", SET, boxedKey);
         }
@@ -538,32 +486,5 @@ final class JsonHelperEmitter {
             case BYTES -> CodeBlock.of(!adapted && part.byteBuffer ? "reader.readByteBuffer()" : "reader.readBytes()");
             default -> throw new IllegalStateException("unsupported JSON scalar protoType: " + part.protoType);
         };
-    }
-
-    private static MethodSpec buildCompareUtf8() {
-        CodeBlock.Builder body = CodeBlock.builder();
-        body.addStatement("int lenA = a.length()");
-        body.addStatement("int lenB = b.length()");
-        body.addStatement("int limit = $T.min(lenA, lenB)", Math.class);
-        body.beginControlFlow("for (int i = 0; i < limit; i++)");
-        body.addStatement("char c1 = a.charAt(i)");
-        body.addStatement("char c2 = b.charAt(i)");
-        body.beginControlFlow("if (c1 != c2)");
-        body.beginControlFlow("if (c1 >= 0xD800 || c2 >= 0xD800)");
-        body.addStatement("int k1 = c1 >= 0xE000 ? c1 - 0x0800 : (c1 >= 0xD800 ? c1 + 0x2000 : c1)");
-        body.addStatement("int k2 = c2 >= 0xE000 ? c2 - 0x0800 : (c2 >= 0xD800 ? c2 + 0x2000 : c2)");
-        body.addStatement("return k1 - k2");
-        body.endControlFlow();
-        body.addStatement("return c1 - c2");
-        body.endControlFlow();
-        body.endControlFlow();
-        body.addStatement("return lenA - lenB");
-        return MethodSpec.methodBuilder("_compareUtf8")
-            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
-            .returns(TypeName.INT)
-            .addParameter(String.class, "a")
-            .addParameter(String.class, "b")
-            .addCode(body.build())
-            .build();
     }
 }

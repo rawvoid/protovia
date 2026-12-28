@@ -156,7 +156,7 @@ final class FieldResolver {
             .byteArray(resolved.byteArray)
             .byteBuffer(resolved.byteBuffer)
             .javaType(req.declaredJavaType)
-            .codec(resolved.codec)
+            .protoCodec(resolved.protoCodec)
             .jsonCodec(resolved.jsonCodec)
             .wellKnownType(resolved.wellKnownType)
             .enumModel(resolved.enumModel)

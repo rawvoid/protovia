@@ -45,11 +45,11 @@ import io.github.rawvoid.protovia.itest.model.Picker;
 import io.github.rawvoid.protovia.itest.model.SortedByField;
 import io.github.rawvoid.protovia.itest.model.Status;
 import io.github.rawvoid.protovia.itest.model.User;
-import io.github.rawvoid.protovia.itest.model.Wave2AdaptedModel;
-import io.github.rawvoid.protovia.itest.model.Wave3InterleavedOneofPojo;
-import io.github.rawvoid.protovia.itest.model.Wave3InterleavedOneofPojoProtoCodec;
-import io.github.rawvoid.protovia.itest.model.Wave3SpeculativePojo;
-import io.github.rawvoid.protovia.itest.model.Wave3SpeculativePojoProtoCodec;
+import io.github.rawvoid.protovia.itest.model.CachedAdaptedModel;
+import io.github.rawvoid.protovia.itest.model.InterleavedOneofPojo;
+import io.github.rawvoid.protovia.itest.model.InterleavedOneofPojoProtoCodec;
+import io.github.rawvoid.protovia.itest.model.SpeculativePojo;
+import io.github.rawvoid.protovia.itest.model.SpeculativePojoProtoCodec;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojo;
 import io.github.rawvoid.protovia.itest.model.WideSplitRecord;
 import io.github.rawvoid.protovia.itest.model.WideSplitPojoProtoCodec;
@@ -85,7 +85,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration tests for Commit 10 codegen optimizations.
+ * Integration tests for generated wire codec optimizations (packed bulk SPI, {@code SizeCache}
+ * reuse, wide-DTO splitting, speculative ordered tag matching, and lazy unknown fields).
  *
  * @author Rawvoid
  */
@@ -515,9 +516,9 @@ class CodecOptimizationTest {
 
     @Test
     void referenceWireAdaptedToWireRunsExactlyOnceAndWorksWithNoopSizeCache() throws Exception {
-        assertTrue(codecNeedsSizeCache(Wave2AdaptedModel.class));
+        assertTrue(codecNeedsSizeCache(CachedAdaptedModel.class));
 
-        Wave2AdaptedModel msg = new Wave2AdaptedModel();
+        CachedAdaptedModel msg = new CachedAdaptedModel();
         msg.s = new CountingStringVal("singular-str");
         msg.b = new CountingBytesVal(new byte[]{1, 2, 3, 4});
         msg.sList = List.of(new CountingStringVal("l1"), new CountingStringVal("l2"), new CountingStringVal(""));
@@ -536,7 +537,7 @@ class CodecOptimizationTest {
         assertEquals(9, CountingStringValAdapter.toWireCalls(), "STRING toWire must run exactly once per value");
         assertEquals(5, CountingBytesValAdapter.toWireCalls(), "BYTES toWire must run exactly once per value");
 
-        Wave2AdaptedModel back = Protovia.fromBytes(encoded, Wave2AdaptedModel.class);
+        CachedAdaptedModel back = Protovia.fromBytes(encoded, CachedAdaptedModel.class);
         assertEquals(msg.s, back.s);
         assertEquals(msg.b, back.b);
         assertEquals(msg.sList, back.sList);
@@ -546,7 +547,7 @@ class CodecOptimizationTest {
         assertEquals(msg.entries, back.entries);
 
         // Exercise BYTES oneof case + default empty singular values.
-        Wave2AdaptedModel bytesChoice = new Wave2AdaptedModel();
+        CachedAdaptedModel bytesChoice = new CachedAdaptedModel();
         bytesChoice.s = new CountingStringVal("");
         bytesChoice.b = new CountingBytesVal(new byte[0]);
         bytesChoice.choice = new CountingBytesVal(new byte[]{7, 8, 9});
@@ -555,17 +556,17 @@ class CodecOptimizationTest {
         byte[] bytesChoiceWire = Protovia.toBytes(bytesChoice);
         assertEquals(1, CountingStringValAdapter.toWireCalls());
         assertEquals(2, CountingBytesValAdapter.toWireCalls());
-        assertEquals(bytesChoice.choice, Protovia.fromBytes(bytesChoiceWire, Wave2AdaptedModel.class).choice);
+        assertEquals(bytesChoice.choice, Protovia.fromBytes(bytesChoiceWire, CachedAdaptedModel.class).choice);
 
         // Direct writeTo with SizeCache.NOOP must produce byte-identical wire output.
-        ProtoCodec<Wave2AdaptedModel> codec = Protovia.codec(Wave2AdaptedModel.class);
+        ProtoCodec<CachedAdaptedModel> codec = Protovia.codec(CachedAdaptedModel.class);
         ProtoWriter noopWriter = ProtoWriter.of(codec.computeSize(msg));
         CountingStringValAdapter.reset();
         CountingBytesValAdapter.reset();
         codec.writeTo(noopWriter, msg);
         byte[] directBytes = noopWriter.finish();
         assertArrayEquals(encoded, directBytes);
-        // With SizeCache.NOOP, writeEntry_8 recomputes sizeOfEntry_8 for each of the 2 map entries.
+        // With SizeCache.NOOP, _writeMapEntry_8 recomputes _sizeMapEntry_8 for each of the 2 map entries.
         assertEquals(11, CountingStringValAdapter.toWireCalls());
         assertEquals(7, CountingBytesValAdapter.toWireCalls());
     }
@@ -766,8 +767,8 @@ class CodecOptimizationTest {
     }
 
     @Test
-    void wave3InterleavedOneofSpeculativeAndFallbackOrderings() {
-        assertTrue(hasDeclaredMethod(Wave3InterleavedOneofPojoProtoCodec.class, "_mergeFallback"));
+    void interleavedOneofSpeculativeAndFallbackOrderings() {
+        assertTrue(hasDeclaredMethod(InterleavedOneofPojoProtoCodec.class, "_mergeFallback"));
 
         // Canonical [1, 2, 5, 16]
         ProtoWriter w1 = ProtoWriter.of(65536);
@@ -775,9 +776,9 @@ class CodecOptimizationTest {
         w1.writeString(2, "oneof-text");
         w1.writeInt32(5, 55);
         w1.writeString(16, "wide-16");
-        Wave3InterleavedOneofPojo p1 = Protovia.fromBytes(w1.toByteArray(), Wave3InterleavedOneofPojo.class);
+        InterleavedOneofPojo p1 = Protovia.fromBytes(w1.toByteArray(), InterleavedOneofPojo.class);
         assertEquals("alpha", p1.f1);
-        assertEquals(new Wave3InterleavedOneofPojo.Text("oneof-text"), p1.choice);
+        assertEquals(new InterleavedOneofPojo.Text("oneof-text"), p1.choice);
         assertEquals(55, p1.f5);
         assertEquals("wide-16", p1.f16);
         assertTrue(p1.unknown.isEmpty());
@@ -788,9 +789,9 @@ class CodecOptimizationTest {
         w2.writeInt32(5, 66);
         w2.writeInt32(10, 1010);
         w2.writeString(16, "wide-b");
-        Wave3InterleavedOneofPojo p2 = Protovia.fromBytes(w2.toByteArray(), Wave3InterleavedOneofPojo.class);
+        InterleavedOneofPojo p2 = Protovia.fromBytes(w2.toByteArray(), InterleavedOneofPojo.class);
         assertEquals("beta", p2.f1);
-        assertEquals(new Wave3InterleavedOneofPojo.Num(1010), p2.choice);
+        assertEquals(new InterleavedOneofPojo.Num(1010), p2.choice);
         assertEquals(66, p2.f5);
         assertEquals("wide-b", p2.f16);
 
@@ -798,23 +799,23 @@ class CodecOptimizationTest {
         ProtoWriter dup = ProtoWriter.of(65536);
         dup.writeString(2, "first");
         dup.writeInt32(10, 2020);
-        assertEquals(new Wave3InterleavedOneofPojo.Num(2020),
-            Protovia.fromBytes(dup.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+        assertEquals(new InterleavedOneofPojo.Num(2020),
+            Protovia.fromBytes(dup.toByteArray(), InterleavedOneofPojo.class).choice);
 
         // Reversed oneof [10, 2] -> 2 wins
         ProtoWriter rev = ProtoWriter.of(65536);
         rev.writeInt32(10, 3030);
         rev.writeString(2, "second");
-        assertEquals(new Wave3InterleavedOneofPojo.Text("second"),
-            Protovia.fromBytes(rev.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+        assertEquals(new InterleavedOneofPojo.Text("second"),
+            Protovia.fromBytes(rev.toByteArray(), InterleavedOneofPojo.class).choice);
 
         // Triple oneof [2, 10, 2] -> final 2 wins
         ProtoWriter tri = ProtoWriter.of(65536);
         tri.writeString(2, "one");
         tri.writeInt32(10, 4040);
         tri.writeString(2, "three");
-        assertEquals(new Wave3InterleavedOneofPojo.Text("three"),
-            Protovia.fromBytes(tri.toByteArray(), Wave3InterleavedOneofPojo.class).choice);
+        assertEquals(new InterleavedOneofPojo.Text("three"),
+            Protovia.fromBytes(tri.toByteArray(), InterleavedOneofPojo.class).choice);
 
         // Unknown fields interleaved [99, 1, 100, 10, 16] preserved in wire order
         ProtoWriter unk = ProtoWriter.of(65536);
@@ -823,9 +824,9 @@ class CodecOptimizationTest {
         unk.writeString(100, "mid");
         unk.writeInt32(10, 5050);
         unk.writeString(16, "tail");
-        Wave3InterleavedOneofPojo pu = Protovia.fromBytes(unk.toByteArray(), Wave3InterleavedOneofPojo.class);
+        InterleavedOneofPojo pu = Protovia.fromBytes(unk.toByteArray(), InterleavedOneofPojo.class);
         assertEquals("gamma", pu.f1);
-        assertEquals(new Wave3InterleavedOneofPojo.Num(5050), pu.choice);
+        assertEquals(new InterleavedOneofPojo.Num(5050), pu.choice);
         assertEquals("tail", pu.f16);
         assertEquals(List.of(99, 100), readAllFieldNumbers(unknownBytes(pu.unknown)));
         ProtoReader ur = ProtoReader.of(unknownBytes(pu.unknown));
@@ -837,15 +838,15 @@ class CodecOptimizationTest {
     }
 
     @Test
-    void wave3SplitRepeatedAndPackedUnpackedMixing() {
-        assertTrue(hasDeclaredMethod(Wave3SpeculativePojoProtoCodec.class, "_mergeFallback"));
+    void splitRepeatedAndPackedUnpackedMixing() {
+        assertTrue(hasDeclaredMethod(SpeculativePojoProtoCodec.class, "_mergeFallback"));
 
         // Split unpacked repeated [tags:"a", bio:"x", tags:"b"] -> ["a", "b"]
         ProtoWriter splitUnpacked = ProtoWriter.of(65536);
         splitUnpacked.writeString(3, "a");
         splitUnpacked.writeString(4, "x");
         splitUnpacked.writeString(3, "b");
-        Wave3SpeculativePojo pUnpacked = Protovia.fromBytes(splitUnpacked.toByteArray(), Wave3SpeculativePojo.class);
+        SpeculativePojo pUnpacked = Protovia.fromBytes(splitUnpacked.toByteArray(), SpeculativePojo.class);
         assertEquals(List.of("a", "b"), pUnpacked.tags);
         assertEquals("x", pUnpacked.bio);
 
@@ -854,14 +855,14 @@ class CodecOptimizationTest {
         writePackedInts(consecPacked, 5, 1, 2);
         writePackedInts(consecPacked, 5, 3, 4);
         assertEquals(List.of(1, 2, 3, 4),
-            Protovia.fromBytes(consecPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
+            Protovia.fromBytes(consecPacked.toByteArray(), SpeculativePojo.class).ranks);
 
         // Split packed chunks [ranks_packed:[1,2], bio:"x", ranks_packed:[3,4]] -> [1,2,3,4]
         ProtoWriter splitPacked = ProtoWriter.of(65536);
         writePackedInts(splitPacked, 5, 1, 2);
         splitPacked.writeString(4, "x");
         writePackedInts(splitPacked, 5, 3, 4);
-        Wave3SpeculativePojo pSplitPacked = Protovia.fromBytes(splitPacked.toByteArray(), Wave3SpeculativePojo.class);
+        SpeculativePojo pSplitPacked = Protovia.fromBytes(splitPacked.toByteArray(), SpeculativePojo.class);
         assertEquals(List.of(1, 2, 3, 4), pSplitPacked.ranks);
         assertEquals("x", pSplitPacked.bio);
 
@@ -870,7 +871,7 @@ class CodecOptimizationTest {
         unpackedForPacked.writeInt32(5, 10);
         unpackedForPacked.writeInt32(5, 20);
         assertEquals(List.of(10, 20),
-            Protovia.fromBytes(unpackedForPacked.toByteArray(), Wave3SpeculativePojo.class).ranks);
+            Protovia.fromBytes(unpackedForPacked.toByteArray(), SpeculativePojo.class).ranks);
 
         // Mixed unpacked + packed [ranks:10, ranks_packed:[20,30], ranks:40] -> [10, 20, 30, 40]
         ProtoWriter mixed = ProtoWriter.of(65536);
@@ -878,7 +879,7 @@ class CodecOptimizationTest {
         writePackedInts(mixed, 5, 20, 30);
         mixed.writeInt32(5, 40);
         assertEquals(List.of(10, 20, 30, 40),
-            Protovia.fromBytes(mixed.toByteArray(), Wave3SpeculativePojo.class).ranks);
+            Protovia.fromBytes(mixed.toByteArray(), SpeculativePojo.class).ranks);
 
         // 2-byte packed tag split + unpacked mixing on field 17
         ProtoWriter wide = ProtoWriter.of(65536);
@@ -886,11 +887,11 @@ class CodecOptimizationTest {
         wide.writeInt64(17, 300L);
         writePackedLongs(wide, 17, 400L);
         assertEquals(List.of(100L, 200L, 300L, 400L),
-            Protovia.fromBytes(wide.toByteArray(), Wave3SpeculativePojo.class).wideMetrics);
+            Protovia.fromBytes(wide.toByteArray(), SpeculativePojo.class).wideMetrics);
     }
 
     @Test
-    void wave3MapEntryFallbacksAndMessageMerging() {
+    void mapEntryFallbacksAndMessageMerging() {
         ProtoWriter wire = ProtoWriter.of(65536);
         // Reversed [value, key]
         writeMapEntry(wire, 6, e -> {
@@ -944,7 +945,7 @@ class CodecOptimizationTest {
         // Empty map entry for message map (both key & value omitted)
         writeMapEntry(wire, 7, e -> { });
 
-        Wave3SpeculativePojo decoded = Protovia.fromBytes(wire.toByteArray(), Wave3SpeculativePojo.class);
+        SpeculativePojo decoded = Protovia.fromBytes(wire.toByteArray(), SpeculativePojo.class);
         assertEquals("between", decoded.bio);
         Map<String, Integer> expectedScores = new LinkedHashMap<>();
         expectedScores.put("rev", 42);
@@ -961,23 +962,23 @@ class CodecOptimizationTest {
     }
 
     @Test
-    void wave3OverlongVarintTagFallsBackCleanly() {
+    void overlongVarintTagFallsBackCleanly() {
         // 0x8A 0x00 is overlong varint encoding of tag 10 (field 1 string LEN).
         // 0x80 0x81 0x00 is overlong varint encoding of tag 128 (field 16 varint).
         byte[] wire = new byte[]{
             (byte) 0x8A, 0x00, 0x05, 'h', 'e', 'l', 'l', 'o',
             (byte) 0x80, (byte) 0x81, 0x00, 0x2A
         };
-        Wave3SpeculativePojo decoded = Protovia.fromBytes(wire, Wave3SpeculativePojo.class);
+        SpeculativePojo decoded = Protovia.fromBytes(wire, SpeculativePojo.class);
         assertEquals("hello", decoded.title);
         assertEquals(42L, decoded.wideId);
         assertTrue(decoded.unknown.isEmpty());
     }
 
     @Test
-    void wave3MergeIntoImmutableCollectionsCanonicalAndReversed() {
+    void mergeIntoImmutableCollectionsCanonicalAndReversed() {
         // Canonical wire order merge into immutable List.of / Map.of
-        Wave3SpeculativePojo canonicalTarget = new Wave3SpeculativePojo();
+        SpeculativePojo canonicalTarget = new SpeculativePojo();
         canonicalTarget.tags = List.of("old");
         canonicalTarget.ranks = List.of(1);
         canonicalTarget.scores = Map.of("old", 1);
@@ -995,7 +996,7 @@ class CodecOptimizationTest {
         assertEquals(Map.of("old", 1, "new", 2), canonicalTarget.scores);
 
         // Reversed wire order merge into immutable List.of / Map.of
-        Wave3SpeculativePojo reversedTarget = new Wave3SpeculativePojo();
+        SpeculativePojo reversedTarget = new SpeculativePojo();
         reversedTarget.tags = List.of("old");
         reversedTarget.ranks = List.of(1);
         reversedTarget.scores = Map.of("old", 1);
@@ -1016,7 +1017,7 @@ class CodecOptimizationTest {
     }
 
     @Test
-    void wave3FullOutOfOrderAndReversedDecode() {
+    void fullOutOfOrderAndReversedDecode() {
         ProtoCodec<Address> addrCodec = Protovia.codec(Address.class);
         ProtoWriter rev = ProtoWriter.of(65536);
         rev.writeString(200, "unk-first");
@@ -1039,7 +1040,7 @@ class CodecOptimizationTest {
         rev.writeString(1, "title-rev");
         rev.writeInt32(99, 999);
 
-        Wave3SpeculativePojo decoded = Protovia.fromBytes(rev.toByteArray(), Wave3SpeculativePojo.class);
+        SpeculativePojo decoded = Protovia.fromBytes(rev.toByteArray(), SpeculativePojo.class);
         assertEquals("title-rev", decoded.title);
         assertEquals(22, decoded.count);
         assertEquals(List.of("t2", "t1"), decoded.tags);

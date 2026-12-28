@@ -19,41 +19,49 @@ package io.github.rawvoid.protovia.itest.model;
 import io.github.rawvoid.protovia.UnknownFields;
 import io.github.rawvoid.protovia.annotation.ProtoField;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
-import io.github.rawvoid.protovia.annotation.ProtoOneof;
 import io.github.rawvoid.protovia.annotation.ProtoUnknown;
 
+import java.util.List;
+import java.util.Map;
+
 /**
- * Speculative POJO test model with interleaved {@link ProtoOneof} cases, 1-byte and 2-byte tags,
- * and unknown fields.
+ * Speculative POJO test model covering 1-byte and 2-byte tags, unpacked and packed repeated fields,
+ * scalar and message-valued maps, nested messages, and unknown fields.
  *
  * @author Rawvoid
  */
 @ProtoMessage
-public class Wave3InterleavedOneofPojo {
-
-    public sealed interface Choice permits Text, Num {
-    }
-
-    public record Text(String value) implements Choice {
-    }
-
-    public record Num(int value) implements Choice {
-    }
+public class SpeculativePojo {
 
     @ProtoField(number = 1)
-    public String f1;
+    public String title;
 
-    @ProtoOneof({
-        @ProtoOneof.Case(number = 2, of = Text.class),
-        @ProtoOneof.Case(number = 10, of = Num.class)
-    })
-    public Choice choice;
+    @ProtoField(number = 2)
+    public int count;
+
+    @ProtoField(number = 3)
+    public List<String> tags;
+
+    @ProtoField(number = 4)
+    public String bio;
 
     @ProtoField(number = 5)
-    public int f5;
+    public List<Integer> ranks;
+
+    @ProtoField(number = 6)
+    public Map<String, Integer> scores;
+
+    @ProtoField(number = 7)
+    public Map<String, Address> places;
+
+    @ProtoField(number = 8)
+    public Address primary;
 
     @ProtoField(number = 16)
-    public String f16;
+    public long wideId;
+
+    @ProtoField(number = 17)
+    public List<Long> wideMetrics;
 
     @ProtoUnknown
     public UnknownFields unknown;

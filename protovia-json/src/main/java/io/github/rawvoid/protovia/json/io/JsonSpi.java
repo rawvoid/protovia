@@ -18,6 +18,9 @@ package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.json.JsonOptions;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
+
 /**
  * Generated-code and well-known-type JSON SPI gateway colocated in
  * {@code io.github.rawvoid.protovia.json.io} so {@link JsonReader} and {@link JsonWriter} expose
@@ -29,7 +32,64 @@ import io.github.rawvoid.protovia.json.JsonOptions;
  */
 public final class JsonSpi {
 
+    /**
+     * UTF-8 / Unicode code-point string comparator for canonical Proto3 JSON map key sorting
+     * (surrogate-adjusted UTF-16 order so supplementary characters {@code U+10000+} sort after
+     * {@code U+E000..U+FFFF}).
+     */
+    public static final Comparator<String> UTF8_COMPARATOR = JsonSpi::compareUtf8;
+
     private JsonSpi() {
+    }
+
+    // ---- Constant & comparator SPI ----
+
+    /**
+     * Encodes an ASCII-only literal to US-ASCII bytes for generated codec constants.
+     *
+     * @param literal non-null ASCII literal
+     * @return US-ASCII encoded bytes
+     */
+    public static byte[] ascii(String literal) {
+        return literal.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /**
+     * Encodes a UTF-8 literal to UTF-8 bytes for generated codec constants.
+     *
+     * @param literal non-null UTF-8 literal
+     * @return UTF-8 encoded bytes
+     */
+    public static byte[] utf8(String literal) {
+        return literal.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Compares two strings in unsigned UTF-8 byte / Unicode code-point order without allocating
+     * byte arrays (surrogate-adjusted UTF-16 order).
+     *
+     * @param a non-null first string
+     * @param b non-null second string
+     * @return negative, zero, or positive integer as {@code a} is less than, equal to, or
+     *     greater than {@code b}
+     */
+    public static int compareUtf8(String a, String b) {
+        int lenA = a.length();
+        int lenB = b.length();
+        int limit = Math.min(lenA, lenB);
+        for (int i = 0; i < limit; i++) {
+            char c1 = a.charAt(i);
+            char c2 = b.charAt(i);
+            if (c1 != c2) {
+                if (c1 >= 0xD800 || c2 >= 0xD800) {
+                    int k1 = c1 >= 0xE000 ? c1 - 0x0800 : (c1 >= 0xD800 ? c1 + 0x2000 : c1);
+                    int k2 = c2 >= 0xE000 ? c2 - 0x0800 : (c2 >= 0xD800 ? c2 + 0x2000 : c2);
+                    return k1 - k2;
+                }
+                return c1 - c2;
+            }
+        }
+        return lenA - lenB;
     }
 
     // ---- Any mark / rewind SPI ----

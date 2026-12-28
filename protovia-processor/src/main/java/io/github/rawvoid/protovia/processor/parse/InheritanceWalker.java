@@ -71,7 +71,7 @@ final class InheritanceWalker {
         TypeMirror current = leaf.asType();
         while (current.getKind() == TypeKind.DECLARED) {
             TypeElement currentEl = env.asTypeElement(current);
-            if (currentEl == null || isSkippedSuper(currentEl)) {
+            if (currentEl == null || ModelElements.isSkippedSuper(currentEl)) {
                 break;
             }
             TypeMirror superMirror = superclassOf(current);
@@ -79,7 +79,7 @@ final class InheritanceWalker {
                 break;
             }
             TypeElement superEl = env.asTypeElement(superMirror);
-            if (superEl == null || isSkippedSuper(superEl)) {
+            if (superEl == null || ModelElements.isSkippedSuper(superEl)) {
                 break;
             }
             if (!(superMirror instanceof DeclaredType declared)) {
@@ -150,7 +150,7 @@ final class InheritanceWalker {
     private void checkInterfaceMixins(TypeElement leaf) {
         Set<TypeElement> seen = new HashSet<>();
         TypeElement current = leaf;
-        while (current != null && !isSkippedSuper(current)) {
+        while (current != null && !ModelElements.isSkippedSuper(current)) {
             for (TypeMirror iface : current.getInterfaces()) {
                 walkInterface(iface, seen, leaf);
             }
@@ -211,12 +211,5 @@ final class InheritanceWalker {
             }
         }
         return true;
-    }
-
-    private static boolean isSkippedSuper(TypeElement type) {
-        String qn = type.getQualifiedName().toString();
-        return qn.equals("java.lang.Object")
-            || qn.equals("java.lang.Record")
-            || qn.equals("java.lang.Enum");
     }
 }

@@ -29,7 +29,7 @@ import java.util.List;
  *
  * @author Rawvoid
  */
-@Builder(toBuilder = true)
+@Builder
 @AllArgsConstructor
 public final class MessageModel {
 
@@ -37,7 +37,7 @@ public final class MessageModel {
     public final String packageName;
     public final String protoPackage;
     public final String protoMessageName;
-    public final String codecSimpleName;
+    public final String protoCodecSimpleName;
     public final String jsonCodecSimpleName;
     public final boolean record;
     @Singular

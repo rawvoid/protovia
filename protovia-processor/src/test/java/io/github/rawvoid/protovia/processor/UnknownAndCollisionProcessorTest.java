@@ -291,11 +291,11 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("sizeOfEntry_22");
+            .contains("_sizeMapEntry_22");
         assertThat(compilation)
             .generatedSourceFile("demo.CollidingPublicPojoProtoCodec")
             .contentsAsUtf8String()
-            .contains("sizeOfEntry_23");
+            .contains("_sizeMapEntry_23");
     }
 
     @Test
@@ -584,7 +584,7 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("_ub = readEntry_1(reader, _col_1, _ub, _existingUnknown)");
+            .contains("_ub = _readMapEntry_1(reader, _col_1, _ub, _existingUnknown)");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
@@ -600,12 +600,12 @@ class UnknownAndCollisionProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderWithUnknownProtoCodec")
             .contentsAsUtf8String()
-            .contains("v = v == null ? CityProtoCodec.INSTANCE.readFrom(reader)"
-                + " : CityProtoCodec.INSTANCE.mergeFrom(reader, v);");
+            .contains("_v = _v == null ? CityProtoCodec.INSTANCE.readFrom(reader)"
+                + " : CityProtoCodec.INSTANCE.mergeFrom(reader, _v);");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()
-            .contains("readEntry_1(reader, _col_1)");
+            .contains("_readMapEntry_1(reader, _col_1)");
         assertThat(compilation)
             .generatedSourceFile("demo.MapHolderBareProtoCodec")
             .contentsAsUtf8String()

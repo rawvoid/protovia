@@ -55,11 +55,11 @@ public final class Names {
         return elements.getBinaryName(type).toString();
     }
 
-    public static String codecFqcn(Elements elements, TypeElement type) {
+    public static String protoCodecFqcn(Elements elements, TypeElement type) {
         return binaryName(elements, type) + "ProtoCodec";
     }
 
-    public static String codecSimpleName(Elements elements, TypeElement type) {
+    public static String protoCodecSimpleName(Elements elements, TypeElement type) {
         return codecSimpleName(elements, type, "ProtoCodec");
     }
 
@@ -189,23 +189,23 @@ public final class Names {
     }
 
     public static String enumNumberOf(EnumModel model) {
-        return "numberOf_" + sanitizeFqn(enumFqn(model));
+        return "_enumNumber_" + sanitizeFqn(enumFqn(model));
     }
 
     public static String enumFrom(EnumModel model) {
-        return "from_" + sanitizeFqn(enumFqn(model));
+        return "_enumFrom_" + sanitizeFqn(enumFqn(model));
     }
 
     public static String enumJsonNameOf(EnumModel model) {
-        return "jsonNameOf_" + sanitizeFqn(enumFqn(model));
+        return "_enumName_" + sanitizeFqn(enumFqn(model));
     }
 
     public static String enumJsonRead(EnumModel model) {
-        return "readEnum_" + sanitizeFqn(enumFqn(model));
+        return "_readEnum_" + sanitizeFqn(enumFqn(model));
     }
 
     public static String enumJsonWrite(EnumModel model) {
-        return "writeEnum_" + sanitizeFqn(enumFqn(model));
+        return "_writeEnum_" + sanitizeFqn(enumFqn(model));
     }
 
     public static String enumConstField(EnumModel model, String constantName) {
@@ -213,19 +213,27 @@ public final class Names {
     }
 
     public static String packedSizeOf(FieldModel field) {
-        return "packedSizeOf_" + field.number;
+        return "_packedSize_" + field.number;
+    }
+
+    public static String unpackedListSize(FieldModel field) {
+        return "_sizeList_" + field.number;
+    }
+
+    public static String unpackedListWrite(FieldModel field) {
+        return "_writeList_" + field.number;
     }
 
     public static String mapEntrySizeOf(FieldModel field) {
-        return "sizeOfEntry_" + field.number;
+        return "_sizeMapEntry_" + field.number;
     }
 
     public static String mapEntryWrite(FieldModel field) {
-        return "writeEntry_" + field.number;
+        return "_writeMapEntry_" + field.number;
     }
 
     public static String mapEntryRead(FieldModel field) {
-        return "readEntry_" + field.number;
+        return "_readMapEntry_" + field.number;
     }
 
     public static String jsonMapWrite(FieldModel field) {

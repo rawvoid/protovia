@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.processor.gen;
+package io.github.rawvoid.protovia.processor.gen.wire;
 
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
@@ -22,58 +22,55 @@ import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.ReadMode;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
-import io.github.rawvoid.protovia.processor.model.Instantiation;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Modifier;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
-import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readCases;
-import static io.github.rawvoid.protovia.processor.gen.FieldReadEmitter.readLoop;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.GENERATED;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.PROTO_READER;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.UNKNOWN_FIELDS_BUILDER;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.defaultValue;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.javaType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.messageType;
-import static io.github.rawvoid.protovia.processor.gen.GenTypes.newImpl;
-import static io.github.rawvoid.protovia.processor.gen.ReadEmitter.arrayFields;
-import static io.github.rawvoid.protovia.processor.gen.ReadEmitter.finalizeArrayBuilders;
-import static io.github.rawvoid.protovia.processor.gen.ReadEmitter.initArrayBuilders;
-import static io.github.rawvoid.protovia.processor.gen.ReadEmitter.isCollection;
-import static io.github.rawvoid.protovia.processor.gen.ReadEmitter.mergeFromSpec;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FIELDS;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuilderType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultValue;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
 import static io.github.rawvoid.protovia.processor.gen.ReadMode.arrayBuilderVar;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.arrayBuilderType;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.chunkFields;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.chunkList;
-import static io.github.rawvoid.protovia.processor.gen.WireCodegen.toArray;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readCases;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readLoop;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_BUILDER;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.finalizeArrayBuilders;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.initArrayBuilders;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.mergeFromSpec;
 
 /**
- * Emits {@code mergeFrom} and split helpers for records, {@code @ProtoCreator}, and {@code @ProtoBuilder} messages.
+ * Emits {@code mergeFrom} and split helpers for records, {@code @ProtoCreator}, and
+ * {@code @ProtoBuilder} messages from a {@link WireMessagePlan}.
  *
  * @author Rawvoid
  */
-final class ImmutableReadEmitter {
+final class WireImmutableReadEmitter {
 
-    private ImmutableReadEmitter() {
+    private WireImmutableReadEmitter() {
     }
 
-    static void emit(
-        TypeSpec.Builder type, ClassName codecType, MessageModel model, TypeName msgType, boolean split) {
-        if (split) {
-            emitLocalsSplit(type, codecType, model, msgType);
+    static void emit(TypeSpec.Builder type, WireMessagePlan plan) {
+        if (plan.splitRead()) {
+            emitLocalsSplit(type, plan);
         } else {
-            type.addMethod(mergeFromLocals(model, msgType));
+            type.addMethod(mergeFromLocals(plan));
         }
     }
 
-    private static MethodSpec mergeFromLocals(MessageModel model, TypeName msgType) {
+    private static MethodSpec mergeFromLocals(WireMessagePlan plan) {
+        MessageModel model = plan.model();
         CodeBlock.Builder b = CodeBlock.builder();
         if (model.record) {
             for (MessageModel.RecordComponentModel component : model.recordComponents) {
@@ -87,22 +84,23 @@ final class ImmutableReadEmitter {
                 unknownLocalInit(b, model);
             }
         }
-        initArrayBuilders(b, model);
-        readLoop(b, model, ReadMode.LOCALS);
-        finalizeArrayBuilders(b, model, ReadMode.LOCALS, null);
+        initArrayBuilders(b, plan);
+        readLoop(b, plan, ReadMode.LOCALS);
+        finalizeArrayBuilders(b, plan, ReadMode.LOCALS, null);
         if (model.unknown != null) {
             b.addStatement(
                 "$T $L = _ub != null ? _ub.build() : (_existingUnknown != null ? _existingUnknown : $T.EMPTY)",
                 UNKNOWN_FIELDS, model.unknown.localName(), UNKNOWN_FIELDS);
         }
         instantiate(b, model, false);
-        return mergeFromSpec(msgType, b.build());
+        return mergeFromSpec(plan.msgType(), b.build());
     }
 
-    private static void emitLocalsSplit(
-        TypeSpec.Builder type, ClassName codecType, MessageModel model, TypeName msgType) {
-        ClassName stateType = codecType.nestedClass("_ReadState");
-        List<FieldModel> arrayFields = arrayFields(model);
+    private static void emitLocalsSplit(TypeSpec.Builder type, WireMessagePlan plan) {
+        MessageModel model = plan.model();
+        TypeName msgType = plan.msgType();
+        ClassName stateType = plan.codecType().nestedClass("_ReadState");
+        List<WireFieldPlan> arrayFields = plan.arrayFields();
 
         TypeSpec.Builder state = TypeSpec.classBuilder("_ReadState")
             .addAnnotation(GENERATED)
@@ -120,7 +118,8 @@ final class ImmutableReadEmitter {
                 state.addField(FieldSpec.builder(javaType(field), field.localName).build());
             }
         }
-        for (FieldModel field : arrayFields) {
+        for (WireFieldPlan fp : arrayFields) {
+            FieldModel field = fp.field();
             state.addField(FieldSpec.builder(arrayBuilderType(field), arrayBuilderVar(field)).build());
         }
         if (model.unknown != null) {
@@ -130,8 +129,10 @@ final class ImmutableReadEmitter {
         type.addType(state.build());
 
         List<MethodSpec> initMethods = buildStateInitMethods(model, msgType, stateType);
-        List<List<FieldModel>> chunks = chunkFields(model.fields);
-        List<List<FieldModel>> arrayChunks = arrayFields.isEmpty() ? List.of() : chunkList(arrayFields);
+        List<List<WireFieldPlan>> chunks = plan.readChunks();
+        List<List<WireFieldPlan>> arrayChunks = arrayFields.isEmpty()
+            ? List.of()
+            : EmitSupport.chunkList(arrayFields);
 
         CodeBlock.Builder b = CodeBlock.builder();
         b.addStatement("$T _s = new $T()", stateType, stateType);
@@ -142,10 +143,10 @@ final class ImmutableReadEmitter {
             b.addStatement("_s._existingUnknown = existing != null ? $L : null",
                 model.unknown.accessOn("existing"));
         }
-        b.addStatement("int tag");
-        b.beginControlFlow("while ((tag = reader.readTag()) != 0)");
+        b.addStatement("int _tag");
+        b.beginControlFlow("while ((_tag = reader.readTag()) != 0)");
         for (int i = 0; i < chunks.size(); i++) {
-            b.beginControlFlow("if (_readChunk_$L(reader, tag, _s))", i);
+            b.beginControlFlow("if (_readChunk_$L(reader, _tag, _s))", i);
             b.addStatement("continue");
             b.endControlFlow();
         }
@@ -172,7 +173,7 @@ final class ImmutableReadEmitter {
 
         initMethods.forEach(type::addMethod);
         for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(localsReadChunk(i, chunks.get(i), model, stateType));
+            type.addMethod(localsReadChunk(i, chunks.get(i), plan, stateType));
         }
         for (int i = 0; i < arrayChunks.size(); i++) {
             type.addMethod(localsFinalizeArraysChunk(i, arrayChunks.get(i), stateType));
@@ -190,14 +191,14 @@ final class ImmutableReadEmitter {
                 }
                 components.add(component);
             }
-            List<List<MessageModel.RecordComponentModel>> chunks = chunkList(components);
+            List<List<MessageModel.RecordComponentModel>> chunks = EmitSupport.chunkList(components);
             for (int i = 0; i < chunks.size(); i++) {
                 CodeBlock.Builder b = CodeBlock.builder();
                 for (MessageModel.RecordComponentModel component : chunks.get(i)) {
                     String target = "_s." + Names.safeLocal(component.name());
                     String fromExisting = "existing." + component.name() + "()";
                     FieldModel field = component.field();
-                    if (field != null && isCollection(field)) {
+                    if (field != null && EmitSupport.isCollection(field)) {
                         assignCollectionState(b, field, target, fromExisting);
                     } else {
                         b.addStatement("$L = existing != null ? $L : $L",
@@ -207,13 +208,13 @@ final class ImmutableReadEmitter {
                 methods.add(stateInitMethodSpec(i, stateType, msgType, b.build()));
             }
         } else {
-            List<List<FieldModel>> chunks = chunkList(model.fields);
+            List<List<FieldModel>> chunks = EmitSupport.chunkList(model.fields);
             for (int i = 0; i < chunks.size(); i++) {
                 CodeBlock.Builder b = CodeBlock.builder();
                 for (FieldModel field : chunks.get(i)) {
                     String target = "_s." + field.localName;
                     String fromExisting = field.accessOn("existing");
-                    if (isCollection(field)) {
+                    if (EmitSupport.isCollection(field)) {
                         assignCollectionState(b, field, target, fromExisting);
                     } else {
                         b.addStatement("$L = existing != null ? $L : $L",
@@ -255,11 +256,11 @@ final class ImmutableReadEmitter {
     }
 
     private static MethodSpec localsReadChunk(
-        int index, List<FieldModel> fields, MessageModel model, ClassName stateType) {
+        int index, List<WireFieldPlan> fields, WireMessagePlan plan, ClassName stateType) {
         CodeBlock.Builder b = CodeBlock.builder();
-        b.beginControlFlow("switch (tag)");
-        for (FieldModel field : fields) {
-            readCases(b, field, ReadMode.LOCALS_SPLIT, model);
+        b.beginControlFlow("switch (_tag)");
+        for (WireFieldPlan fp : fields) {
+            readCases(b, fp, ReadMode.LOCALS_SPLIT, plan);
         }
         b.beginControlFlow("default ->");
         b.addStatement("return false");
@@ -270,16 +271,17 @@ final class ImmutableReadEmitter {
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.BOOLEAN)
             .addParameter(PROTO_READER, "reader")
-            .addParameter(TypeName.INT, "tag")
+            .addParameter(TypeName.INT, "_tag")
             .addParameter(stateType, "_s")
             .addCode(b.build())
             .build();
     }
 
     private static MethodSpec localsFinalizeArraysChunk(
-        int index, List<FieldModel> fields, ClassName stateType) {
+        int index, List<WireFieldPlan> fields, ClassName stateType) {
         CodeBlock.Builder b = CodeBlock.builder();
-        for (FieldModel field : fields) {
+        for (WireFieldPlan fp : fields) {
+            FieldModel field = fp.field();
             String builderVar = ReadMode.LOCALS_SPLIT.arrayBuilderRef(field);
             b.beginControlFlow("if ($L != null)", builderVar);
             b.addStatement("$L = $L", ReadMode.LOCALS_SPLIT.localRef(field), toArray(field, builderVar));
@@ -294,46 +296,16 @@ final class ImmutableReadEmitter {
     }
 
     private static void instantiate(CodeBlock.Builder b, MessageModel model, boolean splitLocals) {
-        TypeName msgType = messageType(model);
-        switch (model.instantiation) {
-            case Instantiation.Constructor(var slots) -> {
-                String args = slots.stream()
-                    .map(slot -> slotExpr(slot.localName(), slot.unknown(), splitLocals))
-                    .collect(Collectors.joining(", "));
-                b.addStatement("return new $T($L)", msgType, args);
-            }
-            case Instantiation.Factory(var method, var slots) -> {
-                String args = slots.stream()
-                    .map(slot -> slotExpr(slot.localName(), slot.unknown(), splitLocals))
-                    .collect(Collectors.joining(", "));
-                b.addStatement("return $T.$L($L)", msgType, method, args);
-            }
-            case Instantiation.Builder(var factory, var nested, var build, var bindings) -> {
-                if (factory != null && !factory.isEmpty()) {
-                    b.addStatement("var builder = $T.$L()", msgType, factory);
-                } else {
-                    b.addStatement("var builder = new $T.$L()", msgType, nested);
-                }
-                for (Instantiation.BuilderBinding binding : bindings) {
-                    b.addStatement("builder.$L($L)",
-                        binding.setterName(),
-                        slotExpr(binding.localName(), binding.unknown(), splitLocals));
-                }
-                b.addStatement("return builder.$L()", build);
-            }
-            case Instantiation.Mutable() ->
-                throw new IllegalStateException("locals path requires a constructor, factory, or builder");
-        }
-    }
-
-    private static String slotExpr(String localName, boolean unknown, boolean splitLocals) {
-        return splitLocals && !unknown ? "_s." + localName : localName;
+        EmitSupport.instantiate(
+            b,
+            model,
+            (localName, unknown) -> CodeBlock.of("$L", splitLocals && !unknown ? "_s." + localName : localName));
     }
 
     private static void fieldLocalInit(CodeBlock.Builder b, FieldModel field) {
         String local = field.localName;
         String fromExisting = field.accessOn("existing");
-        if (isCollection(field)) {
+        if (EmitSupport.isCollection(field)) {
             initCollectionLocal(b, field, javaType(field), local, fromExisting);
             return;
         }
@@ -351,7 +323,7 @@ final class ImmutableReadEmitter {
             return;
         }
         FieldModel field = component.field();
-        if (field != null && isCollection(field)) {
+        if (field != null && EmitSupport.isCollection(field)) {
             initCollectionLocal(b, field, javaType(component.type()), local, fromExisting);
             return;
         }

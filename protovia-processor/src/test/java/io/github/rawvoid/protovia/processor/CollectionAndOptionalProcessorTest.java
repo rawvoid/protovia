@@ -518,11 +518,11 @@ class CollectionAndOptionalProcessorTest {
             .orElseThrow()
             .getCharContent(false)
             .toString();
-        int pojoPop = pojoSrc.indexOf("reader.popLimit(oldLimit)");
+        int pojoPop = pojoSrc.indexOf("reader.popLimit(_oldLimit)");
         int pojoAlloc = pojoSrc.indexOf("ByteBuffer.allocate(0)");
-        if (!pojoSrc.contains("ByteBuffer v = null;")
-            || !pojoSrc.contains("if (v == null)")
-            || !pojoSrc.contains("v = ByteBuffer.allocate(0);")
+        if (!pojoSrc.contains("ByteBuffer _v = null;")
+            || !pojoSrc.contains("if (_v == null)")
+            || !pojoSrc.contains("_v = ByteBuffer.allocate(0);")
             || !(pojoPop >= 0 && pojoPop < pojoAlloc)) {
             throw new AssertionError("expected lazy ByteBuffer init after popLimit in BytesPojoProtoCodec:\n" + pojoSrc);
         }
@@ -534,11 +534,11 @@ class CollectionAndOptionalProcessorTest {
             .orElseThrow()
             .getCharContent(false)
             .toString();
-        int recordPop = recordSrc.indexOf("reader.popLimit(oldLimit)");
+        int recordPop = recordSrc.indexOf("reader.popLimit(_oldLimit)");
         int recordAlloc = recordSrc.indexOf("ByteBuffer.allocate(0)");
-        if (!recordSrc.contains("ByteBuffer v = null;")
-            || !recordSrc.contains("if (v == null)")
-            || !recordSrc.contains("v = ByteBuffer.allocate(0);")
+        if (!recordSrc.contains("ByteBuffer _v = null;")
+            || !recordSrc.contains("if (_v == null)")
+            || !recordSrc.contains("_v = ByteBuffer.allocate(0);")
             || !(recordPop >= 0 && recordPop < recordAlloc)) {
             throw new AssertionError("expected lazy ByteBuffer init after popLimit in BytesRecordProtoCodec:\n" + recordSrc);
         }

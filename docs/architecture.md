@@ -80,15 +80,15 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
   - Generated codecs emit `writer.writeRawByte` directly for compile-time 1-byte tags (field numbers 1–15 and map entry inner tags 1 & 2); `ProtoWriter` writes `ByteBuffer` payloads zero-copy via `ByteBuffer.get(pos, buf, off, len)` and uses `VarHandle` for fixed-width writes.
 - **UTF-8 (`Utf8`)**:
   - Encoding takes an ASCII fast path and writes directly into the target `ProtoWriter` buffer, replacing unpaired surrogates with `'?'` (`0x3F`), matching `String.getBytes(UTF_8)` and `protobuf-java`.
-  - Decoding follows `protobuf-java` 4.36's `ServerProcessor` strategy: delegate directly to JDK `new String(buf, offset, length, UTF_8)`, and only if `U+FFFD` appears in the result, verify round-trip UTF-8 bytes via `Arrays.equals` to reject malformed byte sequences with `ProtoException`.
+  - Decoding uses JDK `new String(..., UTF_8)` SIMD decoding for short strings (`< 32` bytes, validating strictly via `decodeNonAscii` only if `U+FFFD` appears) and an 8-byte SWAR ASCII prefix scan (`scanAsciiPrefix`) with zero-validation `ISO_8859_1` construction (or single-pass strict RFC 3629 `decodeNonAscii` with a per-reader `char[]` scratch buffer for non-ASCII payloads) for longer strings (`>= 32` bytes).
 - **Unboxed collections & mutability**:
   - `protovia-core` provides 5 specialized `RandomAccess` primitive lists (`IntArrayList`, `LongArrayList`, `FloatArrayList`, `DoubleArrayList`, `BooleanArrayList`) with lazy empty backing arrays, O(1) `clear()`, O(N) `removeRange`, and zero-boxing `equals`/`hashCode`/`indexOf`/`lastIndexOf`/`contains`.
   - `ProtoLists` supplies PECS-bounded `ensureMutableList`/`Set`/`Collection`/`Map` and `ensureMutablePrimitiveList` across standard interfaces (`List`, `Set`, `SortedSet`, `NavigableSet`, `Collection`, `Map`, `SortedMap`, `NavigableMap`, `ConcurrentMap`, `ConcurrentNavigableMap`) and concrete mutable implementations with an accessible no-arg constructor (`ArrayList`, `LinkedList`, `HashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`, `*ArrayList`, …).
   - Decoded collections are mutable and owned by the entity; absent repeated/map fields decode to empty collections rather than `null` (array fields remain `null`).
 - **Packed validation & anti-amplification**:
   - Fixed-width packed repeated fields validate alignment before reading (`(_rem & 3) != 0` for 4-byte types, `(_rem & 7) != 0` for 8-byte types → `ProtoException.truncated`) and pre-allocate exact element counts (`_rem >>> 2`, `_rem >>> 3`; `bool` uses `remaining`).
-  - Packed varint repeated fields (`int32`, `uint32`, `sint32`, `int64`, `uint64`, `sint64`, `enum`) intentionally avoid pre-allocating by byte count, letting lists grow geometrically to prevent 6×–8× memory amplification DoS.
-  - Generated POJO decoders cache lazy mutable collection/map locals (`_col_<n>`) across loop iterations (at most one getter/ensure/setter per present field) and hoist `instanceof *ArrayList` checks outside packed loops (skipping `instanceof` completely for concrete `*ArrayList` fields to satisfy Java 21 JEP 441).
+  - Packed scalar varint repeated fields (`int32`, `uint32`, `sint32`, `int64`, `uint64`, `sint64`) pre-count exact varint terminators (`(b & 0x80) == 0`) via an 8-byte SWAR pass (`PackedWireReader.countPackedVarints`) before sizing primitive list backing arrays, avoiding both geometric resizing and 6×–8× multi-byte memory amplification DoS; packed enum repeated fields grow lists geometrically.
+  - Generated POJO decoders cache lazy mutable collection/map locals (`_col_<n>`) across loop iterations (at most one getter/ensure/setter per present field) and delegate bulk packed scalar encode/decode/size directly to `PackedWire`.
 - **Deterministic maps (`@ProtoDeterministic`)**:
   - Resolution priority (first match wins): member → leaf `@ProtoMessage` → mixin superclasses (near to far) → leaf `package-info` → `false`.
   - `ProtoMaps.sortedEntriesArray` (unadapted keys) and `ProtoMaps.sortedAdaptedEntries` (single-pass Schwartzian transform into `KeyedEntry<W, V>[]`, invoking `adapter.toWire` once per entry) sort once during `computeSize` and push the snapshot into `SizeCache` for reuse in `writeTo` (with automatic fallback when `writeTo` is called without a cache).
@@ -118,22 +118,23 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 
 ### Code Generation (`protovia-processor/.../gen`)
 
-- **`CodecGenerator`** orchestrates `SizeEmitter`, `WriteEmitter`, `ReadEmitter` (delegating to `PojoReadEmitter`, `ImmutableReadEmitter`, `FieldReadEmitter`, `ReadMode`), `HelperEmitter`, and `WireCodegen`.
+- **Shared `gen/` infrastructure**: `CommonGenTypes` (shared JavaPoet `ClassName`s and type/expression helpers), `EmitSupport` (shared assignment, immutable instantiation, chunking, `_enumNumber_<Enum>` emission, and static field compaction), `ReadMode` (format-agnostic addressing mode shared by both wire and JSON), and `NativeMetadataWriter` (`writeProto` / `writeJson`). Shared `javax.lang.model` hierarchy and annotation helpers live in `parse/ModelElements`.
+- **Binary wire pipeline (`gen/wire/`)**: **`WireCodecGenerator`** builds an immutable **`WireMessagePlan`** (single source of truth for tag/LE constants, `SizeCache` requirements, lazy unknown-field policy, wide-DTO splits, speculative POJO steps, and list traversal strategies) and orchestrates `WireSizeEmitter`, `WireWriteEmitter`, `WireReadEmitter` (delegating to `WirePojoReadEmitter`, `WireImmutableReadEmitter`, and `WireFieldReadEmitter`), `WireHelperEmitter`, `WireGenTypes`, and `WireExprs`.
 - **GraalVM Native Image metadata (`NativeMetadataWriter`)**:
-  - For each `@ProtoMessage`, emits an Isolating-safe per-type `reflect-config.json` into `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/<pkgPath>/<CodecSimpleName>/reflect-config.json` with `originatingElement = type` (compatible with GraalVM 21–25 and Gradle Isolating incremental builds).
+  - For each `@ProtoMessage`, `writeProto` emits an Isolating-safe per-type `reflect-config.json` into `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia/<pkgPath>/<CodecSimpleName>/reflect-config.json` with `originatingElement = type` (compatible with GraalVM 21–25 and Gradle Isolating incremental builds).
   - Registers only the generated codec class and its `INSTANCE` field, guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.runtime.CodecLookup" }` so pure direct-codec native executables tree-shake all reflection entries. Disable with `-Aprotovia.nativeMetadata=false`.
 - **Wide-DTO method splitting**:
-  - To keep every generated method below HotSpot's `HugeMethodLimit` (8,000 bytecode bytes so C2 JIT always compiles it), `WireCodegen` computes a bytecode-weighted unit count per message (`SPLIT_THRESHOLD = 80`, `CHUNK_SIZE = 40`):
+  - To keep every generated method below HotSpot's `HugeMethodLimit` (8,000 bytecode bytes so C2 JIT always compiles it), `WireMessagePlan` computes a bytecode-weighted unit count per message (`EmitSupport.SPLIT_THRESHOLD = 80`, `EmitSupport.CHUNK_SIZE = 40`):
     - Weight `1`: scalars, enums, messages, plain maps, non-packable non-message lists, non-enum oneof cases
     - Weight `2`: non-packable arrays (`String[]`, `byte[][]`, `Msg[]`), `List<Message>`, `@ProtoDeterministic` maps, enum oneof cases
-    - Weight `3`: packable repeated fields (alignment checks + hoisted `instanceof` + dual loops)
+    - Weight `3`: packable repeated fields (alignment checks + bulk/unpacked loops)
     - Weight `4`: packable enum arrays (`Status[]`)
   - Normal messages (`<= 80` units) emit flat unsplit methods with zero helper-state allocation and full POJO `_col_<n>` caching.
-  - Wide messages (`> 80` units) split into private static chunk helpers (`_computeSize_<k>`, `_writeTo_<k>`, `_readChunk_<k>`, `_collectExcludedEnums_<k>`, `_finalizeArrays_<k>`, `_fillAbsent_<k>`, `_initState_<k>`), backed by private `_ArrayState` (wide POJOs with arrays) or `_ReadState` (wide records/immutables).
+  - Wide messages (`> 80` units) split into private static chunk helpers (`_computeSize_<k>`, `_writeTo_<k>`, `_readChunk_<k>`, `_collectExcludedEnums_<k>`, `_finalizeArrays_<k>`, `_fillAbsent_<k>`, `_initState_<k>`), backed by private `_ArrayState` (wide POJOs with arrays) or `_ReadState` (wide records/immutables, shared name across both Proto and JSON).
 - **Namespace isolation**:
   - All user field/component/`@ProtoUnknown` locals are prefixed with `f_` (`Names.safeLocal`).
-  - All generated internal locals and helpers use non-`f_` names (with `_`-prefixed chunk helpers and derived temporaries).
-  - Per-field helpers are keyed by field number (`packedSizeOf_<n>`, `sizeOfEntry_<n>`, `writeEntry_<n>`, `readEntry_<n>`); enum lookup helpers use injective FQN sanitization (`sanitizeFqn`).
+  - All generated internal locals (`_size`, `_tag`, `_item`, `_entrySize`, `_entrySlot`, `_oldLimit`, `_k`, `_v`, `_opts`, `_est`, `_seen`, …) and every generated private helper method use `_`-prefixed names across both Proto and JSON.
+  - Per-field helpers are keyed by field number (`_packedSize_<n>`, `_sizeList_<n>`, `_writeList_<n>`, `_sizeMapEntry_<n>`, `_writeMapEntry_<n>`, `_readMapEntry_<n>`, `_writeMap_<n>`, `_readMap_<n>`, `_readRepeated_<n>`); enum helpers use injective FQN sanitization (`_enumNumber_<Enum>`, `_enumFrom_<Enum>`, `_enumName_<Enum>`, `_writeEnum_<Enum>`, `_readEnum_<Enum>`).
 
 ### `.proto` Export (`protovia-processor/.../proto`)
 
@@ -148,16 +149,16 @@ User projects depend on `protovia-core` at runtime and `protovia-processor` as a
 - **Zero compile dependency from `protovia-processor` on `protovia-json`**:
   - `protovia-processor` has no compile/runtime dependency on `protovia-json` (`test`-scoped only for processor unit tests).
   - `ProtoviaProcessor` auto-detects `io.github.rawvoid.protovia.json.JsonCodec` via `Elements.getTypeElement(...)`. Controlled by `-Aprotovia.json=auto|true|false` (defaults to `auto`; `true` fails the compile if `protovia-json` is absent).
-- **Isolated `gen.json` codegen pipeline**:
-  - Leaves the binary pipeline (`SchemaParser`, `MessageModel`, `CodecGenerator`, `ProtoPrinter`) untouched.
-  - Under `protovia-processor/.../gen/json/`: `JsonBindingResolver` validates `@JsonField` / `@JsonUseAdapters` and resolves `JsonAdapter` / `JsonStringAdapter` bindings (`JsonAdapterRef`) into an immutable `JsonMessagePlan` paired with precomputed `JsonSlots`.
-  - `JsonCodecGenerator` (using shared `JsonGenTypes`) orchestrates `JsonWriteEmitter`, `JsonReadEmitter`, and `JsonHelperEmitter` to emit `<pkg>.<Type>JsonCodec`.
+- **Mirrored `gen/json/` codegen pipeline**:
+  - Mirrors `gen/wire/` cleanly without affecting the binary pipeline (`SchemaParser`, `MessageModel`, `WireCodecGenerator`, `ProtoPrinter`).
+  - Under `protovia-processor/.../gen/json/`: `JsonBindingResolver` (reusing `parse/ModelElements`) validates `@JsonField` / `@JsonUseAdapters` and resolves `JsonAdapter` / `JsonStringAdapter` bindings (`JsonAdapterRef`) into an immutable `JsonMessagePlan` paired with precomputed `JsonSlots`.
+  - `JsonCodecGenerator` (using shared `CommonGenTypes`, `EmitSupport`, `ReadMode`, and thin `JsonGenTypes`) orchestrates `JsonWriteEmitter`, `JsonSizeHintEmitter`, `JsonReadEmitter`, and `JsonHelperEmitter` to emit `<pkg>.<Type>JsonCodec`.
 - **Pure Java 21 runtime engine**:
   - `JsonWriter`, `JsonReader`, `JsonToken`, `JsonNumbers`, `JsonStrings`, and `JsonBase64` in `protovia-json` use pure Java 21 APIs with zero third-party dependencies and zero `Unsafe`.
 - **Codegen optimizations & Native Image support**:
-  - Pre-encodes field key and name literals as static `_ascii` / `_utf8` byte arrays (plus ASCII enum constant name literals) for direct buffer writes and comparison.
+  - Pre-encodes field key, field name, and ASCII enum constant literals via `JsonSpi.ascii(...)` / `JsonSpi.utf8(...)` and sorts UTF-8 string map keys via `JsonSpi.UTF8_COMPARATOR` (eliminating per-codec `_ascii` / `_utf8` / `_compareUtf8` boilerplate).
   - Dispatches incoming JSON keys with an FNV-1a 32-bit `switch` (`FNV1A_OFFSET_BASIS = 0x811c9dc5`, `FNV1A_PRIME = 0x01000193`) computed over UTF-8 bytes in `JsonSlots`.
-  - Splits wide-DTO JSON codecs using `JsonSlots.SPLIT_THRESHOLD = 80`, `JsonSlots.CHUNK_SIZE = 40`, and `JsonSlots.MATCH_SPLIT_THRESHOLD = 60` to keep generated methods C2-JIT-friendly.
+  - Splits wide-DTO JSON codecs using `EmitSupport.SPLIT_THRESHOLD = 80`, `EmitSupport.CHUNK_SIZE = 40`, and `JsonSlots.MATCH_SPLIT_THRESHOLD = 60` (with `_ReadState` for wide records/immutables) to keep generated methods C2-JIT-friendly.
   - Resolves dynamic `ProtoAny` payloads through `JsonTypeRegistry`.
   - Emits Isolating-safe per-type `CLASS_OUTPUT/META-INF/native-image/io.github.rawvoid.protovia.json/<pkg>/<JsonCodec>/reflect-config.json` via `NativeMetadataWriter.writeJson(...)`, guarded by `"condition": { "typeReachable": "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup" }`.
 - For user-facing configuration, options, and adapter usage, see [`docs/json-guide.md`](json-guide.md).

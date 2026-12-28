@@ -24,22 +24,30 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.Names;
 
 import javax.lang.model.element.Modifier;
+import java.util.regex.Pattern;
 
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.GENERATED;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.messageType;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 
 /**
- * Emits a {@code XxxJsonCodec} source file from a {@link JsonMessagePlan}.
+ * Emits a {@code XxxJsonCodec} source file from a {@link JsonMessagePlan}, mirroring
+ * {@link io.github.rawvoid.protovia.processor.gen.wire.WireCodecGenerator}.
  *
  * @author Rawvoid
  */
 public final class JsonCodecGenerator {
+
+    private static final Pattern BYTE_CONSTANTS_PATTERN = EmitSupport.staticFieldGroupPattern(
+        "private static final byte\\[\\] \\w+ = JsonSpi\\.(?:ascii|utf8)\\([^\\n]+;",
+        "private static final byte\\[\\] ");
 
     /**
      * Generates the Java source for {@code plan}'s {@code XxxJsonCodec}.
@@ -82,15 +90,15 @@ public final class JsonCodecGenerator {
             .build());
 
         JsonWriteEmitter.emit(type, plan, msgType);
-        JsonWriteEmitter.emitEstimateSize(type, plan, msgType);
+        JsonSizeHintEmitter.emit(type, plan, msgType);
         JsonReadEmitter.emit(type, codecType, plan, msgType);
-        JsonHelperEmitter.emit(type, codecType, plan);
+        JsonHelperEmitter.emit(type, plan);
 
         JavaFile file = JavaFile.builder(model.packageName, type.build())
             .skipJavaLangImports(true)
             .indent("    ")
             .build();
-        return compactByteConstants(file.toString());
+        return EmitSupport.compactStaticFieldGroup(file.toString(), BYTE_CONSTANTS_PATTERN);
     }
 
     private static void emitByteConstants(TypeSpec.Builder type, JsonSlots slots) {
@@ -114,27 +122,17 @@ public final class JsonCodecGenerator {
     }
 
     private static FieldSpec byteConstantField(String name, String literal) {
-        String fn = JsonSlots.isAscii(literal) ? "_ascii" : "_utf8";
+        String fn = JsonSlots.isAscii(literal) ? "ascii" : "utf8";
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
-            .initializer("$L($S)", fn, literal)
+            .initializer("$T.$L($S)", JSON_SPI, fn, literal)
             .build();
     }
 
     private static FieldSpec asciiField(String name, String literal) {
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
-            .initializer("_ascii($S)", literal)
+            .initializer("$T.ascii($S)", JSON_SPI, literal)
             .build();
-    }
-
-    /**
-     * JavaPoet inserts a blank line after every field. Pre-encoded ASCII/UTF-8 byte constants are
-     * denser without it.
-     */
-    private static String compactByteConstants(String source) {
-        return source.replaceAll(
-            "(private static final byte\\[\\] \\w+ = _(?:ascii|utf8)\\([^\\n]+;)\n\n(?=    private static final byte\\[\\] )",
-            "$1\n");
     }
 }

@@ -69,11 +69,7 @@ final class DeterministicResolver {
         TypeMirror superType = leaf.getSuperclass();
         while (superType.getKind() != TypeKind.NONE) {
             TypeElement el = env.asTypeElement(superType);
-            if (el == null) {
-                break;
-            }
-            String qn = el.getQualifiedName().toString();
-            if (qn.equals("java.lang.Object") || qn.equals("java.lang.Record") || qn.equals("java.lang.Enum")) {
+            if (el == null || ModelElements.isSkippedSuper(el)) {
                 break;
             }
             Boolean onSuper = read(el);

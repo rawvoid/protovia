@@ -1426,7 +1426,11 @@ class JsonCodecContainersAndStructuresTest {
         sb.append("  Optional<String> nonProtoOpt) {}\n");
 
         LoadedBundle bundle = compileAndLoad(STRICT_UNCHECKED, src("demo.WideRecord", sb.toString()));
+        String wideRecordSrc = bundle.generatedSource("demo.WideRecordJsonCodec");
+        assertTrue(wideRecordSrc.contains("private static final class _ReadState"), wideRecordSrc);
+        assertFalse(wideRecordSrc.contains("_JsonReadState"), wideRecordSrc);
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/WideRecordJsonCodec.class");
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/WideRecordJsonCodec$_ReadState.class");
         JsonCodec<Object> codec = bundle.jsonCodec("demo.WideRecordJsonCodec");
 
         Class<?>[] paramTypes = new Class<?>[100];
@@ -1687,10 +1691,10 @@ class JsonCodecContainersAndStructuresTest {
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/AllImplicitEnumsPojoJsonCodec.class");
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/AllAdaptedListsPojoJsonCodec.class");
 
-        // Implicit-only enum codec delegates directly via reference comparison instead of calling numberOf_ per field.
+        // Implicit-only enum codec uses reference comparison instead of calling _enumNumber_ per field.
         String enumGenSrc = bundle.generatedSource("demo.AllImplicitEnumsPojoJsonCodec");
-        assertEquals(0, countOccurrences(enumGenSrc, "numberOf_demo_Status(f_"), enumGenSrc);
-        assertEquals(160, countOccurrences(enumGenSrc, "writeEnum_demo_Status(writer, "), enumGenSrc);
+        assertEquals(0, countOccurrences(enumGenSrc, "_enumNumber_demo_Status(f_"), enumGenSrc);
+        assertEquals(160, countOccurrences(enumGenSrc, "_writeEnum_demo_Status(writer, "), enumGenSrc);
 
         JsonCodec<Object> packedCodec = bundle.jsonCodec("demo.AllPackedListsPojoJsonCodec");
         Object packedMsg = bundle.newInstance("demo.AllPackedListsPojo");
