@@ -161,14 +161,14 @@ public final class ProtoReader {
 
     private int readTagSlow(byte b0, int p) {
         if (b0 >= 0) {
-            throw ProtoException.invalidTag(b0);
+            throw WireExceptions.invalidTag(b0);
         }
         if (p + 1 < currentLimit) {
             byte b1 = buffer[p + 1];
             if (b1 >= 0) {
                 int tag = (b0 & 0x7F) | (b1 << 7);
                 if (tag < 8) {
-                    throw ProtoException.invalidTag(tag);
+                    throw WireExceptions.invalidTag(tag);
                 }
                 pos = p + 2;
                 return lastTag = tag;
@@ -176,7 +176,7 @@ public final class ProtoReader {
         }
         int tag = readRawVarint32Slow();
         if (WireType.fieldNumber(tag) == 0) {
-            throw ProtoException.invalidTag(tag);
+            throw WireExceptions.invalidTag(tag);
         }
         return lastTag = tag;
     }
@@ -190,7 +190,7 @@ public final class ProtoReader {
     }
 
     public int wireType() {
-        return WireType.getWireType(lastTag);
+        return WireType.wireType(lastTag);
     }
 
     public void skipField() {
@@ -198,7 +198,7 @@ public final class ProtoReader {
     }
 
     public void skipField(int tag) {
-        switch (WireType.getWireType(tag)) {
+        switch (WireType.wireType(tag)) {
             case WireType.VARINT -> skipRawVarint();
             case WireType.I64 -> skipRaw(8);
             case WireType.LEN -> {
@@ -207,19 +207,19 @@ public final class ProtoReader {
                 skipRaw(length);
             }
             case WireType.START_GROUP -> skipGroup(WireType.fieldNumber(tag));
-            case WireType.END_GROUP -> throw ProtoException.wireFormat("unexpected end group");
+            case WireType.END_GROUP -> throw ProtoException.decodeError("unexpected end group");
             case WireType.I32 -> skipRaw(4);
-            default -> throw ProtoException.wireFormat("invalid wire type " + WireType.getWireType(tag));
+            default -> throw ProtoException.decodeError("invalid wire type " + WireType.wireType(tag));
         }
     }
 
     void captureField(WireSpi.RawFieldSink sink) {
         int tag = lastTag;
-        int wireType = WireType.getWireType(tag);
+        int wireType = WireType.wireType(tag);
         if (WireType.fieldNumber(tag) == 0
             || wireType == WireType.END_GROUP
             || wireType > WireType.I32) {
-            throw ProtoException.invalidTag(tag);
+            throw WireExceptions.invalidTag(tag);
         }
         int payloadStart = pos;
         skipField(tag);
@@ -339,7 +339,7 @@ public final class ProtoReader {
             return "";
         }
         checkLength(length);
-        throw ProtoException.truncated(length);
+        throw WireExceptions.truncated(length);
     }
 
     private char[] ensureCharScratch(int minLen) {
@@ -369,7 +369,7 @@ public final class ProtoReader {
             return EMPTY_BYTES;
         }
         checkLength(length);
-        throw ProtoException.truncated(length);
+        throw WireExceptions.truncated(length);
     }
 
     public ByteBuffer readByteBuffer() {
@@ -386,7 +386,7 @@ public final class ProtoReader {
         checkLength(byteLength);
         int next = pos + byteLength;
         if (next < pos || next > currentLimit) {
-            throw ProtoException.truncated("nested length " + byteLength);
+            throw WireExceptions.truncated("nested length " + byteLength);
         }
         int old = currentLimit;
         currentLimit = next;
@@ -430,7 +430,7 @@ public final class ProtoReader {
     }
 
     private static void throwNotFullyConsumed() {
-        throw ProtoException.wireFormat("nested message was not fully consumed");
+        throw ProtoException.decodeError("nested message was not fully consumed");
     }
 
     private void throwMaxDepth() {
@@ -530,7 +530,7 @@ public final class ProtoReader {
                         && buf[tempPos++] < 0
                         && buf[tempPos++] < 0
                         && buf[tempPos++] < 0) {
-                        throw ProtoException.malformedVarint();
+                        throw WireExceptions.malformedVarint();
                     }
                 }
                 pos = tempPos;
@@ -592,7 +592,7 @@ public final class ProtoReader {
         } else {
             byte b9 = buf[tempPos++];
             if (b9 < 0) {
-                throw ProtoException.malformedVarint();
+                throw WireExceptions.malformedVarint();
             }
             x ^= ((long) b9 << 63)
                 ^ ((~0L << 7)
@@ -612,7 +612,7 @@ public final class ProtoReader {
     public int readRawLittleEndian32() {
         int tempPos = pos;
         if (currentLimit - tempPos < 4) {
-            throw ProtoException.truncated(4);
+            throw WireExceptions.truncated(4);
         }
         pos = tempPos + 4;
         return (int) INT_LE.get(buffer, tempPos);
@@ -621,7 +621,7 @@ public final class ProtoReader {
     public long readRawLittleEndian64() {
         int tempPos = pos;
         if (currentLimit - tempPos < 8) {
-            throw ProtoException.truncated(8);
+            throw WireExceptions.truncated(8);
         }
         pos = tempPos + 8;
         return (long) LONG_LE.get(buffer, tempPos);
@@ -635,7 +635,7 @@ public final class ProtoReader {
                     return;
                 }
             }
-            throw ProtoException.malformedVarint();
+            throw WireExceptions.malformedVarint();
         }
         readRawVarint64SlowPath();
     }
@@ -644,7 +644,7 @@ public final class ProtoReader {
         long result = 0L;
         for (int shift = 0; shift < 64; shift += 7) {
             if (pos >= currentLimit) {
-                throw ProtoException.truncatedVarint();
+                throw WireExceptions.truncatedVarint();
             }
             byte b = buffer[pos++];
             result |= (long) (b & 0x7F) << shift;
@@ -652,7 +652,7 @@ public final class ProtoReader {
                 return result;
             }
         }
-        throw ProtoException.malformedVarint();
+        throw WireExceptions.malformedVarint();
     }
 
     private void skipGroup(int fieldNumber) {
@@ -664,11 +664,11 @@ public final class ProtoReader {
             while (true) {
                 int tag = readTag();
                 if (tag == 0) {
-                    throw ProtoException.wireFormat("truncated group");
+                    throw ProtoException.decodeError("truncated group");
                 }
-                if (WireType.getWireType(tag) == WireType.END_GROUP) {
+                if (WireType.wireType(tag) == WireType.END_GROUP) {
                     if (WireType.fieldNumber(tag) != fieldNumber) {
-                        throw ProtoException.wireFormat("end group field mismatch");
+                        throw ProtoException.decodeError("end group field mismatch");
                     }
                     return;
                 }
@@ -686,13 +686,13 @@ public final class ProtoReader {
 
     private void require(int n) {
         if (n < 0 || n > currentLimit - pos) {
-            throw ProtoException.truncated(n);
+            throw WireExceptions.truncated(n);
         }
     }
 
     private void checkLength(int length) {
         if (length < 0) {
-            throw ProtoException.negativeSize();
+            throw WireExceptions.negativeSize();
         }
         if (length > maxMessageSize) {
             throw ProtoException.limitExceeded("length-delimited field exceeds max size " + maxMessageSize);

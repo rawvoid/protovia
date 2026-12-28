@@ -152,7 +152,7 @@ final class WireImmutableReadEmitter {
         }
         if (model.unknown != null) {
             b.beginControlFlow("if (_s._ub == null)");
-            b.addStatement("_s._ub = $T.newBuilder(_s._existingUnknown)", UNKNOWN_FIELDS);
+            b.addStatement("_s._ub = $T.builder(_s._existingUnknown)", UNKNOWN_FIELDS);
             b.endControlFlow();
             b.addStatement("_s._ub.merge(reader)");
         } else {

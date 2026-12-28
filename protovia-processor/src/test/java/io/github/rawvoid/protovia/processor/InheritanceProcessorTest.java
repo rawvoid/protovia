@@ -301,7 +301,7 @@ class InheritanceProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()
-            .contains("UnknownFields.newBuilder");
+            .contains("UnknownFields.builder");
         assertThat(compilation)
             .generatedSourceFile("demo.UserProtoCodec")
             .contentsAsUtf8String()

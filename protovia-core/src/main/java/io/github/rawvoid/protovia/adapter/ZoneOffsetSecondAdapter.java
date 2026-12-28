@@ -31,11 +31,11 @@ import java.time.ZoneOffset;
  * @author Rawvoid
  */
 @ProtoScalar(ProtoType.INT32)
-public final class ZoneOffsetSecondsAdapter implements ProtoAdapter<ZoneOffset, Integer> {
+public final class ZoneOffsetSecondAdapter implements ProtoAdapter<ZoneOffset, Integer> {
 
-    public static final ZoneOffsetSecondsAdapter INSTANCE = new ZoneOffsetSecondsAdapter();
+    public static final ZoneOffsetSecondAdapter INSTANCE = new ZoneOffsetSecondAdapter();
 
-    private ZoneOffsetSecondsAdapter() {
+    private ZoneOffsetSecondAdapter() {
     }
 
     @Override
@@ -48,7 +48,7 @@ public final class ZoneOffsetSecondsAdapter implements ProtoAdapter<ZoneOffset, 
         try {
             return ZoneOffset.ofTotalSeconds(wire);
         } catch (DateTimeException e) {
-            throw ProtoException.wireFormat("invalid ZoneOffset seconds: " + wire, e);
+            throw ProtoException.decodeError("invalid ZoneOffset seconds: " + wire, e);
         }
     }
 }

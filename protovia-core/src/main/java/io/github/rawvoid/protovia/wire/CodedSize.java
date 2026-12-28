@@ -34,7 +34,7 @@ public final class CodedSize {
      * Varint size via leading-zero count. Same formula as protobuf-java 4.36.2
      * {@code CodedOutputStream.computeUInt32SizeNoTag}.
      */
-    public static int uint32(int value) {
+    public static int uint32NoTag(int value) {
         int clz = Integer.numberOfLeadingZeros(value);
         return ((Integer.SIZE * 9 + (1 << 6)) - (clz * 9)) >>> 6;
     }
@@ -43,65 +43,65 @@ public final class CodedSize {
      * Varint size via leading-zero count. Same formula as protobuf-java 4.36.2
      * {@code CodedOutputStream.computeUInt64SizeNoTag}.
      */
-    public static int uint64(long value) {
+    public static int uint64NoTag(long value) {
         int clz = Long.numberOfLeadingZeros(value);
         return ((Long.SIZE * 9 + (1 << 6)) - (clz * 9)) >>> 6;
     }
 
-    public static int int32(int value) {
-        return value >= 0 ? uint32(value) : 10;
+    public static int int32NoTag(int value) {
+        return value >= 0 ? uint32NoTag(value) : 10;
     }
 
-    public static int int64(long value) {
-        return uint64(value);
+    public static int int64NoTag(long value) {
+        return uint64NoTag(value);
     }
 
-    public static int sint32(int value) {
-        return uint32(ZigZag.encode32(value));
+    public static int sint32NoTag(int value) {
+        return uint32NoTag(ZigZag.encode32(value));
     }
 
-    public static int sint64(long value) {
-        return uint64(ZigZag.encode64(value));
+    public static int sint64NoTag(long value) {
+        return uint64NoTag(ZigZag.encode64(value));
     }
 
-    public static int bool(boolean value) {
+    public static int boolNoTag(boolean value) {
         return 1;
     }
 
-    public static int enumValue(int number) {
-        return int32(number);
+    public static int enumValueNoTag(int number) {
+        return int32NoTag(number);
     }
 
     public static int tag(int fieldNumber) {
-        return uint32(WireType.tag(fieldNumber, 0));
+        return uint32NoTag(WireType.tag(fieldNumber, 0));
     }
 
     public static int tag(int fieldNumber, int wireType) {
-        return uint32(WireType.tag(fieldNumber, wireType));
+        return uint32NoTag(WireType.tag(fieldNumber, wireType));
     }
 
     public static int int32(int fieldNumber, int value) {
-        return tag(fieldNumber) + int32(value);
+        return tag(fieldNumber) + int32NoTag(value);
     }
 
     public static int uint32(int fieldNumber, int value) {
-        return tag(fieldNumber) + uint32(value);
+        return tag(fieldNumber) + uint32NoTag(value);
     }
 
     public static int sint32(int fieldNumber, int value) {
-        return tag(fieldNumber) + sint32(value);
+        return tag(fieldNumber) + sint32NoTag(value);
     }
 
     public static int int64(int fieldNumber, long value) {
-        return tag(fieldNumber) + int64(value);
+        return tag(fieldNumber) + int64NoTag(value);
     }
 
     public static int uint64(int fieldNumber, long value) {
-        return tag(fieldNumber) + uint64(value);
+        return tag(fieldNumber) + uint64NoTag(value);
     }
 
     public static int sint64(int fieldNumber, long value) {
-        return tag(fieldNumber) + sint64(value);
+        return tag(fieldNumber) + sint64NoTag(value);
     }
 
     public static int bool(int fieldNumber, boolean value) {
@@ -109,7 +109,7 @@ public final class CodedSize {
     }
 
     public static int enumValue(int fieldNumber, int number) {
-        return tag(fieldNumber) + enumValue(number);
+        return tag(fieldNumber) + enumValueNoTag(number);
     }
 
     public static int fixed32(int fieldNumber) {
@@ -137,12 +137,12 @@ public final class CodedSize {
     }
 
     public static int lengthDelimitedNoTag(int dataSize) {
-        return uint32(dataSize) + dataSize;
+        return uint32NoTag(dataSize) + dataSize;
     }
 
     public static int stringNoTag(String value) {
         int utf8 = Utf8.encodedLength(value);
-        return uint32(utf8) + utf8;
+        return uint32NoTag(utf8) + utf8;
     }
 
     public static int bytesNoTag(byte[] value) {
@@ -154,7 +154,7 @@ public final class CodedSize {
     }
 
     public static int lengthDelimited(int fieldNumber, int dataSize) {
-        return tag(fieldNumber, WireType.LEN) + uint32(dataSize) + dataSize;
+        return tag(fieldNumber, WireType.LEN) + uint32NoTag(dataSize) + dataSize;
     }
 
     public static int string(int fieldNumber, String value) {

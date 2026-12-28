@@ -228,7 +228,7 @@ class JsonAdapterRuntimeTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.FieldPositionsJsonCodec");
-        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includeDefaultValues(true).build());
 
         LocalDate d1 = LocalDate.of(2024, 2, 29);
         LocalDate d2 = LocalDate.of(2025, 12, 31);
@@ -292,9 +292,9 @@ class JsonAdapterRuntimeTest {
 
         // int[] custom name accepts protoName and rejects discarded camelCase.
         assertArrayEquals(new int[]{7, 8}, (int[]) getField(codec.fromJson("{\"int_arr\":[7,8]}"), "intArr"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"intArr\":[7,8]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"intArr\":[7,8]}"));
 
-        // Optional<T>: Optional.empty() and null Optional are omitted even with includingDefaultValues(true).
+        // Optional<T>: Optional.empty() and null Optional are omitted even with includeDefaultValues(true).
         Object optEmpty = bundle.newInstance("demo.FieldPositions");
         setField(optEmpty, "javaOptDate", Optional.empty());
         assertFalse(incDefCodec.toJson(optEmpty).contains("javaOptDate"));
@@ -320,15 +320,15 @@ class JsonAdapterRuntimeTest {
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullAdaptedInt));
 
         // Null elements rejected on decode (WIRE_FORMAT).
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"dateList\":[\"2024-02-29\",null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"dateArr\":[null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"rawBytesArr\":[\"0102\",null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"adaptedIntList\":[\"#1\",null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"adaptedIntArrayList\":[\"#10\",null]}"));
     }
 
@@ -372,7 +372,7 @@ class JsonAdapterRuntimeTest {
                 """));
 
         String genSrc = bundle.generatedSource("demo.AdaptedMapMsgJsonCodec");
-        assertTrue(genSrc.contains("JsonSpi.UTF8_COMPARATOR"), "expected JsonSpi.UTF8_COMPARATOR:\n" + genSrc);
+        assertTrue(genSrc.contains("JsonRuntime.UTF8_COMPARATOR"), "expected JsonRuntime.UTF8_COMPARATOR:\n" + genSrc);
         assertFalse(genSrc.contains("_compareUtf8"), "must not emit duplicate _compareUtf8:\n" + genSrc);
         assertFalse(genSrc.contains("ENUM_"), "expected no ENUM_ constants when Status is adapted:\n" + genSrc);
         assertFalse(genSrc.contains("_skipped"), "expected no _skipped tracking when Status is adapted:\n" + genSrc);
@@ -381,7 +381,7 @@ class JsonAdapterRuntimeTest {
         assertFalse(genSrc.contains("_readEnum_"), "expected no _readEnum_ helper:\n" + genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.AdaptedMapMsgJsonCodec");
-        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortingMapKeys(true).build());
+        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortMapKeys(true).build());
 
         Object active = bundle.enumConstant("demo.Status", "ACTIVE");
         Object unknown = bundle.enumConstant("demo.Status", "UNKNOWN");
@@ -405,7 +405,7 @@ class JsonAdapterRuntimeTest {
         assertTrue(unsortedJson.contains("\"statusById\":" + expectedUnsorted), unsortedJson);
         assertTrue(unsortedJson.contains("\"detStatusById\":" + expectedSorted), unsortedJson);
 
-        // sortingMapKeys(true) sorts all maps by unsigned UTF-8 / code-point order (\uE000 before \uD83D\uDE00).
+        // sortMapKeys(true) sorts all maps by unsigned UTF-8 / code-point order (\uE000 before \uD83D\uDE00).
         String sortedJson = sortedCodec.toJson(msg);
         assertTrue(sortedJson.contains("\"statusById\":" + expectedSorted), sortedJson);
         assertTrue(sortedJson.contains("\"detStatusById\":" + expectedSorted), sortedJson);
@@ -421,9 +421,9 @@ class JsonAdapterRuntimeTest {
         assertEquals(entries, getField(decoded, "concurrentStatusMap"));
 
         // Duplicate adapted keys (exact and distinct strings mapping to same Integer) rejected on decode.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusById\":{\"a\":\"s:a\",\"a\":\"s:u\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusById\":{\"\uD83D\uDE00\":\"s:a\",\"k1\":\"s:u\"}}"));
 
         // Null key / null value / toJsonString returning null -> ENCODE_ERROR on both unsorted and sorted paths.
@@ -452,9 +452,9 @@ class JsonAdapterRuntimeTest {
 
         // fromJsonString / readFrom returning null -> WIRE_FORMAT (no NPE on TreeMap / ConcurrentHashMap).
         for (String field : List.of("statusById", "treeStatusMap", "concurrentStatusMap")) {
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
                 codec.fromJson("{\"" + field + "\":{\"NULL\":\"s:a\"}}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
                 codec.fromJson("{\"" + field + "\":{\"a\":\"s:null\"}}"));
         }
     }
@@ -567,7 +567,7 @@ class JsonAdapterRuntimeTest {
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(host));
 
         // Multiple non-null cases conflict -> WIRE_FORMAT.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"date\":\"2025-03-14\",\"birthday\":\"2025-03-15\"}"));
     }
 
@@ -762,21 +762,21 @@ class JsonAdapterRuntimeTest {
 
         String asciiSrc = bundle.generatedSource("demo.AsciiCustomNamesJsonCodec");
         String unicodeSrc = bundle.generatedSource("demo.UnicodeCustomNamesJsonCodec");
-        assertFalse(asciiSrc.contains("JsonSpi.utf8("), "pure ASCII names must not call JsonSpi.utf8:\n" + asciiSrc);
-        assertTrue(asciiSrc.contains("JsonSpi.ascii("), "pure ASCII names must call JsonSpi.ascii:\n" + asciiSrc);
+        assertFalse(asciiSrc.contains("JsonRuntime.utf8("), "pure ASCII names must not call JsonSpi.utf8:\n" + asciiSrc);
+        assertTrue(asciiSrc.contains("JsonRuntime.ascii("), "pure ASCII names must call JsonSpi.ascii:\n" + asciiSrc);
         assertFalse(asciiSrc.contains("private static byte[] _ascii"),
             "must not emit _ascii boilerplate:\n" + asciiSrc);
-        assertTrue(unicodeSrc.contains("JsonSpi.utf8("), "non-ASCII names must call JsonSpi.utf8:\n" + unicodeSrc);
+        assertTrue(unicodeSrc.contains("JsonRuntime.utf8("), "non-ASCII names must call JsonSpi.utf8:\n" + unicodeSrc);
         assertFalse(unicodeSrc.contains("private static byte[] _utf8"),
             "must not emit _utf8 boilerplate:\n" + unicodeSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.UnicodeCustomNamesJsonCodec");
         JsonCodec<Object> presProtoCodec = codec.withOptions(
-            JsonOptions.builder().preservingProtoFieldNames(true).build());
+            JsonOptions.builder().preserveProtoFieldNames(true).build());
         JsonCodec<Object> prettyCodec = codec.withOptions(
             JsonOptions.builder().prettyPrint(true).build());
         JsonCodec<Object> prettyPresProtoCodec = codec.withOptions(
-            JsonOptions.builder().prettyPrint(true).preservingProtoFieldNames(true).build());
+            JsonOptions.builder().prettyPrint(true).preserveProtoFieldNames(true).build());
 
         Object msg = bundle.newInstance("demo.UnicodeCustomNames");
         setField(msg, "userId", 42);
@@ -803,7 +803,7 @@ class JsonAdapterRuntimeTest {
         assertEquals("中文", getField(fromPretty, "cjk"));
         assertEquals("earth", getField(fromPretty, "globe"));
 
-        // preservingProtoFieldNames(true) writes protoName.
+        // preserveProtoFieldNames(true) writes protoName.
         String presProto = presProtoCodec.toJson(msg);
         assertEquals("{\"user_id\":42,\"escaped\":\"v\",\"cjk\":\"中文\",\"globe\":\"earth\"}", presProto);
         String prettyPresProto = prettyPresProtoCodec.toJson(msg);
@@ -812,8 +812,8 @@ class JsonAdapterRuntimeTest {
         // Read accepts both custom name and protoName, rejects discarded camelCase and alias duplicate.
         assertEquals(1, getField(codec.fromJson("{\"user-id\":1}"), "userId"));
         assertEquals(2, getField(codec.fromJson("{\"user_id\":2}"), "userId"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"userId\":3}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"userId\":3}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"user-id\":1,\"user_id\":2}"));
     }
 
@@ -852,7 +852,7 @@ class JsonAdapterRuntimeTest {
 
         JsonCodec<Object> jsonNameCodec = bundle.jsonCodec("demo.MixedFieldNamesJsonCodec");
         JsonCodec<Object> protoNameCodec = jsonNameCodec.withOptions(
-            JsonOptions.builder().preservingProtoFieldNames(true).build());
+            JsonOptions.builder().preserveProtoFieldNames(true).build());
 
         Object msg = bundle.newInstance("demo.MixedFieldNames");
         setField(msg, "fullName", "张三-é");
@@ -860,28 +860,28 @@ class JsonAdapterRuntimeTest {
         setField(msg, "emojiKey", "你好-😀");
         setField(msg, "plainAscii", "ascii-👨‍👩‍👧‍👦");
 
-        // preservingProtoFieldNames = false (writes non-ASCII @JsonField names via writeRawFieldName).
+        // preserveProtoFieldNames = false (writes non-ASCII @JsonField names via writeRawFieldName).
         String json = jsonNameCodec.toJson(msg);
-        byte[] utf8 = jsonNameCodec.toUtf8Bytes(msg);
+        byte[] utf8 = jsonNameCodec.toBytes(msg);
         assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
         assertEquals(
             "{\"姓名\":\"张三-é\",\"a\\\"b\\\\c\":\"val-\\\"quoted\\\"\",\"🏷️\":\"你好-😀\",\"plainAscii\":\"ascii-👨‍👩‍👧‍👦\"}",
             json);
-        for (Object decoded : List.of(jsonNameCodec.fromJson(json), jsonNameCodec.fromUtf8Bytes(utf8))) {
+        for (Object decoded : List.of(jsonNameCodec.fromJson(json), jsonNameCodec.fromBytes(utf8))) {
             assertEquals("张三-é", getField(decoded, "fullName"));
             assertEquals("val-\"quoted\"", getField(decoded, "escapedKey"));
             assertEquals("你好-😀", getField(decoded, "emojiKey"));
             assertEquals("ascii-👨‍👩‍👧‍👦", getField(decoded, "plainAscii"));
         }
 
-        // preservingProtoFieldNames = true (writes pure-ASCII protoName via writeRawAsciiFieldName).
+        // preserveProtoFieldNames = true (writes pure-ASCII protoName via writeRawAsciiFieldName).
         String protoJson = protoNameCodec.toJson(msg);
-        byte[] protoUtf8 = protoNameCodec.toUtf8Bytes(msg);
+        byte[] protoUtf8 = protoNameCodec.toBytes(msg);
         assertEquals(new String(protoUtf8, StandardCharsets.UTF_8), protoJson);
         assertEquals(
             "{\"full_name\":\"张三-é\",\"escaped_key\":\"val-\\\"quoted\\\"\",\"emoji_key\":\"你好-😀\",\"plain_ascii\":\"ascii-👨‍👩‍👧‍👦\"}",
             protoJson);
-        for (Object decoded : List.of(protoNameCodec.fromJson(protoJson), protoNameCodec.fromUtf8Bytes(protoUtf8))) {
+        for (Object decoded : List.of(protoNameCodec.fromJson(protoJson), protoNameCodec.fromBytes(protoUtf8))) {
             assertEquals("张三-é", getField(decoded, "fullName"));
             assertEquals("val-\"quoted\"", getField(decoded, "escapedKey"));
             assertEquals("你好-😀", getField(decoded, "emojiKey"));
@@ -909,7 +909,7 @@ class JsonAdapterRuntimeTest {
                   @Override public String readFrom(JsonReader reader) {
                     String s = reader.readString();
                     if (!s.startsWith("p:")) {
-                      throw ProtoException.wireFormat("missing prefix: " + s);
+                      throw ProtoException.decodeError("missing prefix: " + s);
                     }
                     return s.substring(2);
                   }
@@ -961,7 +961,7 @@ class JsonAdapterRuntimeTest {
         setField(msg, "plainText", "raw-你好");
 
         String json = codec.toJson(msg);
-        byte[] utf8 = codec.toUtf8Bytes(msg);
+        byte[] utf8 = codec.toBytes(msg);
         assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
         assertEquals(
             "{\"adaptedText\":\"p:hello\",\"adaptedBytes\":\"0afe\","
@@ -969,7 +969,7 @@ class JsonAdapterRuntimeTest {
                 + "\"plainText\":\"raw-你好\"}",
             json);
 
-        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(utf8))) {
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromBytes(utf8))) {
             assertEquals("hello", getField(decoded, "adaptedText"));
             assertArrayEquals(new byte[]{0x0A, (byte) 0xFE}, (byte[]) getField(decoded, "adaptedBytes"));
             assertEquals(Optional.of("world"), getField(decoded, "optAdaptedText"));
@@ -1060,9 +1060,9 @@ class JsonAdapterRuntimeTest {
 
         JsonCodec<Object> presenceCodec = bundle.jsonCodec("demo.PresenceHostJsonCodec");
         JsonCodec<Object> presenceIncDef = presenceCodec.withOptions(
-            JsonOptions.builder().includingDefaultValues(true).build());
+            JsonOptions.builder().includeDefaultValues(true).build());
 
-        // Implicit adapted null field is omitted even with includingDefaultValues(true);
+        // Implicit adapted null field is omitted even with includeDefaultValues(true);
         // empty/null repeated and Map still emit [] / {}.
         Object empty = bundle.newInstance("demo.PresenceHost");
         assertEquals("{}", presenceCodec.toJson(empty));
@@ -1074,7 +1074,7 @@ class JsonAdapterRuntimeTest {
         assertEquals("{}", presenceCodec.toJson(emptyContainers));
         assertEquals("{\"dates\":[],\"dateMap\":{}}", presenceIncDef.toJson(emptyContainers));
 
-        // Non-null LocalDate.ofEpochDay(0) ("1970-01-01") is always emitted even with includingDefaultValues(false).
+        // Non-null LocalDate.ofEpochDay(0) ("1970-01-01") is always emitted even with includeDefaultValues(false).
         Object epoch = bundle.newInstance("demo.PresenceHost");
         setField(epoch, "date", LocalDate.ofEpochDay(0));
         assertEquals("{\"date\":\"1970-01-01\"}", presenceCodec.toJson(epoch));
@@ -1082,16 +1082,16 @@ class JsonAdapterRuntimeTest {
         // JsonAdapter.readFrom returning null -> WIRE_FORMAT across all 5 positions.
         JsonCodec<Object> nullReadCodec = bundle.jsonCodec("demo.NullReadHostJsonCodec");
         assertNull(getField(nullReadCodec.fromJson("{\"single\":null}"), "single"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> nullReadCodec.fromJson("{\"single\":\"x\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> nullReadCodec.fromJson("{\"opt\":\"x\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> nullReadCodec.fromJson("{\"list\":[\"x\"]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> nullReadCodec.fromJson("{\"entries\":{\"k\":\"x\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> nullReadCodec.fromJson("{\"oneofDate\":\"x\"}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> nullReadCodec.fromJson("{\"single\":\"x\"}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> nullReadCodec.fromJson("{\"opt\":\"x\"}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> nullReadCodec.fromJson("{\"list\":[\"x\"]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> nullReadCodec.fromJson("{\"entries\":{\"k\":\"x\"}}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> nullReadCodec.fromJson("{\"oneofDate\":\"x\"}"));
 
         // JsonStringAdapter.toJsonString returning null -> ENCODE_ERROR across all positions (incl. sorted map key).
         JsonCodec<Object> nullStrCodec = bundle.jsonCodec("demo.NullStringEncodeHostJsonCodec");
         JsonCodec<Object> nullStrSortedCodec = nullStrCodec.withOptions(
-            JsonOptions.builder().sortingMapKeys(true).build());
+            JsonOptions.builder().sortMapKeys(true).build());
         LocalDate sentinel = LocalDate.of(1900, 1, 1);
 
         Object badSingle = bundle.newInstance("demo.NullStringEncodeHost");
@@ -1177,25 +1177,25 @@ class JsonAdapterRuntimeTest {
 
         JsonCodec<Object> impCodec = bundle.jsonCodec("demo.ImplicitRecordJsonCodec");
         JsonCodec<Object> impProtoNames = impCodec.withOptions(
-            JsonOptions.builder().preservingProtoFieldNames(true).build());
+            JsonOptions.builder().preserveProtoFieldNames(true).build());
         Object imp = bundle.newRecord("demo.ImplicitRecord",
             new Class<?>[]{LocalDate.class, String.class}, date, "Alice");
         assertEquals("{\"birth-date\":\"2025-11-20\",\"display-name\":\"Alice\"}", impCodec.toJson(imp));
         assertEquals("{\"birth_date\":\"2025-11-20\",\"display_name\":\"Alice\"}", impProtoNames.toJson(imp));
         assertEquals(imp, impCodec.fromJson("{\"birth-date\":\"2025-11-20\",\"display-name\":\"Alice\"}"));
         assertEquals(imp, impCodec.fromJson("{\"birth_date\":\"2025-11-20\",\"display_name\":\"Alice\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> impCodec.fromJson("{\"birthDate\":\"2025-11-20\"}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> impCodec.fromJson("{\"birthDate\":\"2025-11-20\"}"));
 
         JsonCodec<Object> expCodec = bundle.jsonCodec("demo.ExplicitRecordJsonCodec");
         JsonCodec<Object> expProtoNames = expCodec.withOptions(
-            JsonOptions.builder().preservingProtoFieldNames(true).build());
+            JsonOptions.builder().preserveProtoFieldNames(true).build());
         Object exp = bundle.newRecord("demo.ExplicitRecord",
             new Class<?>[]{LocalDate.class, String.class}, date, "Launch");
         assertEquals("{\"event-date\":\"2025-11-20\",\"event-title\":\"Launch\"}", expCodec.toJson(exp));
         assertEquals("{\"event_date\":\"2025-11-20\",\"event_title\":\"Launch\"}", expProtoNames.toJson(exp));
         assertEquals(exp, expCodec.fromJson("{\"event-date\":\"2025-11-20\",\"event-title\":\"Launch\"}"));
         assertEquals(exp, expCodec.fromJson("{\"event_date\":\"2025-11-20\",\"event_title\":\"Launch\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> expCodec.fromJson("{\"eventDate\":\"2025-11-20\"}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> expCodec.fromJson("{\"eventDate\":\"2025-11-20\"}"));
     }
 
     // ---- 9. Wide DTOs under strict warnings & < 8000 bytecode limit ----
@@ -1521,7 +1521,7 @@ class JsonAdapterRuntimeTest {
             String label = (String) entry[2];
             JsonCodec<Object> codec = bundle.jsonCodec(codecName);
             JsonCodec<Object> protoNamesCodec = codec.withOptions(
-                JsonOptions.builder().preservingProtoFieldNames(true).build());
+                JsonOptions.builder().preserveProtoFieldNames(true).build());
 
             String json = "{\"birth-date\":\"2025-08-19\",\"display-label\":\"" + label + "\"}";
             String protoJson = "{\"birth_date\":\"2025-08-19\",\"display_label\":\"" + label + "\"}";
@@ -1533,7 +1533,7 @@ class JsonAdapterRuntimeTest {
                 assertEquals(date, getField(decoded, "birthDate"), codecName);
                 assertEquals(label, getField(decoded, "label"), codecName);
             }
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> codec.fromJson("{\"birthDate\":\"2025-08-19\"}"));
         }
     }
@@ -1632,14 +1632,14 @@ class JsonAdapterRuntimeTest {
                 """));
 
         String keyOnlySrc = bundle.generatedSource("demo.KeyOnlyMapMsgJsonCodec");
-        assertTrue(keyOnlySrc.contains("JsonSpi.UTF8_COMPARATOR"), keyOnlySrc);
+        assertTrue(keyOnlySrc.contains("JsonRuntime.UTF8_COMPARATOR"), keyOnlySrc);
         assertFalse(keyOnlySrc.contains("_compareUtf8"), keyOnlySrc);
         assertTrue(keyOnlySrc.contains("_skipped"), keyOnlySrc);
         assertTrue(keyOnlySrc.contains("ENUM_"), keyOnlySrc);
 
         String valOnlySrc = bundle.generatedSource("demo.ValueOnlyMapMsgJsonCodec");
-        assertFalse(valOnlySrc.contains("JsonSpi.UTF8_COMPARATOR"),
-            "non-String map keys must not reference JsonSpi.UTF8_COMPARATOR:\n" + valOnlySrc);
+        assertFalse(valOnlySrc.contains("JsonRuntime.UTF8_COMPARATOR"),
+            "non-String map keys must not reference JsonRuntime.UTF8_COMPARATOR:\n" + valOnlySrc);
         assertFalse(valOnlySrc.contains("_compareUtf8"),
             "non-String map keys must not emit _compareUtf8:\n" + valOnlySrc);
 
@@ -1648,9 +1648,9 @@ class JsonAdapterRuntimeTest {
         Object unknown = bundle.enumConstant("demo.Status", "UNKNOWN");
         JsonCodec<Object> keyOnlyCodec = bundle.jsonCodec("demo.KeyOnlyMapMsgJsonCodec");
         JsonCodec<Object> keyOnlySorted = keyOnlyCodec.withOptions(
-            JsonOptions.builder().sortingMapKeys(true).build());
+            JsonOptions.builder().sortMapKeys(true).build());
         JsonCodec<Object> keyOnlyIgnoreUnknown = keyOnlyCodec.withOptions(
-            JsonOptions.builder().ignoringUnknownFields(true).build());
+            JsonOptions.builder().ignoreUnknownFields(true).build());
 
         Map<Integer, Object> statusEntries = new LinkedHashMap<>();
         statusEntries.put(1, active);  // "\uD83D\uDE00"
@@ -1666,17 +1666,17 @@ class JsonAdapterRuntimeTest {
         assertEquals(statusEntries, getField(keyOnlyCodec.fromJson(sortedStatusJson), "statusById"));
 
         String withUnknownEnum = "{\"statusById\":{\"a\":\"STATUS_ACTIVE\",\"k9\":\"NO_SUCH_STATUS\",\"k10\":999,\"\uE000\":\"STATUS_UNKNOWN\"}}";
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> keyOnlyCodec.fromJson(withUnknownEnum));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> keyOnlyCodec.fromJson(withUnknownEnum));
         assertEquals(
             Map.of(3, active, 2, unknown),
             getField(keyOnlyIgnoreUnknown.fromJson(withUnknownEnum), "statusById"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             keyOnlyIgnoreUnknown.fromJson("{\"statusById\":{\"k9\":\"NO_SUCH_STATUS\",\"k9\":\"STATUS_ACTIVE\"}}"));
 
         // valueAdapter-only + non-String key sorts numerically (2 before 10).
         JsonCodec<Object> valOnlyCodec = bundle.jsonCodec("demo.ValueOnlyMapMsgJsonCodec");
         JsonCodec<Object> valOnlySorted = valOnlyCodec.withOptions(
-            JsonOptions.builder().sortingMapKeys(true).build());
+            JsonOptions.builder().sortMapKeys(true).build());
 
         Map<Integer, LocalDate> dateEntries = new LinkedHashMap<>();
         dateEntries.put(10, LocalDate.of(2025, 10, 10));
@@ -1691,7 +1691,7 @@ class JsonAdapterRuntimeTest {
         assertEquals(dateEntries, getField(valOnlyCodec.fromJson(sortedDateJson), "dateById"));
     }
 
-    // ---- 12. Mixed adapted + unadapted @ProtoEnum with printingEnumsAsInts ----
+    // ---- 12. Mixed adapted + unadapted @ProtoEnum with printEnumsAsInts ----
 
     @Test
     void mixedAdaptedAndUnadaptedProtoEnumWithPrintingEnumsAsInts() throws Exception {
@@ -1717,9 +1717,9 @@ class JsonAdapterRuntimeTest {
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.MixedEnumMsgJsonCodec");
         JsonCodec<Object> intEnumCodec = codec.withOptions(
-            JsonOptions.builder().printingEnumsAsInts(true).build());
+            JsonOptions.builder().printEnumsAsInts(true).build());
         JsonCodec<Object> intEnumIncDefCodec = codec.withOptions(
-            JsonOptions.builder().printingEnumsAsInts(true).includingDefaultValues(true).build());
+            JsonOptions.builder().printEnumsAsInts(true).includeDefaultValues(true).build());
 
         Object active = bundle.enumConstant("demo.Status", "ACTIVE");
         Object unknown = bundle.enumConstant("demo.Status", "UNKNOWN");
@@ -1782,13 +1782,13 @@ class JsonAdapterRuntimeTest {
 
         JsonCodec<Object> degCodec = bundle.jsonCodec("demo.DegenerateCustomNameJsonCodec");
         JsonCodec<Object> degPresProto = degCodec.withOptions(
-            JsonOptions.builder().preservingProtoFieldNames(true).build());
+            JsonOptions.builder().preserveProtoFieldNames(true).build());
         Object deg = bundle.newInstance("demo.DegenerateCustomName");
         setField(deg, "userId", 7);
         assertEquals("{\"user_id\":7}", degCodec.toJson(deg));
         assertEquals("{\"user_id\":7}", degPresProto.toJson(deg));
         assertEquals(7, getField(degCodec.fromJson("{\"user_id\":7}"), "userId"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> degCodec.fromJson("{\"userId\":7}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> degCodec.fromJson("{\"userId\":7}"));
 
         JsonCodec<Object> escCodec = bundle.jsonCodec("demo.EscapedNameTargetJsonCodec");
         Object cjkDecoded = escCodec.fromJson("{\"\\u540d\\u79f0\":\"中文\"}");
@@ -1799,7 +1799,7 @@ class JsonAdapterRuntimeTest {
         assertEquals(42, getField(idDecoded, "userId"));
         assertNull(getField(idDecoded, "cjk"));
 
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoError(ProtoException.Kind.DECODE_ERROR,
             () -> escCodec.fromJson("{\"user\\u002did\":1,\"user_id\":2}"));
     }
 
@@ -1898,13 +1898,13 @@ class JsonAdapterRuntimeTest {
         assertEquals(money, getField(oneofCodec.fromJson(
             "{\"note\":null,\"money\":{\"amount\":\"4.20\",\"ccy\":\"USD\"}}"), "choice"));
         assertEquals("hi", getField(oneofCodec.fromJson("{\"money\":null,\"note\":\"hi\"}"), "choice"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             oneofCodec.fromJson("{\"money\":{\"amount\":\"4.20\",\"ccy\":\"USD\"},\"note\":\"hi\"}"));
 
-        // Boxed scalar Integer adapted at 0 vs null under includingDefaultValues(false/true).
+        // Boxed scalar Integer adapted at 0 vs null under includeDefaultValues(false/true).
         JsonCodec<Object> boxedCodec = bundle.jsonCodec("demo.BoxedAdaptedIntJsonCodec");
         JsonCodec<Object> boxedIncDef = boxedCodec.withOptions(
-            JsonOptions.builder().includingDefaultValues(true).build());
+            JsonOptions.builder().includeDefaultValues(true).build());
         Object zeroBoxed = bundle.newInstance("demo.BoxedAdaptedInt");
         setField(zeroBoxed, "count", 0);
         assertEquals("{\"count\":\"#0\"}", boxedCodec.toJson(zeroBoxed));
@@ -1959,7 +1959,7 @@ class JsonAdapterRuntimeTest {
         Object unpackedFromProtoName = payloadProto.unpack(anyCodec.fromJson(
             "{\"@type\":\"type.googleapis.com/demo.AnyPayload\",\"event_date\":\"2025-07-04\",\"tag\":\"holiday\"}"));
         assertEquals(eventDate, getField(unpackedFromProtoName, "eventDate"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(
             "{\"@type\":\"type.googleapis.com/demo.AnyPayload\",\"eventDate\":\"2025-07-04\"}"));
     }
 
@@ -2003,7 +2003,7 @@ class JsonAdapterRuntimeTest {
                 try {
                   return LocalDate.parse(value);
                 } catch (DateTimeParseException e) {
-                  throw ProtoException.wireFormat("invalid ISO date: " + value, e);
+                  throw ProtoException.decodeError("invalid ISO date: " + value, e);
                 }
               }
             }
@@ -2028,7 +2028,7 @@ class JsonAdapterRuntimeTest {
                 try {
                   return UUID.fromString(value);
                 } catch (IllegalArgumentException e) {
-                  throw ProtoException.wireFormat("invalid UUID: " + value, e);
+                  throw ProtoException.decodeError("invalid UUID: " + value, e);
                 }
               }
             }
@@ -2050,12 +2050,12 @@ class JsonAdapterRuntimeTest {
               }
               @Override public BigDecimal fromJsonString(String value) {
                 if (!value.startsWith("$")) {
-                  throw ProtoException.wireFormat("expected leading '$': " + value);
+                  throw ProtoException.decodeError("expected leading '$': " + value);
                 }
                 try {
                   return new BigDecimal(value.substring(1));
                 } catch (NumberFormatException e) {
-                  throw ProtoException.wireFormat("invalid decimal: " + value, e);
+                  throw ProtoException.decodeError("invalid decimal: " + value, e);
                 }
               }
             }
@@ -2127,12 +2127,12 @@ class JsonAdapterRuntimeTest {
                   switch (name) {
                     case "amount" -> amount = reader.readString();
                     case "ccy" -> ccy = reader.readString();
-                    default -> throw ProtoException.wireFormat("unknown Money field: " + name);
+                    default -> throw ProtoException.decodeError("unknown Money field: " + name);
                   }
                 }
                 reader.endObject();
                 if (amount == null || ccy == null) {
-                  throw ProtoException.wireFormat("missing Money field");
+                  throw ProtoException.decodeError("missing Money field");
                 }
                 return new Money(amount, ccy);
               }
@@ -2158,7 +2158,7 @@ class JsonAdapterRuntimeTest {
                 try {
                   return HEX.parseHex(value);
                 } catch (IllegalArgumentException e) {
-                  throw ProtoException.wireFormat("invalid hex bytes: " + value, e);
+                  throw ProtoException.decodeError("invalid hex bytes: " + value, e);
                 }
               }
             }
@@ -2182,12 +2182,12 @@ class JsonAdapterRuntimeTest {
               @Override public Integer readFrom(JsonReader reader) {
                 String s = reader.readString();
                 if (!s.startsWith("#")) {
-                  throw ProtoException.wireFormat("expected '#': " + s);
+                  throw ProtoException.decodeError("expected '#': " + s);
                 }
                 try {
                   return Integer.parseInt(s.substring(1));
                 } catch (NumberFormatException e) {
-                  throw ProtoException.wireFormat("invalid int: " + s, e);
+                  throw ProtoException.decodeError("invalid int: " + s, e);
                 }
               }
             }
@@ -2218,7 +2218,7 @@ class JsonAdapterRuntimeTest {
                   case "s:u" -> Status.UNKNOWN;
                   case "s:a" -> Status.ACTIVE;
                   case "s:null" -> null;
-                  default -> throw ProtoException.wireFormat("unknown status code: " + s);
+                  default -> throw ProtoException.decodeError("unknown status code: " + s);
                 };
               }
             }
@@ -2253,12 +2253,12 @@ class JsonAdapterRuntimeTest {
                   case "NULL" -> null;
                   default -> {
                     if (!value.startsWith("k")) {
-                      throw ProtoException.wireFormat("invalid key: " + value);
+                      throw ProtoException.decodeError("invalid key: " + value);
                     }
                     try {
                       yield Integer.parseInt(value.substring(1));
                     } catch (NumberFormatException e) {
-                      throw ProtoException.wireFormat("invalid key int: " + value, e);
+                      throw ProtoException.decodeError("invalid key int: " + value, e);
                     }
                   }
                 };
@@ -2284,7 +2284,7 @@ class JsonAdapterRuntimeTest {
                 try {
                   return Instant.ofEpochMilli(Long.parseLong(value));
                 } catch (NumberFormatException e) {
-                  throw ProtoException.wireFormat("invalid epoch millis: " + value, e);
+                  throw ProtoException.decodeError("invalid epoch millis: " + value, e);
                 }
               }
             }
@@ -2351,12 +2351,12 @@ class JsonAdapterRuntimeTest {
               @Override public ProtoAny fromJsonString(String value) {
                 int sep = value.indexOf('|');
                 if (sep < 0) {
-                  throw ProtoException.wireFormat("expected '|' separator: " + value);
+                  throw ProtoException.decodeError("expected '|' separator: " + value);
                 }
                 try {
                   return new ProtoAny(value.substring(0, sep), HEX.parseHex(value.substring(sep + 1)));
                 } catch (IllegalArgumentException e) {
-                  throw ProtoException.wireFormat("invalid raw any: " + value, e);
+                  throw ProtoException.decodeError("invalid raw any: " + value, e);
                 }
               }
             }
@@ -2378,7 +2378,7 @@ class JsonAdapterRuntimeTest {
               }
               @Override public LocalDate fromJsonString(String value) {
                 if (!value.startsWith("%s")) {
-                  throw ProtoException.wireFormat("expected prefix %s: " + value);
+                  throw ProtoException.decodeError("expected prefix %s: " + value);
                 }
                 return LocalDate.parse(value.substring("%s".length()));
               }

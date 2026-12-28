@@ -471,14 +471,14 @@ final class JsonNumbers {
             p++;
         }
         if (p >= limit) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid JSON number at byte " + JsonCharStrings.utf8ByteOffset(s, pos));
         }
         char c = s.charAt(p);
         if (c == '0') {
             p++;
             if (p < limit && isDigit(s.charAt(p))) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "leading zero in JSON number at byte " + JsonCharStrings.utf8ByteOffset(s, pos));
             }
         } else if (c >= '1' && c <= '9') {
@@ -487,14 +487,14 @@ final class JsonNumbers {
                 p++;
             }
         } else {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid JSON number at byte " + JsonCharStrings.utf8ByteOffset(s, pos));
         }
 
         if (p < limit && s.charAt(p) == '.') {
             p++;
             if (p >= limit || !isDigit(s.charAt(p))) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid fractional part in JSON number at byte "
                         + JsonCharStrings.utf8ByteOffset(s, pos));
             }
@@ -510,7 +510,7 @@ final class JsonNumbers {
                 p++;
             }
             if (p >= limit || !isDigit(s.charAt(p))) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid exponent in JSON number at byte "
                         + JsonCharStrings.utf8ByteOffset(s, pos));
             }
@@ -521,7 +521,7 @@ final class JsonNumbers {
         }
 
         if (p < limit && !isTokenDelimiter(s.charAt(p))) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid trailing character in JSON number at byte "
                     + JsonCharStrings.utf8ByteOffset(s, p));
         }
@@ -540,13 +540,13 @@ final class JsonNumbers {
             p++;
         }
         if (p >= limit) {
-            throw ProtoException.wireFormat("invalid JSON number at byte " + (pos - baseOffset));
+            throw ProtoException.decodeError("invalid JSON number at byte " + (pos - baseOffset));
         }
         byte b = buf[p];
         if (b == '0') {
             p++;
             if (p < limit && isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "leading zero in JSON number at byte " + (pos - baseOffset));
             }
         } else if (b >= '1' && b <= '9') {
@@ -555,13 +555,13 @@ final class JsonNumbers {
                 p++;
             }
         } else {
-            throw ProtoException.wireFormat("invalid JSON number at byte " + (pos - baseOffset));
+            throw ProtoException.decodeError("invalid JSON number at byte " + (pos - baseOffset));
         }
 
         if (p < limit && buf[p] == '.') {
             p++;
             if (p >= limit || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid fractional part in JSON number at byte " + (pos - baseOffset));
             }
             p++;
@@ -576,7 +576,7 @@ final class JsonNumbers {
                 p++;
             }
             if (p >= limit || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid exponent in JSON number at byte " + (pos - baseOffset));
             }
             p++;
@@ -586,7 +586,7 @@ final class JsonNumbers {
         }
 
         if (p < limit && !isTokenDelimiter(buf[p])) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "invalid trailing character in JSON number at byte " + (p - baseOffset));
         }
         return p;
@@ -697,7 +697,7 @@ final class JsonNumbers {
         String text = new String(buf, start, end - start, StandardCharsets.US_ASCII);
         float value = Float.parseFloat(text);
         if (!Float.isFinite(value)) {
-            throw ProtoException.wireFormat("float value out of range at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("float value out of range at byte " + errByte(errSrc, errPos));
         }
         return value;
     }
@@ -727,7 +727,7 @@ final class JsonNumbers {
         String text = new String(buf, start, end - start, StandardCharsets.US_ASCII);
         double value = Double.parseDouble(text);
         if (!Double.isFinite(value)) {
-            throw ProtoException.wireFormat("double value out of range at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("double value out of range at byte " + errByte(errSrc, errPos));
         }
         return value;
     }
@@ -742,7 +742,7 @@ final class JsonNumbers {
     private static long parseExactInteger(
         byte[] buf, int start, int end, String errSrc, int errPos, boolean unsigned, boolean bits32) {
         if (start >= end) {
-            throw ProtoException.wireFormat("empty JSON integer at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("empty JSON integer at byte " + errByte(errSrc, errPos));
         }
         int p = start;
         boolean negative = false;
@@ -750,7 +750,7 @@ final class JsonNumbers {
             negative = true;
             p++;
             if (p >= end) {
-                throw ProtoException.wireFormat("invalid JSON integer at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("invalid JSON integer at byte " + errByte(errSrc, errPos));
             }
         }
 
@@ -759,7 +759,7 @@ final class JsonNumbers {
         if (first == '0') {
             p++;
             if (p < end && isDigit(buf[p])) {
-                throw ProtoException.wireFormat("leading zero in JSON number at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("leading zero in JSON number at byte " + errByte(errSrc, errPos));
             }
         } else if (first >= '1' && first <= '9') {
             p++;
@@ -767,7 +767,7 @@ final class JsonNumbers {
                 p++;
             }
         } else {
-            throw ProtoException.wireFormat("invalid JSON integer at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid JSON integer at byte " + errByte(errSrc, errPos));
         }
         int intEnd = p;
 
@@ -779,19 +779,19 @@ final class JsonNumbers {
                 return 0L;
             }
             if (negative && unsigned) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "negative value for unsigned integer at byte " + errByte(errSrc, errPos));
             }
             int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
             if (intLen > maxDigits) {
-                throw ProtoException.wireFormat("JSON integer out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("JSON integer out of range at byte " + errByte(errSrc, errPos));
             }
             long mag = 0L;
             for (int i = intStart; i < intEnd; i++) {
                 int d = buf[i] - '0';
                 if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                     || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "JSON integer out of range at byte " + errByte(errSrc, errPos));
                 }
                 mag = mag * 10L + d;
@@ -806,7 +806,7 @@ final class JsonNumbers {
             p++;
             fracStart = p;
             if (p >= end || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid fractional part in JSON number at byte " + errByte(errSrc, errPos));
             }
             p++;
@@ -825,7 +825,7 @@ final class JsonNumbers {
                 p++;
             }
             if (p >= end || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid exponent in JSON number at byte " + errByte(errSrc, errPos));
             }
             long expMag = 0L;
@@ -839,7 +839,7 @@ final class JsonNumbers {
         }
 
         if (p != end) {
-            throw ProtoException.wireFormat("invalid JSON integer at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid JSON integer at byte " + errByte(errSrc, errPos));
         }
 
         int intLen = intEnd - intStart;
@@ -871,10 +871,10 @@ final class JsonNumbers {
         long pointPos = (long) intLen + exp;
         long trailingZeros = pointPos - (lastNz + 1L);
         if (trailingZeros < 0L) {
-            throw ProtoException.wireFormat("non-integer JSON number at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("non-integer JSON number at byte " + errByte(errSrc, errPos));
         }
         if (negative && unsigned) {
-            throw ProtoException.wireFormat(
+            throw ProtoException.decodeError(
                 "negative value for unsigned integer at byte " + errByte(errSrc, errPos));
         }
 
@@ -882,7 +882,7 @@ final class JsonNumbers {
         long totalDigits = sigDigits + trailingZeros;
         int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
         if (totalDigits > maxDigits) {
-            throw ProtoException.wireFormat("JSON integer out of range at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("JSON integer out of range at byte " + errByte(errSrc, errPos));
         }
 
         long mag = 0L;
@@ -890,13 +890,13 @@ final class JsonNumbers {
             int d = (idx < intLen ? buf[intStart + idx] : buf[fracStart + (idx - intLen)]) - '0';
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                 || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                throw ProtoException.wireFormat("JSON integer out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("JSON integer out of range at byte " + errByte(errSrc, errPos));
             }
             mag = mag * 10L + d;
         }
         for (int t = 0; t < (int) trailingZeros; t++) {
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0) {
-                throw ProtoException.wireFormat("JSON integer out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("JSON integer out of range at byte " + errByte(errSrc, errPos));
             }
             mag = mag * 10L;
         }
@@ -910,19 +910,19 @@ final class JsonNumbers {
     private static long parseStrictDecimalInteger(
         byte[] buf, int start, int end, String errSrc, int errPos, boolean unsigned, boolean bits32) {
         if (start >= end) {
-            throw ProtoException.wireFormat("empty integer map key at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("empty integer map key at byte " + errByte(errSrc, errPos));
         }
         int p = start;
         boolean negative = false;
         if (buf[p] == '-') {
             if (unsigned) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "negative unsigned integer map key at byte " + errByte(errSrc, errPos));
             }
             negative = true;
             p++;
             if (p >= end) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
             }
         }
         int intStart = p;
@@ -930,12 +930,12 @@ final class JsonNumbers {
         if (first == '0') {
             p++;
             if (negative || p != end) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
             }
             return 0L;
         }
         if (first < '1' || first > '9') {
-            throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
         }
         int intLen = end - intStart;
         int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
@@ -943,7 +943,7 @@ final class JsonNumbers {
         for (int i = intStart; i < end; i++) {
             byte b = buf[i];
             if (!isDigit(b)) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
             }
             if (intLen > maxDigits) {
                 continue; // keep checking characters so syntax errors vs range are clean
@@ -951,12 +951,12 @@ final class JsonNumbers {
             int d = b - '0';
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                 || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                throw ProtoException.wireFormat("integer map key out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("integer map key out of range at byte " + errByte(errSrc, errPos));
             }
             mag = mag * 10L + d;
         }
         if (intLen > maxDigits) {
-            throw ProtoException.wireFormat("integer map key out of range at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("integer map key out of range at byte " + errByte(errSrc, errPos));
         }
         return finishInteger(mag, negative, unsigned, bits32, errSrc, errPos);
     }
@@ -964,19 +964,19 @@ final class JsonNumbers {
     private static long parseStrictDecimalIntegerStr(
         String s, int start, int end, int errPos, boolean unsigned, boolean bits32) {
         if (start >= end) {
-            throw ProtoException.wireFormat("empty integer map key at byte " + errByte(s, errPos));
+            throw ProtoException.decodeError("empty integer map key at byte " + errByte(s, errPos));
         }
         int p = start;
         boolean negative = false;
         if (s.charAt(p) == '-') {
             if (unsigned) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "negative unsigned integer map key at byte " + errByte(s, errPos));
             }
             negative = true;
             p++;
             if (p >= end) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(s, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
             }
         }
         int intStart = p;
@@ -984,12 +984,12 @@ final class JsonNumbers {
         if (first == '0') {
             p++;
             if (negative || p != end) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(s, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
             }
             return 0L;
         }
         if (first < '1' || first > '9') {
-            throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(s, errPos));
+            throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
         }
         int intLen = end - intStart;
         int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
@@ -997,7 +997,7 @@ final class JsonNumbers {
         for (int i = intStart; i < end; i++) {
             char c = s.charAt(i);
             if (!isDigit(c)) {
-                throw ProtoException.wireFormat("invalid integer map key at byte " + errByte(s, errPos));
+                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
             }
             if (intLen > maxDigits) {
                 continue;
@@ -1005,12 +1005,12 @@ final class JsonNumbers {
             int d = c - '0';
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                 || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                throw ProtoException.wireFormat("integer map key out of range at byte " + errByte(s, errPos));
+                throw ProtoException.decodeError("integer map key out of range at byte " + errByte(s, errPos));
             }
             mag = mag * 10L + d;
         }
         if (intLen > maxDigits) {
-            throw ProtoException.wireFormat("integer map key out of range at byte " + errByte(s, errPos));
+            throw ProtoException.decodeError("integer map key out of range at byte " + errByte(s, errPos));
         }
         return finishInteger(mag, negative, unsigned, bits32, s, errPos);
     }
@@ -1020,19 +1020,19 @@ final class JsonNumbers {
         if (bits32) {
             if (unsigned) {
                 if (Long.compareUnsigned(mag, 0xFFFF_FFFFL) > 0) {
-                    throw ProtoException.wireFormat(
+                    throw ProtoException.decodeError(
                         "uint32 value out of range at byte " + errByte(errSrc, errPos));
                 }
                 return mag;
             }
             if (negative) {
                 if (Long.compareUnsigned(mag, 0x8000_0000L) > 0) {
-                    throw ProtoException.wireFormat("int32 value out of range at byte " + errByte(errSrc, errPos));
+                    throw ProtoException.decodeError("int32 value out of range at byte " + errByte(errSrc, errPos));
                 }
                 return -mag;
             }
             if (Long.compareUnsigned(mag, Integer.MAX_VALUE) > 0) {
-                throw ProtoException.wireFormat("int32 value out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("int32 value out of range at byte " + errByte(errSrc, errPos));
             }
             return mag;
         }
@@ -1041,12 +1041,12 @@ final class JsonNumbers {
         }
         if (negative) {
             if (Long.compareUnsigned(mag, Long.MIN_VALUE) > 0) {
-                throw ProtoException.wireFormat("int64 value out of range at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("int64 value out of range at byte " + errByte(errSrc, errPos));
             }
             return -mag;
         }
         if (mag < 0L) {
-            throw ProtoException.wireFormat("int64 value out of range at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("int64 value out of range at byte " + errByte(errSrc, errPos));
         }
         return mag;
     }
@@ -1057,13 +1057,13 @@ final class JsonNumbers {
             p++;
         }
         if (p >= end) {
-            throw ProtoException.wireFormat("invalid JSON number at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid JSON number at byte " + errByte(errSrc, errPos));
         }
         byte b = buf[p];
         if (b == '0') {
             p++;
             if (p < end && isDigit(buf[p])) {
-                throw ProtoException.wireFormat("leading zero in JSON number at byte " + errByte(errSrc, errPos));
+                throw ProtoException.decodeError("leading zero in JSON number at byte " + errByte(errSrc, errPos));
             }
         } else if (b >= '1' && b <= '9') {
             p++;
@@ -1071,13 +1071,13 @@ final class JsonNumbers {
                 p++;
             }
         } else {
-            throw ProtoException.wireFormat("invalid JSON number at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid JSON number at byte " + errByte(errSrc, errPos));
         }
 
         if (p < end && buf[p] == '.') {
             p++;
             if (p >= end || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid fractional part in JSON number at byte " + errByte(errSrc, errPos));
             }
             p++;
@@ -1092,7 +1092,7 @@ final class JsonNumbers {
                 p++;
             }
             if (p >= end || !isDigit(buf[p])) {
-                throw ProtoException.wireFormat(
+                throw ProtoException.decodeError(
                     "invalid exponent in JSON number at byte " + errByte(errSrc, errPos));
             }
             p++;
@@ -1102,7 +1102,7 @@ final class JsonNumbers {
         }
 
         if (p != end) {
-            throw ProtoException.wireFormat("invalid JSON number at byte " + errByte(errSrc, errPos));
+            throw ProtoException.decodeError("invalid JSON number at byte " + errByte(errSrc, errPos));
         }
     }
 

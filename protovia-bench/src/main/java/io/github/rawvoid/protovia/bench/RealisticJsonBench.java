@@ -97,17 +97,17 @@ public class RealisticJsonBench {
         sparseDocumentSparse = RealisticJsonSamples.sparseDocumentSparse();
         mixedLocaleFeed = RealisticJsonSamples.mixedLocaleFeed();
 
-        JsonOptions includeDefaults = JsonOptions.DEFAULT.withIncludingDefaultValues(true);
+        JsonOptions includeDefaults = JsonOptions.DEFAULT.withIncludeDefaultValues(true);
         catalogCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(includeDefaults);
         metricBatchCodec = ProtoviaJson.codec(MetricBatch.class).withOptions(includeDefaults);
         documentCodec = ProtoviaJson.codec(DocumentPayload.class);
         feedPageCodec = ProtoviaJson.codec(FeedPage.class).withOptions(includeDefaults);
 
-        nestedCatalogSingleUtf8 = catalogCodec.toUtf8Bytes(nestedCatalogSingle);
-        nestedCatalogBatch20Utf8 = catalogCodec.toUtf8Bytes(nestedCatalogBatch20);
-        telemetryBatch10Utf8 = metricBatchCodec.toUtf8Bytes(telemetryBatch10);
-        sparseDocumentSparseUtf8 = documentCodec.toUtf8Bytes(sparseDocumentSparse);
-        mixedLocaleFeedUtf8 = feedPageCodec.toUtf8Bytes(mixedLocaleFeed);
+        nestedCatalogSingleUtf8 = catalogCodec.toBytes(nestedCatalogSingle);
+        nestedCatalogBatch20Utf8 = catalogCodec.toBytes(nestedCatalogBatch20);
+        telemetryBatch10Utf8 = metricBatchCodec.toBytes(telemetryBatch10);
+        sparseDocumentSparseUtf8 = documentCodec.toBytes(sparseDocumentSparse);
+        mixedLocaleFeedUtf8 = feedPageCodec.toBytes(mixedLocaleFeed);
 
         nestedCatalogSingleJson = catalogCodec.toJson(nestedCatalogSingle);
         nestedCatalogBatch20Json = catalogCodec.toJson(nestedCatalogBatch20);
@@ -140,7 +140,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public byte[] protoviaUtf8SerializeNestedCatalogSingle() {
-        return catalogCodec.toUtf8Bytes(nestedCatalogSingle);
+        return catalogCodec.toBytes(nestedCatalogSingle);
     }
 
     @Benchmark
@@ -160,7 +160,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public CatalogEnvelope protoviaUtf8DeserializeNestedCatalogSingle() {
-        return catalogCodec.fromUtf8Bytes(nestedCatalogSingleUtf8);
+        return catalogCodec.fromBytes(nestedCatalogSingleUtf8);
     }
 
     @Benchmark
@@ -222,7 +222,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public byte[] protoviaUtf8SerializeNestedCatalogBatch20() {
-        return catalogCodec.toUtf8Bytes(nestedCatalogBatch20);
+        return catalogCodec.toBytes(nestedCatalogBatch20);
     }
 
     @Benchmark
@@ -242,7 +242,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public CatalogEnvelope protoviaUtf8DeserializeNestedCatalogBatch20() {
-        return catalogCodec.fromUtf8Bytes(nestedCatalogBatch20Utf8);
+        return catalogCodec.fromBytes(nestedCatalogBatch20Utf8);
     }
 
     @Benchmark
@@ -304,7 +304,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public byte[] protoviaUtf8SerializeTelemetryBatch10() {
-        return metricBatchCodec.toUtf8Bytes(telemetryBatch10);
+        return metricBatchCodec.toBytes(telemetryBatch10);
     }
 
     @Benchmark
@@ -324,7 +324,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public MetricBatch protoviaUtf8DeserializeTelemetryBatch10() {
-        return metricBatchCodec.fromUtf8Bytes(telemetryBatch10Utf8);
+        return metricBatchCodec.fromBytes(telemetryBatch10Utf8);
     }
 
     @Benchmark
@@ -386,7 +386,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public byte[] protoviaUtf8SerializeSparseDocumentSparse() {
-        return documentCodec.toUtf8Bytes(sparseDocumentSparse);
+        return documentCodec.toBytes(sparseDocumentSparse);
     }
 
     @Benchmark
@@ -406,7 +406,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public DocumentPayload protoviaUtf8DeserializeSparseDocumentSparse() {
-        return documentCodec.fromUtf8Bytes(sparseDocumentSparseUtf8);
+        return documentCodec.fromBytes(sparseDocumentSparseUtf8);
     }
 
     @Benchmark
@@ -468,7 +468,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public byte[] protoviaUtf8SerializeMixedLocaleFeed() {
-        return feedPageCodec.toUtf8Bytes(mixedLocaleFeed);
+        return feedPageCodec.toBytes(mixedLocaleFeed);
     }
 
     @Benchmark
@@ -488,7 +488,7 @@ public class RealisticJsonBench {
 
     @Benchmark
     public FeedPage protoviaUtf8DeserializeMixedLocaleFeed() {
-        return feedPageCodec.fromUtf8Bytes(mixedLocaleFeedUtf8);
+        return feedPageCodec.fromBytes(mixedLocaleFeedUtf8);
     }
 
     @Benchmark

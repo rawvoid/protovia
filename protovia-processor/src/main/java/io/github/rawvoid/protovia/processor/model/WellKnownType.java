@@ -35,7 +35,7 @@ public enum WellKnownType {
 
     TIMESTAMP(
         Instant.class,
-        TimestampCodec.class,
+        TimestampProtoCodec.class,
         "INSTANCE",
         "io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec",
         "INSTANCE",
@@ -43,7 +43,7 @@ public enum WellKnownType {
         "google/protobuf/timestamp.proto"),
     DURATION(
         Duration.class,
-        DurationCodec.class,
+        DurationProtoCodec.class,
         "INSTANCE",
         "io.github.rawvoid.protovia.json.wkt.DurationJsonCodec",
         "INSTANCE",
@@ -51,7 +51,7 @@ public enum WellKnownType {
         "google/protobuf/duration.proto"),
     ANY(
         ProtoAny.class,
-        AnyCodec.class,
+        AnyProtoCodec.class,
         "INSTANCE",
         "io.github.rawvoid.protovia.json.wkt.AnyJsonCodec",
         "INSTANCE",
@@ -59,7 +59,7 @@ public enum WellKnownType {
         "google/protobuf/any.proto"),
     DOUBLE_VALUE(
         DoubleValue.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "DOUBLE",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "DOUBLE",
@@ -67,7 +67,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     FLOAT_VALUE(
         FloatValue.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "FLOAT",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "FLOAT",
@@ -75,7 +75,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     INT64_VALUE(
         Int64Value.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "INT64",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "INT64",
@@ -83,7 +83,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     UINT64_VALUE(
         UInt64Value.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "UINT64",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "UINT64",
@@ -91,7 +91,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     INT32_VALUE(
         Int32Value.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "INT32",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "INT32",
@@ -99,7 +99,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     UINT32_VALUE(
         UInt32Value.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "UINT32",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "UINT32",
@@ -107,7 +107,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     BOOL_VALUE(
         BoolValue.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "BOOL",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "BOOL",
@@ -115,7 +115,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     STRING_VALUE(
         StringValue.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "STRING",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "STRING",
@@ -123,7 +123,7 @@ public enum WellKnownType {
         "google/protobuf/wrappers.proto"),
     BYTES_VALUE(
         BytesValue.class,
-        WrapperCodecs.class,
+        WrapperProtoCodecs.class,
         "BYTES",
         "io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs",
         "BYTES",

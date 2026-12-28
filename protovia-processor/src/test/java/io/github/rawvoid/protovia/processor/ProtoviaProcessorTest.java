@@ -425,15 +425,15 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
-            .contains("AnyCodec.INSTANCE");
+            .contains("AnyProtoCodec.INSTANCE");
         assertThat(compilation)
             .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
-            .contains("WrapperCodecs.INT32");
+            .contains("WrapperProtoCodecs.INT32");
         assertThat(compilation)
             .generatedSourceFile("demo.BoxProtoCodec")
             .contentsAsUtf8String()
-            .contains("TimestampCodec.INSTANCE");
+            .contains("TimestampProtoCodec.INSTANCE");
     }
 
     @Test
@@ -458,7 +458,7 @@ class ProtoviaProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.ChoiceProtoCodec")
             .contentsAsUtf8String()
-            .contains("WrapperCodecs.INT32");
+            .contains("WrapperProtoCodecs.INT32");
         assertThat(compilation)
             .generatedFile(javax.tools.StandardLocation.SOURCE_OUTPUT, "proto/demo/choice.proto")
             .contentsAsUtf8String()

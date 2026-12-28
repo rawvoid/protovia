@@ -158,7 +158,7 @@ class JsonBase64Test {
 
     private static void assertWireFormat(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
     }
 
     private static byte[] utf8(String s) {

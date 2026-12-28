@@ -28,8 +28,12 @@ import io.github.rawvoid.protovia.processor.model.FieldModel;
  */
 final class JsonGenTypes {
 
+    static final ClassName JSON_CODEC =
+        ClassName.get("io.github.rawvoid.protovia.json", "JsonCodec");
     static final ClassName GENERATED_JSON_CODEC =
-        ClassName.get("io.github.rawvoid.protovia.json", "GeneratedJsonCodec");
+        ClassName.get("io.github.rawvoid.protovia.json.runtime", "GeneratedJsonCodec");
+    static final ClassName JSON_RUNTIME =
+        ClassName.get("io.github.rawvoid.protovia.json.runtime", "JsonRuntime");
     static final ClassName JSON_WRITER = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonWriter");
     static final ClassName JSON_READER = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonReader");
     static final ClassName JSON_SPI = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonSpi");

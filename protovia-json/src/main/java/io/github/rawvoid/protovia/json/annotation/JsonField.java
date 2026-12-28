@@ -41,7 +41,7 @@ public @interface JsonField {
 
     /**
      * Overrides the canonical {@code jsonName} for this field, aligning with Proto3
-     * {@code [json_name]}: when {@code preservingProtoFieldNames} is {@code false}, writing uses
+     * {@code [json_name]}: when {@code preserveProtoFieldNames} is {@code false}, writing uses
      * this name; when {@code true}, writing uses {@code protoName}. Reading accepts both this name
      * and {@code protoName}.
      *

@@ -31,8 +31,8 @@ public class ProtoException extends RuntimeException {
      * Error category exposed by {@link #kind()}.
      */
     public enum Kind {
-        /** Malformed, truncated, or semantically invalid wire data (e.g. bad varint, UTF-8, or WKT range). */
-        WIRE_FORMAT,
+        /** Malformed, truncated, or semantically invalid data (e.g. bad varint, UTF-8, JSON, or WKT range). */
+        DECODE_ERROR,
         /** Input, serialized size, or nesting depth exceeded configured {@link ProtoLimits}. */
         LIMIT_EXCEEDED,
         /** Packed {@link ProtoAny} type mismatch or unexpected runtime {@code @ProtoOneof} case type. */
@@ -72,36 +72,12 @@ public class ProtoException extends RuntimeException {
         return kind;
     }
 
-    public static ProtoException invalidTag(int tag) {
-        return wireFormat("invalid tag " + tag);
+    public static ProtoException decodeError(String message) {
+        return new ProtoException(Kind.DECODE_ERROR, message);
     }
 
-    public static ProtoException malformedVarint() {
-        return wireFormat("malformed varint");
-    }
-
-    public static ProtoException truncatedVarint() {
-        return wireFormat("truncated varint");
-    }
-
-    public static ProtoException truncated(int needed) {
-        return wireFormat("truncated message, needed " + needed + " bytes");
-    }
-
-    public static ProtoException truncated(String detail) {
-        return wireFormat("truncated message: " + detail);
-    }
-
-    public static ProtoException negativeSize() {
-        return wireFormat("negative length-delimited size");
-    }
-
-    public static ProtoException wireFormat(String message) {
-        return new ProtoException(Kind.WIRE_FORMAT, message);
-    }
-
-    public static ProtoException wireFormat(String message, Throwable cause) {
-        return new ProtoException(Kind.WIRE_FORMAT, message, cause);
+    public static ProtoException decodeError(String message, Throwable cause) {
+        return new ProtoException(Kind.DECODE_ERROR, message, cause);
     }
 
     public static ProtoException limitExceeded(String message) {

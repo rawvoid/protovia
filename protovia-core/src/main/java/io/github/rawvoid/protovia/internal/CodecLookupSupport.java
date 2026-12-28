@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.runtime;
+package io.github.rawvoid.protovia.internal;
 
 import io.github.rawvoid.protovia.ProtoException;
 
@@ -26,15 +26,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
- * Shared codec resolution engine backing {@link CodecLookup} and
- * {@code io.github.rawvoid.protovia.json.runtime.JsonCodecLookup}.
+ * Shared codec resolution engine backing {@code io.github.rawvoid.protovia.CodecLookup} and
+ * {@code io.github.rawvoid.protovia.json.JsonCodecLookup}.
  *
  * <p>Resolves codecs from built-in well-known entries, compile-time generated
  * {@code <TypeName><Suffix>.INSTANCE} classes cached per class via {@link ClassValue}, or optional
  * custom fallback codecs registered via {@link #register(Class, Object)}.
  *
  * @param <C> codec base type (for example {@code ProtoCodec<?>} or {@code JsonCodec<?>})
- * @implNote Internal runtime SPI shared across modules; prefer {@code Protovia} /
+ * @implNote Internal cross-module runtime support; not a stable user API. Prefer {@code Protovia} /
  *     {@code ProtoviaJson} in application code.
  * @author Rawvoid
  */

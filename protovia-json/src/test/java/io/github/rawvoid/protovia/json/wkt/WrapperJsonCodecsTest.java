@@ -17,7 +17,7 @@
 package io.github.rawvoid.protovia.json.wkt;
 
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.json.GeneratedJsonCodec;
+import io.github.rawvoid.protovia.json.runtime.GeneratedJsonCodec;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.io.JsonReader;
@@ -40,7 +40,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -166,8 +166,8 @@ class WrapperJsonCodecsTest {
             WrapperJsonCodecs.STRING,
             WrapperJsonCodecs.BYTES);
         for (JsonCodec<?> codec : allWrappers) {
-            assertInstanceOf(GeneratedJsonCodec.class, codec);
-            assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("null"));
+            assertFalse(codec instanceof GeneratedJsonCodec<?>);
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("null"));
         }
     }
 
@@ -193,7 +193,7 @@ class WrapperJsonCodecsTest {
             WrapperJsonCodecs.BYTES);
         Set<Class<?>> classes = new HashSet<>();
         for (JsonCodec<?> codec : allWrappers) {
-            assertInstanceOf(GeneratedJsonCodec.class, codec);
+            assertFalse(codec instanceof GeneratedJsonCodec<?>);
             assertTrue(Modifier.isFinal(codec.getClass().getModifiers()),
                 () -> codec.getClass().getName() + " must be final");
             assertTrue(classes.add(codec.getClass()),
@@ -202,49 +202,6 @@ class WrapperJsonCodecsTest {
         assertEquals(9, classes.size());
 
         JsonOptions pretty = JsonOptions.builder().prettyPrint(true).build();
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.DOUBLE, new DoubleValue(1.5)));
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.DOUBLE.withOptions(pretty), new DoubleValue(-0.0)));
-        assertEquals(16, SizeProbe.estimate(WrapperJsonCodecs.FLOAT, new FloatValue(2.5f)));
-        assertEquals(16, SizeProbe.estimate(WrapperJsonCodecs.FLOAT.withOptions(pretty), new FloatValue(-0.0f)));
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.INT64, new Int64Value(42L)));
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.INT64.withOptions(pretty), new Int64Value(-1L)));
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.UINT64, new UInt64Value(-1L)));
-        assertEquals(24, SizeProbe.estimate(WrapperJsonCodecs.UINT64.withOptions(pretty), new UInt64Value(0L)));
-        assertEquals(12, SizeProbe.estimate(WrapperJsonCodecs.INT32, new Int32Value(7)));
-        assertEquals(12, SizeProbe.estimate(WrapperJsonCodecs.INT32.withOptions(pretty), new Int32Value(-7)));
-        assertEquals(12, SizeProbe.estimate(WrapperJsonCodecs.UINT32, new UInt32Value(-1)));
-        assertEquals(12, SizeProbe.estimate(WrapperJsonCodecs.UINT32.withOptions(pretty), new UInt32Value(0)));
-        assertEquals(8, SizeProbe.estimate(WrapperJsonCodecs.BOOL, new BoolValue(true)));
-        assertEquals(8, SizeProbe.estimate(WrapperJsonCodecs.BOOL.withOptions(pretty), new BoolValue(false)));
-
-        assertEquals(2, SizeProbe.estimate(WrapperJsonCodecs.STRING, new StringValue("")));
-        assertEquals(7, SizeProbe.estimate(WrapperJsonCodecs.STRING.withOptions(pretty), new StringValue("hello")));
-        assertEquals(11, SizeProbe.estimate(WrapperJsonCodecs.STRING, new StringValue("中文字")));
-        assertEquals(262_144, SizeProbe.estimate(WrapperJsonCodecs.STRING, new StringValue("中".repeat(200_000))));
-
-        assertEquals(2, SizeProbe.estimate(WrapperJsonCodecs.BYTES, new BytesValue(new byte[0])));
-        assertEquals(17, SizeProbe.estimate(WrapperJsonCodecs.BYTES.withOptions(pretty), new BytesValue(new byte[10])));
-        assertEquals(262_144, SizeProbe.estimate(WrapperJsonCodecs.BYTES, new BytesValue(new byte[200_000])));
-
-        // Non-generated codecs keep the default 256 hint.
-        JsonCodec<String> plain = new JsonCodec<>() {
-            @Override
-            public Class<String> type() {
-                return String.class;
-            }
-
-            @Override
-            public void writeTo(JsonWriter writer, String value) {
-                writer.writeString(value);
-            }
-
-            @Override
-            public String readFrom(JsonReader reader) {
-                return reader.readString();
-            }
-        };
-        assertEquals(256, SizeProbe.estimate(plain, "x"));
-
         // Verify withOptions(...) round-trips and preserves null rejection and canonical singletons.
         assertEquals("-0.0", WrapperJsonCodecs.DOUBLE.withOptions(pretty).toJson(new DoubleValue(-0.0)));
         assertEquals(Double.doubleToRawLongBits(-0.0),
@@ -266,28 +223,7 @@ class WrapperJsonCodecsTest {
         assertEquals("9", WrapperJsonCodecs.UINT32.withOptions(pretty).toJson(new UInt32Value(9)));
         for (JsonCodec<?> codec : allWrappers) {
             JsonCodec<?> configured = codec.withOptions(pretty);
-            assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> configured.fromJson("null"));
-        }
-    }
-
-    private static final class SizeProbe extends GeneratedJsonCodec<Object> {
-        static <T> int estimate(JsonCodec<T> codec, T value) {
-            return GeneratedJsonCodec.estimateNestedJsonSize(codec, value, 0);
-        }
-
-        @Override
-        public Class<Object> type() {
-            return Object.class;
-        }
-
-        @Override
-        public void writeTo(JsonWriter writer, Object value) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Object readFrom(JsonReader reader) {
-            throw new UnsupportedOperationException();
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> configured.fromJson("null"));
         }
     }
 }

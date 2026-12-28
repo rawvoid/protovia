@@ -145,7 +145,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
             || s.charAt(10) != 'T'
             || s.charAt(13) != ':'
             || s.charAt(16) != ':') {
-            throw ProtoException.wireFormat("Invalid Timestamp: " + s);
+            throw ProtoException.decodeError("Invalid Timestamp: " + s);
         }
 
         int year = parse4Digits(s, 0);
@@ -160,7 +160,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
             || hour > 23
             || minute > 59
             || second > 59) {
-            throw ProtoException.wireFormat("Invalid Timestamp date/time: " + s);
+            throw ProtoException.decodeError("Invalid Timestamp date/time: " + s);
         }
 
         int pos = 19;
@@ -176,41 +176,41 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
                 }
                 fracDigits++;
                 if (fracDigits > 9) {
-                    throw ProtoException.wireFormat("Timestamp fractional seconds exceed 9 digits: " + s);
+                    throw ProtoException.decodeError("Timestamp fractional seconds exceed 9 digits: " + s);
                 }
                 nanos += d * scale;
                 scale /= 10;
                 pos++;
             }
             if (fracDigits == 0) {
-                throw ProtoException.wireFormat("Invalid Timestamp fractional seconds: " + s);
+                throw ProtoException.decodeError("Invalid Timestamp fractional seconds: " + s);
             }
         }
 
         if (pos >= len) {
-            throw ProtoException.wireFormat("Timestamp missing timezone offset: " + s);
+            throw ProtoException.decodeError("Timestamp missing timezone offset: " + s);
         }
 
         int offsetSeconds;
         char tz = s.charAt(pos);
         if (tz == 'Z') {
             if (pos + 1 != len) {
-                throw ProtoException.wireFormat("Invalid Timestamp trailing characters: " + s);
+                throw ProtoException.decodeError("Invalid Timestamp trailing characters: " + s);
             }
             offsetSeconds = 0;
         } else if (tz == '+' || tz == '-') {
             if (pos + 6 != len || s.charAt(pos + 3) != ':') {
-                throw ProtoException.wireFormat("Invalid Timestamp timezone offset: " + s);
+                throw ProtoException.decodeError("Invalid Timestamp timezone offset: " + s);
             }
             int tzHour = parse2Digits(s, pos + 1);
             int tzMin = parse2Digits(s, pos + 4);
             if (tzHour > 23 || tzMin > 59) {
-                throw ProtoException.wireFormat("Invalid Timestamp timezone offset: " + s);
+                throw ProtoException.decodeError("Invalid Timestamp timezone offset: " + s);
             }
             int absOffset = tzHour * 3600 + tzMin * 60;
             offsetSeconds = tz == '+' ? absOffset : -absOffset;
         } else {
-            throw ProtoException.wireFormat("Invalid Timestamp timezone designator: " + s);
+            throw ProtoException.decodeError("Invalid Timestamp timezone designator: " + s);
         }
 
         long epochDay = daysFromCivil(year, month, day);
@@ -220,7 +220,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
             + second
             - offsetSeconds;
         if (epochSecond < MIN_SECONDS || epochSecond > MAX_SECONDS) {
-            throw ProtoException.wireFormat("Timestamp out of range: " + s);
+            throw ProtoException.decodeError("Timestamp out of range: " + s);
         }
         return Instant.ofEpochSecond(epochSecond, nanos);
     }
@@ -251,7 +251,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
         int d0 = s.charAt(offset) - '0';
         int d1 = s.charAt(offset + 1) - '0';
         if ((d0 | d1) < 0 || d0 > 9 || d1 > 9) {
-            throw ProtoException.wireFormat("Invalid Timestamp: " + s);
+            throw ProtoException.decodeError("Invalid Timestamp: " + s);
         }
         return d0 * 10 + d1;
     }
@@ -262,7 +262,7 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
         int d2 = s.charAt(offset + 2) - '0';
         int d3 = s.charAt(offset + 3) - '0';
         if ((d0 | d1 | d2 | d3) < 0 || d0 > 9 || d1 > 9 || d2 > 9 || d3 > 9) {
-            throw ProtoException.wireFormat("Invalid Timestamp: " + s);
+            throw ProtoException.decodeError("Invalid Timestamp: " + s);
         }
         return d0 * 1000 + d1 * 100 + d2 * 10 + d3;
     }

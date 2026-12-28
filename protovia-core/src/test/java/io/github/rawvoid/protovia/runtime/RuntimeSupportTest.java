@@ -19,53 +19,52 @@ package io.github.rawvoid.protovia.runtime;
 import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.CollectSpi;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
-import io.github.rawvoid.protovia.collect.PrimitiveListAccess;
 import io.github.rawvoid.protovia.support.User;
 import io.github.rawvoid.protovia.support.UserProtoCodec;
-import io.github.rawvoid.protovia.wire.PackedWire;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Set;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for {@link CodecSupport} and core API/SPI encapsulation boundaries.
+ * Unit tests for core API/SPI encapsulation boundaries and package-cycle removal.
  *
  * @author Rawvoid
  */
 class RuntimeSupportTest {
 
     @Test
-    void codecSupportUnwrapsBoundedCodecAndRejectsNullAndReRegistration() {
+    void protoCodecWithLimitsUnwrapsAndLimitsConstructorIsPackagePrivate() throws Exception {
         ProtoCodec<User> base = UserProtoCodec.INSTANCE;
         ProtoCodec<User> bounded = base.withLimits(ProtoLimits.of(1024, 16));
         ProtoCodec<User> doublyBounded = bounded.withLimits(512, 8);
 
-        assertSame(base, CodecSupport.unwrap(base));
-        assertSame(base, CodecSupport.unwrap(bounded));
-        assertSame(base, CodecSupport.unwrap(doublyBounded));
-        assertThrows(NullPointerException.class, () -> CodecSupport.unwrap(null));
+        assertSame(base, bounded.withLimits(ProtoLimits.DEFAULT));
+        assertSame(base, doublyBounded.withLimits(ProtoLimits.DEFAULT));
 
-        assertThrows(IllegalStateException.class, () -> CodecSupport.register(new CodecSupport.Access() {
-            @Override
-            public <T> ProtoCodec<T> unwrap(ProtoCodec<T> codec) {
-                return codec;
-            }
-        }));
+        Constructor<ProtoCodec> ctor = ProtoCodec.class.getDeclaredConstructor(ProtoLimits.class);
+        assertPackagePrivate(ctor.getModifiers(), "ProtoCodec(ProtoLimits)");
+
+        Class<?> lookupClass = Class.forName("io.github.rawvoid.protovia.CodecLookup");
+        assertPackagePrivate(lookupClass.getModifiers(), "CodecLookup");
+        for (Method method : lookupClass.getDeclaredMethods()) {
+            assertFalse(Modifier.isPublic(method.getModifiers()),
+                "CodecLookup must not declare public method " + method.getName());
+        }
     }
 
     @Test
@@ -82,8 +81,11 @@ class RuntimeSupportTest {
             assertNoPublicMethods(listType, forbiddenListMethods);
         }
 
-        assertThrows(NullPointerException.class, () -> PrimitiveListAccess.create(null));
-        assertEquals(0, PackedWire.AccessToken.class.getConstructors().length);
+        for (Method method : CollectSpi.class.getDeclaredMethods()) {
+            assertTrue(Modifier.isStatic(method.getModifiers()),
+                "CollectSpi methods must be static: " + method.getName());
+        }
+        assertTrue(CollectSpi.class.getConstructors().length == 0);
 
         assertNoPublicMethods(ProtoReader.class, Set.of(
             "matchTag1", "matchTag2", "enterMessage", "exitMessage", "abortMessage", "captureFieldTo"));
@@ -101,9 +103,7 @@ class RuntimeSupportTest {
             "io.github.rawvoid.protovia.wire.ZigZag",
             "io.github.rawvoid.protovia.wire.Utf8")) {
             int mods = Class.forName(name).getModifiers();
-            assertFalse(Modifier.isPublic(mods), name + " must not be public");
-            assertFalse(Modifier.isProtected(mods), name + " must not be protected");
-            assertFalse(Modifier.isPrivate(mods), name + " must not be private");
+            assertPackagePrivate(mods, name);
         }
 
         Set<String> mutabilityHelpers = Set.of(
@@ -111,15 +111,18 @@ class RuntimeSupportTest {
         int foundHelpers = 0;
         for (Method method : ProtoLists.class.getDeclaredMethods()) {
             if (mutabilityHelpers.contains(method.getName())) {
-                int mods = method.getModifiers();
-                assertFalse(Modifier.isPublic(mods), method + " must not be public");
-                assertFalse(Modifier.isProtected(mods), method + " must not be protected");
-                assertFalse(Modifier.isPrivate(mods), method + " must not be private");
+                assertPackagePrivate(method.getModifiers(), method.toString());
                 foundHelpers++;
             }
         }
         assertTrue(foundHelpers == mutabilityHelpers.size(),
             "Expected all " + mutabilityHelpers.size() + " ProtoLists mutability helpers, found " + foundHelpers);
+    }
+
+    private static void assertPackagePrivate(int mods, String label) {
+        assertFalse(Modifier.isPublic(mods), label + " must not be public");
+        assertFalse(Modifier.isProtected(mods), label + " must not be protected");
+        assertFalse(Modifier.isPrivate(mods), label + " must not be private");
     }
 
     private static void assertNoPublicMethods(Class<?> type, Set<String> forbiddenNames) {

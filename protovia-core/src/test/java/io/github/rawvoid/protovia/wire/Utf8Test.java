@@ -148,7 +148,7 @@ class Utf8Test {
 
         byte[] invalid = {(byte) 0xFF};
         ProtoException wireErr = assertThrows(ProtoException.class, () -> Utf8.decode(invalid, 0, 1));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, wireErr.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, wireErr.kind());
     }
 
     @Test
@@ -209,7 +209,7 @@ class Utf8Test {
         };
         for (String s : samples) {
             byte[] expectedUtf8 = s.getBytes(StandardCharsets.UTF_8);
-            int prefixLen = CodedSize.uint32(expectedUtf8.length);
+            int prefixLen = CodedSize.uint32NoTag(expectedUtf8.length);
             int exactSize = prefixLen + expectedUtf8.length;
 
             // Exact-size buffer succeeds and matches getBytes byte-for-byte
@@ -292,7 +292,7 @@ class Utf8Test {
             assertEquals(expected.length, Utf8.encode(s, out, 0, out.length));
             assertArrayEquals(expected, out);
 
-            ProtoWriter w = ProtoWriter.of(CodedSize.uint32(expected.length) + expected.length);
+            ProtoWriter w = ProtoWriter.of(CodedSize.uint32NoTag(expected.length) + expected.length);
             w.writeStringNoTag(s);
             byte[] wire = w.finish();
             assertArrayEquals(expected, java.util.Arrays.copyOfRange(wire, 1, wire.length));
@@ -418,7 +418,7 @@ class Utf8Test {
             System.arraycopy(fffd, 0, valid, prefix.length, fffd.length);
             String expected = new String(prefix, StandardCharsets.US_ASCII) + "\uFFFD";
 
-            ProtoWriter w = ProtoWriter.of(CodedSize.uint32(valid.length) + valid.length);
+            ProtoWriter w = ProtoWriter.of(CodedSize.uint32NoTag(valid.length) + valid.length);
             w.writeUInt32NoTag(valid.length);
             w.writeRawBytes(valid, 0, valid.length);
             ProtoReader r = ProtoReader.of(w.finish());
@@ -433,18 +433,18 @@ class Utf8Test {
                 System.arraycopy(prefix, 0, input, 0, prefix.length);
                 System.arraycopy(seq, 0, input, prefix.length, seq.length);
 
-                int lenPrefixSize = CodedSize.uint32(input.length);
+                int lenPrefixSize = CodedSize.uint32NoTag(input.length);
                 ProtoWriter w = ProtoWriter.of(lenPrefixSize + input.length);
                 w.writeUInt32NoTag(input.length);
                 w.writeRawBytes(input, 0, input.length);
                 ProtoReader r = ProtoReader.of(w.finish());
                 ProtoException ex = assertThrows(ProtoException.class, r::readString);
-                assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+                assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
                 assertEquals(lenPrefixSize, r.position());
 
                 // Direct Utf8.decode rejects both < 32B and >= 32B invalid sequences
                 ProtoException exDirect = assertThrows(ProtoException.class, () -> Utf8.decode(input, 0, input.length));
-                assertEquals(ProtoException.Kind.WIRE_FORMAT, exDirect.kind());
+                assertEquals(ProtoException.Kind.DECODE_ERROR, exDirect.kind());
             }
         }
     }

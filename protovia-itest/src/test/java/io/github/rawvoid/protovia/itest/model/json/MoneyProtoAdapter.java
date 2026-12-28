@@ -48,14 +48,14 @@ public final class MoneyProtoAdapter implements ProtoAdapter<MoneyAmount, String
     public MoneyAmount fromWire(String wire) {
         int sep = wire.indexOf('|');
         if (sep <= 0 || sep == wire.length() - 1 || wire.indexOf('|', sep + 1) >= 0) {
-            throw ProtoException.wireFormat("invalid wire MoneyAmount: " + wire);
+            throw ProtoException.decodeError("invalid wire MoneyAmount: " + wire);
         }
         String currency = wire.substring(0, sep);
         String units = wire.substring(sep + 1);
         try {
             return new MoneyAmount(currency, Long.parseLong(units));
         } catch (NumberFormatException e) {
-            throw ProtoException.wireFormat("invalid wire MoneyAmount minorUnits: " + wire, e);
+            throw ProtoException.decodeError("invalid wire MoneyAmount minorUnits: " + wire, e);
         }
     }
 }

@@ -16,10 +16,10 @@
 
 package io.github.rawvoid.protovia.wire;
 
-import io.github.rawvoid.protovia.GeneratedProtoCodec;
+import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -201,18 +201,18 @@ class SizeCacheTest {
     void writeMessageIsolatesWktAndCacheReadingChildFromOuterSizeCache() {
         // Trace A: WKT child written via writer.writeMessage must not steal outer sibling slots.
         Instant ts = Instant.ofEpochSecond(1_700_000_000L, 123);
-        int tsFieldSize = CodedSize.message(1, TimestampCodec.INSTANCE, ts);
+        int tsFieldSize = CodedSize.message(1, TimestampProtoCodec.INSTANCE, ts);
         SizeCache cacheA = new SizeCache();
         cacheA.push(50);
         cacheA.pushObject("outer-map");
 
         ProtoWriter writerA = WireSpi.newExactWriter(tsFieldSize, cacheA);
-        writerA.writeMessage(1, TimestampCodec.INSTANCE, ts);
+        writerA.writeMessage(1, TimestampProtoCodec.INSTANCE, ts);
         assertEquals(50, WireSpi.takeSizeOrNegative(writerA));
         assertEquals("outer-map", WireSpi.takeObjectOrNull(writerA));
         ProtoReader readerA = ProtoReader.of(writerA.finish());
         assertEquals(WireType.tag(1, WireType.LEN), readerA.readTag());
-        assertEquals(ts, readerA.readMessage(TimestampCodec.INSTANCE));
+        assertEquals(ts, readerA.readMessage(TimestampProtoCodec.INSTANCE));
         assertEquals(0, readerA.readTag());
 
         // Trace B: Structured child codec that reads SizeCache in writeTo must see SizeCache.NOOP
@@ -353,7 +353,7 @@ class SizeCacheTest {
         int sizeCalls;
 
         @Override
-        protected boolean needsSizeCache() {
+        public boolean needsSizeCache() {
             return true;
         }
 
@@ -432,7 +432,7 @@ class SizeCacheTest {
         }
 
         @Override
-        protected boolean needsSizeCache() {
+        public boolean needsSizeCache() {
             return true;
         }
 
@@ -488,7 +488,7 @@ class SizeCacheTest {
         boolean sawCachedObject;
 
         @Override
-        protected boolean needsSizeCache() {
+        public boolean needsSizeCache() {
             return true;
         }
 

@@ -24,7 +24,7 @@ Any future work must preserve these invariants:
 ### High Priority (Production Polish & Core Completeness)
 
 #### 1. True Streaming I/O (`InputStream` refill & buffered `OutputStream` writing)
-- **Problem**: `ProtoCodec.read(InputStream)`, `readDelimited(InputStream)`, `write(OutputStream, T)`, and `writeDelimited(OutputStream, T)` (and their `Protovia` facade delegates) currently buffer the entire message into a single `byte[]` (`CodecOperations.readBounded` / `readNBytes` / `toBytes`). For multi-megabyte payloads or high-throughput framed streams (sockets, Kafka batches, delimited log files), this doubles peak memory usage and adds GC pressure compared to `protobuf-java`'s streaming `CodedInputStream`/`CodedOutputStream`.
+- **Problem**: `ProtoCodec.read(InputStream)`, `readDelimited(InputStream)`, `write(OutputStream, T)`, and `writeDelimited(OutputStream, T)` (and their `Protovia` facade delegates) currently buffer the entire message into a single `byte[]` (`ProtoCodecOperations` / `StreamIoSupport.readBounded` / `readNBytes` / `toBytes`). For multi-megabyte payloads or high-throughput framed streams (sockets, Kafka batches, delimited log files), this doubles peak memory usage and adds GC pressure compared to `protobuf-java`'s streaming `CodedInputStream`/`CodedOutputStream`.
 - **Direction**:
   - Add a streaming refill path (or dedicated streaming reader/writer mode) that parses directly from a reusable fixed-size buffer (e.g., 4–8 KiB) while still strictly enforcing `maxMessageSize` and `maxDepth`.
   - Keep the zero-overhead `byte[]` fast path completely untouched for small/in-memory messages.
@@ -32,7 +32,7 @@ Any future work must preserve these invariants:
 #### 2. `google.protobuf.Struct` / `Value` / `ListValue`
 - **Problem**: Protovia already ships built-in codecs for `Timestamp`, `Duration`, `Any`, and all 9 wrapper types, leaving `Struct` / `Value` / `ListValue` as the only missing core proto3 well-known types. These are frequently needed when interoperating with Go, gRPC, or Google APIs carrying dynamic JSON-like metadata.
 - **Direction**:
-  - Add immutable value types (`ProtoStruct`, `ProtoValue`, `ProtoListValue`) and their zero-dependency `ProtoCodec` implementations under `io.github.rawvoid.protovia.wkt` (along with their corresponding JSON codecs in `protovia-json`).
+  - Add immutable value types under `io.github.rawvoid.protovia.wkt` following the existing unprefixed wrapper convention (`Struct`, `Value`, `ListValue`, matching `Int32Value` / `StringValue` / etc.), with binary codecs named `StructProtoCodec`, `ValueProtoCodec`, `ListValueProtoCodec` (`*ProtoCodec` suffix) and JSON codecs named `StructJsonCodec`, `ValueJsonCodec`, `ListValueJsonCodec` in `io.github.rawvoid.protovia.json.wkt`.
   - Register `google/protobuf/struct.proto` in `WellKnownType` for `.proto` export and verify bidirectional interoperability against `com.google.protobuf.Struct` / `Value` / `ListValue`.
 
 ---

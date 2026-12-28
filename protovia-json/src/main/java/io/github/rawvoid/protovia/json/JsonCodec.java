@@ -16,6 +16,7 @@
 
 package io.github.rawvoid.protovia.json;
 
+import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
@@ -55,12 +56,7 @@ public abstract class JsonCodec<T> {
         this(JsonOptions.DEFAULT);
     }
 
-    /**
-     * Constructs a codec using {@code options}.
-     *
-     * @param options non-null options for top-level operations
-     */
-    protected JsonCodec(JsonOptions options) {
+    JsonCodec(JsonOptions options) {
         this.options = Objects.requireNonNull(options, "options");
     }
 
@@ -140,6 +136,29 @@ public abstract class JsonCodec<T> {
     }
 
     /**
+     * Returns a view of this codec applying {@code limits} while preserving all other active
+     * {@link #options()}.
+     *
+     * @param limits non-null safety limits to apply
+     * @return codec enforcing {@code limits}
+     */
+    public final JsonCodec<T> withLimits(ProtoLimits limits) {
+        return withOptions(options.withLimits(limits));
+    }
+
+    /**
+     * Returns a view of this codec applying {@link ProtoLimits#of(int, int)} while preserving all
+     * other active {@link #options()}.
+     *
+     * @param maxMessageSize positive byte cap
+     * @param maxDepth       positive nesting depth cap
+     * @return codec enforcing the given limits
+     */
+    public final JsonCodec<T> withLimits(int maxMessageSize, int maxDepth) {
+        return withLimits(ProtoLimits.of(maxMessageSize, maxDepth));
+    }
+
+    /**
      * Encodes {@code value} to a Proto3 JSON string using {@link #options()}.
      *
      * @param value entity to encode
@@ -155,8 +174,8 @@ public abstract class JsonCodec<T> {
      * @param value entity to encode
      * @return UTF-8 JSON bytes
      */
-    public final byte[] toUtf8Bytes(T value) {
-        return JsonCodecOperations.toUtf8Bytes(this, value);
+    public final byte[] toBytes(T value) {
+        return JsonCodecOperations.toBytes(this, value);
     }
 
     /**
@@ -186,8 +205,8 @@ public abstract class JsonCodec<T> {
      * @param utf8 complete UTF-8 JSON bytes
      * @return decoded instance
      */
-    public final T fromUtf8Bytes(byte[] utf8) {
-        return JsonCodecOperations.fromUtf8Bytes(this, utf8);
+    public final T fromBytes(byte[] utf8) {
+        return JsonCodecOperations.fromBytes(this, utf8);
     }
 
     /**
@@ -198,8 +217,8 @@ public abstract class JsonCodec<T> {
      * @param length number of bytes to parse
      * @return decoded instance
      */
-    public final T fromUtf8Bytes(byte[] utf8, int offset, int length) {
-        return JsonCodecOperations.fromUtf8Bytes(this, utf8, offset, length);
+    public final T fromBytes(byte[] utf8, int offset, int length) {
+        return JsonCodecOperations.fromBytes(this, utf8, offset, length);
     }
 
     /**

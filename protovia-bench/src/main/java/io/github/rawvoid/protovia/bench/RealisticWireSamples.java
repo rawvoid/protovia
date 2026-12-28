@@ -149,11 +149,11 @@ final class RealisticWireSamples {
         int tag;
         while ((tag = reader.readTag()) != 0) {
             chunksByField
-                .computeIfAbsent(WireType.fieldNumber(tag), ignored -> UnknownFields.newBuilder())
+                .computeIfAbsent(WireType.fieldNumber(tag), ignored -> UnknownFields.builder())
                 .merge(reader);
         }
         List<UnknownFields.Builder> groups = new ArrayList<>(chunksByField.values());
-        UnknownFields.Builder out = UnknownFields.newBuilder();
+        UnknownFields.Builder out = UnknownFields.builder();
         for (int i = groups.size() - 1; i >= 0; i--) {
             out.merge(groups.get(i).build());
         }

@@ -29,19 +29,19 @@ import io.github.rawvoid.protovia.json.io.JsonWriter;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
-import io.github.rawvoid.protovia.wkt.AnyCodec;
+import io.github.rawvoid.protovia.wkt.AnyProtoCodec;
 import io.github.rawvoid.protovia.wkt.BoolValue;
 import io.github.rawvoid.protovia.wkt.BytesValue;
 import io.github.rawvoid.protovia.wkt.DoubleValue;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
 import io.github.rawvoid.protovia.wkt.FloatValue;
 import io.github.rawvoid.protovia.wkt.Int32Value;
 import io.github.rawvoid.protovia.wkt.Int64Value;
 import io.github.rawvoid.protovia.wkt.StringValue;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import io.github.rawvoid.protovia.wkt.UInt32Value;
 import io.github.rawvoid.protovia.wkt.UInt64Value;
-import io.github.rawvoid.protovia.wkt.WrapperCodecs;
+import io.github.rawvoid.protovia.wkt.WrapperProtoCodecs;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -75,7 +75,7 @@ class AnyJsonCodecTest {
         JsonOptions.builder().typeRegistry(registry).build());
 
     private final JsonCodec<ProtoAny> ignoringAnyCodec = AnyJsonCodec.INSTANCE.withOptions(
-        JsonOptions.builder().typeRegistry(registry).ignoringUnknownFields(true).build());
+        JsonOptions.builder().typeRegistry(registry).ignoreUnknownFields(true).build());
 
     private final JsonCodec<ProtoAny> prettyAnyCodec = AnyJsonCodec.INSTANCE.withOptions(
         JsonOptions.builder().typeRegistry(registry).prettyPrint(true).build());
@@ -96,11 +96,11 @@ class AnyJsonCodecTest {
         for (String badUrl : List.of("no-slash", "type.googleapis.com/", "/")) {
             ProtoAny bad = new ProtoAny(badUrl, new byte[0]);
             assertProtoFailure(ProtoException.Kind.ENCODE_ERROR, () -> anyCodec.toJson(bad));
-            assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
                 () -> anyCodec.fromJson("{\"@type\":\"" + badUrl + "\"}"));
         }
 
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson("{\"@type\":\"\"}"));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson("{\"@type\":\"\"}"));
     }
 
     @Test
@@ -148,11 +148,11 @@ class AnyJsonCodecTest {
         // Duplicate @type rejected even when not first
         String dupFirst = "{\"@type\":\"" + typeUrl + "\",\"name\":\"alpha\",\"@type\":\"" + typeUrl + "\"}";
         String dupLater = "{\"name\":\"alpha\",\"@type\":\"" + typeUrl + "\",\"count\":42,\"@type\":\"" + typeUrl + "\"}";
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(dupFirst));
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(dupLater));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(dupFirst));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(dupLater));
 
         // Missing @type in non-empty object
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson("{\"name\":\"alpha\",\"count\":42}"));
 
         // Empty regular message inside Any
@@ -164,7 +164,7 @@ class AnyJsonCodecTest {
 
     @Test
     void nestedObjectAndNestedAnyInsideRegularMessageInsideAny() {
-        ProtoAny innerWkt = WrapperCodecs.INT32.pack(new Int32Value(77));
+        ProtoAny innerWkt = WrapperProtoCodecs.INT32.pack(new Int32Value(77));
         ChildWithTypeField child = new ChildWithTypeField("child-type-marker", "lbl");
         OuterMsg outer = new OuterMsg("root", child, innerWkt);
         ProtoAny outerPacked = OUTER_PROTO_CODEC.pack(outer);
@@ -192,7 +192,7 @@ class AnyJsonCodecTest {
             "{\"@type\":\"type.googleapis.com/test.OuterMsg\","
                 + "\"nestedAny\":{\"@type\":\"type.googleapis.com/google.protobuf.Int32Value\",\"value\":77},"
                 + "\"@type\":\"type.googleapis.com/test.OuterMsg\"}";
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(dupAfterNested));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(dupAfterNested));
 
         // Nested Any wrapping another regular message inside OuterMsg inside Any.
         OuterMsg nestedRegularOuter = new OuterMsg("outer", child, SAMPLE_PROTO_CODEC.pack(new SampleMsg("inner", 5)));
@@ -211,7 +211,7 @@ class AnyJsonCodecTest {
               "count": 7
             }""", prettyAnyCodec.toJson(samplePacked));
 
-        ProtoAny intPacked = WrapperCodecs.INT32.pack(new Int32Value(42));
+        ProtoAny intPacked = WrapperProtoCodecs.INT32.pack(new Int32Value(42));
         assertEquals("""
             {
               "@type": "type.googleapis.com/google.protobuf.Int32Value",
@@ -226,7 +226,7 @@ class AnyJsonCodecTest {
 
         assertEquals("{}", prettyAnyCodec.toJson(new ProtoAny("", new byte[0])));
 
-        ProtoAny nestedAny = AnyCodec.INSTANCE.pack(intPacked);
+        ProtoAny nestedAny = AnyProtoCodec.INSTANCE.pack(intPacked);
         assertEquals("""
             {
               "@type": "type.googleapis.com/google.protobuf.Any",
@@ -241,7 +241,7 @@ class AnyJsonCodecTest {
     void regularAnyUnknownFieldsRespectIgnoringUnknownFields() {
         String json = "{\"@type\":\"type.googleapis.com/test.SampleMsg\","
             + "\"name\":\"alpha\",\"extra\":{\"nested\":[1,2]},\"count\":42}";
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(json));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(json));
         ProtoAny decoded = ignoringAnyCodec.fromJson(json);
         assertEquals(new SampleMsg("alpha", 42), SAMPLE_PROTO_CODEC.unpack(decoded));
     }
@@ -271,70 +271,70 @@ class AnyJsonCodecTest {
     @Test
     void specialWktInsideAnyRoundTrips() {
         Instant ts = Instant.parse("2026-05-06T07:08:09.123Z");
-        ProtoAny tsAny = TimestampCodec.INSTANCE.pack(ts);
+        ProtoAny tsAny = TimestampProtoCodec.INSTANCE.pack(ts);
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.Timestamp\",\"value\":\"2026-05-06T07:08:09.123Z\"}",
             anyCodec.toJson(tsAny));
-        assertEquals(ts, TimestampCodec.INSTANCE.unpack(anyCodec.fromJson(anyCodec.toJson(tsAny))));
+        assertEquals(ts, TimestampProtoCodec.INSTANCE.unpack(anyCodec.fromJson(anyCodec.toJson(tsAny))));
 
         Duration dur = Duration.ofSeconds(-1, 500_000_000);
-        ProtoAny durAny = DurationCodec.INSTANCE.pack(dur);
+        ProtoAny durAny = DurationProtoCodec.INSTANCE.pack(dur);
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.Duration\",\"value\":\"-0.500s\"}",
             anyCodec.toJson(durAny));
-        assertEquals(dur, DurationCodec.INSTANCE.unpack(anyCodec.fromJson(anyCodec.toJson(durAny))));
+        assertEquals(dur, DurationProtoCodec.INSTANCE.unpack(anyCodec.fromJson(anyCodec.toJson(durAny))));
 
-        ProtoAny intAny = WrapperCodecs.INT32.pack(new Int32Value(-12));
+        ProtoAny intAny = WrapperProtoCodecs.INT32.pack(new Int32Value(-12));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.Int32Value\",\"value\":-12}",
             anyCodec.toJson(intAny));
-        assertEquals(new Int32Value(-12), WrapperCodecs.INT32.unpack(anyCodec.fromJson(anyCodec.toJson(intAny))));
+        assertEquals(new Int32Value(-12), WrapperProtoCodecs.INT32.unpack(anyCodec.fromJson(anyCodec.toJson(intAny))));
 
-        ProtoAny doubleAny = WrapperCodecs.DOUBLE.pack(new DoubleValue(1.5));
+        ProtoAny doubleAny = WrapperProtoCodecs.DOUBLE.pack(new DoubleValue(1.5));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.DoubleValue\",\"value\":1.5}",
             anyCodec.toJson(doubleAny));
         assertEquals(new DoubleValue(1.5),
-            WrapperCodecs.DOUBLE.unpack(anyCodec.fromJson(anyCodec.toJson(doubleAny))));
+            WrapperProtoCodecs.DOUBLE.unpack(anyCodec.fromJson(anyCodec.toJson(doubleAny))));
 
-        ProtoAny floatAny = WrapperCodecs.FLOAT.pack(new FloatValue(2.5f));
+        ProtoAny floatAny = WrapperProtoCodecs.FLOAT.pack(new FloatValue(2.5f));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.FloatValue\",\"value\":2.5}",
             anyCodec.toJson(floatAny));
         assertEquals(new FloatValue(2.5f),
-            WrapperCodecs.FLOAT.unpack(anyCodec.fromJson(anyCodec.toJson(floatAny))));
+            WrapperProtoCodecs.FLOAT.unpack(anyCodec.fromJson(anyCodec.toJson(floatAny))));
 
-        ProtoAny int64Any = WrapperCodecs.INT64.pack(new Int64Value(-1234567890123L));
+        ProtoAny int64Any = WrapperProtoCodecs.INT64.pack(new Int64Value(-1234567890123L));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.Int64Value\",\"value\":\"-1234567890123\"}",
             anyCodec.toJson(int64Any));
         assertEquals(new Int64Value(-1234567890123L),
-            WrapperCodecs.INT64.unpack(anyCodec.fromJson(anyCodec.toJson(int64Any))));
+            WrapperProtoCodecs.INT64.unpack(anyCodec.fromJson(anyCodec.toJson(int64Any))));
 
-        ProtoAny uint64Any = WrapperCodecs.UINT64.pack(new UInt64Value(-1L));
+        ProtoAny uint64Any = WrapperProtoCodecs.UINT64.pack(new UInt64Value(-1L));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.UInt64Value\",\"value\":\"18446744073709551615\"}",
             anyCodec.toJson(uint64Any));
         assertEquals(new UInt64Value(-1L),
-            WrapperCodecs.UINT64.unpack(anyCodec.fromJson(anyCodec.toJson(uint64Any))));
+            WrapperProtoCodecs.UINT64.unpack(anyCodec.fromJson(anyCodec.toJson(uint64Any))));
 
-        ProtoAny uint32Any = WrapperCodecs.UINT32.pack(new UInt32Value(-1));
+        ProtoAny uint32Any = WrapperProtoCodecs.UINT32.pack(new UInt32Value(-1));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.UInt32Value\",\"value\":4294967295}",
             anyCodec.toJson(uint32Any));
         assertEquals(new UInt32Value(-1),
-            WrapperCodecs.UINT32.unpack(anyCodec.fromJson(anyCodec.toJson(uint32Any))));
+            WrapperProtoCodecs.UINT32.unpack(anyCodec.fromJson(anyCodec.toJson(uint32Any))));
 
-        ProtoAny boolAny = WrapperCodecs.BOOL.pack(new BoolValue(true));
+        ProtoAny boolAny = WrapperProtoCodecs.BOOL.pack(new BoolValue(true));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.BoolValue\",\"value\":true}",
             anyCodec.toJson(boolAny));
         assertEquals(new BoolValue(true),
-            WrapperCodecs.BOOL.unpack(anyCodec.fromJson(anyCodec.toJson(boolAny))));
+            WrapperProtoCodecs.BOOL.unpack(anyCodec.fromJson(anyCodec.toJson(boolAny))));
 
-        ProtoAny strAny = WrapperCodecs.STRING.pack(new StringValue("abc"));
+        ProtoAny strAny = WrapperProtoCodecs.STRING.pack(new StringValue("abc"));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.StringValue\",\"value\":\"abc\"}",
             anyCodec.toJson(strAny));
-        assertEquals(new StringValue("abc"), WrapperCodecs.STRING.unpack(anyCodec.fromJson(anyCodec.toJson(strAny))));
+        assertEquals(new StringValue("abc"), WrapperProtoCodecs.STRING.unpack(anyCodec.fromJson(anyCodec.toJson(strAny))));
 
         byte[] raw = {1, 2, 3};
-        ProtoAny bytesAny = WrapperCodecs.BYTES.pack(new BytesValue(raw));
+        ProtoAny bytesAny = WrapperProtoCodecs.BYTES.pack(new BytesValue(raw));
         assertEquals("{\"@type\":\"type.googleapis.com/google.protobuf.BytesValue\",\"value\":\"AQID\"}",
             anyCodec.toJson(bytesAny));
-        assertEquals(new BytesValue(raw), WrapperCodecs.BYTES.unpack(anyCodec.fromJson(anyCodec.toJson(bytesAny))));
+        assertEquals(new BytesValue(raw), WrapperProtoCodecs.BYTES.unpack(anyCodec.fromJson(anyCodec.toJson(bytesAny))));
 
-        ProtoAny nestedAny = AnyCodec.INSTANCE.pack(strAny);
+        ProtoAny nestedAny = AnyProtoCodec.INSTANCE.pack(strAny);
         String nestedJson = anyCodec.toJson(nestedAny);
         assertEquals(
             "{\"@type\":\"type.googleapis.com/google.protobuf.Any\","
@@ -353,51 +353,51 @@ class AnyJsonCodecTest {
         assertEquals(0, omitted.value().length);
 
         // "value": null rejected
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson("{\"@type\":\"" + tsUrl + "\",\"value\":null}"));
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson("{\"@type\":\"type.googleapis.com/google.protobuf.Int32Value\",\"value\":null}"));
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson("{\"@type\":\"type.googleapis.com/google.protobuf.Any\",\"value\":null}"));
 
         // Duplicate "value" rejected
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson(
                 "{\"@type\":\"" + tsUrl + "\",\"value\":\"2026-01-01T00:00:00Z\",\"value\":\"2026-01-02T00:00:00Z\"}"));
 
         // Duplicate "@type" rejected
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> anyCodec.fromJson(
                 "{\"@type\":\"" + tsUrl + "\",\"value\":\"2026-01-01T00:00:00Z\",\"@type\":\"" + tsUrl + "\"}"));
 
-        // Extra unknown key rejected unless ignoringUnknownFields == true
+        // Extra unknown key rejected unless ignoreUnknownFields == true
         String withExtra = "{\"@type\":\"" + tsUrl + "\",\"value\":\"2026-01-01T00:00:00Z\",\"extra\":{\"nested\":1}}";
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(withExtra));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(withExtra));
         ProtoAny ignored = ignoringAnyCodec.fromJson(withExtra);
-        assertEquals(Instant.parse("2026-01-01T00:00:00Z"), TimestampCodec.INSTANCE.unpack(ignored));
+        assertEquals(Instant.parse("2026-01-01T00:00:00Z"), TimestampProtoCodec.INSTANCE.unpack(ignored));
 
         // Escaped "\u0040type" works for both WKT and regular message Any
         String escapedWkt = "{\"\\u0040type\":\"" + tsUrl + "\",\"value\":\"2026-01-01T00:00:00Z\"}";
         assertEquals(Instant.parse("2026-01-01T00:00:00Z"),
-            TimestampCodec.INSTANCE.unpack(anyCodec.fromJson(escapedWkt)));
+            TimestampProtoCodec.INSTANCE.unpack(anyCodec.fromJson(escapedWkt)));
 
         String escapedRegular = "{\"\\u0040type\":\"type.googleapis.com/test.SampleMsg\",\"name\":\"esc\",\"count\":3}";
         assertEquals(new SampleMsg("esc", 3), SAMPLE_PROTO_CODEC.unpack(anyCodec.fromJson(escapedRegular)));
 
         // Special WKT Any with @type not first
         String typeAfterValue = "{\"value\":42,\"@type\":\"type.googleapis.com/google.protobuf.Int32Value\"}";
-        assertEquals(new Int32Value(42), WrapperCodecs.INT32.unpack(anyCodec.fromJson(typeAfterValue)));
+        assertEquals(new Int32Value(42), WrapperProtoCodecs.INT32.unpack(anyCodec.fromJson(typeAfterValue)));
 
         // Unknown field before @type on special WKT Any
         String unknownBeforeType =
             "{\"extra\":{\"nested\":1},\"@type\":\"type.googleapis.com/google.protobuf.Int32Value\",\"value\":42}";
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson(unknownBeforeType));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(unknownBeforeType));
         assertEquals(new Int32Value(42),
-            WrapperCodecs.INT32.unpack(ignoringAnyCodec.fromJson(unknownBeforeType)));
+            WrapperProtoCodecs.INT32.unpack(ignoringAnyCodec.fromJson(unknownBeforeType)));
 
         // Non-string @type rejected with WIRE_FORMAT
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson("{\"@type\":null}"));
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.fromJson("{\"@type\":123}"));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson("{\"@type\":null}"));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson("{\"@type\":123}"));
     }
 
     @Test
@@ -438,14 +438,14 @@ class AnyJsonCodecTest {
 
         // toJson with corrupted binary payload inside Any -> WIRE_FORMAT
         ProtoAny corrupted = new ProtoAny(ProtoAny.typeUrl(SAMPLE_FULL_NAME), new byte[]{0x08});
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT, () -> anyCodec.toJson(corrupted));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.toJson(corrupted));
 
         // toJson with out-of-range binary Timestamp / Duration inside Any -> ENCODE_ERROR
-        ProtoAny badTs = TimestampCodec.INSTANCE.pack(
+        ProtoAny badTs = TimestampProtoCodec.INSTANCE.pack(
             Instant.ofEpochSecond(TimestampJsonCodec.MAX_SECONDS + 1, 0));
         assertProtoFailure(ProtoException.Kind.ENCODE_ERROR, () -> anyCodec.toJson(badTs));
 
-        ProtoAny badDur = DurationCodec.INSTANCE.pack(
+        ProtoAny badDur = DurationProtoCodec.INSTANCE.pack(
             Duration.ofSeconds(DurationJsonCodec.MAX_SECONDS + 1));
         assertProtoFailure(ProtoException.Kind.ENCODE_ERROR, () -> anyCodec.toJson(badDur));
 
@@ -472,8 +472,8 @@ class AnyJsonCodecTest {
             .typeRegistry(registry)
             .build();
 
-        ProtoAny leaf = WrapperCodecs.INT32.pack(new Int32Value(7));
-        ProtoAny nested = AnyCodec.INSTANCE.pack(leaf);
+        ProtoAny leaf = WrapperProtoCodecs.INT32.pack(new Int32Value(7));
+        ProtoAny nested = AnyProtoCodec.INSTANCE.pack(leaf);
 
         // Encode at depth == maxDepth (1): outer Any opens '{' (depth becomes 1), then inner Any checks depth >= maxDepth.
         assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
@@ -499,6 +499,77 @@ class AnyJsonCodecTest {
         assertTrue(reader.nextField());
         assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
             () -> AnyJsonCodec.INSTANCE.readFrom(reader));
+    }
+
+    @Test
+    void writeEntryCleansUpPendingAnyStateOnDelegateFailure() {
+        JsonCodec<EmptyMsg> throwingCodec = new JsonCodec<>() {
+            @Override
+            public Class<EmptyMsg> type() {
+                return EmptyMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return EMPTY_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, EmptyMsg value) {
+                throw new IllegalStateException("boom before beginObject");
+            }
+
+            @Override
+            public EmptyMsg readFrom(JsonReader reader) {
+                return EmptyMsg.INSTANCE;
+            }
+        };
+        JsonCodec<EmptyMsg> nonObjectCodec = new JsonCodec<>() {
+            @Override
+            public Class<EmptyMsg> type() {
+                return EmptyMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return EMPTY_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, EmptyMsg value) {
+                // Intentionally does not call beginObject()
+            }
+
+            @Override
+            public EmptyMsg readFrom(JsonReader reader) {
+                return EmptyMsg.INSTANCE;
+            }
+        };
+
+        ProtoAny emptyPacked = EMPTY_PROTO_CODEC.pack(EmptyMsg.INSTANCE);
+
+        JsonOptions throwingOpts = JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(EMPTY_PROTO_CODEC, throwingCodec).build())
+            .build();
+        JsonWriter writer = JsonWriter.of(throwingOpts);
+        IllegalStateException thrown = assertThrows(
+            IllegalStateException.class,
+            () -> AnyJsonCodec.INSTANCE.writeTo(writer, emptyPacked));
+        assertEquals("boom before beginObject", thrown.getMessage());
+
+        // pendingAnyTypeUrl must have been cleared so a subsequent beginAnyObject succeeds.
+        JsonSpi.beginAnyObject(writer, emptyPacked.typeUrl());
+        writer.beginObject();
+        writer.endObject();
+        JsonSpi.endAnyObject(writer);
+        assertEquals("{\"@type\":\"" + emptyPacked.typeUrl() + "\"}", writer.toJsonString());
+
+        // Delegate returning normally without calling beginObject() still throws ENCODE_ERROR.
+        JsonOptions nonObjectOpts = JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(EMPTY_PROTO_CODEC, nonObjectCodec).build())
+            .build();
+        assertProtoFailure(ProtoException.Kind.ENCODE_ERROR,
+            () -> AnyJsonCodec.INSTANCE.withOptions(nonObjectOpts).toJson(emptyPacked));
     }
 
     // ---- Hand-written test fixtures ----
@@ -620,10 +691,10 @@ class AnyJsonCodecTest {
                     case "name" -> name = r.readString();
                     case "count" -> count = r.readInt32();
                     default -> {
-                        if (r.options().ignoringUnknownFields()) {
+                        if (r.options().ignoreUnknownFields()) {
                             r.skipValue();
                         } else {
-                            throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                            throw ProtoException.decodeError("unknown field: " + r.fieldName());
                         }
                     }
                 }
@@ -683,10 +754,10 @@ class AnyJsonCodecTest {
         public EmptyMsg readFrom(JsonReader r) {
             r.beginObject();
             while (r.nextField()) {
-                if (r.options().ignoringUnknownFields()) {
+                if (r.options().ignoreUnknownFields()) {
                     r.skipValue();
                 } else {
-                    throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                    throw ProtoException.decodeError("unknown field: " + r.fieldName());
                 }
             }
             r.endObject();
@@ -777,10 +848,10 @@ class AnyJsonCodecTest {
                     case "@type" -> atType = r.readString();
                     case "label" -> label = r.readString();
                     default -> {
-                        if (r.options().ignoringUnknownFields()) {
+                        if (r.options().ignoreUnknownFields()) {
                             r.skipValue();
                         } else {
-                            throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                            throw ProtoException.decodeError("unknown field: " + r.fieldName());
                         }
                     }
                 }
@@ -811,7 +882,7 @@ class AnyJsonCodecTest {
                 size += CodedSize.message(2, CHILD_PROTO_CODEC, v.child());
             }
             if (v.nestedAny() != null) {
-                size += CodedSize.message(3, AnyCodec.INSTANCE, v.nestedAny());
+                size += CodedSize.message(3, AnyProtoCodec.INSTANCE, v.nestedAny());
             }
             return size;
         }
@@ -825,7 +896,7 @@ class AnyJsonCodecTest {
                 w.writeMessage(2, CHILD_PROTO_CODEC, v.child());
             }
             if (v.nestedAny() != null) {
-                w.writeMessage(3, AnyCodec.INSTANCE, v.nestedAny());
+                w.writeMessage(3, AnyProtoCodec.INSTANCE, v.nestedAny());
             }
         }
 
@@ -838,7 +909,7 @@ class AnyJsonCodecTest {
                 switch (r.fieldNumber()) {
                     case 1 -> name = r.readString();
                     case 2 -> child = r.readMessage(CHILD_PROTO_CODEC);
-                    case 3 -> nestedAny = r.readMessage(AnyCodec.INSTANCE);
+                    case 3 -> nestedAny = r.readMessage(AnyProtoCodec.INSTANCE);
                     default -> r.skipField();
                 }
             }
@@ -887,10 +958,10 @@ class AnyJsonCodecTest {
                     case "child" -> child = CHILD_JSON_CODEC.readFrom(r);
                     case "nestedAny" -> nestedAny = AnyJsonCodec.INSTANCE.readFrom(r);
                     default -> {
-                        if (r.options().ignoringUnknownFields()) {
+                        if (r.options().ignoreUnknownFields()) {
                             r.skipValue();
                         } else {
-                            throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                            throw ProtoException.decodeError("unknown field: " + r.fieldName());
                         }
                     }
                 }
@@ -965,10 +1036,10 @@ class AnyJsonCodecTest {
             while (r.nextField()) {
                 if ("child".equals(r.fieldName())) {
                     child = readFrom(r);
-                } else if (r.options().ignoringUnknownFields()) {
+                } else if (r.options().ignoreUnknownFields()) {
                     r.skipValue();
                 } else {
-                    throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                    throw ProtoException.decodeError("unknown field: " + r.fieldName());
                 }
             }
             r.endObject();
@@ -994,7 +1065,7 @@ class AnyJsonCodecTest {
             }
             int payload = 0;
             for (int n : v.values()) {
-                payload += CodedSize.int32(n);
+                payload += CodedSize.int32NoTag(n);
             }
             return CodedSize.lengthDelimited(1, payload);
         }
@@ -1006,7 +1077,7 @@ class AnyJsonCodecTest {
             }
             int payload = 0;
             for (int n : v.values()) {
-                payload += CodedSize.int32(n);
+                payload += CodedSize.int32NoTag(n);
             }
             w.writeUInt32NoTag(10);
             w.writeUInt32NoTag(payload);
@@ -1069,10 +1140,10 @@ class AnyJsonCodecTest {
                         values.add(r.readInt32());
                     }
                     r.endArray();
-                } else if (r.options().ignoringUnknownFields()) {
+                } else if (r.options().ignoreUnknownFields()) {
                     r.skipValue();
                 } else {
-                    throw ProtoException.wireFormat("unknown field: " + r.fieldName());
+                    throw ProtoException.decodeError("unknown field: " + r.fieldName());
                 }
             }
             r.endObject();

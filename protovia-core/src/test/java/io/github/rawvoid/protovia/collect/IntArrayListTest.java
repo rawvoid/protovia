@@ -329,11 +329,6 @@ class IntArrayListTest {
     }
 
     @Test
-    void primitiveListAccessRejectsNullCapabilityToken() {
-        assertThrows(NullPointerException.class, () -> PrimitiveListAccess.create(null));
-    }
-
-    @Test
     void protoListsDispatchesToAddIntAndGuardsCapacityOverflow() {
         IntArrayList list = new IntArrayList();
         ProtoLists.addInt(list, 9);

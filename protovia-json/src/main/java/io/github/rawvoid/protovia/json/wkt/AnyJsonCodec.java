@@ -46,8 +46,8 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
     private static final byte[] KEY_VALUE = "\"value\":".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] NAME_AT_TYPE = "@type".getBytes(StandardCharsets.UTF_8);
     private static final byte[] NAME_VALUE = "value".getBytes(StandardCharsets.UTF_8);
-    private static final int HASH_AT_TYPE = JsonReader.hashFieldName(NAME_AT_TYPE);
-    private static final int HASH_VALUE = JsonReader.hashFieldName(NAME_VALUE);
+    private static final int HASH_AT_TYPE = JsonSpi.hashFieldName(NAME_AT_TYPE);
+    private static final int HASH_VALUE = JsonSpi.hashFieldName(NAME_VALUE);
     private static final byte[] EMPTY = new byte[0];
 
     private AnyJsonCodec() {
@@ -118,7 +118,15 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             writer.endObject();
         } else {
             JsonSpi.beginAnyObject(writer, typeUrl);
-            jsonCodec.writeTo(writer, decoded);
+            boolean completed = false;
+            try {
+                jsonCodec.writeTo(writer, decoded);
+                completed = true;
+            } finally {
+                if (!completed) {
+                    JsonSpi.abortAnyObject(writer);
+                }
+            }
             JsonSpi.endAnyObject(writer);
         }
     }
@@ -131,7 +139,7 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         String typeUrl = null;
         while (reader.nextField()) {
             anyField = true;
-            if (reader.fieldNameHash() == HASH_AT_TYPE && reader.fieldNameEquals(NAME_AT_TYPE)) {
+            if (JsonSpi.fieldNameHash(reader) == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
                 typeUrl = reader.readString();
                 break;
             }
@@ -142,12 +150,12 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             return new ProtoAny("", EMPTY);
         }
         if (typeUrl == null) {
-            throw ProtoException.wireFormat("missing @type field in Any");
+            throw ProtoException.decodeError("missing @type field in Any");
         }
 
         String typeName = ProtoAny.typeName(typeUrl);
         if (typeName.isEmpty()) {
-            throw ProtoException.wireFormat("invalid @type in Any: " + typeUrl);
+            throw ProtoException.decodeError("invalid @type in Any: " + typeUrl);
         }
 
         JsonTypeRegistry.Entry<?> entry = reader.options().typeRegistry().find(typeName);
@@ -171,23 +179,23 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             boolean seenValue = false;
             T decoded = null;
             while (reader.nextField()) {
-                int hash = reader.fieldNameHash();
-                if (hash == HASH_AT_TYPE && reader.fieldNameEquals(NAME_AT_TYPE)) {
+                int hash = JsonSpi.fieldNameHash(reader);
+                if (hash == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
                     if (seenType) {
-                        throw ProtoException.wireFormat("duplicate @type field in Any");
+                        throw ProtoException.decodeError("duplicate @type field in Any");
                     }
                     reader.readString();
                     seenType = true;
-                } else if (hash == HASH_VALUE && reader.fieldNameEquals(NAME_VALUE)) {
+                } else if (hash == HASH_VALUE && JsonSpi.fieldNameEquals(reader, NAME_VALUE)) {
                     if (seenValue) {
-                        throw ProtoException.wireFormat("duplicate value field in Any");
+                        throw ProtoException.decodeError("duplicate value field in Any");
                     }
                     decoded = jsonCodec.readFrom(reader);
                     seenValue = true;
-                } else if (reader.options().ignoringUnknownFields()) {
+                } else if (reader.options().ignoreUnknownFields()) {
                     reader.skipValue();
                 } else {
-                    throw ProtoException.wireFormat("unknown field in Any: " + reader.fieldName());
+                    throw ProtoException.decodeError("unknown field in Any: " + reader.fieldName());
                 }
             }
             reader.endObject();

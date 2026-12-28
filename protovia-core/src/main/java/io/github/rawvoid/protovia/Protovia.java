@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.runtime.CodecLookup;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,7 +24,7 @@ import java.util.Objects;
 
 /**
  * Convenience static facade for Protobuf serialization of {@code @ProtoMessage} entities using
- * {@code Class<T>} codec lookup via {@link CodecLookup}. Each operation applies the resolved
+ * {@code Class<T>} codec lookup via {@code CodecLookup}. Each operation applies the resolved
  * codec's {@link ProtoCodec#limits()} ({@link ProtoLimits#DEFAULT} for all built-in and generated
  * codecs, or custom limits when configured on a fallback codec registered via
  * {@link #register(Class, ProtoCodec)}).

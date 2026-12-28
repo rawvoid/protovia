@@ -237,8 +237,8 @@ public final class ProtoWriter {
         int utf16Len = value.length();
         byte[] buf = buffer;
         if (utf16Len <= Integer.MAX_VALUE / Utf8.MAX_BYTES_PER_CHAR) {
-            int minVarInt = CodedSize.uint32(utf16Len);
-            if (minVarInt == CodedSize.uint32(utf16Len * Utf8.MAX_BYTES_PER_CHAR)) {
+            int minVarInt = CodedSize.uint32NoTag(utf16Len);
+            if (minVarInt == CodedSize.uint32NoTag(utf16Len * Utf8.MAX_BYTES_PER_CHAR)) {
                 if (buf.length - oldPos < minVarInt + utf16Len) {
                     throw overflow(minVarInt + utf16Len);
                 }
@@ -262,7 +262,7 @@ public final class ProtoWriter {
         }
         // Boundary UTF-16 length where varint prefix width depends on exact UTF-8 byte count.
         int length = Utf8.encodedLength(value);
-        int varIntSize = CodedSize.uint32(length);
+        int varIntSize = CodedSize.uint32NoTag(length);
         if (length > Integer.MAX_VALUE - varIntSize) {
             throw ProtoException.encodeError("string too large to encode: " + length);
         }
@@ -412,7 +412,7 @@ public final class ProtoWriter {
     }
 
     private void writeUInt32NoTagExact(int value) {
-        require(CodedSize.uint32(value));
+        require(CodedSize.uint32NoTag(value));
         byte[] buf = buffer;
         int p = pos;
         while ((value & ~0x7F) != 0) {
@@ -471,7 +471,7 @@ public final class ProtoWriter {
     }
 
     private void writeUInt64NoTagExact(long value) {
-        require(CodedSize.uint64(value));
+        require(CodedSize.uint64NoTag(value));
         byte[] buf = buffer;
         int p = pos;
         while ((value & ~0x7FL) != 0L) {
@@ -522,8 +522,9 @@ public final class ProtoWriter {
 
     public void writeRawByte(int value) {
         int p = pos;
-        if (p < buffer.length) {
-            buffer[p] = (byte) value;
+        byte[] buf = buffer;
+        if (p < buf.length) {
+            buf[p] = (byte) value;
             pos = p + 1;
             return;
         }

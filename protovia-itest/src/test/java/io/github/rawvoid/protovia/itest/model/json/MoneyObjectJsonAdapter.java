@@ -61,30 +61,30 @@ public final class MoneyObjectJsonAdapter implements JsonAdapter<MoneyAmount> {
             switch (field) {
                 case "currency" -> {
                     if (currency != null) {
-                        throw ProtoException.wireFormat("duplicate currency field in MoneyAmount JSON object");
+                        throw ProtoException.decodeError("duplicate currency field in MoneyAmount JSON object");
                     }
                     currency = reader.readString();
                     if (currency.isEmpty()) {
-                        throw ProtoException.wireFormat("empty currency field in MoneyAmount JSON object");
+                        throw ProtoException.decodeError("empty currency field in MoneyAmount JSON object");
                     }
                 }
                 case "minorUnits" -> {
                     if (hasMinorUnits) {
-                        throw ProtoException.wireFormat("duplicate minorUnits field in MoneyAmount JSON object");
+                        throw ProtoException.decodeError("duplicate minorUnits field in MoneyAmount JSON object");
                     }
                     minorUnits = reader.readInt64();
                     hasMinorUnits = true;
                 }
-                default -> throw ProtoException.wireFormat("unknown field in MoneyAmount JSON object: " + field);
+                default -> throw ProtoException.decodeError("unknown field in MoneyAmount JSON object: " + field);
             }
         }
         reader.endObject();
 
         if (currency == null) {
-            throw ProtoException.wireFormat("missing currency field in MoneyAmount JSON object");
+            throw ProtoException.decodeError("missing currency field in MoneyAmount JSON object");
         }
         if (!hasMinorUnits) {
-            throw ProtoException.wireFormat("missing minorUnits field in MoneyAmount JSON object");
+            throw ProtoException.decodeError("missing minorUnits field in MoneyAmount JSON object");
         }
         return new MoneyAmount(currency, minorUnits);
     }

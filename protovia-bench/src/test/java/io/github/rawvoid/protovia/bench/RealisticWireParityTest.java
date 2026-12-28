@@ -359,7 +359,7 @@ class RealisticWireParityTest {
         List<Integer> reversedTags = readTopLevelTags(reversedBytes);
         Set<Integer> wireTypes = new HashSet<>();
         for (int tag : canonicalTags) {
-            wireTypes.add(WireType.getWireType(tag));
+            wireTypes.add(WireType.wireType(tag));
         }
         assertTrue(
             wireTypes.containsAll(Set.of(WireType.VARINT, WireType.I64, WireType.LEN, WireType.I32)),

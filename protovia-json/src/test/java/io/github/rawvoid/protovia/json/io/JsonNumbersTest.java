@@ -839,11 +839,11 @@ class JsonNumbersTest {
 
     private static void assertWireFormat(Executable action) {
         ProtoException ex = assertThrows(ProtoException.class, action);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), ex.getMessage());
     }
 
     private static void assertWireFormat(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
     }
 }

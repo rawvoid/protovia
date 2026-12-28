@@ -50,7 +50,7 @@ public final class WireType {
         return tag >>> 3;
     }
 
-    public static int getWireType(int tag) {
+    public static int wireType(int tag) {
         return tag & 0x7;
     }
 

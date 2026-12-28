@@ -149,7 +149,7 @@ final class JsonSizeHintEmitter {
             }
             type.addMethod(MethodSpec.methodBuilder("estimateJsonSize")
                 .addAnnotation(Override.class)
-                .addModifiers(Modifier.PROTECTED)
+                .addModifiers(Modifier.PUBLIC)
                 .returns(TypeName.INT)
                 .addParameter(msgType, "value")
                 .addParameter(TypeName.INT, "depth")
@@ -168,7 +168,7 @@ final class JsonSizeHintEmitter {
 
         type.addMethod(MethodSpec.methodBuilder("estimateJsonSize")
             .addAnnotation(Override.class)
-            .addModifiers(Modifier.PROTECTED)
+            .addModifiers(Modifier.PUBLIC)
             .returns(TypeName.INT)
             .addParameter(msgType, "value")
             .addParameter(TypeName.INT, "depth")
@@ -243,23 +243,26 @@ final class JsonSizeHintEmitter {
 
     private static void emitEstimateNestedMessage(CodeBlock.Builder b, FieldModel field, long keyOverhead) {
         String f = field.localName;
+        ClassName targetType = ClassName.get(field.messageType);
         b.addStatement("$T $L = $L", javaType(field), f, field.readExpr);
         if (field.javaOptional) {
             b.beginControlFlow("if ($L != null)", f);
-            b.addStatement("$T _m = $L.orElse(null)", ClassName.get(field.messageType), f);
+            b.addStatement("$T _m = $L.orElse(null)", targetType, f);
             b.beginControlFlow("if (_m != null)");
             b.addStatement(
                 "_est += $LL + ($T.compareUnsigned(depth, $L) < 0"
-                    + " ? $T.estimateNestedJsonSize($L, _m, depth + 1) : 32L)",
-                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, GENERATED_JSON_CODEC, jsonCodecInstance(field));
+                    + " ? (($T<$T>) $L).estimateJsonSize(_m, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH,
+                GENERATED_JSON_CODEC, targetType, jsonCodecInstance(field));
             b.endControlFlow();
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", f);
             b.addStatement(
                 "_est += $LL + ($T.compareUnsigned(depth, $L) < 0"
-                    + " ? $T.estimateNestedJsonSize($L, $L, depth + 1) : 32L)",
-                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, GENERATED_JSON_CODEC, jsonCodecInstance(field), f);
+                    + " ? (($T<$T>) $L).estimateJsonSize($L, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH,
+                GENERATED_JSON_CODEC, targetType, jsonCodecInstance(field), f);
             b.endControlFlow();
         }
     }
@@ -289,14 +292,16 @@ final class JsonSizeHintEmitter {
             b.addStatement("int _n = $L.size()", f);
         }
         b.beginControlFlow("if (_n != 0)");
+        ClassName elementType = ClassName.get(element.messageType);
         b.addStatement("$T _first = $T.compareUnsigned(depth, $L) < 0 ? $L : null",
-            ClassName.get(element.messageType),
+            elementType,
             Integer.class,
             MAX_ESTIMATE_DEPTH,
             field.array ? f + "[0]" : f + ".get(0)");
         b.addStatement(
-            "long _elem = _first != null ? (long) $T.estimateNestedJsonSize($L, _first, depth + 1) + 1L : 33L",
+            "long _elem = _first != null ? (long) (($T<$T>) $L).estimateJsonSize(_first, depth + 1) + 1L : 33L",
             GENERATED_JSON_CODEC,
+            elementType,
             jsonCodecInstance(element));
         b.addStatement("_est += $LL + (long) _n * _elem", fixed);
         b.endControlFlow();

@@ -29,7 +29,7 @@ import io.github.rawvoid.protovia.wire.WireSpi;
  *
  * @author Rawvoid
  */
-public final class WrapperCodecs {
+public final class WrapperProtoCodecs {
 
     public static final ProtoCodec<DoubleValue> DOUBLE = DoubleValueCodec.INSTANCE;
     public static final ProtoCodec<FloatValue> FLOAT = FloatValueCodec.INSTANCE;
@@ -41,7 +41,7 @@ public final class WrapperCodecs {
     public static final ProtoCodec<StringValue> STRING = StringValueCodec.INSTANCE;
     public static final ProtoCodec<BytesValue> BYTES = BytesValueCodec.INSTANCE;
 
-    private WrapperCodecs() {
+    private WrapperProtoCodecs() {
     }
 
     private static final class DoubleValueCodec extends ProtoCodec<DoubleValue> {
@@ -167,7 +167,7 @@ public final class WrapperCodecs {
         @Override
         public int computeSize(Int64Value value) {
             long v = value.value();
-            return v == 0L ? 0 : 1 + CodedSize.int64(v);
+            return v == 0L ? 0 : 1 + CodedSize.int64NoTag(v);
         }
 
         @Override
@@ -221,7 +221,7 @@ public final class WrapperCodecs {
         @Override
         public int computeSize(UInt64Value value) {
             long v = value.value();
-            return v == 0L ? 0 : 1 + CodedSize.uint64(v);
+            return v == 0L ? 0 : 1 + CodedSize.uint64NoTag(v);
         }
 
         @Override
@@ -275,7 +275,7 @@ public final class WrapperCodecs {
         @Override
         public int computeSize(Int32Value value) {
             int v = value.value();
-            return v == 0 ? 0 : 1 + CodedSize.int32(v);
+            return v == 0 ? 0 : 1 + CodedSize.int32NoTag(v);
         }
 
         @Override
@@ -329,7 +329,7 @@ public final class WrapperCodecs {
         @Override
         public int computeSize(UInt32Value value) {
             int v = value.value();
-            return v == 0 ? 0 : 1 + CodedSize.uint32(v);
+            return v == 0 ? 0 : 1 + CodedSize.uint32NoTag(v);
         }
 
         @Override
@@ -490,7 +490,7 @@ public final class WrapperCodecs {
         @Override
         public int computeSize(BytesValue value) {
             byte[] v = value.value();
-            return v.length == 0 ? 0 : 1 + CodedSize.uint32(v.length) + v.length;
+            return v.length == 0 ? 0 : 1 + CodedSize.uint32NoTag(v.length) + v.length;
         }
 
         @Override

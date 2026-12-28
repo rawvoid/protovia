@@ -23,11 +23,11 @@ import com.google.protobuf.DynamicMessage;
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.itest.model.*;
-import io.github.rawvoid.protovia.wkt.DurationCodec;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
 import io.github.rawvoid.protovia.wkt.Int32Value;
 import io.github.rawvoid.protovia.wkt.StringValue;
-import io.github.rawvoid.protovia.wkt.WrapperCodecs;
-import io.github.rawvoid.protovia.wkt.TimestampCodec;
+import io.github.rawvoid.protovia.wkt.WrapperProtoCodecs;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -114,13 +114,13 @@ class OfficialInteropTest {
             .setSeconds(at.getEpochSecond())
             .setNanos(at.getNano())
             .build();
-        assertArrayEquals(officialTs.toByteArray(), encode(TimestampCodec.INSTANCE, at));
-        assertEquals(at, TimestampCodec.INSTANCE.readFrom(
+        assertArrayEquals(officialTs.toByteArray(), encode(TimestampProtoCodec.INSTANCE, at));
+        assertEquals(at, TimestampProtoCodec.INSTANCE.readFrom(
             io.github.rawvoid.protovia.wire.ProtoReader.of(officialTs.toByteArray())));
 
         com.google.protobuf.Duration officialDur = com.google.protobuf.Duration.parseFrom(
-            encode(DurationCodec.INSTANCE, wait));
-        assertEquals(wait, DurationCodec.INSTANCE.readFrom(
+            encode(DurationProtoCodec.INSTANCE, wait));
+        assertEquals(wait, DurationProtoCodec.INSTANCE.readFrom(
             io.github.rawvoid.protovia.wire.ProtoReader.of(officialDur.toByteArray())));
 
         Timed timed = new Timed();
@@ -420,20 +420,20 @@ class OfficialInteropTest {
     void wrappersMatchOfficial() throws Exception {
         assertArrayEquals(
             com.google.protobuf.Int32Value.of(42).toByteArray(),
-            encode(WrapperCodecs.INT32, new Int32Value(42)));
-        assertEquals(0, encode(WrapperCodecs.INT32, new Int32Value(0)).length);
+            encode(WrapperProtoCodecs.INT32, new Int32Value(42)));
+        assertEquals(0, encode(WrapperProtoCodecs.INT32, new Int32Value(0)).length);
         assertEquals(
             42,
             com.google.protobuf.Int32Value.parseFrom(
-                encode(WrapperCodecs.INT32, new Int32Value(42))).getValue());
+                encode(WrapperProtoCodecs.INT32, new Int32Value(42))).getValue());
         assertEquals(
             new Int32Value(-7),
-            WrapperCodecs.INT32.readFrom(io.github.rawvoid.protovia.wire.ProtoReader.of(
+            WrapperProtoCodecs.INT32.readFrom(io.github.rawvoid.protovia.wire.ProtoReader.of(
                 com.google.protobuf.Int32Value.of(-7).toByteArray())));
 
         assertArrayEquals(
             com.google.protobuf.StringValue.of("hi").toByteArray(),
-            encode(WrapperCodecs.STRING, new StringValue("hi")));
+            encode(WrapperProtoCodecs.STRING, new StringValue("hi")));
 
         Carrier carrier = new Carrier();
         carrier.name = "box";
@@ -451,7 +451,7 @@ class OfficialInteropTest {
         assertEquals("box", back.name);
         assertEquals(new Int32Value(0), back.count);
         assertEquals(new Int32Value(7), Protovia.unpack(back.extra, Int32Value.class));
-        assertFalse(back.extra.is(WrapperCodecs.STRING));
+        assertFalse(back.extra.is(WrapperProtoCodecs.STRING));
     }
 
     @Test

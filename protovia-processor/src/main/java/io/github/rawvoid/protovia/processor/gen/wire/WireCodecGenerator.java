@@ -38,6 +38,7 @@ import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.encodeTwoB
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumConstName;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.oneofEnumExcludedConstName;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.GENERATED_PROTO_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_CODEC;
 
 /**
  * Emits a {@code XxxProtoCodec} source file from a {@link WireMessagePlan}, mirroring
@@ -78,7 +79,7 @@ public final class WireCodecGenerator {
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
             .superclass(ParameterizedTypeName.get(GENERATED_PROTO_CODEC, msgType));
 
-        type.addField(FieldSpec.builder(codecType, "INSTANCE")
+        type.addField(FieldSpec.builder(ParameterizedTypeName.get(PROTO_CODEC, msgType), "INSTANCE")
             .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)
             .initializer("new $T()", codecType)
             .build());
@@ -104,7 +105,7 @@ public final class WireCodecGenerator {
         if (plan.needsSizeCache()) {
             type.addMethod(MethodSpec.methodBuilder("needsSizeCache")
                 .addAnnotation(Override.class)
-                .addModifiers(Modifier.PROTECTED)
+                .addModifiers(Modifier.PUBLIC)
                 .returns(TypeName.BOOLEAN)
                 .addStatement("return true")
                 .build());

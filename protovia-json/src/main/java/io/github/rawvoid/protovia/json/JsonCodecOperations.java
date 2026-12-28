@@ -16,10 +16,11 @@
 
 package io.github.rawvoid.protovia.json;
 
-import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.internal.StreamIoSupport;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
+import io.github.rawvoid.protovia.json.runtime.GeneratedJsonCodec;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,8 +35,6 @@ import java.util.Objects;
  * @author Rawvoid
  */
 final class JsonCodecOperations {
-
-    private static final byte[] EMPTY_BYTES = new byte[0];
 
     private JsonCodecOperations() {
     }
@@ -67,7 +66,7 @@ final class JsonCodecOperations {
         return writer.toJsonString();
     }
 
-    static <T> byte[] toUtf8Bytes(JsonCodec<T> codec, T value) {
+    static <T> byte[] toBytes(JsonCodec<T> codec, T value) {
         Objects.requireNonNull(value, "value");
         JsonCodec<T> raw = unwrap(codec);
         JsonWriter writer = newWriter(raw, codec.options(), value);
@@ -92,12 +91,12 @@ final class JsonCodecOperations {
         return result;
     }
 
-    static <T> T fromUtf8Bytes(JsonCodec<T> codec, byte[] utf8) {
+    static <T> T fromBytes(JsonCodec<T> codec, byte[] utf8) {
         Objects.requireNonNull(utf8, "utf8");
-        return fromUtf8Bytes(codec, utf8, 0, utf8.length);
+        return fromBytes(codec, utf8, 0, utf8.length);
     }
 
-    static <T> T fromUtf8Bytes(JsonCodec<T> codec, byte[] utf8, int offset, int length) {
+    static <T> T fromBytes(JsonCodec<T> codec, byte[] utf8, int offset, int length) {
         Objects.requireNonNull(utf8, "utf8");
         return readFrom(codec, utf8, offset, length, codec.options());
     }
@@ -113,14 +112,14 @@ final class JsonCodecOperations {
                 utf8.remaining(),
                 options);
         }
-        byte[] copy = readNonHeapBytes(utf8, options.limits().maxMessageSize());
+        byte[] copy = StreamIoSupport.readNonHeapBytes(utf8, options.limits().maxMessageSize());
         return readFrom(codec, copy, 0, copy.length, options);
     }
 
     static <T> T read(JsonCodec<T> codec, InputStream in) throws IOException {
         Objects.requireNonNull(in, "in");
         JsonOptions options = codec.options();
-        byte[] data = readBounded(in, options.limits().maxMessageSize());
+        byte[] data = StreamIoSupport.readBounded(in, options.limits().maxMessageSize());
         return readFrom(codec, data, 0, data.length, options);
     }
 
@@ -130,29 +129,5 @@ final class JsonCodecOperations {
         T result = unwrap(codec).readFrom(reader);
         reader.ensureEnd();
         return result;
-    }
-
-    private static byte[] readBounded(InputStream in, int max) throws IOException {
-        if (max == Integer.MAX_VALUE) {
-            return in.readAllBytes();
-        }
-        byte[] buf = in.readNBytes(max + 1);
-        if (buf.length > max) {
-            throw ProtoException.limitExceeded("input exceeds max message size " + max);
-        }
-        return buf;
-    }
-
-    private static byte[] readNonHeapBytes(ByteBuffer buffer, int maxMessageSize) {
-        int remaining = buffer.remaining();
-        if (remaining > maxMessageSize) {
-            throw ProtoException.limitExceeded("message exceeds max size " + maxMessageSize);
-        }
-        if (remaining == 0) {
-            return EMPTY_BYTES;
-        }
-        byte[] copy = new byte[remaining];
-        buffer.get(buffer.position(), copy, 0, remaining);
-        return copy;
     }
 }

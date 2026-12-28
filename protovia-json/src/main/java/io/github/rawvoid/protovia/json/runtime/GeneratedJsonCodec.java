@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.json;
+package io.github.rawvoid.protovia.json.runtime;
+
+import io.github.rawvoid.protovia.json.JsonCodec;
 
 /**
  * Base class for compile-time generated JSON codecs that participate in bounded initial buffer
@@ -29,7 +31,7 @@ package io.github.rawvoid.protovia.json;
 public abstract class GeneratedJsonCodec<T> extends JsonCodec<T> {
 
     /**
-     * Constructs a generated codec using {@link JsonOptions#DEFAULT}.
+     * Constructs a generated codec using {@link io.github.rawvoid.protovia.json.JsonOptions#DEFAULT}.
      */
     protected GeneratedJsonCodec() {
     }
@@ -42,26 +44,12 @@ public abstract class GeneratedJsonCodec<T> extends JsonCodec<T> {
      * this method with a bounded estimate based on field lengths, collection sizes, and nested
      * messages.
      *
+     * @implNote Generated-code SPI; not a stable user API.
      * @param value message to encode; must not be {@code null}
      * @param depth current nesting depth ({@code 0} at top level)
      * @return estimated encoded UTF-8 byte length (hint only; need not be exact)
      */
-    protected int estimateJsonSize(T value, int depth) {
+    public int estimateJsonSize(T value, int depth) {
         return 256;
-    }
-
-    /**
-     * Delegates to {@link #estimateJsonSize(Object, int)} when {@code codec} (or its unwrapped
-     * delegate) is a {@link GeneratedJsonCodec}, or returns {@code 256} otherwise.
-     *
-     * @param codec target message codec
-     * @param value non-null message instance
-     * @param depth current nesting depth
-     * @param <U>   message type
-     * @return estimated encoded UTF-8 byte length
-     */
-    protected static <U> int estimateNestedJsonSize(JsonCodec<U> codec, U value, int depth) {
-        JsonCodec<U> raw = codec instanceof ConfiguredJsonCodec<U> c ? c.delegate() : codec;
-        return raw instanceof GeneratedJsonCodec<U> gen ? gen.estimateJsonSize(value, depth) : 256;
     }
 }

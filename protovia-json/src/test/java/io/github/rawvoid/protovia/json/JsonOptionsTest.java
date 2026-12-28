@@ -60,12 +60,12 @@ public class JsonOptionsTest {
     void jsonOptionsDefaultsBuilderAndToBuilder() {
         JsonOptions d = JsonOptions.DEFAULT;
         assertSame(ProtoLimits.DEFAULT, d.limits());
-        assertFalse(d.includingDefaultValues());
-        assertFalse(d.preservingProtoFieldNames());
-        assertFalse(d.printingEnumsAsInts());
-        assertFalse(d.ignoringUnknownFields());
+        assertFalse(d.includeDefaultValues());
+        assertFalse(d.preserveProtoFieldNames());
+        assertFalse(d.printEnumsAsInts());
+        assertFalse(d.ignoreUnknownFields());
         assertFalse(d.prettyPrint());
-        assertFalse(d.sortingMapKeys());
+        assertFalse(d.sortMapKeys());
         assertSame(JsonTypeRegistry.EMPTY, d.typeRegistry());
 
         assertSame(d, JsonOptions.builder().build());
@@ -74,22 +74,22 @@ public class JsonOptionsTest {
         ProtoLimits customLimits = ProtoLimits.of(2048, 12);
         JsonOptions allCustom = JsonOptions.builder()
             .limits(customLimits)
-            .includingDefaultValues(true)
-            .preservingProtoFieldNames(true)
-            .printingEnumsAsInts(true)
-            .ignoringUnknownFields(true)
+            .includeDefaultValues(true)
+            .preserveProtoFieldNames(true)
+            .printEnumsAsInts(true)
+            .ignoreUnknownFields(true)
             .prettyPrint(true)
-            .sortingMapKeys(true)
+            .sortMapKeys(true)
             .typeRegistry(SAMPLE_REGISTRY)
             .build();
 
         assertEquals(customLimits, allCustom.limits());
-        assertTrue(allCustom.includingDefaultValues());
-        assertTrue(allCustom.preservingProtoFieldNames());
-        assertTrue(allCustom.printingEnumsAsInts());
-        assertTrue(allCustom.ignoringUnknownFields());
+        assertTrue(allCustom.includeDefaultValues());
+        assertTrue(allCustom.preserveProtoFieldNames());
+        assertTrue(allCustom.printEnumsAsInts());
+        assertTrue(allCustom.ignoreUnknownFields());
         assertTrue(allCustom.prettyPrint());
-        assertTrue(allCustom.sortingMapKeys());
+        assertTrue(allCustom.sortMapKeys());
         assertEquals(SAMPLE_REGISTRY, allCustom.typeRegistry());
 
         JsonOptions roundTripped = allCustom.toBuilder().build();
@@ -104,11 +104,11 @@ public class JsonOptionsTest {
             .build();
         assertEquals(ProtoLimits.of(512, 8), modified.limits());
         assertFalse(modified.prettyPrint());
-        assertTrue(modified.includingDefaultValues());
-        assertTrue(modified.preservingProtoFieldNames());
-        assertTrue(modified.printingEnumsAsInts());
-        assertTrue(modified.ignoringUnknownFields());
-        assertTrue(modified.sortingMapKeys());
+        assertTrue(modified.includeDefaultValues());
+        assertTrue(modified.preserveProtoFieldNames());
+        assertTrue(modified.printEnumsAsInts());
+        assertTrue(modified.ignoreUnknownFields());
+        assertTrue(modified.sortMapKeys());
         assertEquals(SAMPLE_REGISTRY, modified.typeRegistry());
     }
 
@@ -117,55 +117,55 @@ public class JsonOptionsTest {
         JsonOptions d = JsonOptions.DEFAULT;
         assertSame(d, d.withLimits(ProtoLimits.DEFAULT));
         assertSame(d, d.withLimits(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH));
-        assertSame(d, d.withIncludingDefaultValues(false));
-        assertSame(d, d.withPreservingProtoFieldNames(false));
-        assertSame(d, d.withPrintingEnumsAsInts(false));
-        assertSame(d, d.withIgnoringUnknownFields(false));
+        assertSame(d, d.withIncludeDefaultValues(false));
+        assertSame(d, d.withPreserveProtoFieldNames(false));
+        assertSame(d, d.withPrintEnumsAsInts(false));
+        assertSame(d, d.withIgnoreUnknownFields(false));
         assertSame(d, d.withPrettyPrint(false));
-        assertSame(d, d.withSortingMapKeys(false));
+        assertSame(d, d.withSortMapKeys(false));
         assertSame(d, d.withTypeRegistry(JsonTypeRegistry.EMPTY));
 
         ProtoLimits customLimits = ProtoLimits.of(1024, 16);
         JsonOptions custom = d
             .withLimits(customLimits)
-            .withIncludingDefaultValues(true)
-            .withPreservingProtoFieldNames(true)
-            .withPrintingEnumsAsInts(true)
-            .withIgnoringUnknownFields(true)
+            .withIncludeDefaultValues(true)
+            .withPreserveProtoFieldNames(true)
+            .withPrintEnumsAsInts(true)
+            .withIgnoreUnknownFields(true)
             .withPrettyPrint(true)
-            .withSortingMapKeys(true)
+            .withSortMapKeys(true)
             .withTypeRegistry(SAMPLE_REGISTRY);
 
         assertSame(custom, custom.withLimits(customLimits));
         assertSame(custom, custom.withLimits(ProtoLimits.of(1024, 16)));
         assertSame(custom, custom.withLimits(1024, 16));
-        assertSame(custom, custom.withIncludingDefaultValues(true));
-        assertSame(custom, custom.withPreservingProtoFieldNames(true));
-        assertSame(custom, custom.withPrintingEnumsAsInts(true));
-        assertSame(custom, custom.withIgnoringUnknownFields(true));
+        assertSame(custom, custom.withIncludeDefaultValues(true));
+        assertSame(custom, custom.withPreserveProtoFieldNames(true));
+        assertSame(custom, custom.withPrintEnumsAsInts(true));
+        assertSame(custom, custom.withIgnoreUnknownFields(true));
         assertSame(custom, custom.withPrettyPrint(true));
-        assertSame(custom, custom.withSortingMapKeys(true));
+        assertSame(custom, custom.withSortMapKeys(true));
         assertSame(custom, custom.withTypeRegistry(SAMPLE_REGISTRY));
 
         // Reverting each field individually from single-field variants returns DEFAULT.
         assertSame(d, d.withLimits(1024, 16).withLimits(ProtoLimits.DEFAULT));
-        assertSame(d, d.withIncludingDefaultValues(true).withIncludingDefaultValues(false));
-        assertSame(d, d.withPreservingProtoFieldNames(true).withPreservingProtoFieldNames(false));
-        assertSame(d, d.withPrintingEnumsAsInts(true).withPrintingEnumsAsInts(false));
-        assertSame(d, d.withIgnoringUnknownFields(true).withIgnoringUnknownFields(false));
+        assertSame(d, d.withIncludeDefaultValues(true).withIncludeDefaultValues(false));
+        assertSame(d, d.withPreserveProtoFieldNames(true).withPreserveProtoFieldNames(false));
+        assertSame(d, d.withPrintEnumsAsInts(true).withPrintEnumsAsInts(false));
+        assertSame(d, d.withIgnoreUnknownFields(true).withIgnoreUnknownFields(false));
         assertSame(d, d.withPrettyPrint(true).withPrettyPrint(false));
-        assertSame(d, d.withSortingMapKeys(true).withSortingMapKeys(false));
+        assertSame(d, d.withSortMapKeys(true).withSortMapKeys(false));
         assertSame(d, d.withTypeRegistry(SAMPLE_REGISTRY).withTypeRegistry(JsonTypeRegistry.EMPTY));
 
         // Reverting all 8 fields back to defaults returns DEFAULT singleton.
         JsonOptions reverted = custom
             .withLimits(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH)
-            .withIncludingDefaultValues(false)
-            .withPreservingProtoFieldNames(false)
-            .withPrintingEnumsAsInts(false)
-            .withIgnoringUnknownFields(false)
+            .withIncludeDefaultValues(false)
+            .withPreserveProtoFieldNames(false)
+            .withPrintEnumsAsInts(false)
+            .withIgnoreUnknownFields(false)
             .withPrettyPrint(false)
-            .withSortingMapKeys(false)
+            .withSortMapKeys(false)
             .withTypeRegistry(JsonTypeRegistry.EMPTY);
         assertSame(d, reverted);
     }
@@ -185,12 +185,12 @@ public class JsonOptionsTest {
         assertNotEquals(null, d);
         assertNotEquals("JsonOptions", d);
         assertNotEquals(d, d.withLimits(1024, 16));
-        assertNotEquals(d, d.withIncludingDefaultValues(true));
-        assertNotEquals(d, d.withPreservingProtoFieldNames(true));
-        assertNotEquals(d, d.withPrintingEnumsAsInts(true));
-        assertNotEquals(d, d.withIgnoringUnknownFields(true));
+        assertNotEquals(d, d.withIncludeDefaultValues(true));
+        assertNotEquals(d, d.withPreserveProtoFieldNames(true));
+        assertNotEquals(d, d.withPrintEnumsAsInts(true));
+        assertNotEquals(d, d.withIgnoreUnknownFields(true));
         assertNotEquals(d, d.withPrettyPrint(true));
-        assertNotEquals(d, d.withSortingMapKeys(true));
+        assertNotEquals(d, d.withSortMapKeys(true));
         assertNotEquals(d, d.withTypeRegistry(SAMPLE_REGISTRY));
 
         JsonOptions opts = d.withLimits(256, 8).withPrettyPrint(true).withTypeRegistry(SAMPLE_REGISTRY);
@@ -203,12 +203,12 @@ public class JsonOptionsTest {
         assertEquals(opts.hashCode(), same.hashCode());
         assertEquals(
             "JsonOptions{limits=ProtoLimits{maxMessageSize=256, maxDepth=8}"
-                + ", includingDefaultValues=false"
-                + ", preservingProtoFieldNames=false"
-                + ", printingEnumsAsInts=false"
-                + ", ignoringUnknownFields=false"
+                + ", includeDefaultValues=false"
+                + ", preserveProtoFieldNames=false"
+                + ", printEnumsAsInts=false"
+                + ", ignoreUnknownFields=false"
                 + ", prettyPrint=true"
-                + ", sortingMapKeys=false"
+                + ", sortMapKeys=false"
                 + ", typeRegistry=" + SAMPLE_REGISTRY + "}",
             opts.toString());
     }

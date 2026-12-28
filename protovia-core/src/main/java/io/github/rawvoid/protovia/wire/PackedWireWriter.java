@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.CollectSpi;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
@@ -27,7 +28,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.RandomAccess;
 
-import static io.github.rawvoid.protovia.wire.PackedWire.COLLECT;
 import static io.github.rawvoid.protovia.wire.PackedWire.nullElement;
 import static io.github.rawvoid.protovia.wire.ProtoWriter.INT_LE;
 import static io.github.rawvoid.protovia.wire.ProtoWriter.LONG_LE;
@@ -48,12 +48,12 @@ final class PackedWireWriter {
     }
 
     static void writeInt32(ProtoWriter writer, IntArrayList values) {
-        writeInt32(writer, COLLECT.rawArray(values), values.size());
+        writeInt32(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeInt32(ProtoWriter writer, Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            writeInt32(writer, COLLECT.rawArray(list), list.size());
+            writeInt32(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeInt32Boxed(writer, values, fieldName);
@@ -107,12 +107,12 @@ final class PackedWireWriter {
     }
 
     static void writeUInt32(ProtoWriter writer, IntArrayList values) {
-        writeUInt32(writer, COLLECT.rawArray(values), values.size());
+        writeUInt32(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeUInt32(ProtoWriter writer, Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            writeUInt32(writer, COLLECT.rawArray(list), list.size());
+            writeUInt32(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeUInt32Boxed(writer, values, fieldName);
@@ -162,12 +162,12 @@ final class PackedWireWriter {
     }
 
     static void writeSInt32(ProtoWriter writer, IntArrayList values) {
-        writeSInt32(writer, COLLECT.rawArray(values), values.size());
+        writeSInt32(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeSInt32(ProtoWriter writer, Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            writeSInt32(writer, COLLECT.rawArray(list), list.size());
+            writeSInt32(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeSInt32Boxed(writer, values, fieldName);
@@ -217,12 +217,12 @@ final class PackedWireWriter {
     }
 
     static void writeFixed32(ProtoWriter writer, IntArrayList values) {
-        writeFixed32(writer, COLLECT.rawArray(values), values.size());
+        writeFixed32(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeFixed32(ProtoWriter writer, Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            writeFixed32(writer, COLLECT.rawArray(list), list.size());
+            writeFixed32(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeFixed32Boxed(writer, values, fieldName);
@@ -232,7 +232,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed32Bytes(n);
+        int byteLen = PackedWire.checkedFixed32Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         for (int i = 0; i < n; i++) {
@@ -246,7 +246,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed32Bytes(n);
+        int byteLen = PackedWire.checkedFixed32Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         if (values instanceof List<Integer> list && list instanceof RandomAccess) {
@@ -276,12 +276,12 @@ final class PackedWireWriter {
     }
 
     static void writeFloat(ProtoWriter writer, FloatArrayList values) {
-        writeFloat(writer, COLLECT.rawArray(values), values.size());
+        writeFloat(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeFloat(ProtoWriter writer, Collection<Float> values, String fieldName) {
         if (values instanceof FloatArrayList list) {
-            writeFloat(writer, COLLECT.rawArray(list), list.size());
+            writeFloat(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeFloatBoxed(writer, values, fieldName);
@@ -291,7 +291,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed32Bytes(n);
+        int byteLen = PackedWire.checkedFixed32Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         for (int i = 0; i < n; i++) {
@@ -305,7 +305,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed32Bytes(n);
+        int byteLen = PackedWire.checkedFixed32Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         if (values instanceof List<Float> list && list instanceof RandomAccess) {
@@ -335,12 +335,12 @@ final class PackedWireWriter {
     }
 
     static void writeInt64(ProtoWriter writer, LongArrayList values) {
-        writeInt64(writer, COLLECT.rawArray(values), values.size());
+        writeInt64(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeInt64(ProtoWriter writer, Collection<Long> values, String fieldName) {
         if (values instanceof LongArrayList list) {
-            writeInt64(writer, COLLECT.rawArray(list), list.size());
+            writeInt64(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeInt64Boxed(writer, values, fieldName);
@@ -391,12 +391,12 @@ final class PackedWireWriter {
     }
 
     static void writeSInt64(ProtoWriter writer, LongArrayList values) {
-        writeSInt64(writer, COLLECT.rawArray(values), values.size());
+        writeSInt64(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeSInt64(ProtoWriter writer, Collection<Long> values, String fieldName) {
         if (values instanceof LongArrayList list) {
-            writeSInt64(writer, COLLECT.rawArray(list), list.size());
+            writeSInt64(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeSInt64Boxed(writer, values, fieldName);
@@ -447,12 +447,12 @@ final class PackedWireWriter {
     }
 
     static void writeFixed64(ProtoWriter writer, LongArrayList values) {
-        writeFixed64(writer, COLLECT.rawArray(values), values.size());
+        writeFixed64(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeFixed64(ProtoWriter writer, Collection<Long> values, String fieldName) {
         if (values instanceof LongArrayList list) {
-            writeFixed64(writer, COLLECT.rawArray(list), list.size());
+            writeFixed64(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeFixed64Boxed(writer, values, fieldName);
@@ -462,7 +462,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed64Bytes(n);
+        int byteLen = PackedWire.checkedFixed64Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         for (int i = 0; i < n; i++) {
@@ -476,7 +476,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed64Bytes(n);
+        int byteLen = PackedWire.checkedFixed64Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         if (values instanceof List<Long> list && list instanceof RandomAccess) {
@@ -506,12 +506,12 @@ final class PackedWireWriter {
     }
 
     static void writeDouble(ProtoWriter writer, DoubleArrayList values) {
-        writeDouble(writer, COLLECT.rawArray(values), values.size());
+        writeDouble(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeDouble(ProtoWriter writer, Collection<Double> values, String fieldName) {
         if (values instanceof DoubleArrayList list) {
-            writeDouble(writer, COLLECT.rawArray(list), list.size());
+            writeDouble(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeDoubleBoxed(writer, values, fieldName);
@@ -521,7 +521,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed64Bytes(n);
+        int byteLen = PackedWire.checkedFixed64Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         for (int i = 0; i < n; i++) {
@@ -535,7 +535,7 @@ final class PackedWireWriter {
         if (n == 0) {
             return;
         }
-        int byteLen = checkedFixed64Bytes(n);
+        int byteLen = PackedWire.checkedFixed64Bytes(n);
         byte[] buf = checkWritable(writer, byteLen);
         int p = writer.pos;
         if (values instanceof List<Double> list && list instanceof RandomAccess) {
@@ -565,12 +565,12 @@ final class PackedWireWriter {
     }
 
     static void writeBool(ProtoWriter writer, BooleanArrayList values) {
-        writeBool(writer, COLLECT.rawArray(values), values.size());
+        writeBool(writer, CollectSpi.rawArray(values), values.size());
     }
 
     static void writeBool(ProtoWriter writer, Collection<Boolean> values, String fieldName) {
         if (values instanceof BooleanArrayList list) {
-            writeBool(writer, COLLECT.rawArray(list), list.size());
+            writeBool(writer, CollectSpi.rawArray(list), list.size());
             return;
         }
         writeBoolBoxed(writer, values, fieldName);
@@ -622,19 +622,5 @@ final class PackedWireWriter {
             throw writer.overflow(byteLen);
         }
         return buf;
-    }
-
-    private static int checkedFixed32Bytes(int count) {
-        if (count > (Integer.MAX_VALUE >>> 2)) {
-            throw ProtoException.encodeError("packed fixed32 size overflow: " + count);
-        }
-        return count << 2;
-    }
-
-    private static int checkedFixed64Bytes(int count) {
-        if (count > (Integer.MAX_VALUE >>> 3)) {
-            throw ProtoException.encodeError("packed fixed64 size overflow: " + count);
-        }
-        return count << 3;
     }
 }

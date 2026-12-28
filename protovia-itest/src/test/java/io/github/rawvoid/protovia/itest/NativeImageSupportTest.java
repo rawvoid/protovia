@@ -62,9 +62,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NativeImageSupportTest {
 
     private static final String PROTO_METADATA_ROOT = "META-INF/native-image/io.github.rawvoid.protovia/";
-    private static final String PROTO_CONDITION_TYPE = "io.github.rawvoid.protovia.runtime.CodecLookup";
+    private static final String PROTO_CONDITION_TYPE = "io.github.rawvoid.protovia.CodecLookup";
     private static final String JSON_METADATA_ROOT = "META-INF/native-image/io.github.rawvoid.protovia.json/";
-    private static final String JSON_CONDITION_TYPE = "io.github.rawvoid.protovia.json.runtime.JsonCodecLookup";
+    private static final String JSON_CONDITION_TYPE = "io.github.rawvoid.protovia.json.JsonCodecLookup";
 
     @Test
     void generatedReflectConfigResourcesExistOnClasspath() throws Exception {
@@ -159,8 +159,8 @@ class NativeImageSupportTest {
         String json = UserRecordJsonCodec.INSTANCE.toJson(original);
         assertEquals(original, UserRecordJsonCodec.INSTANCE.fromJson(json));
 
-        byte[] utf8 = UserRecordJsonCodec.INSTANCE.toUtf8Bytes(original);
-        assertEquals(original, UserRecordJsonCodec.INSTANCE.fromUtf8Bytes(utf8));
+        byte[] utf8 = UserRecordJsonCodec.INSTANCE.toBytes(original);
+        assertEquals(original, UserRecordJsonCodec.INSTANCE.fromBytes(utf8));
 
         byte[] padded = new byte[utf8.length + 5];
         padded[0] = '!';
@@ -169,7 +169,7 @@ class NativeImageSupportTest {
         System.arraycopy(utf8, 0, padded, 3, utf8.length);
         padded[padded.length - 2] = '!';
         padded[padded.length - 1] = '!';
-        assertEquals(original, UserRecordJsonCodec.INSTANCE.fromUtf8Bytes(padded, 3, utf8.length));
+        assertEquals(original, UserRecordJsonCodec.INSTANCE.fromBytes(padded, 3, utf8.length));
 
         ByteBuffer heapBuf = ByteBuffer.wrap(padded, 3, utf8.length);
         assertEquals(original, UserRecordJsonCodec.INSTANCE.fromByteBuffer(heapBuf));
@@ -188,7 +188,7 @@ class NativeImageSupportTest {
         assertEquals(original, UserRecordJsonCodec.INSTANCE.read(in));
 
         JsonOptions formattedOptions = JsonOptions.builder()
-            .preservingProtoFieldNames(true)
+            .preserveProtoFieldNames(true)
             .prettyPrint(true)
             .build();
         JsonCodec<UserRecord> formattedUser = UserRecordJsonCodec.INSTANCE.withOptions(formattedOptions);
@@ -214,7 +214,7 @@ class NativeImageSupportTest {
             JsonOptions.builder().limits(4, 16).build());
         ProtoException fromJsonEx = assertThrows(ProtoException.class, () -> strict.fromJson(json));
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, fromJsonEx.kind());
-        ProtoException fromUtf8Ex = assertThrows(ProtoException.class, () -> strict.fromUtf8Bytes(utf8));
+        ProtoException fromUtf8Ex = assertThrows(ProtoException.class, () -> strict.fromBytes(utf8));
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, fromUtf8Ex.kind());
 
         // Mutable Lombok POJO via direct codec

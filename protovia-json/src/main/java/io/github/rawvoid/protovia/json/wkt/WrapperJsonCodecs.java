@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia.json.wkt;
 
-import io.github.rawvoid.protovia.json.GeneratedJsonCodec;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
@@ -54,7 +53,7 @@ public final class WrapperJsonCodecs {
     private WrapperJsonCodecs() {
     }
 
-    private static final class DoubleValueJsonCodec extends GeneratedJsonCodec<DoubleValue> {
+    private static final class DoubleValueJsonCodec extends JsonCodec<DoubleValue> {
         static final DoubleValueJsonCodec INSTANCE = new DoubleValueJsonCodec();
 
         @Override
@@ -73,11 +72,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(DoubleValue value, int depth) {
-            return 24;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, DoubleValue value) {
             Objects.requireNonNull(value, "value");
             writer.writeDouble(value.value());
@@ -89,7 +83,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class FloatValueJsonCodec extends GeneratedJsonCodec<FloatValue> {
+    private static final class FloatValueJsonCodec extends JsonCodec<FloatValue> {
         static final FloatValueJsonCodec INSTANCE = new FloatValueJsonCodec();
 
         @Override
@@ -108,11 +102,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(FloatValue value, int depth) {
-            return 16;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, FloatValue value) {
             Objects.requireNonNull(value, "value");
             writer.writeFloat(value.value());
@@ -124,7 +113,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class Int64ValueJsonCodec extends GeneratedJsonCodec<Int64Value> {
+    private static final class Int64ValueJsonCodec extends JsonCodec<Int64Value> {
         static final Int64ValueJsonCodec INSTANCE = new Int64ValueJsonCodec();
 
         @Override
@@ -143,11 +132,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(Int64Value value, int depth) {
-            return 24;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, Int64Value value) {
             Objects.requireNonNull(value, "value");
             writer.writeInt64(value.value());
@@ -159,7 +143,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class UInt64ValueJsonCodec extends GeneratedJsonCodec<UInt64Value> {
+    private static final class UInt64ValueJsonCodec extends JsonCodec<UInt64Value> {
         static final UInt64ValueJsonCodec INSTANCE = new UInt64ValueJsonCodec();
 
         @Override
@@ -178,11 +162,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(UInt64Value value, int depth) {
-            return 24;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, UInt64Value value) {
             Objects.requireNonNull(value, "value");
             writer.writeUInt64(value.value());
@@ -194,7 +173,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class Int32ValueJsonCodec extends GeneratedJsonCodec<Int32Value> {
+    private static final class Int32ValueJsonCodec extends JsonCodec<Int32Value> {
         static final Int32ValueJsonCodec INSTANCE = new Int32ValueJsonCodec();
 
         @Override
@@ -213,11 +192,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(Int32Value value, int depth) {
-            return 12;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, Int32Value value) {
             Objects.requireNonNull(value, "value");
             writer.writeInt32(value.value());
@@ -229,7 +203,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class UInt32ValueJsonCodec extends GeneratedJsonCodec<UInt32Value> {
+    private static final class UInt32ValueJsonCodec extends JsonCodec<UInt32Value> {
         static final UInt32ValueJsonCodec INSTANCE = new UInt32ValueJsonCodec();
 
         @Override
@@ -248,11 +222,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(UInt32Value value, int depth) {
-            return 12;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, UInt32Value value) {
             Objects.requireNonNull(value, "value");
             writer.writeUInt32(value.value());
@@ -264,7 +233,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class BoolValueJsonCodec extends GeneratedJsonCodec<BoolValue> {
+    private static final class BoolValueJsonCodec extends JsonCodec<BoolValue> {
         static final BoolValueJsonCodec INSTANCE = new BoolValueJsonCodec();
         private static final BoolValue FALSE = new BoolValue(false);
         private static final BoolValue TRUE = new BoolValue(true);
@@ -285,11 +254,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(BoolValue value, int depth) {
-            return 8;
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, BoolValue value) {
             Objects.requireNonNull(value, "value");
             writer.writeBool(value.value());
@@ -301,7 +265,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class StringValueJsonCodec extends GeneratedJsonCodec<StringValue> {
+    private static final class StringValueJsonCodec extends JsonCodec<StringValue> {
         static final StringValueJsonCodec INSTANCE = new StringValueJsonCodec();
         private static final StringValue EMPTY = new StringValue("");
 
@@ -321,16 +285,6 @@ public final class WrapperJsonCodecs {
         }
 
         @Override
-        protected int estimateJsonSize(StringValue value, int depth) {
-            String v = value.value();
-            int len = v.length();
-            if (len == 0) {
-                return 2;
-            }
-            return (int) Math.min(2L + (v.charAt(0) >= 0x80 ? len * 3L : len), 262_144L);
-        }
-
-        @Override
         public void writeTo(JsonWriter writer, StringValue value) {
             Objects.requireNonNull(value, "value");
             writer.writeString(value.value());
@@ -343,7 +297,7 @@ public final class WrapperJsonCodecs {
         }
     }
 
-    private static final class BytesValueJsonCodec extends GeneratedJsonCodec<BytesValue> {
+    private static final class BytesValueJsonCodec extends JsonCodec<BytesValue> {
         static final BytesValueJsonCodec INSTANCE = new BytesValueJsonCodec();
         private static final BytesValue EMPTY = new BytesValue(new byte[0]);
 
@@ -360,12 +314,6 @@ public final class WrapperJsonCodecs {
         @Override
         public boolean hasSpecialJsonMapping() {
             return true;
-        }
-
-        @Override
-        protected int estimateJsonSize(BytesValue value, int depth) {
-            int len = value.value().length;
-            return (int) Math.min(2L + len + (len >>> 1), 262_144L);
         }
 
         @Override

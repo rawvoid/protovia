@@ -44,14 +44,14 @@ public final class MoneyJsonAdapter implements JsonStringAdapter<MoneyAmount> {
     public MoneyAmount fromJsonString(String value) {
         int sep = value.indexOf(':');
         if (sep <= 0 || sep == value.length() - 1 || value.indexOf(':', sep + 1) >= 0) {
-            throw ProtoException.wireFormat("invalid JSON MoneyAmount: " + value);
+            throw ProtoException.decodeError("invalid JSON MoneyAmount: " + value);
         }
         String currency = value.substring(0, sep);
         String units = value.substring(sep + 1);
         try {
             return new MoneyAmount(currency, Long.parseLong(units));
         } catch (NumberFormatException e) {
-            throw ProtoException.wireFormat("invalid JSON MoneyAmount minorUnits: " + value, e);
+            throw ProtoException.decodeError("invalid JSON MoneyAmount minorUnits: " + value, e);
         }
     }
 }

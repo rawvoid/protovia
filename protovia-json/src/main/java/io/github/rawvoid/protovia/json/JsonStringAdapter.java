@@ -51,8 +51,8 @@ public interface JsonStringAdapter<T> extends JsonAdapter<T> {
      *
      * @param value non-null decoded JSON string
      * @return non-null Java value
-     * @throws ProtoException with kind {@code WIRE_FORMAT} on invalid input (via
-     *     {@link ProtoException#wireFormat(String)})
+     * @throws ProtoException with kind {@code DECODE_ERROR} on invalid input (via
+     *     {@link ProtoException#decodeError(String)})
      */
     T fromJsonString(String value);
 
@@ -76,7 +76,7 @@ public interface JsonStringAdapter<T> extends JsonAdapter<T> {
     /**
      * {@inheritDoc}
      *
-     * @throws ProtoException with kind {@code WIRE_FORMAT} if the next token is not a JSON string
+     * @throws ProtoException with kind {@code DECODE_ERROR} if the next token is not a JSON string
      *     or if {@link #fromJsonString(String)} returns {@code null}
      */
     @Override
@@ -84,7 +84,7 @@ public interface JsonStringAdapter<T> extends JsonAdapter<T> {
         Objects.requireNonNull(reader, "reader");
         T decoded = fromJsonString(reader.readString());
         if (decoded == null) {
-            throw ProtoException.wireFormat(getClass().getName() + ".fromJsonString returned null");
+            throw ProtoException.decodeError(getClass().getName() + ".fromJsonString returned null");
         }
         return decoded;
     }

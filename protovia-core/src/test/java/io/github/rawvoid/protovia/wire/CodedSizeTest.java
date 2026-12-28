@@ -45,7 +45,7 @@ class CodedSizeTest {
             Integer.MAX_VALUE
         };
         for (int value : values) {
-            assertEquals(referenceUint32(value), CodedSize.uint32(value), Integer.toHexString(value));
+            assertEquals(referenceUint32(value), CodedSize.uint32NoTag(value), Integer.toHexString(value));
         }
     }
 
@@ -76,17 +76,17 @@ class CodedSizeTest {
             Long.MAX_VALUE
         };
         for (long value : values) {
-            assertEquals(referenceUint64(value), CodedSize.uint64(value), Long.toHexString(value));
+            assertEquals(referenceUint64(value), CodedSize.uint64NoTag(value), Long.toHexString(value));
         }
     }
 
     @Test
     void int32NegativeIsTenBytes() {
-        assertEquals(10, CodedSize.int32(-1));
-        assertEquals(10, CodedSize.int32(Integer.MIN_VALUE));
-        assertEquals(1, CodedSize.int32(0));
-        assertEquals(1, CodedSize.int32(127));
-        assertEquals(2, CodedSize.int32(128));
+        assertEquals(10, CodedSize.int32NoTag(-1));
+        assertEquals(10, CodedSize.int32NoTag(Integer.MIN_VALUE));
+        assertEquals(1, CodedSize.int32NoTag(0));
+        assertEquals(1, CodedSize.int32NoTag(127));
+        assertEquals(2, CodedSize.int32NoTag(128));
     }
 
     @Test

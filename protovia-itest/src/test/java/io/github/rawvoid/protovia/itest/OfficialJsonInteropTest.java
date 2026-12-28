@@ -861,7 +861,7 @@ class OfficialJsonInteropTest {
         DynamicMessage official = buildOfficialAllTypes(msg);
 
         JsonCodec<JsonAllTypes> preservingCodec = ProtoviaJson.codec(JsonAllTypes.class)
-            .withOptions(JsonOptions.builder().preservingProtoFieldNames(true).build());
+            .withOptions(JsonOptions.builder().preserveProtoFieldNames(true).build());
 
         String protoviaPreserved = preservingCodec.toJson(msg);
         String officialPreserved = JsonFormat.printer()
@@ -901,8 +901,8 @@ class OfficialJsonInteropTest {
     @Test
     void optionsIncludingDefaultValuesMatchesAlwaysPrintFieldsWithNoPresence() throws Exception {
         JsonOptions incDefOpts = JsonOptions.builder()
-            .includingDefaultValues(true)
-            .sortingMapKeys(true)
+            .includeDefaultValues(true)
+            .sortMapKeys(true)
             .build();
 
         // Empty User: prints implicit scalars, empty [], empty {}, omits unset Address and optional level
@@ -957,7 +957,7 @@ class OfficialJsonInteropTest {
         DynamicMessage officialUser = buildOfficialUser(user);
 
         JsonCodec<User> intEnumCodec = ProtoviaJson.codec(User.class)
-            .withOptions(JsonOptions.builder().printingEnumsAsInts(true).build());
+            .withOptions(JsonOptions.builder().printEnumsAsInts(true).build());
         String protoviaJson = intEnumCodec.toJson(user);
         String officialJson = JsonFormat.printer()
             .printingEnumsAsInts()
@@ -972,7 +972,7 @@ class OfficialJsonInteropTest {
             .build();
         DynamicMessage officialStatuses = buildOfficialAllTypes(statuses);
         String protoviaRep = ProtoviaJson.codec(JsonAllTypes.class)
-            .withOptions(JsonOptions.builder().printingEnumsAsInts(true).build())
+            .withOptions(JsonOptions.builder().printEnumsAsInts(true).build())
             .toJson(statuses);
         String officialRep = JsonFormat.printer()
             .printingEnumsAsInts()
@@ -997,13 +997,13 @@ class OfficialJsonInteropTest {
         // Default strict mode rejects unknown fields with WIRE_FORMAT
         ProtoException ex = assertThrows(ProtoException.class,
             () -> ProtoviaJson.fromJson(withUnknown, User.class));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
         assertThrows(InvalidProtocolBufferException.class,
             () -> JsonFormat.parser().merge(withUnknown, DynamicMessage.newBuilder(userDescriptor)));
 
         // Lenient mode ignores unknown fields identically to JsonFormat.parser().ignoringUnknownFields()
         JsonCodec<User> lenient = ProtoviaJson.codec(User.class)
-            .withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
+            .withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
         User protoviaUser = lenient.fromJson(withUnknown);
 
         DynamicMessage.Builder officialBuilder = DynamicMessage.newBuilder(userDescriptor);
@@ -1018,7 +1018,7 @@ class OfficialJsonInteropTest {
 
     @Test
     void optionsSortingMapKeysParityAndCodePointOrder() throws Exception {
-        // 1. Exact parity against JsonFormat.printer().sortingMapKeys() on ASCII + CJK BMP (< 0xD800),
+        // 1. Exact parity against JsonFormat.printer().sortMapKeys() on ASCII + CJK BMP (< 0xD800),
         //    signed int32, signed int64, non-negative uint64, and bool map keys inserted unsorted.
         Map<String, Integer> strMap = new LinkedHashMap<>();
         strMap.put("zeta", 1);
@@ -1057,7 +1057,7 @@ class OfficialJsonInteropTest {
         DynamicMessage official = buildOfficialAllTypes(msg);
 
         String protoviaSorted = ProtoviaJson.codec(JsonAllTypes.class)
-            .withOptions(JsonOptions.builder().sortingMapKeys(true).build())
+            .withOptions(JsonOptions.builder().sortMapKeys(true).build())
             .toJson(msg);
         String officialSorted = JsonFormat.printer()
             .sortingMapKeys()
@@ -1085,7 +1085,7 @@ class OfficialJsonInteropTest {
             .uint64StringMap(unsignedMaxMap)
             .build();
         String codePointSorted = ProtoviaJson.codec(JsonAllTypes.class)
-            .withOptions(JsonOptions.builder().sortingMapKeys(true).build())
+            .withOptions(JsonOptions.builder().sortMapKeys(true).build())
             .toJson(codePointMsg);
         assertEquals(
             "{\"stringIntMap\":{\"z\":0,\"\uFF00\":1,\"\uD83D\uDE00\":2},"
@@ -1190,16 +1190,16 @@ class OfficialJsonInteropTest {
                 .getField(userDescriptor.findFieldByName("status"));
         assertEquals(99, officialNumericStatus.getNumber());
 
-        // Unknown enum string name: rejected in strict mode, ignored under ignoringUnknownFields
+        // Unknown enum string name: rejected in strict mode, ignored under ignoreUnknownFields
         String unknownEnumName = "{\"status\":\"STATUS_FUTURE\"}";
         ProtoException ex = assertThrows(ProtoException.class,
             () -> ProtoviaJson.fromJson(unknownEnumName, User.class));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
         assertThrows(InvalidProtocolBufferException.class,
             () -> JsonFormat.parser().merge(unknownEnumName, DynamicMessage.newBuilder(userDescriptor)));
 
         JsonCodec<User> lenient = ProtoviaJson.codec(User.class)
-            .withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
+            .withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
         User protoviaIgnored = lenient.fromJson(unknownEnumName);
         assertNull(protoviaIgnored.getStatus());
 
@@ -1603,7 +1603,7 @@ class OfficialJsonInteropTest {
 
         // Preserving proto field names ("created_at")
         String protoviaSnake = ProtoviaJson.codec(Account.class)
-            .withOptions(JsonOptions.builder().preservingProtoFieldNames(true).build())
+            .withOptions(JsonOptions.builder().preserveProtoFieldNames(true).build())
             .toJson(sent);
         String officialSnake = JsonFormat.printer()
             .preservingProtoFieldNames()
@@ -1645,7 +1645,7 @@ class OfficialJsonInteropTest {
             .getBytes(StandardCharsets.UTF_8);
 
         // toUtf8Bytes
-        byte[] protoviaUtf8 = ProtoviaJson.toUtf8Bytes(unicodeUser);
+        byte[] protoviaUtf8 = ProtoviaJson.toBytes(unicodeUser);
         assertArrayEquals(officialUtf8, protoviaUtf8);
 
         DynamicMessage.Builder parsedFromBytes = DynamicMessage.newBuilder(userDescriptor);
@@ -1655,16 +1655,16 @@ class OfficialJsonInteropTest {
         }
         assertArrayEquals(Protovia.toBytes(unicodeUser), parsedFromBytes.build().toByteArray());
 
-        // fromUtf8Bytes(byte[])
-        assertEquals(unicodeUser, ProtoviaJson.fromUtf8Bytes(officialUtf8, User.class));
+        // fromBytes(byte[])
+        assertEquals(unicodeUser, ProtoviaJson.fromBytes(officialUtf8, User.class));
 
-        // fromUtf8Bytes(byte[], offset, length) surrounded by non-JSON junk bytes
+        // fromBytes(byte[], offset, length) surrounded by non-JSON junk bytes
         byte[] padded = new byte[officialUtf8.length + 11];
         for (int i = 0; i < padded.length; i++) {
             padded[i] = (byte) '!';
         }
         System.arraycopy(officialUtf8, 0, padded, 5, officialUtf8.length);
-        assertEquals(unicodeUser, ProtoviaJson.fromUtf8Bytes(padded, 5, officialUtf8.length, User.class));
+        assertEquals(unicodeUser, ProtoviaJson.fromBytes(padded, 5, officialUtf8.length, User.class));
 
         // fromByteBuffer (heap slice, verifying position & limit remain unchanged)
         ByteBuffer heapBuf = ByteBuffer.wrap(padded, 5, officialUtf8.length);

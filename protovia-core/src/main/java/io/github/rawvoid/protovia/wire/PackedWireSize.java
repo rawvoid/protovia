@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.CollectSpi;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
@@ -26,7 +27,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.RandomAccess;
 
-import static io.github.rawvoid.protovia.wire.PackedWire.COLLECT;
 import static io.github.rawvoid.protovia.wire.PackedWire.nullElement;
 
 /**
@@ -44,12 +44,12 @@ final class PackedWireSize {
     }
 
     static int sizeInt32(IntArrayList values) {
-        return sizeInt32(COLLECT.rawArray(values), values.size());
+        return sizeInt32(CollectSpi.rawArray(values), values.size());
     }
 
     static int sizeInt32(Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            return sizeInt32(COLLECT.rawArray(list), list.size());
+            return sizeInt32(CollectSpi.rawArray(list), list.size());
         }
         return sizeInt32Boxed(values, fieldName);
     }
@@ -57,7 +57,7 @@ final class PackedWireSize {
     private static int sizeInt32(int[] src, int n) {
         int packed = 0;
         for (int i = 0; i < n; i++) {
-            packed += CodedSize.int32(src[i]);
+            packed += CodedSize.int32NoTag(src[i]);
         }
         return packed;
     }
@@ -70,14 +70,14 @@ final class PackedWireSize {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.int32(item);
+                packed += CodedSize.int32NoTag(item);
             }
         } else {
             for (Integer item : values) {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.int32(item);
+                packed += CodedSize.int32NoTag(item);
             }
         }
         return packed;
@@ -88,12 +88,12 @@ final class PackedWireSize {
     }
 
     static int sizeUInt32(IntArrayList values) {
-        return sizeUInt32(COLLECT.rawArray(values), values.size());
+        return sizeUInt32(CollectSpi.rawArray(values), values.size());
     }
 
     static int sizeUInt32(Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            return sizeUInt32(COLLECT.rawArray(list), list.size());
+            return sizeUInt32(CollectSpi.rawArray(list), list.size());
         }
         return sizeUInt32Boxed(values, fieldName);
     }
@@ -101,7 +101,7 @@ final class PackedWireSize {
     private static int sizeUInt32(int[] src, int n) {
         int packed = 0;
         for (int i = 0; i < n; i++) {
-            packed += CodedSize.uint32(src[i]);
+            packed += CodedSize.uint32NoTag(src[i]);
         }
         return packed;
     }
@@ -114,14 +114,14 @@ final class PackedWireSize {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.uint32(item);
+                packed += CodedSize.uint32NoTag(item);
             }
         } else {
             for (Integer item : values) {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.uint32(item);
+                packed += CodedSize.uint32NoTag(item);
             }
         }
         return packed;
@@ -132,12 +132,12 @@ final class PackedWireSize {
     }
 
     static int sizeSInt32(IntArrayList values) {
-        return sizeSInt32(COLLECT.rawArray(values), values.size());
+        return sizeSInt32(CollectSpi.rawArray(values), values.size());
     }
 
     static int sizeSInt32(Collection<Integer> values, String fieldName) {
         if (values instanceof IntArrayList list) {
-            return sizeSInt32(COLLECT.rawArray(list), list.size());
+            return sizeSInt32(CollectSpi.rawArray(list), list.size());
         }
         return sizeSInt32Boxed(values, fieldName);
     }
@@ -145,7 +145,7 @@ final class PackedWireSize {
     private static int sizeSInt32(int[] src, int n) {
         int packed = 0;
         for (int i = 0; i < n; i++) {
-            packed += CodedSize.sint32(src[i]);
+            packed += CodedSize.sint32NoTag(src[i]);
         }
         return packed;
     }
@@ -158,14 +158,14 @@ final class PackedWireSize {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.sint32(item);
+                packed += CodedSize.sint32NoTag(item);
             }
         } else {
             for (Integer item : values) {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.sint32(item);
+                packed += CodedSize.sint32NoTag(item);
             }
         }
         return packed;
@@ -176,12 +176,12 @@ final class PackedWireSize {
     }
 
     static int sizeInt64(LongArrayList values) {
-        return sizeInt64(COLLECT.rawArray(values), values.size());
+        return sizeInt64(CollectSpi.rawArray(values), values.size());
     }
 
     static int sizeInt64(Collection<Long> values, String fieldName) {
         if (values instanceof LongArrayList list) {
-            return sizeInt64(COLLECT.rawArray(list), list.size());
+            return sizeInt64(CollectSpi.rawArray(list), list.size());
         }
         return sizeInt64Boxed(values, fieldName);
     }
@@ -189,7 +189,7 @@ final class PackedWireSize {
     private static int sizeInt64(long[] src, int n) {
         int packed = 0;
         for (int i = 0; i < n; i++) {
-            packed += CodedSize.uint64(src[i]);
+            packed += CodedSize.uint64NoTag(src[i]);
         }
         return packed;
     }
@@ -202,14 +202,14 @@ final class PackedWireSize {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.uint64(item);
+                packed += CodedSize.uint64NoTag(item);
             }
         } else {
             for (Long item : values) {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.uint64(item);
+                packed += CodedSize.uint64NoTag(item);
             }
         }
         return packed;
@@ -220,12 +220,12 @@ final class PackedWireSize {
     }
 
     static int sizeSInt64(LongArrayList values) {
-        return sizeSInt64(COLLECT.rawArray(values), values.size());
+        return sizeSInt64(CollectSpi.rawArray(values), values.size());
     }
 
     static int sizeSInt64(Collection<Long> values, String fieldName) {
         if (values instanceof LongArrayList list) {
-            return sizeSInt64(COLLECT.rawArray(list), list.size());
+            return sizeSInt64(CollectSpi.rawArray(list), list.size());
         }
         return sizeSInt64Boxed(values, fieldName);
     }
@@ -233,7 +233,7 @@ final class PackedWireSize {
     private static int sizeSInt64(long[] src, int n) {
         int packed = 0;
         for (int i = 0; i < n; i++) {
-            packed += CodedSize.sint64(src[i]);
+            packed += CodedSize.sint64NoTag(src[i]);
         }
         return packed;
     }
@@ -246,45 +246,49 @@ final class PackedWireSize {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.sint64(item);
+                packed += CodedSize.sint64NoTag(item);
             }
         } else {
             for (Long item : values) {
                 if (item == null) {
                     throw nullElement(fieldName);
                 }
-                packed += CodedSize.sint64(item);
+                packed += CodedSize.sint64NoTag(item);
             }
         }
         return packed;
     }
 
     static int sizeFixed32(Collection<Integer> values, String fieldName) {
+        int bytes = PackedWire.checkedFixed32Bytes(values.size());
         if (!(values instanceof IntArrayList)) {
             checkNoNulls(values, fieldName);
         }
-        return values.size() << 2;
+        return bytes;
     }
 
     static int sizeFloat(Collection<Float> values, String fieldName) {
+        int bytes = PackedWire.checkedFixed32Bytes(values.size());
         if (!(values instanceof FloatArrayList)) {
             checkNoNulls(values, fieldName);
         }
-        return values.size() << 2;
+        return bytes;
     }
 
     static int sizeFixed64(Collection<Long> values, String fieldName) {
+        int bytes = PackedWire.checkedFixed64Bytes(values.size());
         if (!(values instanceof LongArrayList)) {
             checkNoNulls(values, fieldName);
         }
-        return values.size() << 3;
+        return bytes;
     }
 
     static int sizeDouble(Collection<Double> values, String fieldName) {
+        int bytes = PackedWire.checkedFixed64Bytes(values.size());
         if (!(values instanceof DoubleArrayList)) {
             checkNoNulls(values, fieldName);
         }
-        return values.size() << 3;
+        return bytes;
     }
 
     static int sizeBool(Collection<Boolean> values, String fieldName) {

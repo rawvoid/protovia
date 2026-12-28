@@ -28,7 +28,7 @@ import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.FloatArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
-import io.github.rawvoid.protovia.json.GeneratedJsonCodec;
+import io.github.rawvoid.protovia.json.runtime.GeneratedJsonCodec;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.JsonTypeRegistry;
@@ -43,6 +43,7 @@ import io.github.rawvoid.protovia.wkt.Int64Value;
 import io.github.rawvoid.protovia.wkt.StringValue;
 import io.github.rawvoid.protovia.wkt.UInt32Value;
 import io.github.rawvoid.protovia.wkt.UInt64Value;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import org.junit.jupiter.api.Test;
 
 import javax.tools.JavaFileObject;
@@ -149,10 +150,10 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.RepeatedAllJsonCodec");
-        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
-        JsonCodec<Object> ignoreUnknownCodec = codec.withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includeDefaultValues(true).build());
+        JsonCodec<Object> ignoreUnknownCodec = codec.withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
 
-        // Empty/null omitted by default, printed as [] when includingDefaultValues is true.
+        // Empty/null omitted by default, printed as [] when includeDefaultValues is true.
         Object empty = bundle.newInstance("demo.RepeatedAll");
         assertEquals("{}", codec.toJson(empty));
         String emptyWithDefaults = incDefCodec.toJson(empty);
@@ -242,8 +243,8 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals(List.of(modeOn), getField(decoded, "modes"));
         assertEquals(List.of(d1, d2), getField(decoded, "dates"));
 
-        // Unknown enum strings skipped only when ignoringUnknownFields is true; unknown ints always skipped.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        // Unknown enum strings skipped only when ignoreUnknownFields is true; unknown ints always skipped.
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statuses\":[\"STATUS_ACTIVE\",\"NOPE\"]}"));
         Object skippedEnums = ignoreUnknownCodec.fromJson(
             "{\"statuses\":[\"STATUS_ACTIVE\",\"NOPE\",999],\"modes\":[\"PLAIN_MODE_ON\",\"BAD\",888]}");
@@ -254,8 +255,8 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals(List.of(statusActive), getField(skippedIntsStrict, "statuses"));
         assertEquals(List.of(modeOn), getField(skippedIntsStrict, "modes"));
 
-        // printingEnumsAsInts = true on repeated enums.
-        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printingEnumsAsInts(true).build());
+        // printEnumsAsInts = true on repeated enums.
+        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printEnumsAsInts(true).build());
         String enumIntsJson = enumIntsCodec.toJson(msg);
         assertTrue(enumIntsJson.contains("\"statuses\":[1,0]"), enumIntsJson);
         assertTrue(enumIntsJson.contains("\"modes\":[1]"), enumIntsJson);
@@ -322,11 +323,11 @@ class JsonCodecContainersAndStructuresTest {
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullByteArr));
 
         // Null element rejected on decode.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"tags\":[\"a\",null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"linkedInts\":[1,null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"dates\":[0,null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"strArr\":[\"a\",null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"byteArrs\":[\"AQ==\",null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"tags\":[\"a\",null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"linkedInts\":[1,null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"dates\":[0,null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"strArr\":[\"a\",null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"byteArrs\":[\"AQ==\",null]}"));
     }
 
     // ---- 2. Maps ----
@@ -368,10 +369,10 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.MapsAllJsonCodec");
-        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
-        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortingMapKeys(true).build());
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includeDefaultValues(true).build());
+        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortMapKeys(true).build());
 
-        // Empty maps printed as {} with includingDefaultValues, omitted otherwise (preInit still non-empty).
+        // Empty maps printed as {} with includeDefaultValues, omitted otherwise (preInit still non-empty).
         Object blank = bundle.newInstance("demo.MapsAll");
         setField(blank, "preInit", new LinkedHashMap<>());
         assertEquals("{}", codec.toJson(blank));
@@ -424,7 +425,7 @@ class JsonCodecContainersAndStructuresTest {
         setField(msg, "uint64Map", unsigned64);
         setField(msg, "fixed64Map", unsigned64);
 
-        // @ProtoDeterministic sorts UTF-8 order even when sortingMapKeys == false.
+        // @ProtoDeterministic sorts UTF-8 order even when sortMapKeys == false.
         Map<String, Integer> detMap = new LinkedHashMap<>();
         detMap.put("\uD83D\uDE00", 20);
         detMap.put("\uE000", 10);
@@ -466,10 +467,10 @@ class JsonCodecContainersAndStructuresTest {
         assertTrue(sortedJson.contains("\"fixed64Map\":{\"1\":\"one\",\"18446744073709551615\":\"max\"}"));
         assertTrue(sortedJson.contains("\"boolMap\":{\"false\":\"\",\"true\":\"yes\"}"));
 
-        // printingEnumsAsInts = true on map-value enums (both zero and non-zero values).
+        // printEnumsAsInts = true on map-value enums (both zero and non-zero values).
         JsonCodec<Object> sortedIntEnumsCodec = codec.withOptions(JsonOptions.builder()
-            .sortingMapKeys(true)
-            .printingEnumsAsInts(true)
+            .sortMapKeys(true)
+            .printEnumsAsInts(true)
             .build());
         String sortedIntEnumsJson = sortedIntEnumsCodec.toJson(msg);
         assertTrue(sortedIntEnumsJson.contains("\"enumValMap\":{\"a\":1,\"z\":0}"), sortedIntEnumsJson);
@@ -535,9 +536,9 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.MapEdgeJsonCodec");
-        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortingMapKeys(true).build());
+        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortMapKeys(true).build());
 
-        // Unpaired surrogate keys with sortingMapKeys == true throw ENCODE_ERROR (never TimSort IAE).
+        // Unpaired surrogate keys with sortMapKeys == true throw ENCODE_ERROR (never TimSort IAE).
         Object surrogate = bundle.newInstance("demo.MapEdge");
         Map<String, Integer> surMap = new LinkedHashMap<>();
         surMap.put("a", 1);
@@ -591,15 +592,15 @@ class JsonCodecContainersAndStructuresTest {
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nvDet));
 
         // Null map value rejected on decode.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"strMap\":{\"a\":null}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"enumMap\":{\"a\":null}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"msgMap\":{\"a\":null}}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"strMap\":{\"a\":null}}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"enumMap\":{\"a\":null}}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"msgMap\":{\"a\":null}}"));
 
         // "-0" rejected on all signed and unsigned numeric map keys.
         for (String field : List.of(
             "int32Map", "sint32Map", "sfixed32Map", "uint32Map", "fixed32Map",
             "int64Map", "sint64Map", "sfixed64Map", "uint64Map", "fixed64Map")) {
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
                 codec.fromJson("{\"" + field + "\":{\"-0\":\"x\"}}"));
         }
     }
@@ -626,39 +627,39 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.DupMapJsonCodec");
-        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
+        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
 
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"strMap\":{\"k\":1,\"k\":2}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"uint32Map\":{\"4294967295\":\"a\",\"4294967295\":\"b\"}}"));
 
         // Enum WITH @ProtoUnrecognized: all 4 duplicate-key combinations.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusMap\":{\"k\":\"STATUS_ACTIVE\",\"k\":\"STATUS_UNKNOWN\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusMap\":{\"k\":\"STATUS_ACTIVE\",\"k\":999}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusMap\":{\"k\":999,\"k\":\"STATUS_ACTIVE\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"statusMap\":{\"k\":999,\"k\":888}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             ignoreUnknown.fromJson("{\"statusMap\":{\"k\":\"NOPE\",\"k\":\"NOPE\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             ignoreUnknown.fromJson("{\"statusMap\":{\"k\":\"STATUS_ACTIVE\",\"k\":\"NOPE\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             ignoreUnknown.fromJson("{\"statusMap\":{\"k\":\"NOPE\",\"k\":\"STATUS_ACTIVE\"}}"));
 
         // Enum WITHOUT @ProtoUnrecognized: all 4 duplicate-key combinations.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"modeMap\":{\"k\":\"PLAIN_MODE_ON\",\"k\":\"PLAIN_MODE_OFF\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"modeMap\":{\"k\":\"PLAIN_MODE_ON\",\"k\":999}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"modeMap\":{\"k\":999,\"k\":\"PLAIN_MODE_ON\"}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"modeMap\":{\"k\":999,\"k\":888}}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             ignoreUnknown.fromJson("{\"modeMap\":{\"k\":\"NOPE\",\"k\":\"NOPE\"}}"));
     }
 
@@ -717,7 +718,7 @@ class JsonCodecContainersAndStructuresTest {
         assertTrue(genSrc.contains("reader.readBytes()"), genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.BytesMapsJsonCodec");
-        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortingMapKeys(true).build());
+        JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortMapKeys(true).build());
         Constructor<?> boxCtor = bundle.loadClass("demo.BytesBox").getConstructor(byte[].class);
 
         byte[] backing = {9, 9, 1, 2, 3, 4, 8, 8};
@@ -812,12 +813,12 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.OneofHostJsonCodec");
-        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
-        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printingEnumsAsInts(true).build());
-        JsonCodec<Object> snakeCodec = codec.withOptions(JsonOptions.builder().preservingProtoFieldNames(true).build());
+        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
+        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printEnumsAsInts(true).build());
+        JsonCodec<Object> snakeCodec = codec.withOptions(JsonOptions.builder().preserveProtoFieldNames(true).build());
         JsonCodec<Object> snakeEnumIntsCodec = codec.withOptions(JsonOptions.builder()
-            .preservingProtoFieldNames(true)
-            .printingEnumsAsInts(true)
+            .preserveProtoFieldNames(true)
+            .printEnumsAsInts(true)
             .build());
 
         // Empty record case.
@@ -826,11 +827,11 @@ class JsonCodecContainersAndStructuresTest {
         setField(host, "choice", emptyCase);
         assertEquals("{\"empty\":{}}", codec.toJson(host));
         assertEquals(emptyCase, getField(codec.fromJson("{\"empty\":{}}"), "choice"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"empty\":{\"extra\":1}}"));
         assertEquals(emptyCase, getField(ignoreUnknown.fromJson("{\"empty\":{\"extra\":1}}"), "choice"));
 
-        // selfMessage case (camelCase and preservingProtoFieldNames snake_case).
+        // selfMessage case (camelCase and preserveProtoFieldNames snake_case).
         Object selfItem = bundle.newItem("self", 42);
         setField(host, "choice", selfItem);
         String selfJson = codec.toJson(host);
@@ -864,18 +865,18 @@ class JsonCodecContainersAndStructuresTest {
         // Naked and wrapped enum cases (verifying H1: unknown enum string skipped does not lock _oneofs).
         assertEquals(1, getField(ignoreUnknown.fromJson("{\"other\":1,\"enumCase\":\"NOPE\"}"), "choice"));
         assertEquals(1, getField(ignoreUnknown.fromJson("{\"enumCase\":\"NOPE\",\"other\":1}"), "choice"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":1,\"enumCase\":\"NOPE\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"enumCase\":\"NOPE\",\"other\":1}"));
 
         assertEquals(1, getField(ignoreUnknown.fromJson("{\"other\":1,\"wrappedEnum\":\"NOPE\"}"), "choice"));
         assertEquals(1, getField(ignoreUnknown.fromJson("{\"wrappedEnum\":\"NOPE\",\"other\":1}"), "choice"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":1,\"wrappedEnum\":\"NOPE\"}"));
         assertEquals(1, getField(codec.fromJson("{\"other\":1,\"wrappedEnum\":999}"), "choice"));
 
-        // printingEnumsAsInts = true and preservingProtoFieldNames = true on naked and wrapped oneof enums.
+        // printEnumsAsInts = true and preserveProtoFieldNames = true on naked and wrapped oneof enums.
         Object statusActive = bundle.enumConstant("demo.Status", "ACTIVE");
         Object statusUnrecognized = bundle.enumConstant("demo.Status", "UNRECOGNIZED");
         Object modeOn = bundle.enumConstant("demo.PlainMode", "ON");
@@ -895,17 +896,17 @@ class JsonCodecContainersAndStructuresTest {
         Object nakedUnrec = codec.fromJson("{\"enumCase\":999}");
         assertEquals(statusUnrecognized, getField(nakedUnrec, "choice"));
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nakedUnrec));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":1,\"enumCase\":999}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"enumCase\":999,\"other\":1}"));
 
         Object wrappedUnrec = codec.fromJson("{\"wrappedOpenEnum\":999}");
         assertEquals(statusUnrecognized, invoke(getField(wrappedUnrec, "choice"), "value", new Class<?>[0]));
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(wrappedUnrec));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":1,\"wrappedOpenEnum\":999}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"wrappedOpenEnum\":999,\"other\":1}"));
 
         // Dual-name input on oneof cases works with both camelCase and snake_case options.
@@ -942,11 +943,11 @@ class JsonCodecContainersAndStructuresTest {
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(host));
 
         // Multiple non-null cases -> WIRE_FORMAT; null + non-null -> allowed; duplicate null + value -> WIRE_FORMAT.
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":1,\"text\":\"x\"}"));
         Object nullThenVal = codec.fromJson("{\"other\":null,\"text\":\"ok\"}");
         assertEquals("ok", invoke(getField(nullThenVal, "choice"), "value", new Class<?>[0]));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"other\":null,\"other\":1}"));
 
         // Unexpected runtime type -> TYPE_MISMATCH.
@@ -1039,10 +1040,10 @@ class JsonCodecContainersAndStructuresTest {
             .withOptions(JsonOptions.builder().typeRegistry(registry).build());
         JsonCodec<Object> incDef = codec.withOptions(JsonOptions.builder()
             .typeRegistry(registry)
-            .includingDefaultValues(true)
+            .includeDefaultValues(true)
             .build());
 
-        // Unset WKTs omitted even when includingDefaultValues == true.
+        // Unset WKTs omitted even when includeDefaultValues == true.
         assertEquals("{}", incDef.toJson(bundle.newInstance("demo.AllWkts")));
 
         Object msg = bundle.newInstance("demo.AllWkts");
@@ -1287,7 +1288,7 @@ class JsonCodecContainersAndStructuresTest {
         setField(cross, "tenant", "acme");
         invoke(cross, "setVersion", new Class<?>[]{int.class}, 3);
         setField(cross, "name", "alice");
-        setField(cross, "unknown", UnknownFields.newBuilder()
+        setField(cross, "unknown", UnknownFields.builder()
             .mergeVarint(WireType.tag(99, WireType.VARINT), 123)
             .build());
         String crossJson = crossCodec.toJson(cross);
@@ -1403,9 +1404,9 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals(Map.of("s1", 7), getField(decoded, "scores"));
 
         // Duplicate field rejection on slot > 64 (tags is slot 98, scores is slot 99).
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"f98\":1,\"f98\":2}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"scores\":{\"a\":1},\"scores\":{\"b\":2}}"));
     }
 
@@ -1459,7 +1460,7 @@ class JsonCodecContainersAndStructuresTest {
         Object emptyDecoded = codec.fromJson("{}");
         assertEquals(Optional.empty(), invoke(emptyDecoded, "optVal", new Class<?>[0]));
         assertEquals(Optional.empty(), invoke(emptyDecoded, "nonProtoOpt", new Class<?>[0]));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"optVal\":\"a\",\"optVal\":\"b\"}"));
     }
 
@@ -1497,7 +1498,7 @@ class JsonCodecContainersAndStructuresTest {
         assertTrue(generatedSrc.contains("return _oneofs;"));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.WideOneofsJsonCodec");
-        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoringUnknownFields(true).build());
+        JsonCodec<Object> ignoreUnknown = codec.withOptions(JsonOptions.builder().ignoreUnknownFields(true).build());
         Object aOne = bundle.enumConstant("demo.EnumA", "ONE");
         Object bOne = bundle.enumConstant("demo.EnumB", "ONE");
 
@@ -1513,13 +1514,13 @@ class JsonCodecContainersAndStructuresTest {
         }
 
         // Cross-chunk conflict on o19 (chunk 0 vs chunk 1) and o39 (chunk 1 vs chunk 2, high bit 39).
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"o19a\":\"ENUM_A_ONE\",\"o19b\":\"ENUM_B_ONE\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"o19b\":\"ENUM_B_ONE\",\"o19a\":\"ENUM_A_ONE\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"o39a\":\"ENUM_A_ONE\",\"o39b\":\"ENUM_B_ONE\"}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"o39b\":\"ENUM_B_ONE\",\"o39a\":\"ENUM_A_ONE\"}"));
 
         // Unknown enum string in chunk 0 must not block valid case in chunk 1 of the same oneof.
@@ -1572,9 +1573,9 @@ class JsonCodecContainersAndStructuresTest {
 
         // Conflicts on low word (0, 63) and high word (64, 65) in both field orders.
         for (int idx : new int[]{0, 63, 64, 65}) {
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
                 codec.fromJson("{\"o" + idx + "a\":1,\"o" + idx + "b\":\"x\"}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
                 codec.fromJson("{\"o" + idx + "b\":\"x\",\"o" + idx + "a\":1}"));
         }
     }
@@ -1635,7 +1636,7 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals(Map.of(), invoke(empty, "scores", new Class<?>[0]));
         assertNull(invoke(empty, "choice", new Class<?>[0]));
 
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"numChoice\":1,\"textChoice\":\"x\"}"));
     }
 
@@ -1706,8 +1707,8 @@ class JsonCodecContainersAndStructuresTest {
 
         JsonCodec<Object> enumCodec = bundle.jsonCodec("demo.AllImplicitEnumsPojoJsonCodec");
         JsonCodec<Object> enumIntCodec = enumCodec.withOptions(JsonOptions.builder()
-            .includingDefaultValues(true)
-            .printingEnumsAsInts(true)
+            .includeDefaultValues(true)
+            .printEnumsAsInts(true)
             .build());
         Object active = bundle.enumConstant("demo.Status", "ACTIVE");
         Object enumMsg = bundle.newInstance("demo.AllImplicitEnumsPojo");
@@ -1759,8 +1760,8 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.ExtraContainersJsonCodec");
-        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
-        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printingEnumsAsInts(true).build());
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includeDefaultValues(true).build());
+        JsonCodec<Object> enumIntsCodec = codec.withOptions(JsonOptions.builder().printEnumsAsInts(true).build());
 
         Object empty = bundle.newInstance("demo.ExtraContainers");
         assertEquals("{}", codec.toJson(empty));
@@ -1825,15 +1826,15 @@ class JsonCodecContainersAndStructuresTest {
         Object nullBuf = bundle.newInstance("demo.ExtraContainers");
         setField(nullBuf, "bufArr", new ByteBuffer[]{slice, null});
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullBuf));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"boxedIntArr\":[1,null]}"));
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> codec.fromJson("{\"bufArr\":[\"AQ==\",null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"boxedIntArr\":[1,null]}"));
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> codec.fromJson("{\"bufArr\":[\"AQ==\",null]}"));
     }
 
     // ---- 7. FNV-1a 32-bit hash collision ----
 
     @Test
     void fnv1a32HashCollisionRoundtripAndDistinction() throws Exception {
-        assertEquals(JsonReader.hashFieldName("glbvs"), JsonReader.hashFieldName("yacxa"));
+        assertEquals(JsonSpi.hashFieldName("glbvs"), JsonSpi.hashFieldName("yacxa"));
 
         LoadedBundle bundle = compileAndLoad(
             STRICT_UNCHECKED,
@@ -1865,7 +1866,7 @@ class JsonCodecContainersAndStructuresTest {
         assertNull(getField(onlySecond, "glbvs"));
         assertEquals(9, getField(onlySecond, "yacxa"));
 
-        assertProtoError(ProtoException.Kind.WIRE_FORMAT, () ->
+        assertProtoError(ProtoException.Kind.DECODE_ERROR, () ->
             codec.fromJson("{\"glbvs\":\"a\",\"glbvs\":\"b\"}"));
     }
 
@@ -1946,7 +1947,7 @@ class JsonCodecContainersAndStructuresTest {
 
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/SizedAllTypesJsonCodec.class");
         JsonCodec<Object> codec = bundle.jsonCodec("demo.SizedAllTypesJsonCodec");
-        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includingDefaultValues(true).build());
+        JsonCodec<Object> incDefCodec = codec.withOptions(JsonOptions.builder().includeDefaultValues(true).build());
         Method estimateMethod = GeneratedJsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class, int.class);
         estimateMethod.setAccessible(true);
         Constructor<?> tagCtor = bundle.loadClass("demo.RawTag").getConstructor(byte[].class);
@@ -1956,7 +1957,7 @@ class JsonCodecContainersAndStructuresTest {
         int emptyEst = (int) estimateMethod.invoke(codec, empty, 0);
         assertTrue(emptyEst >= 0 && emptyEst <= 262_144, "unexpected empty estimate: " + emptyEst);
         String emptyJson = codec.toJson(empty);
-        byte[] emptyBytes = codec.toUtf8Bytes(empty);
+        byte[] emptyBytes = codec.toBytes(empty);
         assertEquals("{}", emptyJson);
         assertEquals(emptyJson, new String(emptyBytes, StandardCharsets.UTF_8));
         Object emptyDecoded = codec.fromJson(emptyJson);
@@ -1991,7 +1992,7 @@ class JsonCodecContainersAndStructuresTest {
         assertTrue(emptiesEst >= 0 && emptiesEst <= 262_144, "unexpected empties estimate: " + emptiesEst);
         assertEquals("{}", codec.toJson(empties));
         assertTrue(incDefCodec.toJson(empties).contains("\"raw\":\"\""));
-        assertEquals(incDefCodec.toJson(empties), new String(incDefCodec.toUtf8Bytes(empties), StandardCharsets.UTF_8));
+        assertEquals(incDefCodec.toJson(empties), new String(incDefCodec.toBytes(empties), StandardCharsets.UTF_8));
 
         // 2. All fields populated.
         byte[] backing = {9, 1, 2, 3, 4, 9};
@@ -2023,14 +2024,14 @@ class JsonCodecContainersAndStructuresTest {
         int fullEst = (int) estimateMethod.invoke(codec, full, 0);
         assertTrue(fullEst > emptyEst && fullEst <= 262_144, "unexpected full estimate: " + fullEst);
         String fullJson = codec.toJson(full);
-        byte[] fullBytes = codec.toUtf8Bytes(full);
+        byte[] fullBytes = codec.toBytes(full);
         assertEquals(fullJson, new String(fullBytes, StandardCharsets.UTF_8));
         assertEquals(1, optBuf.position());
         assertEquals(5, optBuf.limit());
         assertEquals(1, directBuf.position());
         assertEquals(4, directBuf.limit());
 
-        for (Object decoded : List.of(codec.fromJson(fullJson), codec.fromUtf8Bytes(fullBytes))) {
+        for (Object decoded : List.of(codec.fromJson(fullJson), codec.fromBytes(fullBytes))) {
             assertEquals(Optional.of("hello-你好-😀"), getField(decoded, "optStr"));
             @SuppressWarnings("unchecked")
             Optional<byte[]> decodedOptBytes = (Optional<byte[]>) getField(decoded, "optBytes");
@@ -2060,10 +2061,10 @@ class JsonCodecContainersAndStructuresTest {
         int hugeAsciiEst = (int) estimateMethod.invoke(codec, hugeAscii, 0);
         assertEquals(262_144, hugeAsciiEst);
         String hugeAsciiJson = codec.toJson(hugeAscii);
-        byte[] hugeAsciiBytes = codec.toUtf8Bytes(hugeAscii);
+        byte[] hugeAsciiBytes = codec.toBytes(hugeAscii);
         assertEquals(hugeAsciiJson, new String(hugeAsciiBytes, StandardCharsets.UTF_8));
         assertEquals(Optional.of(bigAscii), getField(codec.fromJson(hugeAsciiJson), "optStr"));
-        assertEquals(Optional.of(bigAscii), getField(codec.fromUtf8Bytes(hugeAsciiBytes), "optStr"));
+        assertEquals(Optional.of(bigAscii), getField(codec.fromBytes(hugeAsciiBytes), "optStr"));
 
         Object hugeCjk = bundle.newInstance("demo.SizedAllTypes");
         String bigCjk = "你".repeat(100_000);
@@ -2071,9 +2072,9 @@ class JsonCodecContainersAndStructuresTest {
         int hugeCjkEst = (int) estimateMethod.invoke(codec, hugeCjk, 0);
         assertEquals(262_144, hugeCjkEst);
         String hugeCjkJson = codec.toJson(hugeCjk);
-        byte[] hugeCjkBytes = codec.toUtf8Bytes(hugeCjk);
+        byte[] hugeCjkBytes = codec.toBytes(hugeCjk);
         assertEquals(hugeCjkJson, new String(hugeCjkBytes, StandardCharsets.UTF_8));
-        assertEquals(Optional.of(bigCjk), getField(codec.fromUtf8Bytes(hugeCjkBytes), "optStr"));
+        assertEquals(Optional.of(bigCjk), getField(codec.fromBytes(hugeCjkBytes), "optStr"));
     }
 
     @Test
@@ -2145,7 +2146,7 @@ class JsonCodecContainersAndStructuresTest {
         Object eightyStr = bundle.newInstance("demo.EightyStrings");
         setField(eightyStr, "s1", "first-é");
         setField(eightyStr, "s80", "last-😀");
-        Object eightyStrDecoded = eightyStrCodec.fromUtf8Bytes(eightyStrCodec.toUtf8Bytes(eightyStr));
+        Object eightyStrDecoded = eightyStrCodec.fromBytes(eightyStrCodec.toBytes(eightyStr));
         assertEquals("first-é", getField(eightyStrDecoded, "s1"));
         assertNull(getField(eightyStrDecoded, "s2"));
         assertEquals("last-😀", getField(eightyStrDecoded, "s80"));
@@ -2163,7 +2164,7 @@ class JsonCodecContainersAndStructuresTest {
         Object splitMsg = bundle.newInstance("demo.SplitStrings");
         setField(splitMsg, "s1", "a");
         setField(splitMsg, "s85", "z-你好");
-        Object splitDecoded = splitCodec.fromUtf8Bytes(splitCodec.toUtf8Bytes(splitMsg));
+        Object splitDecoded = splitCodec.fromBytes(splitCodec.toBytes(splitMsg));
         assertEquals("a", getField(splitDecoded, "s1"));
         assertEquals("z-你好", getField(splitDecoded, "s85"));
     }
@@ -2194,7 +2195,7 @@ class JsonCodecContainersAndStructuresTest {
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.PureAsciiMsgJsonCodec");
         JsonCodec<Object> prettyCodec = codec.withOptions(JsonOptions.builder().prettyPrint(true).build());
-        JsonCodec<Object> presNamesCodec = codec.withOptions(JsonOptions.builder().preservingProtoFieldNames(true).build());
+        JsonCodec<Object> presNamesCodec = codec.withOptions(JsonOptions.builder().preserveProtoFieldNames(true).build());
 
         Object msg = bundle.newInstance("demo.PureAsciiMsg");
         setField(msg, "ascii", "hello \"world\" \\ \n\t\u0001");
@@ -2206,10 +2207,10 @@ class JsonCodecContainersAndStructuresTest {
 
         for (JsonCodec<Object> c : List.of(codec, prettyCodec, presNamesCodec)) {
             String json = c.toJson(msg);
-            byte[] utf8 = c.toUtf8Bytes(msg);
+            byte[] utf8 = c.toBytes(msg);
             assertEquals(new String(utf8, StandardCharsets.UTF_8), json);
             Object fromJson = c.fromJson(json);
-            Object fromUtf8 = c.fromUtf8Bytes(utf8);
+            Object fromUtf8 = c.fromBytes(utf8);
             for (String field : List.of("ascii", "twoByte", "cjk", "emoji", "family", "count")) {
                 assertEquals(getField(msg, field), getField(fromJson, field), field);
                 assertEquals(getField(msg, field), getField(fromUtf8, field), field);
@@ -2269,7 +2270,7 @@ class JsonCodecContainersAndStructuresTest {
         String mathJson = mathCodec.toJson(mathMsg);
         assertEquals("{\"text\":\"hello-你好\"}", mathJson);
         assertEquals("hello-你好", getField(mathCodec.fromJson(mathJson), "text"));
-        assertEquals("hello-你好", getField(mathCodec.fromUtf8Bytes(mathCodec.toUtf8Bytes(mathMsg)), "text"));
+        assertEquals("hello-你好", getField(mathCodec.fromBytes(mathCodec.toBytes(mathMsg)), "text"));
 
         JsonCodec<Object> stringCodec = bundle.jsonCodec("demo.shadowstring.StringJsonCodec");
         Object stringMsg = bundle.newInstance("demo.shadowstring.String");
@@ -2277,7 +2278,7 @@ class JsonCodecContainersAndStructuresTest {
         String stringJson = stringCodec.toJson(stringMsg);
         assertEquals("{\"optText\":\"world-😀\"}", stringJson);
         assertEquals(Optional.of("world-😀"), getField(stringCodec.fromJson(stringJson), "optText"));
-        assertEquals(Optional.of("world-😀"), getField(stringCodec.fromUtf8Bytes(stringCodec.toUtf8Bytes(stringMsg)), "optText"));
+        assertEquals(Optional.of("world-😀"), getField(stringCodec.fromBytes(stringCodec.toBytes(stringMsg)), "optText"));
 
         JsonCodec<Object> intCodec = bundle.jsonCodec("demo.shadowint.IntegerJsonCodec");
         Object intChild = bundle.newInstance("demo.shadowint.Integer");
@@ -2288,7 +2289,7 @@ class JsonCodecContainersAndStructuresTest {
         String intJson = intCodec.toJson(intMsg);
         assertEquals("{\"text\":\"root\",\"child\":{\"text\":\"leaf\"}}", intJson);
         assertEquals("leaf", getField(getField(intCodec.fromJson(intJson), "child"), "text"));
-        assertEquals("leaf", getField(getField(intCodec.fromUtf8Bytes(intCodec.toUtf8Bytes(intMsg)), "child"), "text"));
+        assertEquals("leaf", getField(getField(intCodec.fromBytes(intCodec.toBytes(intMsg)), "child"), "text"));
     }
 
     @Test
@@ -2321,7 +2322,8 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         String genSrc = bundle.generatedSource("pkga.OuterJsonCodec");
-        assertTrue(genSrc.contains("GeneratedJsonCodec.estimateNestedJsonSize("), genSrc);
+        assertTrue(genSrc.contains("((GeneratedJsonCodec<"), genSrc);
+        assertTrue(genSrc.contains(").estimateJsonSize("), genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("pkga.OuterJsonCodec");
         Method estimate2 = GeneratedJsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class, int.class);
@@ -2349,9 +2351,9 @@ class JsonCodecContainersAndStructuresTest {
         setField(fullOuter, "single", largeInner);
         setField(fullOuter, "items", List.of(largeInner));
         String json = codec.toJson(fullOuter);
-        byte[] bytes = codec.toUtf8Bytes(fullOuter);
+        byte[] bytes = codec.toBytes(fullOuter);
         assertEquals(json, new String(bytes, StandardCharsets.UTF_8));
-        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(bytes))) {
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromBytes(bytes))) {
             assertEquals("x".repeat(2000), getField(getField(decoded, "single"), "payload"));
             @SuppressWarnings("unchecked")
             List<Object> decodedItems = (List<Object>) getField(decoded, "items");
@@ -2454,7 +2456,7 @@ class JsonCodecContainersAndStructuresTest {
         int listEst = (int) estimate.invoke(codec, nullListHolder, 0);
         assertTrue(listEst > 0 && listEst <= 262_144, "listEst=" + listEst);
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullListHolder));
-        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toUtf8Bytes(nullListHolder));
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toBytes(nullListHolder));
 
         Object nullArrHolder = bundle.newInstance("demo.SubHolder");
         Object arr = java.lang.reflect.Array.newInstance(bundle.loadClass("demo.SubItem"), 1);
@@ -2462,7 +2464,7 @@ class JsonCodecContainersAndStructuresTest {
         int arrEst = (int) estimate.invoke(codec, nullArrHolder, 0);
         assertTrue(arrEst > 0 && arrEst <= 262_144, "arrEst=" + arrEst);
         assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toJson(nullArrHolder));
-        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toUtf8Bytes(nullArrHolder));
+        assertProtoError(ProtoException.Kind.ENCODE_ERROR, () -> codec.toBytes(nullArrHolder));
     }
 
     @Test
@@ -2514,9 +2516,9 @@ class JsonCodecContainersAndStructuresTest {
             "presentEst=" + presentEst + ", emptyEst=" + emptyEst);
 
         String json = codec.toJson(presentHolder);
-        byte[] bytes = codec.toUtf8Bytes(presentHolder);
+        byte[] bytes = codec.toBytes(presentHolder);
         assertEquals(json, new String(bytes, StandardCharsets.UTF_8));
-        for (Object decoded : List.of(codec.fromJson(json), codec.fromUtf8Bytes(bytes))) {
+        for (Object decoded : List.of(codec.fromJson(json), codec.fromBytes(bytes))) {
             @SuppressWarnings("unchecked")
             Optional<Object> decodedOpt = (Optional<Object>) getField(decoded, "optSub");
             assertTrue(decodedOpt.isPresent());
@@ -2587,7 +2589,7 @@ class JsonCodecContainersAndStructuresTest {
         Object eighty = bundle.newInstance("demo.EightyMessages");
         setField(eighty, "m1", subFirst);
         setField(eighty, "m80", subLast);
-        Object eightyDecoded = eightyCodec.fromUtf8Bytes(eightyCodec.toUtf8Bytes(eighty));
+        Object eightyDecoded = eightyCodec.fromBytes(eightyCodec.toBytes(eighty));
         assertEquals("first", getField(getField(eightyDecoded, "m1"), "name"));
         assertNull(getField(eightyDecoded, "m2"));
         assertEquals("last", getField(getField(eightyDecoded, "m80"), "name"));
@@ -2596,7 +2598,7 @@ class JsonCodecContainersAndStructuresTest {
         Object forty = bundle.newInstance("demo.FortyRepeatedMessages");
         setField(forty, "r1", List.of(subFirst));
         setField(forty, "r40", List.of(subLast));
-        Object fortyDecoded = fortyCodec.fromUtf8Bytes(fortyCodec.toUtf8Bytes(forty));
+        Object fortyDecoded = fortyCodec.fromBytes(fortyCodec.toBytes(forty));
         @SuppressWarnings("unchecked")
         List<Object> r1 = (List<Object>) getField(fortyDecoded, "r1");
         @SuppressWarnings("unchecked")
@@ -2681,11 +2683,11 @@ class JsonCodecContainersAndStructuresTest {
 
         JsonCodec<Object> msgCodec = bundle.jsonCodec("demo.SpecMsgJsonCodec");
         JsonCodec<Object> msgIgnoreUnknown = msgCodec.withOptions(
-            JsonOptions.DEFAULT.withIgnoringUnknownFields(true));
+            JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
         JsonCodec<Object> msgPretty = msgCodec.withOptions(
-            JsonOptions.DEFAULT.withPrettyPrint(true).withIncludingDefaultValues(true));
+            JsonOptions.DEFAULT.withPrettyPrint(true).withIncludeDefaultValues(true));
         JsonCodec<Object> msgProtoNames = msgCodec.withOptions(
-            JsonOptions.DEFAULT.withPreservingProtoFieldNames(true).withIncludingDefaultValues(true));
+            JsonOptions.DEFAULT.withPreserveProtoFieldNames(true).withIncludeDefaultValues(true));
         Object statusActive = bundle.enumConstant("demo.Status", "ACTIVE");
         Object statusUnrec = bundle.enumConstant("demo.Status", "UNRECOGNIZED");
         Class<?> numChoiceClass = bundle.loadClass("demo.SpecMsg$NumChoice");
@@ -2708,7 +2710,7 @@ class JsonCodecContainersAndStructuresTest {
         )) {
             for (boolean utf8Mode : new boolean[]{false, true}) {
                 Object decoded = utf8Mode
-                    ? msgCodec.fromUtf8Bytes(json.getBytes(StandardCharsets.UTF_8))
+                    ? msgCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))
                     : msgCodec.fromJson(json);
                 assertEquals(7, getField(decoded, "myCount"), json);
                 assertEquals("你好", getField(decoded, "label"), json);
@@ -2721,7 +2723,7 @@ class JsonCodecContainersAndStructuresTest {
         // Empty {} via speculative tryEndObject().
         for (boolean utf8Mode : new boolean[]{false, true}) {
             Object empty = utf8Mode
-                ? msgCodec.fromUtf8Bytes("{}".getBytes(StandardCharsets.UTF_8))
+                ? msgCodec.fromBytes("{}".getBytes(StandardCharsets.UTF_8))
                 : msgCodec.fromJson("{}");
             assertEquals(0, getField(empty, "myCount"));
             assertEquals(List.of(), getField(empty, "tags"));
@@ -2731,10 +2733,10 @@ class JsonCodecContainersAndStructuresTest {
         // 2. Speculative null + duplicate detection across speculative and fallback boundaries.
         for (boolean utf8Mode : new boolean[]{false, true}) {
             java.util.function.Function<String, Object> decode = j -> utf8Mode
-                ? msgCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                ? msgCodec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
                 : msgCodec.fromJson(j);
             java.util.function.Function<String, Object> decodeLenient = j -> utf8Mode
-                ? msgIgnoreUnknown.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                ? msgIgnoreUnknown.fromBytes(j.getBytes(StandardCharsets.UTF_8))
                 : msgIgnoreUnknown.fromJson(j);
 
             // Explicit null on speculative path followed by another field.
@@ -2744,12 +2746,12 @@ class JsonCodecContainersAndStructuresTest {
             assertEquals(statusActive, getField(withNull, "status"));
 
             // Duplicate after speculative match, after speculative null, and camelCase + snake_case.
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"myCount\":2}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":null,\"myCount\":2}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"my_count\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> decode.apply("{\"myCount\":1,\"myCount\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> decode.apply("{\"myCount\":null,\"myCount\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> decode.apply("{\"myCount\":1,\"my_count\":2}"));
 
             // Unknown fields before, middle, and after speculative prefix.
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decode.apply("{\"myCount\":1,\"extra\":9}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> decode.apply("{\"myCount\":1,\"extra\":9}"));
             Object ignored = decodeLenient.apply("{\"myCount\":1,\"extra\":9,\"tags\":[\"x\"],\"tail\":true}");
             assertEquals(1, getField(ignored, "myCount"));
             assertEquals(List.of("x"), getField(ignored, "tags"));
@@ -2762,19 +2764,19 @@ class JsonCodecContainersAndStructuresTest {
             Object unknownEnumOneof = decodeLenient.apply("{\"statusChoice\":\"NO_SUCH\",\"numChoice\":5}");
             assertEquals(numChoiceClass.getDeclaredConstructor(int.class).newInstance(5),
                 getField(unknownEnumOneof, "choice"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decode.apply("{\"textChoice\":\"a\",\"numChoice\":1}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decode.apply("{\"numChoice\":1,\"textChoice\":\"a\"}"));
 
             // Enum: numeric unknown -> UNRECOGNIZED; unknown string -> WIRE_FORMAT / lenient null; invalid token -> WIRE_FORMAT.
             Object numUnrec = decode.apply("{\"myCount\":1,\"status\":99}");
             assertEquals(statusUnrec, getField(numUnrec, "status"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decode.apply("{\"myCount\":1,\"status\":\"BOGUS\"}"));
             Object strUnknownLenient = decodeLenient.apply("{\"myCount\":1,\"status\":\"BOGUS\"}");
             assertNull(getField(strUnknownLenient, "status"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decode.apply("{\"myCount\":1,\"status\":true}"));
         }
 
@@ -2783,7 +2785,7 @@ class JsonCodecContainersAndStructuresTest {
         String recCanonical = "{\"firstNum\":3,\"title\":\"rec\",\"status\":\"STATUS_ACTIVE\",\"items\":[\"k\"]}";
         for (boolean utf8Mode : new boolean[]{false, true}) {
             Object rec = utf8Mode
-                ? recCodec.fromUtf8Bytes(recCanonical.getBytes(StandardCharsets.UTF_8))
+                ? recCodec.fromBytes(recCanonical.getBytes(StandardCharsets.UTF_8))
                 : recCodec.fromJson(recCanonical);
             assertEquals(3, invoke(rec, "firstNum", new Class<?>[0]));
             assertEquals("rec", invoke(rec, "title", new Class<?>[0]));
@@ -2792,15 +2794,15 @@ class JsonCodecContainersAndStructuresTest {
 
             String recRev = "{\"items\":[\"z\"],\"firstNum\":4}";
             Object rev = utf8Mode
-                ? recCodec.fromUtf8Bytes(recRev.getBytes(StandardCharsets.UTF_8))
+                ? recCodec.fromBytes(recRev.getBytes(StandardCharsets.UTF_8))
                 : recCodec.fromJson(recRev);
             assertEquals(4, invoke(rev, "firstNum", new Class<?>[0]));
             assertEquals(List.of("z"), invoke(rev, "items", new Class<?>[0]));
 
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
                 String dup = "{\"firstNum\":1,\"title\":\"a\",\"firstNum\":2}";
                 if (utf8Mode) {
-                    recCodec.fromUtf8Bytes(dup.getBytes(StandardCharsets.UTF_8));
+                    recCodec.fromBytes(dup.getBytes(StandardCharsets.UTF_8));
                 } else {
                     recCodec.fromJson(dup);
                 }
@@ -2821,21 +2823,21 @@ class JsonCodecContainersAndStructuresTest {
         String all64DupFirst = all64 + ",\"f1\":999}";
         for (boolean utf8Mode : new boolean[]{false, true}) {
             Object decoded64 = utf8Mode
-                ? sixtyFourCodec.fromUtf8Bytes(all64Ok.getBytes(StandardCharsets.UTF_8))
+                ? sixtyFourCodec.fromBytes(all64Ok.getBytes(StandardCharsets.UTF_8))
                 : sixtyFourCodec.fromJson(all64Ok);
             assertEquals(1, getField(decoded64, "f1"));
             assertEquals(64, getField(decoded64, "f64"));
 
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
                 if (utf8Mode) {
-                    sixtyFourCodec.fromUtf8Bytes(all64DupLast.getBytes(StandardCharsets.UTF_8));
+                    sixtyFourCodec.fromBytes(all64DupLast.getBytes(StandardCharsets.UTF_8));
                 } else {
                     sixtyFourCodec.fromJson(all64DupLast);
                 }
             });
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> {
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
                 if (utf8Mode) {
-                    sixtyFourCodec.fromUtf8Bytes(all64DupFirst.getBytes(StandardCharsets.UTF_8));
+                    sixtyFourCodec.fromBytes(all64DupFirst.getBytes(StandardCharsets.UTF_8));
                 } else {
                     sixtyFourCodec.fromJson(all64DupFirst);
                 }
@@ -2955,7 +2957,7 @@ class JsonCodecContainersAndStructuresTest {
 
         for (boolean utf8Mode : new boolean[]{false, true}) {
             java.util.function.Function<String, Object> decRec = j -> utf8Mode
-                ? recCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                ? recCodec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
                 : recCodec.fromJson(j);
 
             // 1. Escaped custom @JsonField(name = "a\"b\\c") on compact speculative path AND \u0022/\u005C fallback.
@@ -2971,11 +2973,11 @@ class JsonCodecContainersAndStructuresTest {
             // Record oneof: null case + active case allowed; in-order and out-of-order conflicts rejected.
             Object nullThenInt = decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"adapted\":\"p:x\",\"strOpt\":null,\"intOpt\":42}");
             assertEquals(intOptVal, invoke(nullThenInt, "choice", new Class<?>[0]));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"adapted\":\"p:x\",\"strOpt\":\"s\",\"intOpt\":1}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decRec.apply("{\"intOpt\":1,\"strOpt\":\"s\"}"));
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decRec.apply("{\"a\\\"b\\\\c\":\"v\",\"a\\u0022b\\u005Cc\":\"dup\"}"));
         }
 
@@ -2983,7 +2985,7 @@ class JsonCodecContainersAndStructuresTest {
         JsonCodec<Object> builderCodec = bundle.jsonCodec("demo.SpecBuilderMsgJsonCodec");
         for (boolean utf8Mode : new boolean[]{false, true}) {
             java.util.function.Function<String, Object> decBuilder = j -> utf8Mode
-                ? builderCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                ? builderCodec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
                 : builderCodec.fromJson(j);
 
             Object ordered = decBuilder.apply("{\"id\":11,\"note\":\"ok\"}");
@@ -2998,7 +3000,7 @@ class JsonCodecContainersAndStructuresTest {
             assertEquals(0, invoke(withNull, "getId", new Class<?>[0]));
             assertEquals("n", invoke(withNull, "getNote", new Class<?>[0]));
 
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT,
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> decBuilder.apply("{\"id\":1,\"note\":\"ok\",\"id\":2}"));
         }
 
@@ -3020,7 +3022,7 @@ class JsonCodecContainersAndStructuresTest {
 
         for (boolean utf8Mode : new boolean[]{false, true}) {
             java.util.function.Function<String, Object> decHost = j -> utf8Mode
-                ? hostCodec.fromUtf8Bytes(j.getBytes(StandardCharsets.UTF_8))
+                ? hostCodec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
                 : hostCodec.fromJson(j);
 
             for (String json : List.of(anyTypeFirst, anyTypeLast)) {
@@ -3038,7 +3040,7 @@ class JsonCodecContainersAndStructuresTest {
                 assertEquals("leaf", getField(leaf, "name"), json);
             }
 
-            assertProtoError(ProtoException.Kind.WIRE_FORMAT, () -> decHost.apply(anyDupType));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> decHost.apply(anyDupType));
         }
     }
 

@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia.json;
 
-import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,7 +24,7 @@ import java.util.Objects;
 
 /**
  * Convenience static facade for Proto3 JSON serialization of {@code @ProtoMessage} entities using
- * {@code Class<T>} codec lookup via {@link JsonCodecLookup}. Each operation applies the resolved
+ * {@code Class<T>} codec lookup via {@code JsonCodecLookup}. Each operation applies the resolved
  * codec's {@link JsonCodec#options()} ({@link JsonOptions#DEFAULT} for all built-in and generated
  * codecs, or custom options when configured on a fallback codec registered via
  * {@link #register(Class, JsonCodec)}).
@@ -103,9 +101,9 @@ public final class ProtoviaJson {
      * @return UTF-8 JSON bytes
      */
     @SuppressWarnings("unchecked")
-    public static byte[] toUtf8Bytes(Object message) {
+    public static byte[] toBytes(Object message) {
         Objects.requireNonNull(message, "message");
-        return JsonCodecLookup.get((Class<Object>) message.getClass()).toUtf8Bytes(message);
+        return JsonCodecLookup.get((Class<Object>) message.getClass()).toBytes(message);
     }
 
     /**
@@ -147,10 +145,10 @@ public final class ProtoviaJson {
      * @param <T>  entity type
      * @return decoded instance
      */
-    public static <T> T fromUtf8Bytes(byte[] utf8, Class<T> type) {
+    public static <T> T fromBytes(byte[] utf8, Class<T> type) {
         Objects.requireNonNull(utf8, "utf8");
         Objects.requireNonNull(type, "type");
-        return JsonCodecLookup.get(type).fromUtf8Bytes(utf8);
+        return JsonCodecLookup.get(type).fromBytes(utf8);
     }
 
     /**
@@ -164,10 +162,10 @@ public final class ProtoviaJson {
      * @param <T>    entity type
      * @return decoded instance
      */
-    public static <T> T fromUtf8Bytes(byte[] utf8, int offset, int length, Class<T> type) {
+    public static <T> T fromBytes(byte[] utf8, int offset, int length, Class<T> type) {
         Objects.requireNonNull(utf8, "utf8");
         Objects.requireNonNull(type, "type");
-        return JsonCodecLookup.get(type).fromUtf8Bytes(utf8, offset, length);
+        return JsonCodecLookup.get(type).fromBytes(utf8, offset, length);
     }
 
     /**

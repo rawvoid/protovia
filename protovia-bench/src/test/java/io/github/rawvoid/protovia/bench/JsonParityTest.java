@@ -90,8 +90,8 @@ class JsonParityTest {
             io.github.rawvoid.protovia.bench.official.User expectedOfficial = fixture.official();
 
             // ProtoviaJson
-            byte[] protoviaUtf8 = ProtoviaJson.toUtf8Bytes(expected);
-            assertProtoviaUserEquals(expected, ProtoviaJson.fromUtf8Bytes(protoviaUtf8, User.class), label);
+            byte[] protoviaUtf8 = ProtoviaJson.toBytes(expected);
+            assertProtoviaUserEquals(expected, ProtoviaJson.fromBytes(protoviaUtf8, User.class), label);
             String protoviaJson = ProtoviaJson.toJson(expected);
             assertProtoviaUserEquals(expected, ProtoviaJson.fromJson(protoviaJson, User.class), label);
 
@@ -133,7 +133,7 @@ class JsonParityTest {
             String officialJson = OFFICIAL_PRINTER.print(expectedOfficial);
             byte[] officialUtf8 = officialJson.getBytes(StandardCharsets.UTF_8);
             assertProtoviaUserEquals(expected, ProtoviaJson.fromJson(officialJson, User.class), label);
-            assertProtoviaUserEquals(expected, ProtoviaJson.fromUtf8Bytes(officialUtf8, User.class), label);
+            assertProtoviaUserEquals(expected, ProtoviaJson.fromBytes(officialUtf8, User.class), label);
             assertProtoviaUserEquals(expected, JACKSON_READER.readValue(officialJson), label);
             assertProtoviaUserEquals(expected, JACKSON_READER.readValue(officialUtf8), label);
             assertProtoviaUserEquals(expected, BLACKBIRD_READER.readValue(officialJson), label);
@@ -143,7 +143,7 @@ class JsonParityTest {
 
             // ProtoviaJson output -> JsonFormat, Jackson, Blackbird, Fastjson2
             String protoviaJson = ProtoviaJson.toJson(expected);
-            byte[] protoviaUtf8 = ProtoviaJson.toUtf8Bytes(expected);
+            byte[] protoviaUtf8 = ProtoviaJson.toBytes(expected);
             assertOfficialUserEquals(expectedOfficial, parseOfficial(protoviaJson), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficialUtf8(protoviaUtf8), label);
             assertProtoviaUserEquals(expected, JACKSON_READER.readValue(protoviaJson), label);
@@ -157,7 +157,7 @@ class JsonParityTest {
             String jacksonJson = JACKSON_WRITER.writeValueAsString(expectedPojo);
             byte[] jacksonUtf8 = JACKSON_WRITER.writeValueAsBytes(expectedPojo);
             assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromJson(jacksonJson, User.class), label);
-            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromUtf8Bytes(jacksonUtf8, User.class), label);
+            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromBytes(jacksonUtf8, User.class), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficial(jacksonJson), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficialUtf8(jacksonUtf8), label);
 
@@ -165,7 +165,7 @@ class JsonParityTest {
             String blackbirdJson = BLACKBIRD_WRITER.writeValueAsString(expectedPojo);
             byte[] blackbirdUtf8 = BLACKBIRD_WRITER.writeValueAsBytes(expectedPojo);
             assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromJson(blackbirdJson, User.class), label);
-            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromUtf8Bytes(blackbirdUtf8, User.class), label);
+            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromBytes(blackbirdUtf8, User.class), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficial(blackbirdJson), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficialUtf8(blackbirdUtf8), label);
 
@@ -173,7 +173,7 @@ class JsonParityTest {
             String fastjsonJson = JSON.toJSONString(expectedPojo);
             byte[] fastjsonUtf8 = JSON.toJSONBytes(expectedPojo);
             assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromJson(fastjsonJson, User.class), label);
-            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromUtf8Bytes(fastjsonUtf8, User.class), label);
+            assertProtoviaUserEquals(expectedPojo, ProtoviaJson.fromBytes(fastjsonUtf8, User.class), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficial(fastjsonJson), label);
             assertOfficialUserEquals(expectedOfficial, parseOfficialUtf8(fastjsonUtf8), label);
         }

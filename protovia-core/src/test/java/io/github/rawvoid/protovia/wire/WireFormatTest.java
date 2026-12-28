@@ -97,7 +97,7 @@ class WireFormatTest {
 
     @Test
     void varintSlowPathNearLimit() {
-        ProtoWriter w = ProtoWriter.of(CodedSize.uint32(300));
+        ProtoWriter w = ProtoWriter.of(CodedSize.uint32NoTag(300));
         w.writeUInt32NoTag(300);
         byte[] encoded = w.finish();
         byte[] padded = new byte[encoded.length];
@@ -146,7 +146,7 @@ class WireFormatTest {
     @Test
     void packedRepeatedInt32() {
         // field 4 packed [3, 270] = 22 03 03 8e 02
-        int dataSize = CodedSize.int32(3) + CodedSize.int32(270);
+        int dataSize = CodedSize.int32NoTag(3) + CodedSize.int32NoTag(270);
         byte[] actual = write(w -> {
             w.writeTag(4, WireType.LEN);
             w.writeUInt32NoTag(dataSize);
@@ -366,7 +366,7 @@ class WireFormatTest {
     void writeStringNoTagMatchesLengthPrefixedUtf8() {
         String s = "héllo 世界 𝄞";
         byte[] utf8 = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        int lenSize = CodedSize.uint32(utf8.length);
+        int lenSize = CodedSize.uint32NoTag(utf8.length);
         ProtoWriter w = ProtoWriter.of(lenSize + utf8.length);
         w.writeStringNoTag(s);
         byte[] actual = w.finish();
@@ -681,7 +681,7 @@ class WireFormatTest {
         String longUtf8 = "é中𝄞".repeat(50);
         for (String sample : new String[]{"", "a", "é", "中", "héllo 世界 𝄞", longAscii, longUtf8}) {
             byte[] utf8 = sample.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            int encodedLen = CodedSize.uint32(utf8.length) + utf8.length;
+            int encodedLen = CodedSize.uint32NoTag(utf8.length) + utf8.length;
             assertEquals(encodedLen, CodedSize.stringNoTag(sample), sample);
 
             ProtoWriter w = ProtoWriter.of(60 + encodedLen);
@@ -770,16 +770,16 @@ class WireFormatTest {
         for (int b = 0; b <= 7; b++) {
             ProtoReader r = reader(bytes(b));
             ProtoException ex = assertThrows(ProtoException.class, r::readTag, "b=" + b);
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
         }
         for (byte[] overlongZeroField : new byte[][]{bytes(0x80, 0x00), bytes(0x81, 0x00), bytes(0x87, 0x00)}) {
             ProtoException ex = assertThrows(ProtoException.class, () -> reader(overlongZeroField).readTag());
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
         }
 
         // Truncated multi-byte tag at EOF (covers readTagSlow when p + 1 >= currentLimit)
         ProtoException truncatedTag = assertThrows(ProtoException.class, () -> reader(bytes(0x80)).readTag());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, truncatedTag.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, truncatedTag.kind());
         assertTrue(truncatedTag.getMessage().contains("truncated"));
 
         // 2-byte tags 128..16383
@@ -799,7 +799,7 @@ class WireFormatTest {
             ProtoReader r = reader(encoded);
             assertEquals(tag, r.readTag());
             assertEquals(maxField, WireType.fieldNumber(tag));
-            assertEquals(wireType, WireType.getWireType(tag));
+            assertEquals(wireType, WireType.wireType(tag));
             assertEquals(0, r.readTag());
         }
     }
@@ -823,7 +823,7 @@ class WireFormatTest {
         };
         for (byte[] bad : badBools) {
             ProtoException ex = assertThrows(ProtoException.class, () -> reader(bad).readBool(), toHex(bad));
-            assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
+            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind());
         }
     }
 
@@ -834,7 +834,7 @@ class WireFormatTest {
             268435455, 268435456, -1, Integer.MIN_VALUE, Integer.MAX_VALUE
         };
         for (int v : intValues) {
-            int width = CodedSize.uint32(v);
+            int width = CodedSize.uint32NoTag(v);
             ProtoWriter exact = ProtoWriter.of(width);
             exact.writeUInt32NoTag(v);
             byte[] encoded = exact.finish();
@@ -862,7 +862,7 @@ class WireFormatTest {
             -1L, Long.MIN_VALUE, Long.MAX_VALUE
         };
         for (long v : longValues) {
-            int width = CodedSize.uint64(v);
+            int width = CodedSize.uint64NoTag(v);
             ProtoWriter exact = ProtoWriter.of(width);
             exact.writeUInt64NoTag(v);
             byte[] encoded = exact.finish();
@@ -939,7 +939,7 @@ class WireFormatTest {
         assertEquals(WireType.tag(1, WireType.VARINT), ur.readTag());
         // Intentionally skip reading the varint value byte.
         ProtoException unconsumedEx = assertThrows(ProtoException.class, () -> WireSpi.exitMessage(ur, uOld));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, unconsumedEx.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, unconsumedEx.kind());
         assertEquals(0, ur.depth());
         // Advance past the 1 unconsumed byte and confirm depth=0 and outer limit restored via a new enterMessage.
         assertEquals(7, ur.readInt32());

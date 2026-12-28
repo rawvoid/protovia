@@ -126,7 +126,7 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
         String s = reader.readString();
         int len = s.length();
         if (len < 2 || s.charAt(len - 1) != 's') {
-            throw ProtoException.wireFormat("Invalid Duration: " + s);
+            throw ProtoException.decodeError("Invalid Duration: " + s);
         }
 
         int end = len - 1;
@@ -146,17 +146,17 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
             }
             int d = c - '0';
             if (d < 0 || d > 9) {
-                throw ProtoException.wireFormat("Invalid Duration: " + s);
+                throw ProtoException.decodeError("Invalid Duration: " + s);
             }
             seconds = seconds * 10L + d;
             if (seconds > MAX_SECONDS) {
-                throw ProtoException.wireFormat("Duration out of range: " + s);
+                throw ProtoException.decodeError("Duration out of range: " + s);
             }
             intDigits++;
             pos++;
         }
         if (intDigits == 0) {
-            throw ProtoException.wireFormat("Invalid Duration: " + s);
+            throw ProtoException.decodeError("Invalid Duration: " + s);
         }
 
         int nanos = 0;
@@ -167,18 +167,18 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
             while (pos < end) {
                 int d = s.charAt(pos) - '0';
                 if (d < 0 || d > 9) {
-                    throw ProtoException.wireFormat("Invalid Duration: " + s);
+                    throw ProtoException.decodeError("Invalid Duration: " + s);
                 }
                 fracDigits++;
                 if (fracDigits > 9) {
-                    throw ProtoException.wireFormat("Duration fractional seconds exceed 9 digits: " + s);
+                    throw ProtoException.decodeError("Duration fractional seconds exceed 9 digits: " + s);
                 }
                 nanos += d * scale;
                 scale /= 10;
                 pos++;
             }
             if (fracDigits == 0) {
-                throw ProtoException.wireFormat("Invalid Duration: " + s);
+                throw ProtoException.decodeError("Invalid Duration: " + s);
             }
         }
 

@@ -28,12 +28,12 @@ import java.util.Objects;
  * {@link JsonCodec#withOptions(JsonOptions)}.
  *
  * <ul>
- *   <li>{@link #includingDefaultValues()} matches Proto3 {@code alwaysPrintFieldsWithNoPresence}:
+ *   <li>{@link #includeDefaultValues()} matches Proto3 {@code alwaysPrintFieldsWithNoPresence}:
  *       it prints implicit-presence scalars, empty arrays ({@code []}), and empty maps ({@code {}}),
  *       while never printing unset {@code optional}, {@code oneof}, or message/well-known-type fields.</li>
  *   <li>{@link #prettyPrint()} defaults to {@code false} (compact output with no insignificant
  *       whitespace).</li>
- *   <li>{@link #sortingMapKeys()} sorts map keys canonically: string keys (and
+ *   <li>{@link #sortMapKeys()} sorts map keys canonically: string keys (and
  *       {@code JsonStringAdapter} keys) in unsigned UTF-8 / Unicode code point order and unsigned
  *       integer keys in unsigned order (matching canonical Protobuf / C++ {@code JsonFormat}; note
  *       that Java {@code protobuf-java-util}'s {@code JsonFormat} uses raw {@code TreeMap} order:
@@ -56,60 +56,60 @@ public final class JsonOptions {
         JsonTypeRegistry.EMPTY);
 
     private final ProtoLimits limits;
-    private final boolean includingDefaultValues;
-    private final boolean preservingProtoFieldNames;
-    private final boolean printingEnumsAsInts;
-    private final boolean ignoringUnknownFields;
+    private final boolean includeDefaultValues;
+    private final boolean preserveProtoFieldNames;
+    private final boolean printEnumsAsInts;
+    private final boolean ignoreUnknownFields;
     private final boolean prettyPrint;
-    private final boolean sortingMapKeys;
+    private final boolean sortMapKeys;
     private final JsonTypeRegistry typeRegistry;
 
     private JsonOptions(
         ProtoLimits limits,
-        boolean includingDefaultValues,
-        boolean preservingProtoFieldNames,
-        boolean printingEnumsAsInts,
-        boolean ignoringUnknownFields,
+        boolean includeDefaultValues,
+        boolean preserveProtoFieldNames,
+        boolean printEnumsAsInts,
+        boolean ignoreUnknownFields,
         boolean prettyPrint,
-        boolean sortingMapKeys,
+        boolean sortMapKeys,
         JsonTypeRegistry typeRegistry) {
         this.limits = Objects.requireNonNull(limits, "limits");
-        this.includingDefaultValues = includingDefaultValues;
-        this.preservingProtoFieldNames = preservingProtoFieldNames;
-        this.printingEnumsAsInts = printingEnumsAsInts;
-        this.ignoringUnknownFields = ignoringUnknownFields;
+        this.includeDefaultValues = includeDefaultValues;
+        this.preserveProtoFieldNames = preserveProtoFieldNames;
+        this.printEnumsAsInts = printEnumsAsInts;
+        this.ignoreUnknownFields = ignoreUnknownFields;
         this.prettyPrint = prettyPrint;
-        this.sortingMapKeys = sortingMapKeys;
+        this.sortMapKeys = sortMapKeys;
         this.typeRegistry = Objects.requireNonNull(typeRegistry, "typeRegistry");
     }
 
     private static JsonOptions of(
         ProtoLimits limits,
-        boolean includingDefaultValues,
-        boolean preservingProtoFieldNames,
-        boolean printingEnumsAsInts,
-        boolean ignoringUnknownFields,
+        boolean includeDefaultValues,
+        boolean preserveProtoFieldNames,
+        boolean printEnumsAsInts,
+        boolean ignoreUnknownFields,
         boolean prettyPrint,
-        boolean sortingMapKeys,
+        boolean sortMapKeys,
         JsonTypeRegistry typeRegistry) {
-        if (!includingDefaultValues
-            && !preservingProtoFieldNames
-            && !printingEnumsAsInts
-            && !ignoringUnknownFields
+        if (!includeDefaultValues
+            && !preserveProtoFieldNames
+            && !printEnumsAsInts
+            && !ignoreUnknownFields
             && !prettyPrint
-            && !sortingMapKeys
+            && !sortMapKeys
             && limits.equals(ProtoLimits.DEFAULT)
             && typeRegistry.equals(JsonTypeRegistry.EMPTY)) {
             return DEFAULT;
         }
         return new JsonOptions(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
@@ -142,29 +142,29 @@ public final class JsonOptions {
      *
      * @return {@code true} if no-presence default values are printed
      */
-    public boolean includingDefaultValues() {
-        return includingDefaultValues;
+    public boolean includeDefaultValues() {
+        return includeDefaultValues;
     }
 
     /**
      * @return {@code true} if snake_case proto field names are preserved instead of lowerCamelCase
      */
-    public boolean preservingProtoFieldNames() {
-        return preservingProtoFieldNames;
+    public boolean preserveProtoFieldNames() {
+        return preserveProtoFieldNames;
     }
 
     /**
      * @return {@code true} if enum values are printed as integer numbers instead of names
      */
-    public boolean printingEnumsAsInts() {
-        return printingEnumsAsInts;
+    public boolean printEnumsAsInts() {
+        return printEnumsAsInts;
     }
 
     /**
      * @return {@code true} if unknown JSON object fields are skipped during decoding
      */
-    public boolean ignoringUnknownFields() {
-        return ignoringUnknownFields;
+    public boolean ignoreUnknownFields() {
+        return ignoreUnknownFields;
     }
 
     /**
@@ -186,8 +186,8 @@ public final class JsonOptions {
      *
      * @return {@code true} if map keys are sorted
      */
-    public boolean sortingMapKeys() {
-        return sortingMapKeys;
+    public boolean sortMapKeys() {
+        return sortMapKeys;
     }
 
     /**
@@ -210,12 +210,12 @@ public final class JsonOptions {
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
@@ -231,86 +231,86 @@ public final class JsonOptions {
     }
 
     /**
-     * Returns options with {@code includingDefaultValues}, returning {@code this} if unchanged.
+     * Returns options with {@code includeDefaultValues}, returning {@code this} if unchanged.
      *
-     * @param includingDefaultValues whether to print implicit-presence defaults, empty lists, and empty maps
+     * @param includeDefaultValues whether to print implicit-presence defaults, empty lists, and empty maps
      * @return options instance
      */
-    public JsonOptions withIncludingDefaultValues(boolean includingDefaultValues) {
-        if (this.includingDefaultValues == includingDefaultValues) {
+    public JsonOptions withIncludeDefaultValues(boolean includeDefaultValues) {
+        if (this.includeDefaultValues == includeDefaultValues) {
             return this;
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
     /**
-     * Returns options with {@code preservingProtoFieldNames}, returning {@code this} if unchanged.
+     * Returns options with {@code preserveProtoFieldNames}, returning {@code this} if unchanged.
      *
-     * @param preservingProtoFieldNames whether to preserve proto field names
+     * @param preserveProtoFieldNames whether to preserve proto field names
      * @return options instance
      */
-    public JsonOptions withPreservingProtoFieldNames(boolean preservingProtoFieldNames) {
-        if (this.preservingProtoFieldNames == preservingProtoFieldNames) {
+    public JsonOptions withPreserveProtoFieldNames(boolean preserveProtoFieldNames) {
+        if (this.preserveProtoFieldNames == preserveProtoFieldNames) {
             return this;
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
     /**
-     * Returns options with {@code printingEnumsAsInts}, returning {@code this} if unchanged.
+     * Returns options with {@code printEnumsAsInts}, returning {@code this} if unchanged.
      *
-     * @param printingEnumsAsInts whether to print enums as integers
+     * @param printEnumsAsInts whether to print enums as integers
      * @return options instance
      */
-    public JsonOptions withPrintingEnumsAsInts(boolean printingEnumsAsInts) {
-        if (this.printingEnumsAsInts == printingEnumsAsInts) {
+    public JsonOptions withPrintEnumsAsInts(boolean printEnumsAsInts) {
+        if (this.printEnumsAsInts == printEnumsAsInts) {
             return this;
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
     /**
-     * Returns options with {@code ignoringUnknownFields}, returning {@code this} if unchanged.
+     * Returns options with {@code ignoreUnknownFields}, returning {@code this} if unchanged.
      *
-     * @param ignoringUnknownFields whether to ignore unknown fields while decoding
+     * @param ignoreUnknownFields whether to ignore unknown fields while decoding
      * @return options instance
      */
-    public JsonOptions withIgnoringUnknownFields(boolean ignoringUnknownFields) {
-        if (this.ignoringUnknownFields == ignoringUnknownFields) {
+    public JsonOptions withIgnoreUnknownFields(boolean ignoreUnknownFields) {
+        if (this.ignoreUnknownFields == ignoreUnknownFields) {
             return this;
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
@@ -326,37 +326,37 @@ public final class JsonOptions {
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
     /**
-     * Returns options with {@code sortingMapKeys}, returning {@code this} if unchanged.
+     * Returns options with {@code sortMapKeys}, returning {@code this} if unchanged.
      *
-     * @param sortingMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
+     * @param sortMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
      *                       point order for strings, unsigned order for unsigned integers;
      *                       matching canonical Protobuf / C++ {@code JsonFormat}, whereas Java
      *                       {@code protobuf-java-util}'s {@code JsonFormat} uses raw
      *                       {@code TreeMap} UTF-16 and signed integer order)
      * @return options instance
      */
-    public JsonOptions withSortingMapKeys(boolean sortingMapKeys) {
-        if (this.sortingMapKeys == sortingMapKeys) {
+    public JsonOptions withSortMapKeys(boolean sortMapKeys) {
+        if (this.sortMapKeys == sortMapKeys) {
             return this;
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
@@ -373,24 +373,24 @@ public final class JsonOptions {
         }
         return of(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
     @Override
     public boolean equals(Object obj) {
         return obj instanceof JsonOptions other
-            && includingDefaultValues == other.includingDefaultValues
-            && preservingProtoFieldNames == other.preservingProtoFieldNames
-            && printingEnumsAsInts == other.printingEnumsAsInts
-            && ignoringUnknownFields == other.ignoringUnknownFields
+            && includeDefaultValues == other.includeDefaultValues
+            && preserveProtoFieldNames == other.preserveProtoFieldNames
+            && printEnumsAsInts == other.printEnumsAsInts
+            && ignoreUnknownFields == other.ignoreUnknownFields
             && prettyPrint == other.prettyPrint
-            && sortingMapKeys == other.sortingMapKeys
+            && sortMapKeys == other.sortMapKeys
             && limits.equals(other.limits)
             && typeRegistry.equals(other.typeRegistry);
     }
@@ -399,12 +399,12 @@ public final class JsonOptions {
     public int hashCode() {
         return Objects.hash(
             limits,
-            includingDefaultValues,
-            preservingProtoFieldNames,
-            printingEnumsAsInts,
-            ignoringUnknownFields,
+            includeDefaultValues,
+            preserveProtoFieldNames,
+            printEnumsAsInts,
+            ignoreUnknownFields,
             prettyPrint,
-            sortingMapKeys,
+            sortMapKeys,
             typeRegistry);
     }
 
@@ -412,12 +412,12 @@ public final class JsonOptions {
     public String toString() {
         return "JsonOptions{"
             + "limits=" + limits
-            + ", includingDefaultValues=" + includingDefaultValues
-            + ", preservingProtoFieldNames=" + preservingProtoFieldNames
-            + ", printingEnumsAsInts=" + printingEnumsAsInts
-            + ", ignoringUnknownFields=" + ignoringUnknownFields
+            + ", includeDefaultValues=" + includeDefaultValues
+            + ", preserveProtoFieldNames=" + preserveProtoFieldNames
+            + ", printEnumsAsInts=" + printEnumsAsInts
+            + ", ignoreUnknownFields=" + ignoreUnknownFields
             + ", prettyPrint=" + prettyPrint
-            + ", sortingMapKeys=" + sortingMapKeys
+            + ", sortMapKeys=" + sortMapKeys
             + ", typeRegistry=" + typeRegistry
             + "}";
     }
@@ -428,12 +428,12 @@ public final class JsonOptions {
     public static final class Builder {
 
         private ProtoLimits limits;
-        private boolean includingDefaultValues;
-        private boolean preservingProtoFieldNames;
-        private boolean printingEnumsAsInts;
-        private boolean ignoringUnknownFields;
+        private boolean includeDefaultValues;
+        private boolean preserveProtoFieldNames;
+        private boolean printEnumsAsInts;
+        private boolean ignoreUnknownFields;
         private boolean prettyPrint;
-        private boolean sortingMapKeys;
+        private boolean sortMapKeys;
         private JsonTypeRegistry typeRegistry;
 
         private Builder() {
@@ -443,12 +443,12 @@ public final class JsonOptions {
 
         private Builder(JsonOptions options) {
             this.limits = options.limits;
-            this.includingDefaultValues = options.includingDefaultValues;
-            this.preservingProtoFieldNames = options.preservingProtoFieldNames;
-            this.printingEnumsAsInts = options.printingEnumsAsInts;
-            this.ignoringUnknownFields = options.ignoringUnknownFields;
+            this.includeDefaultValues = options.includeDefaultValues;
+            this.preserveProtoFieldNames = options.preserveProtoFieldNames;
+            this.printEnumsAsInts = options.printEnumsAsInts;
+            this.ignoreUnknownFields = options.ignoreUnknownFields;
             this.prettyPrint = options.prettyPrint;
-            this.sortingMapKeys = options.sortingMapKeys;
+            this.sortMapKeys = options.sortMapKeys;
             this.typeRegistry = options.typeRegistry;
         }
 
@@ -471,38 +471,38 @@ public final class JsonOptions {
         }
 
         /**
-         * @param includingDefaultValues whether to print implicit-presence defaults, empty lists, and empty maps
+         * @param includeDefaultValues whether to print implicit-presence defaults, empty lists, and empty maps
          * @return this builder
          */
-        public Builder includingDefaultValues(boolean includingDefaultValues) {
-            this.includingDefaultValues = includingDefaultValues;
+        public Builder includeDefaultValues(boolean includeDefaultValues) {
+            this.includeDefaultValues = includeDefaultValues;
             return this;
         }
 
         /**
-         * @param preservingProtoFieldNames whether to preserve proto field names
+         * @param preserveProtoFieldNames whether to preserve proto field names
          * @return this builder
          */
-        public Builder preservingProtoFieldNames(boolean preservingProtoFieldNames) {
-            this.preservingProtoFieldNames = preservingProtoFieldNames;
+        public Builder preserveProtoFieldNames(boolean preserveProtoFieldNames) {
+            this.preserveProtoFieldNames = preserveProtoFieldNames;
             return this;
         }
 
         /**
-         * @param printingEnumsAsInts whether to print enums as integers
+         * @param printEnumsAsInts whether to print enums as integers
          * @return this builder
          */
-        public Builder printingEnumsAsInts(boolean printingEnumsAsInts) {
-            this.printingEnumsAsInts = printingEnumsAsInts;
+        public Builder printEnumsAsInts(boolean printEnumsAsInts) {
+            this.printEnumsAsInts = printEnumsAsInts;
             return this;
         }
 
         /**
-         * @param ignoringUnknownFields whether to ignore unknown fields while decoding
+         * @param ignoreUnknownFields whether to ignore unknown fields while decoding
          * @return this builder
          */
-        public Builder ignoringUnknownFields(boolean ignoringUnknownFields) {
-            this.ignoringUnknownFields = ignoringUnknownFields;
+        public Builder ignoreUnknownFields(boolean ignoreUnknownFields) {
+            this.ignoreUnknownFields = ignoreUnknownFields;
             return this;
         }
 
@@ -516,15 +516,15 @@ public final class JsonOptions {
         }
 
         /**
-         * @param sortingMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
+         * @param sortMapKeys whether to sort map keys canonically (unsigned UTF-8 / Unicode code
          *                       point order for strings, unsigned order for unsigned integers;
          *                       matching canonical Protobuf / C++ {@code JsonFormat}, whereas Java
          *                       {@code protobuf-java-util}'s {@code JsonFormat} uses raw
          *                       {@code TreeMap} UTF-16 and signed integer order)
          * @return this builder
          */
-        public Builder sortingMapKeys(boolean sortingMapKeys) {
-            this.sortingMapKeys = sortingMapKeys;
+        public Builder sortMapKeys(boolean sortMapKeys) {
+            this.sortMapKeys = sortMapKeys;
             return this;
         }
 
@@ -546,12 +546,12 @@ public final class JsonOptions {
         public JsonOptions build() {
             return of(
                 limits,
-                includingDefaultValues,
-                preservingProtoFieldNames,
-                printingEnumsAsInts,
-                ignoringUnknownFields,
+                includeDefaultValues,
+                preserveProtoFieldNames,
+                printEnumsAsInts,
+                ignoreUnknownFields,
                 prettyPrint,
-                sortingMapKeys,
+                sortMapKeys,
                 typeRegistry);
         }
     }

@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia;
+package io.github.rawvoid.protovia.runtime;
 
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.wire.SizeCache;
 
 /**
@@ -30,7 +31,7 @@ import io.github.rawvoid.protovia.wire.SizeCache;
 public abstract class GeneratedProtoCodec<T> extends ProtoCodec<T> {
 
     /**
-     * Constructs a generated codec enforcing {@link ProtoLimits#DEFAULT}.
+     * Constructs a generated codec enforcing {@link io.github.rawvoid.protovia.ProtoLimits#DEFAULT}.
      */
     protected GeneratedProtoCodec() {
     }
@@ -40,9 +41,10 @@ public abstract class GeneratedProtoCodec<T> extends ProtoCodec<T> {
      * Generated codecs for structured messages (nested messages, maps, packed repeated fields, or
      * non-empty-message oneofs) override this method to return {@code true}.
      *
+     * @implNote Generated-code SPI; not a stable user API.
      * @return {@code true} if top-level encoding should allocate a {@link SizeCache}
      */
-    protected boolean needsSizeCache() {
+    public boolean needsSizeCache() {
         return false;
     }
 
@@ -50,6 +52,7 @@ public abstract class GeneratedProtoCodec<T> extends ProtoCodec<T> {
      * Computes the serialized size and records nested / packed / map-entry lengths in {@code cache}.
      * Flat generated codecs inherit this delegation to {@link #computeSize(Object)}.
      *
+     * @implNote Generated-code SPI; not a stable user API.
      * @param value message to measure
      * @param cache pre-order size table filled by generated codecs
      * @return encoded size in bytes

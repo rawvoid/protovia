@@ -30,8 +30,10 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.UNKNOWN_FI
  */
 final class WireGenTypes {
 
+    static final ClassName PROTO_CODEC =
+        ClassName.get("io.github.rawvoid.protovia", "ProtoCodec");
     static final ClassName GENERATED_PROTO_CODEC =
-        ClassName.get("io.github.rawvoid.protovia", "GeneratedProtoCodec");
+        ClassName.get("io.github.rawvoid.protovia.runtime", "GeneratedProtoCodec");
     static final ClassName UNKNOWN_FIELDS_BUILDER = UNKNOWN_FIELDS.nestedClass("Builder");
     static final ClassName UNKNOWN_FIELDS_SUPPORT =
         ClassName.get("io.github.rawvoid.protovia.runtime", "UnknownFieldsSupport");

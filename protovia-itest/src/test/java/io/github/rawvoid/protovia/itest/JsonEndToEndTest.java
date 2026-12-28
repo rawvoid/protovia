@@ -186,26 +186,26 @@ class JsonEndToEndTest {
 
     @Test
     void adapterValidationRejectsMalformedInput() {
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> MoneyJsonAdapter.INSTANCE.fromJsonString("USD|100")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> MoneyJsonAdapter.INSTANCE.fromJsonString("USD:bad")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> MoneyProtoAdapter.INSTANCE.fromWire("USD:100")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> TagKeyJsonAdapter.INSTANCE.fromJsonString("a::b")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> TagKeyJsonAdapter.INSTANCE.fromJsonString("a/b/c")).kind());
-        assertEquals(ProtoException.Kind.WIRE_FORMAT,
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class, () -> TagKeyProtoAdapter.INSTANCE.fromWire("a/b")).kind());
 
         ProtoException jsonError = assertThrows(ProtoException.class,
             () -> ProtoviaJson.fromJson("{\"totalAmount\":\"USD|1299\"}", JsonLombokOrder.class));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, jsonError.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, jsonError.kind());
 
         ProtoException mapKeyError = assertThrows(ProtoException.class,
             () -> ProtoviaJson.fromJson("{\"extras\":{\"tax::vat\":\"USD:1\"}}", JsonMixinChild.class));
-        assertEquals(ProtoException.Kind.WIRE_FORMAT, mapKeyError.kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR, mapKeyError.kind());
     }
 
     @Test

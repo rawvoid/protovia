@@ -53,7 +53,7 @@ import java.util.UUID;
     YearInt32Adapter.class,
     PeriodIsoStringAdapter.class,
     ZoneIdStringAdapter.class,
-    ZoneOffsetSecondsAdapter.class,
+    ZoneOffsetSecondAdapter.class,
     DateEpochMilliAdapter.class,
     ZonedDateTimeIsoStringAdapter.class,
     OffsetDateTimeIsoStringAdapter.class

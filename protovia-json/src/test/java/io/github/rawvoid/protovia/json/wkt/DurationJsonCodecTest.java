@@ -125,7 +125,7 @@ class DurationJsonCodecTest {
         "[]"
     })
     void invalidDurationsRejectedWithWireFormat(String json) {
-        assertProtoFailure(ProtoException.Kind.WIRE_FORMAT,
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
             () -> DurationJsonCodec.INSTANCE.fromJson(json));
     }
 }

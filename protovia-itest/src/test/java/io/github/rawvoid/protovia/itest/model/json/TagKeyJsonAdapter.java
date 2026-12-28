@@ -46,7 +46,7 @@ public final class TagKeyJsonAdapter implements JsonStringAdapter<TagKey> {
     public TagKey fromJsonString(String value) {
         int sep = value.indexOf('/');
         if (sep <= 0 || sep == value.length() - 1 || value.indexOf('/', sep + 1) >= 0) {
-            throw ProtoException.wireFormat("invalid JSON TagKey: " + value);
+            throw ProtoException.decodeError("invalid JSON TagKey: " + value);
         }
         return new TagKey(value.substring(0, sep), value.substring(sep + 1));
     }

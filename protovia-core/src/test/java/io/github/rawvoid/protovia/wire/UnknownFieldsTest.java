@@ -38,7 +38,7 @@ class UnknownFieldsTest {
 
         ProtoReader r = ProtoReader.of(input);
         String name = null;
-        UnknownFields.Builder ub = UnknownFields.newBuilder();
+        UnknownFields.Builder ub = UnknownFields.builder();
         int tag;
         while ((tag = r.readTag()) != 0) {
             if (tag == WireType.tag(1, WireType.LEN)) {
@@ -77,7 +77,7 @@ class UnknownFieldsTest {
 
         ProtoReader r = ProtoReader.of(input);
         assertEquals(WireType.tag(9, WireType.LEN), r.readTag());
-        UnknownFields unknown = UnknownFields.newBuilder().merge(r).build();
+        UnknownFields unknown = UnknownFields.builder().merge(r).build();
         assertEquals(input.length, unknown.serializedSize());
 
         ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
@@ -87,8 +87,8 @@ class UnknownFieldsTest {
 
     @Test
     void mergeVarintUsesInt32EncodingForNegatives() {
-        UnknownFields unknown = UnknownFields.newBuilder().mergeVarint(56, -1).build();
-        assertEquals(CodedSize.uint32(56) + CodedSize.int32(-1), unknown.serializedSize());
+        UnknownFields unknown = UnknownFields.builder().mergeVarint(56, -1).build();
+        assertEquals(CodedSize.uint32NoTag(56) + CodedSize.int32NoTag(-1), unknown.serializedSize());
         assertEquals(11, unknown.serializedSize());
         ProtoWriter out = ProtoWriter.of(unknown.serializedSize());
         unknown.writeTo(out);
@@ -121,7 +121,7 @@ class UnknownFieldsTest {
         byte[] input = in.toByteArray();
 
         ProtoReader reader = ProtoReader.of(input);
-        UnknownFields.Builder builder = UnknownFields.newBuilder();
+        UnknownFields.Builder builder = UnknownFields.builder();
         long startNanos = System.nanoTime();
         while (reader.readTag() != 0) {
             builder.merge(reader);
@@ -147,10 +147,10 @@ class UnknownFieldsTest {
             int expectedField = (seen % 500) + 10;
             assertEquals(expectedField, WireType.fieldNumber(tag));
             if ((seen & 1) == 0) {
-                assertEquals(WireType.VARINT, WireType.getWireType(tag));
+                assertEquals(WireType.VARINT, WireType.wireType(tag));
                 assertEquals(seen - 25_000, verify.readInt32());
             } else {
-                assertEquals(WireType.LEN, WireType.getWireType(tag));
+                assertEquals(WireType.LEN, WireType.wireType(tag));
                 assertEquals("v" + seen, verify.readString());
             }
             seen++;
@@ -160,17 +160,17 @@ class UnknownFieldsTest {
 
     @Test
     void builderSeededFromExistingReturnsSameInstanceWhenUnmodified() {
-        assertTrue(UnknownFields.newBuilder().isEmpty());
-        assertSame(UnknownFields.EMPTY, UnknownFields.newBuilder().build());
-        assertSame(UnknownFields.EMPTY, UnknownFields.newBuilder(null).build());
+        assertTrue(UnknownFields.builder().isEmpty());
+        assertSame(UnknownFields.EMPTY, UnknownFields.builder().build());
+        assertSame(UnknownFields.EMPTY, UnknownFields.builder(null).build());
         assertSame(UnknownFields.EMPTY, UnknownFields.EMPTY.toBuilder().build());
 
-        UnknownFields existing = UnknownFields.newBuilder()
+        UnknownFields existing = UnknownFields.builder()
             .mergeVarint(WireType.tag(3, WireType.VARINT), 42)
             .mergeVarint(WireType.tag(5, WireType.VARINT), -9)
             .build();
 
-        assertSame(existing, UnknownFields.newBuilder(existing).build());
+        assertSame(existing, UnknownFields.builder(existing).build());
         assertSame(existing, existing.toBuilder().build());
         assertSame(existing, existing.toBuilder()
             .merge((UnknownFields) null)
@@ -186,7 +186,7 @@ class UnknownFieldsTest {
 
     @Test
     void builderModificationDoesNotMutateOriginalOrEarlierSnapshots() {
-        UnknownFields original = UnknownFields.newBuilder()
+        UnknownFields original = UnknownFields.builder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 10)
             .build();
         byte[] originalBytes = toBytes(original);
@@ -202,7 +202,7 @@ class UnknownFieldsTest {
         assertSame(snap1, builder.build());
 
         // Grow to exactly 64 bytes (initial builder buffer capacity) to exercise exact-capacity snapshot copy
-        UnknownFields.Builder exact64 = UnknownFields.newBuilder();
+        UnknownFields.Builder exact64 = UnknownFields.builder();
         for (int i = 0; i < 32; i++) {
             exact64.mergeVarint(WireType.tag(1, WireType.VARINT), i);
         }
@@ -227,17 +227,17 @@ class UnknownFieldsTest {
     void builderMergeVarintHandlesNegativesAndValidatesTag() {
         int tag7 = WireType.tag(7, WireType.VARINT);
         int tag100 = WireType.tag(100, WireType.VARINT);
-        UnknownFields u = UnknownFields.newBuilder()
+        UnknownFields u = UnknownFields.builder()
             .mergeVarint(tag7, -1)
             .mergeVarint(tag100, Integer.MIN_VALUE)
             .mergeVarint(tag7, 0)
             .mergeVarint(tag100, Integer.MAX_VALUE)
             .build();
 
-        int expectedSize = CodedSize.uint32(tag7) + CodedSize.int32(-1)
-            + CodedSize.uint32(tag100) + CodedSize.int32(Integer.MIN_VALUE)
-            + CodedSize.uint32(tag7) + CodedSize.int32(0)
-            + CodedSize.uint32(tag100) + CodedSize.int32(Integer.MAX_VALUE);
+        int expectedSize = CodedSize.uint32NoTag(tag7) + CodedSize.int32NoTag(-1)
+            + CodedSize.uint32NoTag(tag100) + CodedSize.int32NoTag(Integer.MIN_VALUE)
+            + CodedSize.uint32NoTag(tag7) + CodedSize.int32NoTag(0)
+            + CodedSize.uint32NoTag(tag100) + CodedSize.int32NoTag(Integer.MAX_VALUE);
         assertEquals(expectedSize, u.serializedSize());
 
         ProtoReader back = ProtoReader.of(toBytes(u));
@@ -251,7 +251,7 @@ class UnknownFieldsTest {
         assertEquals(Integer.MAX_VALUE, back.readInt32());
         assertEquals(0, back.readTag());
 
-        UnknownFields.Builder b = UnknownFields.newBuilder();
+        UnknownFields.Builder b = UnknownFields.builder();
         assertThrows(ProtoException.class, () -> b.mergeVarint(0, 1));
         assertThrows(ProtoException.class, () -> b.mergeVarint(WireType.tag(0, WireType.VARINT), 1));
         assertThrows(ProtoException.class, () -> b.mergeVarint(WireType.tag(7, WireType.LEN), 1));
@@ -288,7 +288,7 @@ class UnknownFieldsTest {
 
         ProtoReader reader = ProtoReader.of(padded, offset, msgBytes.length);
         assertEquals(offset, reader.position());
-        UnknownFields.Builder unknownBuilder = UnknownFields.newBuilder();
+        UnknownFields.Builder unknownBuilder = UnknownFields.builder();
         int mapTag = WireType.tag(4, WireType.LEN);
         int tag;
         while ((tag = reader.readTag()) != 0) {
@@ -332,7 +332,7 @@ class UnknownFieldsTest {
         assertEquals("UnknownFields{0 bytes}", UnknownFields.EMPTY.toString());
 
         // Empty payload is allowed
-        UnknownFields emptyEntry = UnknownFields.newBuilder()
+        UnknownFields emptyEntry = UnknownFields.builder()
             .mergeLengthDelimited(mapTag, new byte[0])
             .build();
         ProtoWriter expectedEmpty = scratch();
@@ -340,7 +340,7 @@ class UnknownFieldsTest {
         assertArrayEquals(expectedEmpty.toByteArray(), toBytes(emptyEntry));
 
         // Invalid tags and null payload must reject without mutating Builder
-        UnknownFields.Builder untouched = UnknownFields.newBuilder();
+        UnknownFields.Builder untouched = UnknownFields.builder();
         assertThrows(NullPointerException.class, () -> untouched.mergeLengthDelimited(mapTag, null));
         assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(0, entry1Bytes));
         assertThrows(ProtoException.class, () -> untouched.mergeLengthDelimited(WireType.tag(0, WireType.LEN), entry1Bytes));
@@ -355,19 +355,19 @@ class UnknownFieldsTest {
         ProtoReader fresh = ProtoReader.of(msgBytes);
         assertThrows(ProtoException.class,
             () -> WireSpi.captureField(fresh, (t, b, o, l) -> fail("sink must not be invoked")));
-        assertThrows(ProtoException.class, () -> UnknownFields.newBuilder().merge(fresh));
+        assertThrows(ProtoException.class, () -> UnknownFields.builder().merge(fresh));
     }
 
     @Test
     void builderMergeOtherUnknownFields() {
-        UnknownFields u1 = UnknownFields.newBuilder()
+        UnknownFields u1 = UnknownFields.builder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 11)
             .build();
-        UnknownFields u2 = UnknownFields.newBuilder()
+        UnknownFields u2 = UnknownFields.builder()
             .mergeVarint(WireType.tag(2, WireType.VARINT), 22)
             .build();
 
-        assertSame(u1, UnknownFields.newBuilder().merge(u1).build());
+        assertSame(u1, UnknownFields.builder().merge(u1).build());
 
         UnknownFields combined = u1.toBuilder().merge(u2).build();
         ProtoWriter expected = scratch();
@@ -454,7 +454,7 @@ class UnknownFieldsTest {
     @Test
     void builderRemoveFieldHandlesBitmaskCollisionsAndRepeatedCallsFastPath() {
         // 7, 71 (= 7 + 64), and 135 (= 7 + 128) all map to the same bit (bit 7) in the 64-bit mask
-        UnknownFields.Builder b = UnknownFields.newBuilder()
+        UnknownFields.Builder b = UnknownFields.builder()
             .mergeVarint(WireType.tag(7, WireType.VARINT), 100)
             .mergeVarint(WireType.tag(71, WireType.VARINT), 200)
             .mergeVarint(WireType.tag(135, WireType.VARINT), 300);
@@ -479,7 +479,7 @@ class UnknownFieldsTest {
         large.writeBytes(99, new byte[16 * 1024]);
         ProtoReader reader = ProtoReader.of(large.toByteArray());
         assertNotEquals(0, reader.readTag());
-        UnknownFields.Builder largeBuilder = UnknownFields.newBuilder().merge(reader);
+        UnknownFields.Builder largeBuilder = UnknownFields.builder().merge(reader);
         long startNanos = System.nanoTime();
         for (int i = 0; i < 50_000; i++) {
             largeBuilder.removeField(7);
@@ -601,10 +601,10 @@ class UnknownFieldsTest {
         ProtoReader r = ProtoReader.of(in.toByteArray());
         assertEquals(WireType.tag(8, WireType.VARINT), r.readTag());
 
-        UnknownFields u1 = UnknownFields.newBuilder(null).merge(r).build();
+        UnknownFields u1 = UnknownFields.builder(null).merge(r).build();
         assertArrayEquals(in.toByteArray(), toBytes(u1));
 
-        UnknownFields u2 = UnknownFields.newBuilder(null)
+        UnknownFields u2 = UnknownFields.builder(null)
             .mergeVarint(WireType.tag(9, WireType.VARINT), -3)
             .build();
         ProtoWriter expected = scratch();
@@ -637,11 +637,11 @@ class UnknownFieldsTest {
         // Sanity check: default maxDepth (100) rejects depth 120
         ProtoReader defaultDepthReader = ProtoReader.of(raw);
         assertEquals(WireType.tag(5, WireType.START_GROUP), defaultDepthReader.readTag());
-        assertThrows(ProtoException.class, () -> UnknownFields.newBuilder().merge(defaultDepthReader));
+        assertThrows(ProtoException.class, () -> UnknownFields.builder().merge(defaultDepthReader));
 
         // Capture with higher caller-configured maxDepth = 200
         ProtoReader deepReader = ProtoReader.of(raw, ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 200));
-        UnknownFields.Builder builder = UnknownFields.newBuilder();
+        UnknownFields.Builder builder = UnknownFields.builder();
         while (deepReader.readTag() != 0) {
             builder.merge(deepReader);
         }
@@ -662,16 +662,16 @@ class UnknownFieldsTest {
 
     @Test
     void builderMergeUnknownFieldsInvalidatesPresentMask() {
-        UnknownFields u1 = UnknownFields.newBuilder()
+        UnknownFields u1 = UnknownFields.builder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 11)
             .build();
-        UnknownFields u2 = UnknownFields.newBuilder()
+        UnknownFields u2 = UnknownFields.builder()
             .mergeVarint(WireType.tag(2, WireType.VARINT), 22)
             .build();
         byte[] u1Bytes = toBytes(u1);
 
         // Builder with field 1 -> merge(u2 with field 2) -> removeField(2) removes field 2
-        UnknownFields.Builder b1 = UnknownFields.newBuilder()
+        UnknownFields.Builder b1 = UnknownFields.builder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 11);
         b1.merge(u2);
         b1.removeField(2);
@@ -685,7 +685,7 @@ class UnknownFieldsTest {
         assertArrayEquals(u1Bytes, toBytes(bTight.build()));
 
         // Empty builder -> merge(u1) -> removeField(1) yields EMPTY without mutating u1
-        UnknownFields.Builder bEmpty = UnknownFields.newBuilder().merge(u1);
+        UnknownFields.Builder bEmpty = UnknownFields.builder().merge(u1);
         bEmpty.removeField(1);
         assertTrue(bEmpty.isEmpty());
         assertSame(UnknownFields.EMPTY, bEmpty.build());
@@ -708,7 +708,7 @@ class UnknownFieldsTest {
         byte[] allBytes = raw.toByteArray();
 
         ProtoReader reader = ProtoReader.of(allBytes);
-        UnknownFields.Builder fromReader = UnknownFields.newBuilder();
+        UnknownFields.Builder fromReader = UnknownFields.builder();
         while (reader.readTag() != 0) {
             fromReader.merge(reader);
         }
@@ -716,7 +716,7 @@ class UnknownFieldsTest {
         assertArrayEquals(allBytes, toBytes(u));
 
         // Build via mergeVarint for 64, 128, and MAX_FIELD_NUMBER (negative signed tag + negative value)
-        UnknownFields uVarints = UnknownFields.newBuilder()
+        UnknownFields uVarints = UnknownFields.builder()
             .mergeVarint(WireType.tag(f64, WireType.VARINT), 640)
             .mergeVarint(WireType.tag(f128, WireType.VARINT), -1280)
             .mergeVarint(WireType.tag(fMax, WireType.VARINT), -1)
@@ -818,7 +818,7 @@ class UnknownFieldsTest {
         assertEquals(0, groupReader.readTag());
 
         // captureField() and Builder.merge() on END_GROUP, wire type 6, and wire type 7
-        UnknownFields existing = UnknownFields.newBuilder()
+        UnknownFields existing = UnknownFields.builder()
             .mergeVarint(WireType.tag(1, WireType.VARINT), 7)
             .build();
         int[] badTags = {
@@ -913,7 +913,7 @@ class UnknownFieldsTest {
         writeCollidingField65(w);
 
         ProtoReader r = ProtoReader.of(w.toByteArray());
-        UnknownFields.Builder b = UnknownFields.newBuilder();
+        UnknownFields.Builder b = UnknownFields.builder();
         while (r.readTag() != 0) {
             b.merge(r);
         }
@@ -1044,7 +1044,7 @@ class UnknownFieldsTest {
 
         // Capture via UnknownFields.Builder (which routes through WireSpi.captureField into private RawBuffer).
         ProtoReader reader = ProtoReader.of(input);
-        UnknownFields.Builder builder = UnknownFields.newBuilder();
+        UnknownFields.Builder builder = UnknownFields.builder();
         while (reader.readTag() != 0) {
             builder.merge(reader);
         }
