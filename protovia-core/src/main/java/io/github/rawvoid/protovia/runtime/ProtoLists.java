@@ -278,7 +278,7 @@ public final class ProtoLists {
         return ensureMutableMap(map, LinkedHashMap::new);
     }
 
-    public static boolean isMutableList(List<?> list) {
+    static boolean isMutableList(List<?> list) {
         return list instanceof ArrayList
             || isPrimitiveList(list)
             || list instanceof LinkedList
@@ -286,7 +286,7 @@ public final class ProtoLists {
             || list instanceof CopyOnWriteArrayList;
     }
 
-    public static boolean isMutableSet(Set<?> set) {
+    static boolean isMutableSet(Set<?> set) {
         return set instanceof HashSet
             || set instanceof TreeSet
             || set instanceof CopyOnWriteArraySet
@@ -294,13 +294,13 @@ public final class ProtoLists {
             || set instanceof EnumSet;
     }
 
-    public static boolean isMutableCollection(Collection<?> collection) {
+    static boolean isMutableCollection(Collection<?> collection) {
         return (collection instanceof List<?> list && isMutableList(list))
             || (collection instanceof Set<?> set && isMutableSet(set))
             || collection instanceof ArrayDeque;
     }
 
-    public static boolean isMutableMap(Map<?, ?> map) {
+    static boolean isMutableMap(Map<?, ?> map) {
         return map instanceof HashMap
             || map instanceof TreeMap
             || map instanceof ConcurrentHashMap

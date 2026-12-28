@@ -19,7 +19,7 @@ package io.github.rawvoid.protovia.itest.model.json;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
-import io.github.rawvoid.protovia.codec.ProtoAdapter;
+import io.github.rawvoid.protovia.ProtoAdapter;
 
 /**
  * Custom binary {@link ProtoAdapter} encoding {@link TagKey} as {@code "namespace::key"},

@@ -20,7 +20,7 @@ import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;

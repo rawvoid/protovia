@@ -22,10 +22,7 @@ import io.github.rawvoid.protovia.json.JsonOptions;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
@@ -46,8 +43,6 @@ public final class JsonWriter {
     private static final int INITIAL_BUF_CAPACITY = 256;
     private static final int SMALL_STRING_INITIAL_CAP = 512;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
-    private static final VarHandle LONG_LE =
-        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     static final byte STATE_OBJECT_EMPTY = 1;
     static final byte STATE_OBJECT_VALUE = 2;
@@ -89,7 +84,6 @@ public final class JsonWriter {
     int depth;
     private boolean rootWritten;
     private String pendingAnyTypeUrl;
-    private boolean exactCharCountValid = true;
     int utf8ExtraBytes;
     int utf8CountedUpTo;
     private byte[] numScratch;
@@ -148,20 +142,7 @@ public final class JsonWriter {
         return new JsonWriter(options, initialCapacity, false);
     }
 
-    /**
-     * Creates a String-optimized writer with explicit {@code options} and a size hint. Starts in
-     * compact Latin-1 mode and promotes lazily to UTF-16 {@code char[]} on the first character
-     * above {@code U+00FF} (or non-ASCII {@link #writeRawFieldName(byte[])}) while enforcing
-     * {@code options.limits().maxMessageSize()} in UTF-8 bytes.
-     *
-     * @param options         non-null JSON options
-     * @param initialCapacity non-negative output size hint (clamped to
-     *                        {@code options.limits().maxMessageSize()})
-     * @return new String-targeted writer
-     * @throws IllegalArgumentException if {@code initialCapacity < 0}
-     * @implNote SPI used by {@code JsonCodec.toJson(Object)}.
-     */
-    public static JsonWriter forString(JsonOptions options, int initialCapacity) {
+    static JsonWriter forString(JsonOptions options, int initialCapacity) {
         Objects.requireNonNull(options, "options");
         if (initialCapacity < 0) {
             throw new IllegalArgumentException(
@@ -346,60 +327,21 @@ public final class JsonWriter {
         setTopState(STATE_OBJECT_VALUE);
     }
 
-    /**
-     * Writes a pre-encoded ASCII field name and colon ({@code "\"name\":"}) without trailing space,
-     * appending a space when pretty-printing.
-     *
-     * @param encodedKeyColon pre-encoded ASCII-only ({@code 0x00..0x7F}) {@code "\"name\":"} bytes
-     * @implNote Generated-code and well-known-type SPI; callers must supply valid pre-encoded
-     *     ASCII-only ({@code 0x00..0x7F}) {@code "\"name\":"} bytes (including valid RFC 8259
-     *     ASCII escapes if any) with no trailing whitespace. Non-ASCII bytes violate this contract
-     *     and may corrupt {@link #toJsonString()} fast-path decoding; use
-     *     {@link #writeRawFieldName(byte[])} for non-ASCII UTF-8 field names.
-     */
-    public void writeRawAsciiFieldName(byte[] encodedKeyColon) {
+    void writeRawAsciiFieldName(byte[] encodedKeyColon) {
         Objects.requireNonNull(encodedKeyColon, "encodedKeyColon");
         if (cbuf != null) {
             writeRawAsciiFieldNameChar(encodedKeyColon);
             return;
         }
-        if (!prettyPrint && pendingAnyTypeUrl == null && depth > 0) {
-            byte state = topState();
-            if (state == STATE_OBJECT_NONEMPTY || state == STATE_OBJECT_EMPTY) {
-                int comma = state == STATE_OBJECT_NONEMPTY ? 1 : 0;
-                int keyLen = encodedKeyColon.length;
-                int p = this.pos;
-                byte[] dst = this.buf;
-                if (keyLen <= bufLimit - p - comma) {
-                    if (comma != 0) {
-                        dst[p++] = ',';
-                    }
-                    System.arraycopy(encodedKeyColon, 0, dst, p, keyLen);
-                    this.pos = p + keyLen;
-                    setTopState(STATE_OBJECT_VALUE);
-                    return;
-                }
-            }
-        }
-        writeRawFieldNameSlow(encodedKeyColon);
+        writeRawFieldNameCore(encodedKeyColon);
     }
 
-    /**
-     * Writes a pre-encoded UTF-8 field name and colon ({@code "\"name\":"}) without trailing space,
-     * appending a space when pretty-printing.
-     *
-     * @param encodedKeyColon pre-encoded {@code "\"name\":"} UTF-8 bytes
-     * @implNote Generated-code SPI; callers must supply valid pre-encoded {@code "\"name\":"}
-     *     UTF-8 bytes with no trailing whitespace. For ASCII-only field names, prefer
-     *     {@link #writeRawAsciiFieldName(byte[])} to preserve the fast {@link #toJsonString()} path.
-     */
-    public void writeRawFieldName(byte[] encodedKeyColon) {
+    void writeRawFieldName(byte[] encodedKeyColon) {
         Objects.requireNonNull(encodedKeyColon, "encodedKeyColon");
         if (stringTarget) {
             JsonCharWriterOps.writeRawFieldNameString(this, encodedKeyColon);
             return;
         }
-        exactCharCountValid = false;
         writeRawFieldNameCore(encodedKeyColon);
     }
 
@@ -1329,16 +1271,7 @@ public final class JsonWriter {
         finishValue();
     }
 
-    /**
-     * Writes a pre-encoded quoted ASCII JSON string token verbatim (for example pre-encoded enum
-     * names, RFC 3339 timestamps, or Proto3 durations).
-     *
-     * @param quotedBytes non-null pre-encoded quoted ASCII bytes
-     * @implNote Generated-code and well-known-type SPI; callers must supply already-quoted,
-     *     escape-free ASCII-only bytes ({@code 0x00..0x7F}). Non-ASCII bytes violate this contract
-     *     and may corrupt {@link #toJsonString()} fast-path decoding.
-     */
-    public void writeRawQuotedAscii(byte[] quotedBytes) {
+    void writeRawQuotedAscii(byte[] quotedBytes) {
         Objects.requireNonNull(quotedBytes, "quotedBytes");
         if (cbuf != null) {
             JsonCharWriterOps.writeRawQuotedAsciiChar(this, quotedBytes);
@@ -1351,16 +1284,9 @@ public final class JsonWriter {
         finishValue();
     }
 
-    // ---- Any inline SPI ----
+    // ---- Any inline SPI (package-private, exposed via JsonSpi) ----
 
-    /**
-     * Arms one-shot injection of {@code "@type":"<typeUrl>"} as the first field of the immediate
-     * next {@link #beginObject()} call.
-     *
-     * @param typeUrl non-null {@code google.protobuf.Any} type URL
-     * @implNote SPI for {@code AnyJsonCodec} inline encoding of regular messages.
-     */
-    public void beginAnyObject(String typeUrl) {
+    void beginAnyObject(String typeUrl) {
         Objects.requireNonNull(typeUrl, "typeUrl");
         if (pendingAnyTypeUrl != null) {
             throw new IllegalStateException("previous beginAnyObject was not consumed");
@@ -1369,13 +1295,7 @@ public final class JsonWriter {
         this.pendingAnyTypeUrl = typeUrl;
     }
 
-    /**
-     * Verifies that the preceding {@link #beginAnyObject(String)} was consumed by a delegate
-     * codec's {@link #beginObject()} call.
-     *
-     * @implNote SPI for {@code AnyJsonCodec} inline encoding of regular messages.
-     */
-    public void endAnyObject() {
+    void endAnyObject() {
         if (pendingAnyTypeUrl != null) {
             pendingAnyTypeUrl = null;
             throw ProtoException.encodeError("Any delegate codec did not write a JSON object");
@@ -1414,94 +1334,7 @@ public final class JsonWriter {
         if (stringTarget) {
             return new String(buf, 0, len, StandardCharsets.ISO_8859_1);
         }
-        if (exactCharCountValid) {
-            if (utf8ExtraBytes == 0) {
-                return new String(buf, 0, len, StandardCharsets.ISO_8859_1);
-            }
-            return decodeTrackedUtf8ToString(buf, len, len - utf8ExtraBytes);
-        }
         return new String(buf, 0, len, StandardCharsets.UTF_8);
-    }
-
-    private static String decodeTrackedUtf8ToString(byte[] src, int len, int charLen) {
-        if (charLen < 0 || charLen > len) {
-            return new String(src, 0, len, StandardCharsets.UTF_8);
-        }
-        char[] chars = new char[charLen];
-        int i = 0;
-        int out = 0;
-        while (i < len) {
-            while (i <= len - 8 && out <= charLen - 8) {
-                long w = (long) LONG_LE.get(src, i);
-                long mask = w & 0x8080_8080_8080_8080L;
-                if (mask == 0L) {
-                    chars[out]     = (char) (w & 0x7FL);
-                    chars[out + 1] = (char) ((w >>> 8) & 0x7FL);
-                    chars[out + 2] = (char) ((w >>> 16) & 0x7FL);
-                    chars[out + 3] = (char) ((w >>> 24) & 0x7FL);
-                    chars[out + 4] = (char) ((w >>> 32) & 0x7FL);
-                    chars[out + 5] = (char) ((w >>> 40) & 0x7FL);
-                    chars[out + 6] = (char) ((w >>> 48) & 0x7FL);
-                    chars[out + 7] = (char) ((w >>> 56) & 0x7FL);
-                    i += 8;
-                    out += 8;
-                    continue;
-                }
-                int ascii = Long.numberOfTrailingZeros(mask) >>> 3;
-                for (int k = 0; k < ascii; k++) {
-                    chars[out + k] = (char) src[i + k];
-                }
-                i += ascii;
-                out += ascii;
-                break;
-            }
-            if (i >= len) {
-                break;
-            }
-            byte b = src[i];
-            if (b >= 0) {
-                if (out >= charLen) {
-                    return new String(src, 0, len, StandardCharsets.UTF_8);
-                }
-                chars[out++] = (char) b;
-                i++;
-            } else if ((b & 0xE0) == 0xC0) {
-                if (i + 1 >= len || out >= charLen) {
-                    return new String(src, 0, len, StandardCharsets.UTF_8);
-                }
-                int b1 = src[i + 1];
-                chars[out++] = (char) (((b & 0x1F) << 6) | (b1 & 0x3F));
-                i += 2;
-            } else if ((b & 0xF0) == 0xE0) {
-                if (i + 2 >= len || out >= charLen) {
-                    return new String(src, 0, len, StandardCharsets.UTF_8);
-                }
-                int b1 = src[i + 1];
-                int b2 = src[i + 2];
-                chars[out++] = (char) (((b & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
-                i += 3;
-            } else if ((b & 0xF8) == 0xF0) {
-                if (i + 3 >= len || out + 1 >= charLen) {
-                    return new String(src, 0, len, StandardCharsets.UTF_8);
-                }
-                int b1 = src[i + 1];
-                int b2 = src[i + 2];
-                int b3 = src[i + 3];
-                int cp = ((b & 0x07) << 18)
-                    | ((b1 & 0x3F) << 12)
-                    | ((b2 & 0x3F) << 6)
-                    | (b3 & 0x3F);
-                chars[out++] = Character.highSurrogate(cp);
-                chars[out++] = Character.lowSurrogate(cp);
-                i += 4;
-            } else {
-                return new String(src, 0, len, StandardCharsets.UTF_8);
-            }
-        }
-        if (out != charLen) {
-            return new String(src, 0, len, StandardCharsets.UTF_8);
-        }
-        return new String(chars);
     }
 
     /**
@@ -1820,7 +1653,6 @@ public final class JsonWriter {
             ensureCapacity(budget);
             byte[] dst = this.buf;
             int dp = this.pos;
-            int extra = 0;
             while (i < chunkEnd) {
                 char c = s.charAt(i++);
                 if (((char) (c - 0x20) < 0x60) && c != '"' && c != '\\') {
@@ -1829,7 +1661,6 @@ public final class JsonWriter {
                     byte esc = JsonStrings.ESCAPE_TABLE[c];
                     if (esc == 'u') {
                         this.pos = dp;
-                        this.utf8ExtraBytes += extra;
                         ensureCapacity(6);
                         dst = this.buf;
                         dp = this.pos;
@@ -1840,7 +1671,6 @@ public final class JsonWriter {
                         dst[dp++] = JsonStrings.HEX_DIGITS[(c >>> 4) & 0x0F];
                         dst[dp++] = JsonStrings.HEX_DIGITS[c & 0x0F];
                         this.pos = dp;
-                        extra = 0;
                         break;
                     }
                     dst[dp++] = '\\';
@@ -1848,7 +1678,6 @@ public final class JsonWriter {
                 } else if (c < 0x800) {
                     dst[dp++] = (byte) (0xC0 | (c >>> 6));
                     dst[dp++] = (byte) (0x80 | (c & 0x3F));
-                    extra += 1;
                 } else if (Character.isSurrogate(c)) {
                     if (Character.isHighSurrogate(c)
                         && i < len
@@ -1858,7 +1687,6 @@ public final class JsonWriter {
                         dst[dp++] = (byte) (0x80 | ((cp >>> 12) & 0x3F));
                         dst[dp++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
                         dst[dp++] = (byte) (0x80 | (cp & 0x3F));
-                        extra += 2;
                     } else {
                         throw ProtoException.encodeError(
                             "unpaired UTF-16 surrogate in string at char " + (i - 1));
@@ -1867,11 +1695,9 @@ public final class JsonWriter {
                     dst[dp++] = (byte) (0xE0 | (c >>> 12));
                     dst[dp++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
                     dst[dp++] = (byte) (0x80 | (c & 0x3F));
-                    extra += 2;
                 }
             }
             this.pos = dp;
-            this.utf8ExtraBytes += extra;
         }
 
         // Exact per-character fallback when approaching maxMessageSize.
@@ -1908,7 +1734,6 @@ public final class JsonWriter {
                 dst[dp++] = (byte) (0xC0 | (c >>> 6));
                 dst[dp++] = (byte) (0x80 | (c & 0x3F));
                 this.pos = dp;
-                this.utf8ExtraBytes += 1;
             } else if (Character.isSurrogate(c)) {
                 if (Character.isHighSurrogate(c)
                     && i < len
@@ -1922,7 +1747,6 @@ public final class JsonWriter {
                     dst[dp++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
                     dst[dp++] = (byte) (0x80 | (cp & 0x3F));
                     this.pos = dp;
-                    this.utf8ExtraBytes += 2;
                 } else {
                     throw ProtoException.encodeError(
                         "unpaired UTF-16 surrogate in string at char " + (i - 1));
@@ -1935,7 +1759,6 @@ public final class JsonWriter {
                 dst[dp++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
                 dst[dp++] = (byte) (0x80 | (c & 0x3F));
                 this.pos = dp;
-                this.utf8ExtraBytes += 2;
             }
         }
 

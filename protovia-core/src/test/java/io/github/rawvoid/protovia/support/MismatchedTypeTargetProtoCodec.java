@@ -16,7 +16,7 @@
 
 package io.github.rawvoid.protovia.support;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 

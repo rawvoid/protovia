@@ -18,7 +18,7 @@ package io.github.rawvoid.protovia.wkt;
 
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
@@ -161,12 +161,16 @@ class WellKnownCodecTest {
     }
 
     private static byte[] encodeUnknownFields() {
-        ProtoWriter w = ProtoWriter.growing();
+        int size = CodedSize.int32(9, 123)
+            + CodedSize.string(10, "skip")
+            + CodedSize.fixed32(11)
+            + CodedSize.fixed64(12);
+        ProtoWriter w = ProtoWriter.of(size);
         w.writeInt32(9, 123);
         w.writeString(10, "skip");
         w.writeFixed32(11, 0x11223344);
         w.writeFixed64(12, 0x1122334455667788L);
-        return w.toByteArray();
+        return w.finish();
     }
 
     private static byte[] concat(byte[]... arrays) {
@@ -411,15 +415,15 @@ class WellKnownCodecTest {
     }
 
     private static byte[] encodeUnknownVarint(int fieldNumber, int value) {
-        ProtoWriter w = ProtoWriter.growing();
+        ProtoWriter w = ProtoWriter.of(CodedSize.int32(fieldNumber, value));
         w.writeInt32(fieldNumber, value);
-        return w.toByteArray();
+        return w.finish();
     }
 
     private static byte[] encodeUnknownString(int fieldNumber, String value) {
-        ProtoWriter w = ProtoWriter.growing();
+        ProtoWriter w = ProtoWriter.of(CodedSize.string(fieldNumber, value));
         w.writeString(fieldNumber, value);
-        return w.toByteArray();
+        return w.finish();
     }
 
     private static <T> byte[] encode(ProtoCodec<T> codec, T value) {

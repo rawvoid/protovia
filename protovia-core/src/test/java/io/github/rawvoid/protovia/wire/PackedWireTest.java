@@ -46,16 +46,16 @@ class PackedWireTest {
 
     @Test
     void countPackedVarintsCoversBoundariesMixedWidthsAndAllContinuationBytes() {
-        assertEquals(0, PackedWire.countPackedVarints(new byte[0], 0, 0));
+        assertEquals(0, PackedWireReader.countPackedVarints(new byte[0], 0, 0));
 
         // Sub-8-byte lengths 1..7 (all terminators and all continuations)
         for (int len = 1; len <= 7; len++) {
             byte[] zeros = new byte[len];
-            assertEquals(len, PackedWire.countPackedVarints(zeros, 0, len), "zeros len=" + len);
+            assertEquals(len, PackedWireReader.countPackedVarints(zeros, 0, len), "zeros len=" + len);
 
             byte[] cont = new byte[len];
             Arrays.fill(cont, (byte) 0x80);
-            assertEquals(0, PackedWire.countPackedVarints(cont, 0, len), "cont len=" + len);
+            assertEquals(0, PackedWireReader.countPackedVarints(cont, 0, len), "cont len=" + len);
         }
 
         // Exact 8B / 16B / 24B SWAR boundaries (including non-zero offset)
@@ -65,20 +65,19 @@ class PackedWireTest {
             allTerm[0] = (byte) 0x80;
             allTerm[1] = (byte) 0xFF;
             allTerm[len + 2] = (byte) 0x80;
-            assertEquals(len, PackedWire.countPackedVarints(allTerm, 2, 2 + len), "term len=" + len);
+            assertEquals(len, PackedWireReader.countPackedVarints(allTerm, 2, 2 + len), "term len=" + len);
 
             byte[] allCont = new byte[len];
             Arrays.fill(allCont, (byte) 0x80);
-            assertEquals(0, PackedWire.countPackedVarints(allCont, 0, len), "all 0x80 len=" + len);
+            assertEquals(0, PackedWireReader.countPackedVarints(allCont, 0, len), "all 0x80 len=" + len);
         }
 
         // Large all-0x80 payload yields 0 (zero pre-allocation DoS amplification).
         byte[] dosPayload = new byte[1024];
         Arrays.fill(dosPayload, (byte) 0x80);
-        assertEquals(0, PackedWire.countPackedVarints(dosPayload, 0, dosPayload.length));
+        assertEquals(0, PackedWireReader.countPackedVarints(dosPayload, 0, dosPayload.length));
 
         // Mixed 1..10-byte varints including negative int32 (10 bytes).
-        ProtoWriter w = ProtoWriter.growing();
         long[] mixed = {
             0L,
             127L,
@@ -93,13 +92,14 @@ class PackedWireTest {
             -1L,
             Integer.MIN_VALUE
         };
+        ProtoWriter w = ProtoWriter.of(mixed.length * 10);
         for (long v : mixed) {
             w.writeUInt64NoTag(v);
         }
         byte[] mixedBytes = w.toByteArray();
-        assertEquals(mixed.length, PackedWire.countPackedVarints(mixedBytes, 0, mixedBytes.length));
+        assertEquals(mixed.length, PackedWireReader.countPackedVarints(mixedBytes, 0, mixedBytes.length));
         // Slice starting after first 1-byte varint excludes 1 element.
-        assertEquals(mixed.length - 1, PackedWire.countPackedVarints(mixedBytes, 1, mixedBytes.length));
+        assertEquals(mixed.length - 1, PackedWireReader.countPackedVarints(mixedBytes, 1, mixedBytes.length));
     }
 
     @Test
@@ -126,10 +126,8 @@ class PackedWireTest {
         for (byte[] payload : badPayloads) {
             byte[] framed = frame(payload);
             assertIntReadRejects(framed, PackedWire::readInt32, PackedWire::readInt32);
-            assertIntReadRejects(framed, PackedWire::readUInt32, PackedWire::readUInt32);
             assertIntReadRejects(framed, PackedWire::readSInt32, PackedWire::readSInt32);
             assertLongReadRejects(framed, PackedWire::readInt64, PackedWire::readInt64);
-            assertLongReadRejects(framed, PackedWire::readUInt64, PackedWire::readUInt64);
             assertLongReadRejects(framed, PackedWire::readSInt64, PackedWire::readSInt64);
             assertBoolReadRejects(framed);
         }
@@ -141,7 +139,6 @@ class PackedWireTest {
         for (int len : bad32) {
             byte[] framed = frame(new byte[len]);
             assertIntReadRejects(framed, PackedWire::readFixed32, PackedWire::readFixed32);
-            assertIntReadRejects(framed, PackedWire::readSFixed32, PackedWire::readSFixed32);
             assertFloatReadRejects(framed);
         }
 
@@ -149,7 +146,6 @@ class PackedWireTest {
         for (int len : bad64) {
             byte[] framed = frame(new byte[len]);
             assertLongReadRejects(framed, PackedWire::readFixed64, PackedWire::readFixed64);
-            assertLongReadRejects(framed, PackedWire::readSFixed64, PackedWire::readSFixed64);
             assertDoubleReadRejects(framed);
         }
     }
@@ -175,7 +171,7 @@ class PackedWireTest {
             verifyIntType("uint32", sample,
                 PackedWire::sizeUInt32, PackedWire::sizeUInt32, PackedWire::sizeUInt32,
                 PackedWire::writeUInt32, PackedWire::writeUInt32, PackedWire::writeUInt32,
-                PackedWire::readUInt32, PackedWire::readUInt32,
+                PackedWire::readInt32, PackedWire::readInt32,
                 ProtoWriter::writeUInt32NoTag);
             verifyIntType("sint32", sample,
                 PackedWire::sizeSInt32, PackedWire::sizeSInt32, PackedWire::sizeSInt32,
@@ -183,14 +179,9 @@ class PackedWireTest {
                 PackedWire::readSInt32, PackedWire::readSInt32,
                 ProtoWriter::writeSInt32NoTag);
             verifyIntType("fixed32", sample,
-                PackedWire::sizeFixed32, PackedWire::sizeFixed32, PackedWire::sizeFixed32,
+                arr -> arr.length * 4, list -> list.size() * 4, PackedWire::sizeFixed32,
                 PackedWire::writeFixed32, PackedWire::writeFixed32, PackedWire::writeFixed32,
                 PackedWire::readFixed32, PackedWire::readFixed32,
-                ProtoWriter::writeFixed32NoTag);
-            verifyIntType("sfixed32", sample,
-                PackedWire::sizeSFixed32, PackedWire::sizeSFixed32, PackedWire::sizeSFixed32,
-                PackedWire::writeSFixed32, PackedWire::writeSFixed32, PackedWire::writeSFixed32,
-                PackedWire::readSFixed32, PackedWire::readSFixed32,
                 ProtoWriter::writeFixed32NoTag);
         }
     }
@@ -213,25 +204,15 @@ class PackedWireTest {
                 PackedWire::writeInt64, PackedWire::writeInt64, PackedWire::writeInt64,
                 PackedWire::readInt64, PackedWire::readInt64,
                 ProtoWriter::writeUInt64NoTag);
-            verifyLongType("uint64", sample,
-                PackedWire::sizeUInt64, PackedWire::sizeUInt64, PackedWire::sizeUInt64,
-                PackedWire::writeUInt64, PackedWire::writeUInt64, PackedWire::writeUInt64,
-                PackedWire::readUInt64, PackedWire::readUInt64,
-                ProtoWriter::writeUInt64NoTag);
             verifyLongType("sint64", sample,
                 PackedWire::sizeSInt64, PackedWire::sizeSInt64, PackedWire::sizeSInt64,
                 PackedWire::writeSInt64, PackedWire::writeSInt64, PackedWire::writeSInt64,
                 PackedWire::readSInt64, PackedWire::readSInt64,
                 ProtoWriter::writeSInt64NoTag);
             verifyLongType("fixed64", sample,
-                PackedWire::sizeFixed64, PackedWire::sizeFixed64, PackedWire::sizeFixed64,
+                arr -> arr.length * 8, list -> list.size() * 8, PackedWire::sizeFixed64,
                 PackedWire::writeFixed64, PackedWire::writeFixed64, PackedWire::writeFixed64,
                 PackedWire::readFixed64, PackedWire::readFixed64,
-                ProtoWriter::writeFixed64NoTag);
-            verifyLongType("sfixed64", sample,
-                PackedWire::sizeSFixed64, PackedWire::sizeSFixed64, PackedWire::sizeSFixed64,
-                PackedWire::writeSFixed64, PackedWire::writeSFixed64, PackedWire::writeSFixed64,
-                PackedWire::readSFixed64, PackedWire::readSFixed64,
                 ProtoWriter::writeFixed64NoTag);
         }
     }
@@ -321,54 +302,47 @@ class PackedWireTest {
             assertEncodeError(() -> PackedWire.sizeUInt32(bad, "f"));
             assertEncodeError(() -> PackedWire.sizeSInt32(bad, "f"));
             assertEncodeError(() -> PackedWire.sizeFixed32(bad, "f"));
-            assertEncodeError(() -> PackedWire.sizeSFixed32(bad, "f"));
-            assertEncodeError(() -> PackedWire.writeInt32(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeUInt32(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeSInt32(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeFixed32(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeSFixed32(ProtoWriter.growing(), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeInt32(ProtoWriter.of(64), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeUInt32(ProtoWriter.of(64), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeSInt32(ProtoWriter.of(64), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeFixed32(ProtoWriter.of(64), bad, "f"));
         }
 
         List<Long> longNullArray = new ArrayList<>(Arrays.asList(1L, null));
         List<Long> longNullLinked = new LinkedList<>(Arrays.asList(1L, null));
         for (List<Long> bad : List.of(longNullArray, longNullLinked)) {
             assertEncodeError(() -> PackedWire.sizeInt64(bad, "f"));
-            assertEncodeError(() -> PackedWire.sizeUInt64(bad, "f"));
             assertEncodeError(() -> PackedWire.sizeSInt64(bad, "f"));
             assertEncodeError(() -> PackedWire.sizeFixed64(bad, "f"));
-            assertEncodeError(() -> PackedWire.sizeSFixed64(bad, "f"));
-            assertEncodeError(() -> PackedWire.writeInt64(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeUInt64(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeSInt64(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeFixed64(ProtoWriter.growing(), bad, "f"));
-            assertEncodeError(() -> PackedWire.writeSFixed64(ProtoWriter.growing(), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeInt64(ProtoWriter.of(64), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeSInt64(ProtoWriter.of(64), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeFixed64(ProtoWriter.of(64), bad, "f"));
         }
 
         for (List<Float> bad : List.of(
             new ArrayList<>(Arrays.asList(1.0f, null)),
             new LinkedList<>(Arrays.asList(1.0f, null)))) {
             assertEncodeError(() -> PackedWire.sizeFloat(bad, "f"));
-            assertEncodeError(() -> PackedWire.writeFloat(ProtoWriter.growing(), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeFloat(ProtoWriter.of(64), bad, "f"));
         }
 
         for (List<Double> bad : List.of(
             new ArrayList<>(Arrays.asList(1.0d, null)),
             new LinkedList<>(Arrays.asList(1.0d, null)))) {
             assertEncodeError(() -> PackedWire.sizeDouble(bad, "f"));
-            assertEncodeError(() -> PackedWire.writeDouble(ProtoWriter.growing(), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeDouble(ProtoWriter.of(64), bad, "f"));
         }
 
         for (List<Boolean> bad : List.of(
             new ArrayList<>(Arrays.asList(true, null)),
             new LinkedList<>(Arrays.asList(true, null)))) {
             assertEncodeError(() -> PackedWire.sizeBool(bad, "f"));
-            assertEncodeError(() -> PackedWire.writeBool(ProtoWriter.growing(), bad, "f"));
+            assertEncodeError(() -> PackedWire.writeBool(ProtoWriter.of(64), bad, "f"));
         }
     }
 
     @Test
-    void growingWriterResizesMidPackedWriteForVarintAndFixedWidth() {
-        // Place writer at pos = 63 (1 byte left in initial 64B growing buffer).
+    void exactWriterMatchesExactSizeAndRejectsOverflowMidPackedWrite() {
         int[] varints = new int[40];
         for (int i = 0; i < varints.length; i++) {
             varints[i] = switch (i % 4) {
@@ -378,21 +352,21 @@ class PackedWireTest {
                 default -> -1;
             };
         }
-        assertGrowingResize("int32", w -> PackedWire.writeInt32(w, varints), PackedWire.sizeInt32(varints),
+        assertExactAndOverflow("int32", w -> PackedWire.writeInt32(w, varints), PackedWire.sizeInt32(varints),
             r -> {
                 IntArrayList out = new IntArrayList();
                 PackedWire.readInt32(r, out);
                 assertArrayEquals(varints, out.toIntArray());
             });
 
-        assertGrowingResize("uint32", w -> PackedWire.writeUInt32(w, varints), PackedWire.sizeUInt32(varints),
+        assertExactAndOverflow("uint32", w -> PackedWire.writeUInt32(w, varints), PackedWire.sizeUInt32(varints),
             r -> {
                 IntArrayList out = new IntArrayList();
-                PackedWire.readUInt32(r, out);
+                PackedWire.readInt32(r, out);
                 assertArrayEquals(varints, out.toIntArray());
             });
 
-        assertGrowingResize("sint32", w -> PackedWire.writeSInt32(w, varints), PackedWire.sizeSInt32(varints),
+        assertExactAndOverflow("sint32", w -> PackedWire.writeSInt32(w, varints), PackedWire.sizeSInt32(varints),
             r -> {
                 IntArrayList out = new IntArrayList();
                 PackedWire.readSInt32(r, out);
@@ -403,13 +377,14 @@ class PackedWireTest {
         for (int i = 0; i < varintLongs.length; i++) {
             varintLongs[i] = (i % 3 == 0) ? -1L : ((i % 3 == 1) ? 300L : 5L);
         }
-        assertGrowingResize("int64", w -> PackedWire.writeInt64(w, varintLongs), PackedWire.sizeInt64(varintLongs),
+        assertExactAndOverflow("int64", w -> PackedWire.writeInt64(w, varintLongs), PackedWire.sizeInt64(varintLongs),
             r -> {
                 LongArrayList out = new LongArrayList();
                 PackedWire.readInt64(r, out);
                 assertArrayEquals(varintLongs, out.toLongArray());
             });
-        assertGrowingResize("sint64", w -> PackedWire.writeSInt64(w, varintLongs), PackedWire.sizeSInt64(varintLongs),
+        assertExactAndOverflow("sint64", w -> PackedWire.writeSInt64(w, varintLongs),
+            PackedWire.sizeSInt64(varintLongs),
             r -> {
                 LongArrayList out = new LongArrayList();
                 PackedWire.readSInt64(r, out);
@@ -418,7 +393,7 @@ class PackedWireTest {
 
         int[] fixed32s = new int[20];
         Arrays.setAll(fixed32s, i -> 0x10203040 + i);
-        assertGrowingResize("fixed32", w -> PackedWire.writeFixed32(w, fixed32s), PackedWire.sizeFixed32(fixed32s),
+        assertExactAndOverflow("fixed32", w -> PackedWire.writeFixed32(w, fixed32s), fixed32s.length * 4,
             r -> {
                 IntArrayList out = new IntArrayList();
                 PackedWire.readFixed32(r, out);
@@ -429,7 +404,7 @@ class PackedWireTest {
         for (int i = 0; i < floats.length; i++) {
             floats[i] = i + 0.5f;
         }
-        assertGrowingResize("float", w -> PackedWire.writeFloat(w, floats), PackedWire.sizeFloat(floats),
+        assertExactAndOverflow("float", w -> PackedWire.writeFloat(w, floats), floats.length * 4,
             r -> {
                 FloatArrayList out = new FloatArrayList();
                 PackedWire.readFloat(r, out);
@@ -438,7 +413,7 @@ class PackedWireTest {
 
         long[] fixed64s = new long[16];
         Arrays.setAll(fixed64s, i -> 0x0102030405060708L + i);
-        assertGrowingResize("fixed64", w -> PackedWire.writeFixed64(w, fixed64s), PackedWire.sizeFixed64(fixed64s),
+        assertExactAndOverflow("fixed64", w -> PackedWire.writeFixed64(w, fixed64s), fixed64s.length * 8,
             r -> {
                 LongArrayList out = new LongArrayList();
                 PackedWire.readFixed64(r, out);
@@ -449,7 +424,7 @@ class PackedWireTest {
         for (int i = 0; i < doubles.length; i++) {
             doubles[i] = i * 3.14159;
         }
-        assertGrowingResize("double", w -> PackedWire.writeDouble(w, doubles), PackedWire.sizeDouble(doubles),
+        assertExactAndOverflow("double", w -> PackedWire.writeDouble(w, doubles), doubles.length * 8,
             r -> {
                 DoubleArrayList out = new DoubleArrayList();
                 PackedWire.readDouble(r, out);
@@ -460,7 +435,7 @@ class PackedWireTest {
         for (int i = 0; i < bools.length; i++) {
             bools[i] = (i & 1) == 0;
         }
-        assertGrowingResize("bool", w -> PackedWire.writeBool(w, bools), PackedWire.sizeBool(bools),
+        assertExactAndOverflow("bool", w -> PackedWire.writeBool(w, bools), bools.length,
             r -> {
                 BooleanArrayList out = new BooleanArrayList();
                 PackedWire.readBool(r, out);
@@ -468,24 +443,29 @@ class PackedWireTest {
             });
     }
 
-    private static void assertGrowingResize(
+    private static void assertExactAndOverflow(
         String label,
         java.util.function.Consumer<ProtoWriter> writeOp,
         int payloadLen,
         java.util.function.Consumer<ProtoReader> readAndAssert) {
-        ProtoWriter w = ProtoWriter.growing();
+        int lenSize = CodedSize.uint32(payloadLen);
+        ProtoWriter w = ProtoWriter.of(63 + lenSize + payloadLen);
         for (int i = 0; i < 63; i++) {
             w.writeRawByte(0x5A);
         }
         w.writeUInt32NoTag(payloadLen);
         writeOp.accept(w);
-        byte[] all = w.toByteArray();
+        byte[] all = w.finish();
         for (int i = 0; i < 63; i++) {
             assertEquals((byte) 0x5A, all[i], label);
         }
         ProtoReader r = ProtoReader.of(all, 63, all.length - 63);
         readAndAssert.accept(r);
         assertEquals(0, r.remaining(), label);
+
+        ProtoWriter shortW = ProtoWriter.of(payloadLen - 1);
+        ProtoException ex = assertThrows(ProtoException.class, () -> writeOp.accept(shortW), label);
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind(), label);
     }
 
     private static void verifyIntType(
@@ -509,7 +489,7 @@ class PackedWireTest {
             linked.add(v);
         }
 
-        ProtoWriter refW = ProtoWriter.growing();
+        ProtoWriter refW = ProtoWriter.of(sample.length * 10);
         for (int v : sample) {
             refWrite.accept(refW, v);
         }
@@ -590,7 +570,7 @@ class PackedWireTest {
             linked.add(v);
         }
 
-        ProtoWriter refW = ProtoWriter.growing();
+        ProtoWriter refW = ProtoWriter.of(sample.length * 10);
         for (long v : sample) {
             refWrite.accept(refW, v);
         }
@@ -646,17 +626,16 @@ class PackedWireTest {
         FloatArrayList prim = new FloatArrayList();
         ArrayList<Float> arrList = new ArrayList<>();
         LinkedList<Float> linked = new LinkedList<>();
-        ProtoWriter refW = ProtoWriter.growing();
+        ProtoWriter refW = ProtoWriter.of(sample.length * 4);
         for (float v : sample) {
             prim.addFloat(v);
             arrList.add(v);
             linked.add(v);
             refW.writeFloatNoTag(v);
         }
-        byte[] expected = refW.toByteArray();
-        int size = PackedWire.sizeFloat(sample);
+        byte[] expected = refW.finish();
+        int size = sample.length * 4;
         assertEquals(expected.length, size);
-        assertEquals(expected.length, PackedWire.sizeFloat(prim));
         assertEquals(expected.length, PackedWire.sizeFloat(arrList, "f"));
         assertEquals(expected.length, PackedWire.sizeFloat(linked, "f"));
 
@@ -703,17 +682,16 @@ class PackedWireTest {
         DoubleArrayList prim = new DoubleArrayList();
         ArrayList<Double> arrList = new ArrayList<>();
         LinkedList<Double> linked = new LinkedList<>();
-        ProtoWriter refW = ProtoWriter.growing();
+        ProtoWriter refW = ProtoWriter.of(sample.length * 8);
         for (double v : sample) {
             prim.addDouble(v);
             arrList.add(v);
             linked.add(v);
             refW.writeDoubleNoTag(v);
         }
-        byte[] expected = refW.toByteArray();
-        int size = PackedWire.sizeDouble(sample);
+        byte[] expected = refW.finish();
+        int size = sample.length * 8;
         assertEquals(expected.length, size);
-        assertEquals(expected.length, PackedWire.sizeDouble(prim));
         assertEquals(expected.length, PackedWire.sizeDouble(arrList, "d"));
         assertEquals(expected.length, PackedWire.sizeDouble(linked, "d"));
 
@@ -760,17 +738,16 @@ class PackedWireTest {
         BooleanArrayList prim = new BooleanArrayList();
         ArrayList<Boolean> arrList = new ArrayList<>();
         LinkedList<Boolean> linked = new LinkedList<>();
-        ProtoWriter refW = ProtoWriter.growing();
+        ProtoWriter refW = ProtoWriter.of(sample.length);
         for (boolean v : sample) {
             prim.addBoolean(v);
             arrList.add(v);
             linked.add(v);
             refW.writeBoolNoTag(v);
         }
-        byte[] expected = refW.toByteArray();
-        int size = PackedWire.sizeBool(sample);
+        byte[] expected = refW.finish();
+        int size = sample.length;
         assertEquals(expected.length, size);
-        assertEquals(expected.length, PackedWire.sizeBool(prim));
         assertEquals(expected.length, PackedWire.sizeBool(arrList, "b"));
         assertEquals(expected.length, PackedWire.sizeBool(linked, "b"));
 
@@ -932,10 +909,10 @@ class PackedWireTest {
     }
 
     private static byte[] frame(byte[] payload) {
-        ProtoWriter w = ProtoWriter.growing();
+        ProtoWriter w = ProtoWriter.of(CodedSize.uint32(payload.length) + payload.length);
         w.writeUInt32NoTag(payload.length);
         w.writeRawBytes(payload, 0, payload.length);
-        return w.toByteArray();
+        return w.finish();
     }
 
     private static byte[] bytes(int... values) {

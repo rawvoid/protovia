@@ -24,6 +24,7 @@ import io.github.rawvoid.protovia.collect.LongArrayList;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -37,9 +38,11 @@ import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for monomorphic ensure helpers in {@link ProtoLists}.
@@ -139,6 +142,33 @@ class ProtoListsTest {
         assertEquals(Map.of("a", 1, "b", 2), fromOf);
         fromOf.put("c", 3);
         assertEquals(Map.of("a", 1, "b", 2, "c", 3), fromOf);
+    }
+
+    @Test
+    void packagePrivateMutabilityChecksClassifyStandardCollections() {
+        assertTrue(ProtoLists.isMutableList(new ArrayList<>()));
+        assertTrue(ProtoLists.isMutableList(new LinkedList<>()));
+        assertTrue(ProtoLists.isMutableList(new IntArrayList()));
+        assertTrue(ProtoLists.isMutableList(new LongArrayList()));
+        assertTrue(ProtoLists.isMutableList(new FloatArrayList()));
+        assertTrue(ProtoLists.isMutableList(new DoubleArrayList()));
+        assertTrue(ProtoLists.isMutableList(new BooleanArrayList()));
+        assertFalse(ProtoLists.isMutableList(List.of(1)));
+        assertFalse(ProtoLists.isMutableList(Collections.unmodifiableList(new ArrayList<>())));
+
+        assertTrue(ProtoLists.isMutableSet(new HashSet<>()));
+        assertTrue(ProtoLists.isMutableSet(new LinkedHashSet<>()));
+        assertTrue(ProtoLists.isMutableSet(new TreeSet<>()));
+        assertFalse(ProtoLists.isMutableSet(Set.of("a")));
+
+        assertTrue(ProtoLists.isMutableCollection(new ArrayList<>()));
+        assertTrue(ProtoLists.isMutableCollection(new HashSet<>()));
+        assertFalse(ProtoLists.isMutableCollection(List.of("a")));
+
+        assertTrue(ProtoLists.isMutableMap(new HashMap<>()));
+        assertTrue(ProtoLists.isMutableMap(new LinkedHashMap<>()));
+        assertTrue(ProtoLists.isMutableMap(new TreeMap<>()));
+        assertFalse(ProtoLists.isMutableMap(Map.of("a", 1)));
     }
 
     private static <E> void verifyPrimitiveEnsure(

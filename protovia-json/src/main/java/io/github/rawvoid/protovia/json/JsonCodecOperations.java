@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
 import java.io.IOException;
@@ -43,14 +44,19 @@ final class JsonCodecOperations {
         return codec instanceof ConfiguredJsonCodec<T> c ? c.delegate() : codec;
     }
 
+    private static <T> int estimateCapacity(JsonCodec<T> raw, T value) {
+        int estimate = raw instanceof GeneratedJsonCodec<T> gen
+            ? gen.estimateJsonSize(value, 0)
+            : 256;
+        return Math.clamp(estimate, 64, 262_144);
+    }
+
     private static <T> JsonWriter newWriter(JsonCodec<T> raw, JsonOptions options, T value) {
-        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 262_144);
-        return JsonWriter.of(options, hint);
+        return JsonWriter.of(options, estimateCapacity(raw, value));
     }
 
     private static <T> JsonWriter newStringWriter(JsonCodec<T> raw, JsonOptions options, T value) {
-        int hint = Math.clamp(raw.estimateJsonSize(value), 64, 262_144);
-        return JsonWriter.forString(options, hint);
+        return JsonSpi.newStringWriter(options, estimateCapacity(raw, value));
     }
 
     static <T> String toJson(JsonCodec<T> codec, T value) {

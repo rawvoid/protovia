@@ -34,12 +34,12 @@ import java.util.Objects;
  *
  * @author Rawvoid
  */
-public final class Utf8 {
+final class Utf8 {
 
     /**
      * Maximum UTF-8 bytes produced by one UTF-16 {@code char} (supplementary planes use two chars).
      */
-    public static final int MAX_BYTES_PER_CHAR = 3;
+    static final int MAX_BYTES_PER_CHAR = 3;
 
     private static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
@@ -51,11 +51,8 @@ public final class Utf8 {
      * Byte length of {@code value} encoded as UTF-8. Unpaired surrogates are replaced with ASCII
      * {@code '?'} ({@code 0x3F}, 1 byte), matching {@code String.getBytes(StandardCharsets.UTF_8)}
      * and official {@code protobuf-java} (not {@code U+FFFD}).
-     *
-     * @param value non-null string to measure
-     * @return exact UTF-8 byte length
      */
-    public static int encodedLength(String value) {
+    static int encodedLength(String value) {
         return encodedLength(value, value.length());
     }
 
@@ -68,31 +65,14 @@ public final class Utf8 {
         return n;
     }
 
-    /**
-     * Encodes {@code in} into {@code out[offset..offset+length)}.
-     *
-     * @param in     non-null string to encode
-     * @param out    non-null destination byte array
-     * @param offset start offset in {@code out}
-     * @param length maximum bytes available in {@code out}
-     * @return the offset immediately after the last written byte
-     */
-    public static int encode(String in, byte[] out, int offset, int length) {
+    static int encode(String in, byte[] out, int offset, int length) {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(out, "out");
         Objects.checkFromIndexSize(offset, length, out.length);
         return encodeUnchecked(in, out, offset, length);
     }
 
-    /**
-     * Decodes a strictly validated RFC 3629 UTF-8 byte slice into a {@link String}.
-     *
-     * @param bytes  non-null source byte array
-     * @param offset start offset in {@code bytes}
-     * @param length byte count to decode
-     * @return decoded string
-     */
-    public static String decode(byte[] bytes, int offset, int length) {
+    static String decode(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
         Objects.checkFromIndexSize(offset, length, bytes.length);
         if (length == 0) {
@@ -100,22 +80,21 @@ public final class Utf8 {
         }
         if (length < 32) {
             String s = new String(bytes, offset, length, StandardCharsets.UTF_8);
-            if (s.indexOf('\uFFFD') < 0) {
-                return s;
+            if (s.indexOf('\uFFFD') >= 0) {
+                decodeNonAscii(bytes, offset, length, 0, new char[length]);
             }
-            decodeNonAscii(bytes, offset, length, 0, new char[length]);
             return s;
         }
         return decodeLong(bytes, offset, length);
     }
 
-    private static String decodeLong(byte[] bytes, int offset, int length) {
-        int asciiPrefixLen = scanAsciiPrefix(bytes, offset, length);
+    private static String decodeLong(byte[] buf, int start, int length) {
+        int asciiPrefixLen = scanAsciiPrefix(buf, start, length);
         if (asciiPrefixLen == length) {
-            return new String(bytes, offset, length, StandardCharsets.ISO_8859_1);
+            return new String(buf, start, length, StandardCharsets.ISO_8859_1);
         }
         char[] out = new char[length];
-        int outLen = decodeNonAscii(bytes, offset, length, asciiPrefixLen, out);
+        int outLen = decodeNonAscii(buf, start, length, asciiPrefixLen, out);
         return new String(out, 0, outLen);
     }
 
@@ -231,6 +210,19 @@ public final class Utf8 {
         return length;
     }
 
+    private static void unpackAscii8(long w, char[] out, int outPos) {
+        int lo = (int) w;
+        int hi = (int) (w >>> 32);
+        out[outPos] = (char) (lo & 0x7F);
+        out[outPos + 1] = (char) ((lo >>> 8) & 0x7F);
+        out[outPos + 2] = (char) ((lo >>> 16) & 0x7F);
+        out[outPos + 3] = (char) (lo >>> 24);
+        out[outPos + 4] = (char) (hi & 0x7F);
+        out[outPos + 5] = (char) ((hi >>> 8) & 0x7F);
+        out[outPos + 6] = (char) ((hi >>> 16) & 0x7F);
+        out[outPos + 7] = (char) (hi >>> 24);
+    }
+
     /**
      * Unpacks the verified ASCII prefix {@code buf[start..start+asciiPrefixLen)} and strictly
      * decodes the remaining RFC 3629 UTF-8 bytes {@code buf[start+asciiPrefixLen..start+length)}
@@ -242,17 +234,7 @@ public final class Utf8 {
         int prefixEnd = start + asciiPrefixLen;
         int prefixSwarEnd = prefixEnd - 8;
         while (p <= prefixSwarEnd) {
-            long w = (long) LONG_LE.get(buf, p);
-            int lo = (int) w;
-            int hi = (int) (w >>> 32);
-            out[outPos] = (char) (lo & 0x7F);
-            out[outPos + 1] = (char) ((lo >>> 8) & 0x7F);
-            out[outPos + 2] = (char) ((lo >>> 16) & 0x7F);
-            out[outPos + 3] = (char) (lo >>> 24);
-            out[outPos + 4] = (char) (hi & 0x7F);
-            out[outPos + 5] = (char) ((hi >>> 8) & 0x7F);
-            out[outPos + 6] = (char) ((hi >>> 16) & 0x7F);
-            out[outPos + 7] = (char) (hi >>> 24);
+            unpackAscii8((long) LONG_LE.get(buf, p), out, outPos);
             p += 8;
             outPos += 8;
         }
@@ -270,16 +252,7 @@ public final class Utf8 {
                     if ((w & 0x8080_8080_8080_8080L) != 0L) {
                         break;
                     }
-                    int lo = (int) w;
-                    int hi = (int) (w >>> 32);
-                    out[outPos] = (char) (lo & 0x7F);
-                    out[outPos + 1] = (char) ((lo >>> 8) & 0x7F);
-                    out[outPos + 2] = (char) ((lo >>> 16) & 0x7F);
-                    out[outPos + 3] = (char) (lo >>> 24);
-                    out[outPos + 4] = (char) (hi & 0x7F);
-                    out[outPos + 5] = (char) ((hi >>> 8) & 0x7F);
-                    out[outPos + 6] = (char) ((hi >>> 16) & 0x7F);
-                    out[outPos + 7] = (char) (hi >>> 24);
+                    unpackAscii8(w, out, outPos);
                     p += 8;
                     outPos += 8;
                 }

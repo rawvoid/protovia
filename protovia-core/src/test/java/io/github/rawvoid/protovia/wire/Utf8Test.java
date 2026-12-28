@@ -228,14 +228,14 @@ class Utf8Test {
                 "utf16Len=" + s.length() + ", utf8Len=" + expectedUtf8.length);
             assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
 
-            // Growing buffer resizing mid-string preserves leading bytes and encodes identically
+            // Writing after a prefix in an exact-size buffer preserves leading bytes and encodes identically
             for (int pad : new int[]{0, 17, 50, 63}) {
-                ProtoWriter growing = ProtoWriter.growing();
+                ProtoWriter padded = ProtoWriter.of(pad + exactSize);
                 for (int i = 0; i < pad; i++) {
-                    growing.writeRawByte(0x5A);
+                    padded.writeRawByte(0x5A);
                 }
-                growing.writeStringNoTag(s);
-                byte[] out = growing.toByteArray();
+                padded.writeStringNoTag(s);
+                byte[] out = padded.finish();
                 assertEquals(pad + exactSize, out.length);
                 for (int i = 0; i < pad; i++) {
                     assertEquals((byte) 0x5A, out[i]);
@@ -336,14 +336,20 @@ class Utf8Test {
         String tailAscii = "back-to-ascii-again!";
         String boundaryCodepoints = "\u0080\u07FF\u0800\uD7FF\uE000\uFFFD\uFFFF\uD800\uDC00\uDBFF\uDFFF";
 
-        ProtoWriter w = ProtoWriter.growing();
+        int totalSize = CodedSize.stringNoTag(shortAscii)
+            + CodedSize.stringNoTag(smallCjk)
+            + CodedSize.stringNoTag("")
+            + CodedSize.stringNoTag(longMixed)
+            + CodedSize.stringNoTag(boundaryCodepoints)
+            + CodedSize.stringNoTag(tailAscii);
+        ProtoWriter w = ProtoWriter.of(totalSize);
         w.writeStringNoTag(shortAscii);
         w.writeStringNoTag(smallCjk);
         w.writeStringNoTag("");
         w.writeStringNoTag(longMixed);
         w.writeStringNoTag(boundaryCodepoints);
         w.writeStringNoTag(tailAscii);
-        byte[] stream = w.toByteArray();
+        byte[] stream = w.finish();
 
         ProtoReader r = ProtoReader.of(stream);
         assertEquals(shortAscii, r.readString());
@@ -412,10 +418,10 @@ class Utf8Test {
             System.arraycopy(fffd, 0, valid, prefix.length, fffd.length);
             String expected = new String(prefix, StandardCharsets.US_ASCII) + "\uFFFD";
 
-            ProtoWriter w = ProtoWriter.growing();
+            ProtoWriter w = ProtoWriter.of(CodedSize.uint32(valid.length) + valid.length);
             w.writeUInt32NoTag(valid.length);
             w.writeRawBytes(valid, 0, valid.length);
-            ProtoReader r = ProtoReader.of(w.toByteArray());
+            ProtoReader r = ProtoReader.of(w.finish());
             assertEquals(expected, r.readString());
             assertEquals(0, r.remaining());
             assertEquals(expected, Utf8.decode(valid, 0, valid.length));
@@ -428,10 +434,10 @@ class Utf8Test {
                 System.arraycopy(seq, 0, input, prefix.length, seq.length);
 
                 int lenPrefixSize = CodedSize.uint32(input.length);
-                ProtoWriter w = ProtoWriter.growing();
+                ProtoWriter w = ProtoWriter.of(lenPrefixSize + input.length);
                 w.writeUInt32NoTag(input.length);
                 w.writeRawBytes(input, 0, input.length);
-                ProtoReader r = ProtoReader.of(w.toByteArray());
+                ProtoReader r = ProtoReader.of(w.finish());
                 ProtoException ex = assertThrows(ProtoException.class, r::readString);
                 assertEquals(ProtoException.Kind.WIRE_FORMAT, ex.kind());
                 assertEquals(lenPrefixSize, r.position());

@@ -702,30 +702,7 @@ public final class JsonReader {
         return true;
     }
 
-    /**
-     * Speculatively matches the next compact JSON object field against a pre-encoded
-     * {@code "\"name\":"} UTF-8 literal and checks for a JSON {@code null} value in one step.
-     *
-     * <p>Return values:
-     * <ul>
-     *   <li>{@code 1}: matched and positioned at a non-null value ({@code STATE_OBJECT_VALUE});
-     *       the caller must immediately read the field value.</li>
-     *   <li>{@code 0}: matched and consumed an explicit JSON {@code null} value
-     *       ({@code STATE_OBJECT_AFTER_VALUE}); the caller must not read a value.</li>
-     *   <li>{@code -1}: not matched (different field key, closing {@code '}'}, whitespace,
-     *       non-ASCII key in String mode, active {@code @type}-ignore scope, invalid container
-     *       state, unexpected token, or EOF); reader position and state are unchanged and the
-     *       caller should fall back to {@link #nextField()}.</li>
-     * </ul>
-     *
-     * @param keyUtf8 non-null pre-encoded UTF-8 bytes of {@code "\"name\":"}
-     * @return {@code 1} (matched, non-null), {@code 0} (matched, null consumed), or
-     *     {@code -1} (not matched)
-     * @implNote Generated-code SPI; callers must supply valid pre-encoded {@code "\"name\":"}
-     *     UTF-8 literals (valid RFC 8259 syntax with no trailing whitespace). Does not populate
-     *     {@link #fieldName()} state.
-     */
-    public int tryMatchField(byte[] keyUtf8) {
+    int tryMatchField(byte[] keyUtf8) {
         Objects.requireNonNull(keyUtf8, "keyUtf8");
         return buf != null
             ? tryMatchFieldUtf8(keyUtf8)
@@ -838,15 +815,7 @@ public final class JsonReader {
         return 1;
     }
 
-    /**
-     * Speculatively consumes the closing {@code '}'} of the current JSON object and pops its
-     * container frame when the next byte/character is immediately {@code '}'} (no leading
-     * whitespace). Leaves reader position and state unchanged and returns {@code false} otherwise.
-     *
-     * @return {@code true} if {@code '}'} was consumed and the object frame popped
-     * @implNote Generated-code SPI.
-     */
-    public boolean tryEndObject() {
+    boolean tryEndObject() {
         if (depth == 0) {
             return false;
         }
@@ -870,19 +839,7 @@ public final class JsonReader {
         return true;
     }
 
-    /**
-     * If the next token in the current value position is a JSON string, consumes and validates it
-     * into the reader's internal string-slice state without allocating a {@link String} and
-     * returns {@code true}; otherwise skips leading RFC 8259 whitespace and returns {@code false}
-     * without consuming the next token.
-     *
-     * <p>The active slice remains valid only until the next reader operation that advances or
-     * rewinds the reader.
-     *
-     * @return {@code true} if a JSON string value was consumed into the active string slice
-     * @implNote Generated-code SPI for zero-allocation enum JSON decoding.
-     */
-    public boolean tryReadStringSlice() {
+    boolean tryReadStringSlice() {
         return buf != null ? tryReadStringSliceUtf8() : tryReadStringSliceStr();
     }
 
@@ -999,24 +956,12 @@ public final class JsonReader {
         throw ProtoException.wireFormat("unterminated JSON string at byte " + (p - baseOffset));
     }
 
-    /**
-     * @return FNV-1a 32-bit hash of the active string slice's unescaped UTF-8 bytes
-     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
-     */
-    public int stringSliceHash() {
+    int stringSliceHash() {
         ensureActiveSlice();
         return sliceHash;
     }
 
-    /**
-     * Checks whether the active string slice equals the unquoted interior of {@code quotedUtf8}
-     * ({@code quotedUtf8[1 .. quotedUtf8.length - 1)}).
-     *
-     * @param quotedUtf8 non-null pre-encoded quoted UTF-8 literal ({@code "\"value\""})
-     * @return {@code true} if equal
-     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
-     */
-    public boolean stringSliceEqualsQuoted(byte[] quotedUtf8) {
+    boolean stringSliceEqualsQuoted(byte[] quotedUtf8) {
         ensureActiveSlice();
         Objects.requireNonNull(quotedUtf8, "quotedUtf8");
         int qLen = quotedUtf8.length;
@@ -1053,13 +998,7 @@ public final class JsonReader {
         return true;
     }
 
-    /**
-     * Materializes the active string slice as a {@link String}.
-     *
-     * @return decoded string slice
-     * @implNote Generated-code SPI paired with {@link #tryReadStringSlice()}.
-     */
-    public String stringSlice() {
+    String stringSlice() {
         ensureActiveSlice();
         if (sliceStart == sliceEnd) {
             return "";
@@ -2478,52 +2417,9 @@ public final class JsonReader {
         return ByteBuffer.wrap(readBytes());
     }
 
-    // ---- Any SPI ----
+    // ---- Any SPI (package-private, exposed via JsonSpi) ----
 
-    /**
-     * Opaque snapshot of reader position and container state returned by {@link #mark()} and
-     * restored by {@link #rewindTo(Mark)}.
-     *
-     * @implNote SPI for {@code AnyJsonCodec} two-pass {@code "@type"} discovery.
-     */
-    public static final class Mark {
-        private final JsonReader owner;
-        private final int pos;
-        private final int depth;
-        private final byte rootState;
-        private final long stateBits;
-        private final byte[] overflowSnapshot;
-        private final int[] ignoreAtTypeDepthsSnapshot;
-        private final boolean[] ignoreAtTypeSeenSnapshot;
-
-        private Mark(
-            JsonReader owner,
-            int pos,
-            int depth,
-            byte rootState,
-            long stateBits,
-            byte[] overflowSnapshot,
-            int[] ignoreAtTypeDepthsSnapshot,
-            boolean[] ignoreAtTypeSeenSnapshot) {
-            this.owner = owner;
-            this.pos = pos;
-            this.depth = depth;
-            this.rootState = rootState;
-            this.stateBits = stateBits;
-            this.overflowSnapshot = overflowSnapshot;
-            this.ignoreAtTypeDepthsSnapshot = ignoreAtTypeDepthsSnapshot;
-            this.ignoreAtTypeSeenSnapshot = ignoreAtTypeSeenSnapshot;
-        }
-    }
-
-    /**
-     * Captures the current reader position and container frame state so decoding can rewind via
-     * {@link #rewindTo(Mark)}.
-     *
-     * @return opaque reader mark
-     * @implNote SPI for {@code AnyJsonCodec} pre-scanning of {@code "@type"}.
-     */
-    public Mark mark() {
+    JsonSpi.Mark mark() {
         byte[] overflowSnapshot = depth > 16
             ? Arrays.copyOf(overflowStack, depth - 16)
             : null;
@@ -2533,19 +2429,12 @@ public final class JsonReader {
             ignoreDepthsSnapshot = Arrays.copyOf(ignoreAtTypeDepths, ignoreAtTypeSize);
             ignoreSeenSnapshot = Arrays.copyOf(ignoreAtTypeSeen, ignoreAtTypeSize);
         }
-        return new Mark(
+        return new JsonSpi.Mark(
             this, pos, depth, rootState, stateBits,
             overflowSnapshot, ignoreDepthsSnapshot, ignoreSeenSnapshot);
     }
 
-    /**
-     * Restores the reader position and container frame state captured by {@code mark}, clearing
-     * any active field-name state.
-     *
-     * @param mark non-null mark previously obtained from this reader
-     * @implNote SPI for {@code AnyJsonCodec} rewinding before delegate decoding.
-     */
-    public void rewindTo(Mark mark) {
+    void rewindTo(JsonSpi.Mark mark) {
         Objects.requireNonNull(mark, "mark");
         if (mark.owner != this) {
             throw new IllegalArgumentException("mark belongs to a different JsonReader");
@@ -2584,14 +2473,7 @@ public final class JsonReader {
         this.hasActiveSlice = false;
     }
 
-    /**
-     * Arms ignoring (and validating) one {@code "@type"} string field for the JSON object entered
-     * at {@code depth() + 1}, without affecting nested objects at deeper levels.
-     *
-     * @return opaque stack token to pass to {@link #popIgnoreAtType(int)}
-     * @implNote SPI for {@code AnyJsonCodec} inline decoding of regular messages.
-     */
-    public int pushIgnoreAtTypeForNextObject() {
+    int pushIgnoreAtTypeForNextObject() {
         int token = ignoreAtTypeSize;
         if (ignoreAtTypeDepths == null) {
             ignoreAtTypeDepths = new int[4];
@@ -2616,14 +2498,7 @@ public final class JsonReader {
         return token;
     }
 
-    /**
-     * Restores the {@code "@type"}-ignore stack to the state before the matching
-     * {@link #pushIgnoreAtTypeForNextObject()} call.
-     *
-     * @param token token returned by {@link #pushIgnoreAtTypeForNextObject()}
-     * @implNote SPI for {@code AnyJsonCodec} inline decoding of regular messages.
-     */
-    public void popIgnoreAtType(int token) {
+    void popIgnoreAtType(int token) {
         if (token != ignoreAtTypeSize - 1) {
             throw new IllegalStateException("mismatched popIgnoreAtType token: " + token);
         }

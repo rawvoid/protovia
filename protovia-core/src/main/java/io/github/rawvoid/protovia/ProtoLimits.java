@@ -17,11 +17,11 @@
 package io.github.rawvoid.protovia;
 
 /**
- * Immutable safety limits applied by {@link io.github.rawvoid.protovia.codec.ProtoCodec}
+ * Immutable safety limits applied by {@link ProtoCodec}
  * high-level encoding and decoding operations and {@link io.github.rawvoid.protovia.wire.ProtoReader}.
  *
  * <p>Instances are thread-safe and intended to be reused across codecs via
- * {@link io.github.rawvoid.protovia.codec.ProtoCodec#withLimits(ProtoLimits)}.
+ * {@link ProtoCodec#withLimits(ProtoLimits)}.
  *
  * @author Rawvoid
  */

@@ -22,6 +22,7 @@ import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonTypeRegistry;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
 import java.nio.charset.StandardCharsets;
@@ -110,21 +111,21 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         JsonCodec<T> jsonCodec = entry.jsonCodec();
         if (jsonCodec.hasSpecialJsonMapping()) {
             writer.beginObject();
-            writer.writeRawAsciiFieldName(KEY_AT_TYPE);
+            JsonSpi.writeRawAsciiFieldName(writer, KEY_AT_TYPE);
             writer.writeString(typeUrl);
-            writer.writeRawAsciiFieldName(KEY_VALUE);
+            JsonSpi.writeRawAsciiFieldName(writer, KEY_VALUE);
             jsonCodec.writeTo(writer, decoded);
             writer.endObject();
         } else {
-            writer.beginAnyObject(typeUrl);
+            JsonSpi.beginAnyObject(writer, typeUrl);
             jsonCodec.writeTo(writer, decoded);
-            writer.endAnyObject();
+            JsonSpi.endAnyObject(writer);
         }
     }
 
     @Override
     public ProtoAny readFrom(JsonReader reader) {
-        JsonReader.Mark mark = reader.mark();
+        JsonSpi.Mark mark = JsonSpi.mark(reader);
         reader.beginObject();
         boolean anyField = false;
         String typeUrl = null;
@@ -159,12 +160,12 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
 
     private static <T> ProtoAny readEntry(
         JsonReader reader,
-        JsonReader.Mark mark,
+        JsonSpi.Mark mark,
         String typeUrl,
         JsonTypeRegistry.Entry<T> entry) {
         JsonCodec<T> jsonCodec = entry.jsonCodec();
         if (jsonCodec.hasSpecialJsonMapping()) {
-            reader.rewindTo(mark);
+            JsonSpi.rewindTo(reader, mark);
             reader.beginObject();
             boolean seenType = false;
             boolean seenValue = false;
@@ -198,13 +199,13 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
                 entry.protoCodec().withLimits(reader.options().limits()).toBytes(decoded));
         }
 
-        reader.rewindTo(mark);
-        int token = reader.pushIgnoreAtTypeForNextObject();
+        JsonSpi.rewindTo(reader, mark);
+        int token = JsonSpi.pushIgnoreAtTypeForNextObject(reader);
         T decoded;
         try {
             decoded = jsonCodec.readFrom(reader);
         } finally {
-            reader.popIgnoreAtType(token);
+            JsonSpi.popIgnoreAtType(reader, token);
         }
         return new ProtoAny(
             typeUrl,

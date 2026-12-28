@@ -38,7 +38,7 @@ For `ByteBuffer` output, use `ByteBuffer.wrap(codec.toBytes(user))`.
 `Protovia` provides a compact `Class<T>` convenience facade backed by `CodecLookup`. Each operation uses the resolved codec's `limits()` (`ProtoLimits.DEFAULT` for all built-in and generated codecs, or custom limits if a fallback codec is registered via `Protovia.register(ThirdParty.class, codec.withLimits(...))`).
 
 ```java
-Protovia.sizeOf(user);
+Protovia.computeSize(user);
 Protovia.toBytes(user);
 Protovia.fromBytes(bytes, User.class);
 Protovia.fromBytes(bytes, offset, length, User.class);
@@ -89,7 +89,7 @@ User s = strict.readDelimited(in);
 
 - Stream operations (`read`, `write`, `readDelimited`, `writeDelimited`, `mergeFrom(InputStream, ...)`) declare `throws IOException` so underlying transport failures (e.g. socket reset, timeout, or stream I/O errors) propagate directly as `IOException`.
 - Malformed wire data, truncated varints/bodies, negative sizes, and limit violations throw unchecked `ProtoException` with a non-null `kind()` (`WIRE_FORMAT`, `LIMIT_EXCEEDED`, `TYPE_MISMATCH`, `CODEC_NOT_FOUND`, `ENCODE_ERROR`, or `OTHER`).
-- Programming argument errors (`ProtoReader` bad slices, `ProtoWriter.of(negative)`, `Utf8` bad slices, and pre-tag nulls on `ProtoWriter`) throw standard JDK exceptions (`NullPointerException`, `IndexOutOfBoundsException`, `IllegalArgumentException`).
+- Programming argument errors (`ProtoReader` bad slices, `ProtoWriter.of(negative)`, and pre-tag nulls on `ProtoWriter`) throw standard JDK exceptions (`NullPointerException`, `IndexOutOfBoundsException`, `IllegalArgumentException`).
 - `byte[]`, `ByteBuffer`, and `ProtoAny` operations remain completely unchecked (throwing `ProtoException` or standard JDK argument exceptions, never `IOException`).
 
 ## `ProtoAny` Notes
@@ -131,7 +131,7 @@ Hand-written codecs that do not override `ProtoCodec.mergeFrom(ProtoReader, T)` 
 When a message declares `@ProtoUnknown UnknownFields`:
 
 - Call `unknownFields.toByteArray()` to obtain a defensive copy of the raw captured protobuf bytes (empty returns a shared empty array).
-- `UnknownFields` exposes no generated-code SPI methods; filtered sizing/writing for overwritten unknown enums lives in `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`. `ProtoWriter`'s cache helpers (`hasCachedSize`, `takeSize`, `hasCachedObject`, `takeObject`) remain low-level generated-code SPI methods subject to change across matching `protovia-core` / `protovia-processor` versions.
+- `UnknownFields` exposes no generated-code SPI methods; filtered sizing/writing for overwritten unknown enums lives in `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`. Generated-code wire SPI helpers live on `io.github.rawvoid.protovia.wire.WireSpi` and `io.github.rawvoid.protovia.wire.SizeCache`, keeping `ProtoReader` and `ProtoWriter` strictly user-facing.
 
 ## GraalVM Native Image
 
@@ -144,4 +144,4 @@ Protovia works out of the box with GraalVM Native Image (JDK 21+):
 
 - `protovia-core` declares `Automatic-Module-Name: io.github.rawvoid.protovia`.
 - `protovia-processor` declares `Automatic-Module-Name: io.github.rawvoid.protovia.processor`.
-- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.codec.GeneratedProtoCodec`, `io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.runtime.ProtoLists`, `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`, `io.github.rawvoid.protovia.wire.SizeCache`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.
+- Generated codecs call runtime SPI helpers (`io.github.rawvoid.protovia.GeneratedProtoCodec`, `io.github.rawvoid.protovia.wire.WireSpi`, `io.github.rawvoid.protovia.wire.PackedWire`, `io.github.rawvoid.protovia.wire.SizeCache`, `io.github.rawvoid.protovia.runtime.ProtoMaps`, `io.github.rawvoid.protovia.runtime.ProtoLists`, `io.github.rawvoid.protovia.runtime.UnknownFieldsSupport`), so `protovia-core` and `protovia-processor` must be kept on **matching versions**.

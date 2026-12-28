@@ -44,7 +44,7 @@ class UnknownAndMergeSemanticsTest {
     @Test
     void twentyThousandUnknownFieldsDecodeLinearlyAndRoundTripLosslessly() {
         int count = 20_000;
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(count * 12 + 16);
         wire.writeString(1, "big");
         for (int i = 0; i < count; i++) {
             wire.writeInt32(100 + (i % 500), i);
@@ -61,20 +61,20 @@ class UnknownAndMergeSemanticsTest {
         assertTrue(elapsedMs < 5_000, "20,000 unknown fields took too long: " + elapsedMs + " ms");
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
         assertArrayEquals(input, reencoded);
     }
 
     @Test
     void untouchedMergePreservesUnknownFieldsReferenceWithoutCopying() {
-        ProtoWriter unknownWire = ProtoWriter.growing();
+        ProtoWriter unknownWire = ProtoWriter.of(4096);
         unknownWire.writeInt32(99, 12345);
         Envelope initial = Protovia.fromBytes(unknownWire.toByteArray(), Envelope.class);
         UnknownFields originalUnknowns = initial.unknownFields;
         assertNotNull(originalUnknowns);
         assertFalse(originalUnknowns.isEmpty());
 
-        ProtoWriter update = ProtoWriter.growing();
+        ProtoWriter update = ProtoWriter.of(4096);
         update.writeString(1, "updated");
         Envelope merged = Protovia.mergeFrom(update.toByteArray(), initial);
         assertEquals("updated", merged.name);
@@ -87,7 +87,7 @@ class UnknownAndMergeSemanticsTest {
 
     @Test
     void singularEnumUnknownFollowedByKnownOnWireStripsUnknown() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(7, 99);
         wire.writeInt32(15, 42);
         wire.writeEnum(7, 1); // Status.ACTIVE
@@ -96,35 +96,35 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(Status.ACTIVE, decoded.status);
         assertEquals(List.of(1), readAllEnumsAt(Protovia.toBytes(decoded), 7));
         assertEquals(42, readIntAt(Protovia.toBytes(decoded), 15));
-        assertEquals(Protovia.toBytes(decoded).length, Protovia.sizeOf(decoded));
+        assertEquals(Protovia.toBytes(decoded).length, Protovia.computeSize(decoded));
 
         // Unknown followed by zero (Status.UNKNOWN) must also strip 99 and leave empty wire for field 7.
-        ProtoWriter toZero = ProtoWriter.growing();
+        ProtoWriter toZero = ProtoWriter.of(4096);
         toZero.writeEnum(7, 99);
         toZero.writeEnum(7, 0);
         Envelope zeroDecoded = Protovia.fromBytes(toZero.toByteArray(), Envelope.class);
         assertEquals(Status.UNKNOWN, zeroDecoded.status);
         assertTrue(zeroDecoded.unknownFields.isEmpty());
-        assertEquals(0, Protovia.sizeOf(zeroDecoded));
+        assertEquals(0, Protovia.computeSize(zeroDecoded));
         assertEquals(0, Protovia.toBytes(zeroDecoded).length);
     }
 
     @Test
     void oneofUnknownEnumFollowedByAnotherBranchOrKnownEnumOnWireStripsUnknown() {
         // Closed enum oneof (KindPicker): TAG_10 = 99 then TAG_11 = "hi".
-        ProtoWriter closedSwitch = ProtoWriter.growing();
+        ProtoWriter closedSwitch = ProtoWriter.of(4096);
         closedSwitch.writeEnum(10, 99);
         closedSwitch.writeString(11, "hi");
         KindPicker kindDecoded = Protovia.fromBytes(closedSwitch.toByteArray(), KindPicker.class);
         assertEquals(new KindPicker.KindLabel("hi"), kindDecoded.choice);
         assertTrue(kindDecoded.unknownFields.isEmpty());
         byte[] kindReencoded = Protovia.toBytes(kindDecoded);
-        assertEquals(kindReencoded.length, Protovia.sizeOf(kindDecoded));
+        assertEquals(kindReencoded.length, Protovia.computeSize(kindDecoded));
         assertTrue(readAllEnumsAt(kindReencoded, 10).isEmpty());
         assertEquals(new KindPicker.KindLabel("hi"), Protovia.fromBytes(kindReencoded, KindPicker.class).choice);
 
         // Closed enum oneof: TAG_10 = 99 then TAG_10 = 1 (Kind.ALPHA).
-        ProtoWriter closedKnown = ProtoWriter.growing();
+        ProtoWriter closedKnown = ProtoWriter.of(4096);
         closedKnown.writeEnum(10, 99);
         closedKnown.writeEnum(10, 1);
         KindPicker kindKnown = Protovia.fromBytes(closedKnown.toByteArray(), KindPicker.class);
@@ -133,7 +133,7 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(List.of(1), readAllEnumsAt(Protovia.toBytes(kindKnown), 10));
 
         // Open enum oneof (PickerEnvelope): TAG_10 = 99 then TAG_11 = "hi".
-        ProtoWriter openSwitch = ProtoWriter.growing();
+        ProtoWriter openSwitch = ProtoWriter.of(4096);
         openSwitch.writeEnum(10, 99);
         openSwitch.writeString(11, "hi");
         PickerEnvelope pickerDecoded = Protovia.fromBytes(openSwitch.toByteArray(), PickerEnvelope.class);
@@ -142,7 +142,7 @@ class UnknownAndMergeSemanticsTest {
         assertTrue(readAllEnumsAt(Protovia.toBytes(pickerDecoded), 10).isEmpty());
 
         // Multi-enum oneof: 4 unknown enum tags (10, 11, 12, 13) then empty record (14).
-        ProtoWriter multi = ProtoWriter.growing();
+        ProtoWriter multi = ProtoWriter.of(4096);
         multi.writeEnum(10, 99);
         multi.writeEnum(11, 88);
         multi.writeEnum(12, 77);
@@ -153,7 +153,7 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(new MultiEnumOneofEnvelope.EmptyBranch(), multiDecoded.choice);
         assertTrue(multiDecoded.unknownFields.isEmpty());
         byte[] multiReencoded = Protovia.toBytes(multiDecoded);
-        assertEquals(multiReencoded.length, Protovia.sizeOf(multiDecoded));
+        assertEquals(multiReencoded.length, Protovia.computeSize(multiDecoded));
         assertTrue(readAllEnumsAt(multiReencoded, 10).isEmpty());
         assertTrue(readAllEnumsAt(multiReencoded, 11).isEmpty());
         assertTrue(readAllEnumsAt(multiReencoded, 12).isEmpty());
@@ -162,7 +162,7 @@ class UnknownAndMergeSemanticsTest {
 
     @Test
     void recordOptionalEnumWireMergeStripsUnknown() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(2, 99);
         wire.writeEnum(3, 88);
         wire.writeEnum(2, 1); // Status.ACTIVE
@@ -172,7 +172,7 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(Optional.of(Kind.ALPHA), decoded.kind());
         assertTrue(decoded.unknown().isEmpty());
         byte[] bytes = Protovia.toBytes(decoded);
-        assertEquals(bytes.length, Protovia.sizeOf(decoded));
+        assertEquals(bytes.length, Protovia.computeSize(decoded));
         assertEquals(List.of(1), readAllEnumsAt(bytes, 2));
         assertEquals(List.of(1), readAllEnumsAt(bytes, 3));
     }
@@ -180,17 +180,17 @@ class UnknownAndMergeSemanticsTest {
     @Test
     void closedEnumKnownFollowedByUnknownAndDefaultInitPreservesUnknown() {
         // (a) Optional<Kind> POJO: TAG_3 = 1 then TAG_3 = 99 preserves 3=99 and drops stale 3=1.
-        ProtoWriter optWire = ProtoWriter.growing();
+        ProtoWriter optWire = ProtoWriter.of(4096);
         optWire.writeEnum(3, 1);
         optWire.writeEnum(3, 99);
         OptionalMessageEnumPojo optDecoded = Protovia.fromBytes(optWire.toByteArray(), OptionalMessageEnumPojo.class);
         assertEquals(Optional.empty(), optDecoded.kind);
         byte[] optBytes = Protovia.toBytes(optDecoded);
-        assertEquals(optBytes.length, Protovia.sizeOf(optDecoded));
+        assertEquals(optBytes.length, Protovia.computeSize(optDecoded));
         assertEquals(List.of(99), readAllEnumsAt(optBytes, 3));
 
         // Optional<Kind> POJO mergeFrom: existing Optional.of(ALPHA) + TAG_3 = 99 clears field & preserves 3=99.
-        ProtoWriter onlyUnknown3 = ProtoWriter.growing();
+        ProtoWriter onlyUnknown3 = ProtoWriter.of(4096);
         onlyUnknown3.writeEnum(3, 99);
         byte[] onlyUnknown3Bytes = onlyUnknown3.toByteArray();
 
@@ -199,14 +199,14 @@ class UnknownAndMergeSemanticsTest {
         OptionalMessageEnumPojo optMerged = Protovia.mergeFrom(onlyUnknown3Bytes, optExisting);
         assertEquals(Optional.empty(), optMerged.kind);
         byte[] optMergedBytes = Protovia.toBytes(optMerged);
-        assertEquals(optMergedBytes.length, Protovia.sizeOf(optMerged));
+        assertEquals(optMergedBytes.length, Protovia.computeSize(optMerged));
         assertEquals(List.of(99), readAllEnumsAt(optMergedBytes, 3));
 
         // Optional<Kind> record: TAG_3 = 1 then TAG_3 = 99, and mergeFrom existing Optional.of(ALPHA).
         OptionalMessageEnumRecord recDecoded = Protovia.fromBytes(optWire.toByteArray(), OptionalMessageEnumRecord.class);
         assertEquals(Optional.empty(), recDecoded.kind());
         byte[] recBytes = Protovia.toBytes(recDecoded);
-        assertEquals(recBytes.length, Protovia.sizeOf(recDecoded));
+        assertEquals(recBytes.length, Protovia.computeSize(recDecoded));
         assertEquals(List.of(99), readAllEnumsAt(recBytes, 3));
 
         OptionalMessageEnumRecord recExisting = new OptionalMessageEnumRecord(
@@ -214,27 +214,27 @@ class UnknownAndMergeSemanticsTest {
         OptionalMessageEnumRecord recMerged = Protovia.mergeFrom(onlyUnknown3Bytes, recExisting);
         assertEquals(Optional.empty(), recMerged.kind());
         byte[] recMergedBytes = Protovia.toBytes(recMerged);
-        assertEquals(recMergedBytes.length, Protovia.sizeOf(recMerged));
+        assertEquals(recMergedBytes.length, Protovia.computeSize(recMerged));
         assertEquals(List.of(99), readAllEnumsAt(recMergedBytes, 3));
 
         // (b) Plain null-initialized Kind (field 1): TAG_1 = 1 then TAG_1 = 99 and mergeFrom.
-        ProtoWriter plainWire = ProtoWriter.growing();
+        ProtoWriter plainWire = ProtoWriter.of(4096);
         plainWire.writeEnum(1, 1);
         plainWire.writeEnum(1, 99);
         ClosedEnumEnvelope plainDecoded = Protovia.fromBytes(plainWire.toByteArray(), ClosedEnumEnvelope.class);
         assertNull(plainDecoded.plain);
         byte[] plainBytes = Protovia.toBytes(plainDecoded);
-        assertEquals(plainBytes.length, Protovia.sizeOf(plainDecoded));
+        assertEquals(plainBytes.length, Protovia.computeSize(plainDecoded));
         assertEquals(List.of(99), readAllEnumsAt(plainBytes, 1));
 
-        ProtoWriter onlyUnknown1 = ProtoWriter.growing();
+        ProtoWriter onlyUnknown1 = ProtoWriter.of(4096);
         onlyUnknown1.writeEnum(1, 99);
         ClosedEnumEnvelope plainExisting = new ClosedEnumEnvelope();
         plainExisting.plain = Kind.ALPHA;
         ClosedEnumEnvelope plainMerged = Protovia.mergeFrom(onlyUnknown1.toByteArray(), plainExisting);
         assertNull(plainMerged.plain);
         byte[] plainMergedBytes = Protovia.toBytes(plainMerged);
-        assertEquals(plainMergedBytes.length, Protovia.sizeOf(plainMerged));
+        assertEquals(plainMergedBytes.length, Protovia.computeSize(plainMerged));
         assertEquals(List.of(99), readAllEnumsAt(plainMergedBytes, 1));
 
         // (c) Default-initialized POJO (`public Kind kind = Kind.UNSPECIFIED;`):
@@ -242,7 +242,7 @@ class UnknownAndMergeSemanticsTest {
         ClosedEnumEnvelope defSeq = Protovia.fromBytes(optWire.toByteArray(), ClosedEnumEnvelope.class);
         assertNull(defSeq.kind);
         byte[] defSeqBytes = Protovia.toBytes(defSeq);
-        assertEquals(defSeqBytes.length, Protovia.sizeOf(defSeq));
+        assertEquals(defSeqBytes.length, Protovia.computeSize(defSeq));
         assertEquals(List.of(99), readAllEnumsAt(defSeqBytes, 3));
 
         ClosedEnumEnvelope defExisting = new ClosedEnumEnvelope();
@@ -250,24 +250,24 @@ class UnknownAndMergeSemanticsTest {
         ClosedEnumEnvelope defMerged = Protovia.mergeFrom(onlyUnknown3Bytes, defExisting);
         assertNull(defMerged.kind);
         byte[] defMergedBytes = Protovia.toBytes(defMerged);
-        assertEquals(defMergedBytes.length, Protovia.sizeOf(defMerged));
+        assertEquals(defMergedBytes.length, Protovia.computeSize(defMerged));
         assertEquals(List.of(99), readAllEnumsAt(defMergedBytes, 3));
 
         // Default-initialized POJO receiving TAG_3 = 99 directly preserves 3=99 on untouched toBytes(),
         // and mutating msg.kind = Kind.UNSPECIFIED afterward suppresses 3=99.
-        ProtoWriter withExtra = ProtoWriter.growing();
+        ProtoWriter withExtra = ProtoWriter.of(4096);
         withExtra.writeEnum(3, 99);
         withExtra.writeInt32(15, 42);
         ClosedEnumEnvelope defDirect = Protovia.fromBytes(withExtra.toByteArray(), ClosedEnumEnvelope.class);
         assertNull(defDirect.kind);
         byte[] defDirectUntouched = Protovia.toBytes(defDirect);
-        assertEquals(defDirectUntouched.length, Protovia.sizeOf(defDirect));
+        assertEquals(defDirectUntouched.length, Protovia.computeSize(defDirect));
         assertEquals(List.of(99), readAllEnumsAt(defDirectUntouched, 3));
         assertEquals(42, readIntAt(defDirectUntouched, 15));
 
         defDirect.kind = Kind.UNSPECIFIED;
         byte[] defSuppressed = Protovia.toBytes(defDirect);
-        assertEquals(defSuppressed.length, Protovia.sizeOf(defDirect));
+        assertEquals(defSuppressed.length, Protovia.computeSize(defDirect));
         assertTrue(readAllEnumsAt(defSuppressed, 3).isEmpty());
         assertEquals(42, readIntAt(defSuppressed, 15));
 
@@ -276,13 +276,13 @@ class UnknownAndMergeSemanticsTest {
         assertNull(defOnly.kind);
         assertEquals(List.of(99), readAllEnumsAt(Protovia.toBytes(defOnly), 3));
         defOnly.kind = Kind.UNSPECIFIED;
-        assertEquals(0, Protovia.sizeOf(defOnly));
+        assertEquals(0, Protovia.computeSize(defOnly));
         assertEquals(0, Protovia.toBytes(defOnly).length);
     }
 
     @Test
     void closedEnumOneofKnownBranchFollowedByUnknownPreservesUnknownAndDropsStaleBranch() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeString(11, "hi");
         wire.writeEnum(10, 99);
 
@@ -290,80 +290,80 @@ class UnknownAndMergeSemanticsTest {
         assertNull(decoded.choice);
         assertFalse(decoded.unknownFields.isEmpty());
         byte[] bytes = Protovia.toBytes(decoded);
-        assertEquals(bytes.length, Protovia.sizeOf(decoded));
+        assertEquals(bytes.length, Protovia.computeSize(decoded));
         assertEquals(List.of(99), readAllEnumsAt(bytes, 10));
         assertNull(readStringAt(bytes, 11));
 
         // mergeFrom into an existing KindPicker holding KindLabel("hi") also clears choice and preserves 10=99.
-        ProtoWriter onlyUnknown10 = ProtoWriter.growing();
+        ProtoWriter onlyUnknown10 = ProtoWriter.of(4096);
         onlyUnknown10.writeEnum(10, 99);
         KindPicker existing = new KindPicker();
         existing.choice = new KindPicker.KindLabel("hi");
         KindPicker merged = Protovia.mergeFrom(onlyUnknown10.toByteArray(), existing);
         assertNull(merged.choice);
         byte[] mergedBytes = Protovia.toBytes(merged);
-        assertEquals(mergedBytes.length, Protovia.sizeOf(merged));
+        assertEquals(mergedBytes.length, Protovia.computeSize(merged));
         assertEquals(List.of(99), readAllEnumsAt(mergedBytes, 10));
         assertNull(readStringAt(mergedBytes, 11));
 
         // Without @ProtoUnknown, stale branch is still cleared rather than resurrected.
         KindPickerBare bare = Protovia.fromBytes(wire.toByteArray(), KindPickerBare.class);
         assertNull(bare.choice);
-        assertEquals(0, Protovia.sizeOf(bare));
+        assertEquals(0, Protovia.computeSize(bare));
         assertEquals(0, Protovia.toBytes(bare).length);
     }
 
     @Test
     void multiEnumOneofSwitchingBetweenUnknownEnumBranchesPreservesOnlyWinningBranch() {
         // Open wrapped (10=99) followed by open naked (12=77) -> only 12=77.
-        ProtoWriter openToOpen = ProtoWriter.growing();
+        ProtoWriter openToOpen = ProtoWriter.of(4096);
         openToOpen.writeEnum(10, 99);
         openToOpen.writeEnum(12, 77);
         MultiEnumOneofEnvelope d1 = Protovia.fromBytes(openToOpen.toByteArray(), MultiEnumOneofEnvelope.class);
         assertEquals(Status.UNRECOGNIZED, d1.choice);
         byte[] b1 = Protovia.toBytes(d1);
-        assertEquals(b1.length, Protovia.sizeOf(d1));
+        assertEquals(b1.length, Protovia.computeSize(d1));
         assertTrue(readAllEnumsAt(b1, 10).isEmpty());
         assertTrue(readAllEnumsAt(b1, 11).isEmpty());
         assertEquals(List.of(77), readAllEnumsAt(b1, 12));
         assertTrue(readAllEnumsAt(b1, 13).isEmpty());
 
         // Open wrapped (10=99) followed by closed wrapped (11=88) -> choice cleared, only 11=88.
-        ProtoWriter openToClosed = ProtoWriter.growing();
+        ProtoWriter openToClosed = ProtoWriter.of(4096);
         openToClosed.writeEnum(10, 99);
         openToClosed.writeEnum(11, 88);
         MultiEnumOneofEnvelope d2 = Protovia.fromBytes(openToClosed.toByteArray(), MultiEnumOneofEnvelope.class);
         assertNull(d2.choice);
         byte[] b2 = Protovia.toBytes(d2);
-        assertEquals(b2.length, Protovia.sizeOf(d2));
+        assertEquals(b2.length, Protovia.computeSize(d2));
         assertTrue(readAllEnumsAt(b2, 10).isEmpty());
         assertEquals(List.of(88), readAllEnumsAt(b2, 11));
         assertTrue(readAllEnumsAt(b2, 12).isEmpty());
         assertTrue(readAllEnumsAt(b2, 13).isEmpty());
 
         // Closed wrapped (11=88) followed by closed naked (13=66) -> only 13=66.
-        ProtoWriter closedToClosed = ProtoWriter.growing();
+        ProtoWriter closedToClosed = ProtoWriter.of(4096);
         closedToClosed.writeEnum(11, 88);
         closedToClosed.writeEnum(13, 66);
         MultiEnumOneofEnvelope d3 = Protovia.fromBytes(closedToClosed.toByteArray(), MultiEnumOneofEnvelope.class);
         assertNull(d3.choice);
         byte[] b3 = Protovia.toBytes(d3);
-        assertEquals(b3.length, Protovia.sizeOf(d3));
+        assertEquals(b3.length, Protovia.computeSize(d3));
         assertTrue(readAllEnumsAt(b3, 10).isEmpty());
         assertTrue(readAllEnumsAt(b3, 11).isEmpty());
         assertTrue(readAllEnumsAt(b3, 12).isEmpty());
         assertEquals(List.of(66), readAllEnumsAt(b3, 13));
 
         // mergeFrom: 10=99 then mergeFrom(12=77) strips 10=99 and keeps only 12=77.
-        ProtoWriter first10 = ProtoWriter.growing();
+        ProtoWriter first10 = ProtoWriter.of(4096);
         first10.writeEnum(10, 99);
-        ProtoWriter next12 = ProtoWriter.growing();
+        ProtoWriter next12 = ProtoWriter.of(4096);
         next12.writeEnum(12, 77);
         MultiEnumOneofEnvelope initial = Protovia.fromBytes(first10.toByteArray(), MultiEnumOneofEnvelope.class);
         MultiEnumOneofEnvelope merged = Protovia.mergeFrom(next12.toByteArray(), initial);
         assertEquals(Status.UNRECOGNIZED, merged.choice);
         byte[] mergedBytes = Protovia.toBytes(merged);
-        assertEquals(mergedBytes.length, Protovia.sizeOf(merged));
+        assertEquals(mergedBytes.length, Protovia.computeSize(merged));
         assertTrue(readAllEnumsAt(mergedBytes, 10).isEmpty());
         assertEquals(List.of(77), readAllEnumsAt(mergedBytes, 12));
     }
@@ -374,7 +374,7 @@ class UnknownAndMergeSemanticsTest {
 
     @Test
     void singularEnumApplicationMutationSuppressesUnknownOnReencode() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(7, 99);
         wire.writeInt32(15, 42);
         Envelope env = Protovia.fromBytes(wire.toByteArray(), Envelope.class);
@@ -383,14 +383,14 @@ class UnknownAndMergeSemanticsTest {
 
         // Negative check: untouched UNRECOGNIZED preserves 99 and unrelated unknown 15=42.
         byte[] untouched = Protovia.toBytes(env);
-        assertEquals(untouched.length, Protovia.sizeOf(env));
+        assertEquals(untouched.length, Protovia.computeSize(env));
         assertEquals(List.of(99), readAllEnumsAt(untouched, 7));
         assertEquals(42, readIntAt(untouched, 15));
 
         // Mutate to ACTIVE -> only 1 is written for field 7 (NO 99!), 15=42 preserved.
         env.status = Status.ACTIVE;
         byte[] activeBytes = Protovia.toBytes(env);
-        assertEquals(activeBytes.length, Protovia.sizeOf(env));
+        assertEquals(activeBytes.length, Protovia.computeSize(env));
         assertEquals(List.of(1), readAllEnumsAt(activeBytes, 7));
         assertEquals(42, readIntAt(activeBytes, 15));
         Envelope activeBack = Protovia.fromBytes(activeBytes, Envelope.class);
@@ -399,7 +399,7 @@ class UnknownAndMergeSemanticsTest {
         // Mutate to UNKNOWN (wire default 0) -> NO tag 7 at all (NO 99!), 15=42 preserved.
         env.status = Status.UNKNOWN;
         byte[] unknownZeroBytes = Protovia.toBytes(env);
-        assertEquals(unknownZeroBytes.length, Protovia.sizeOf(env));
+        assertEquals(unknownZeroBytes.length, Protovia.computeSize(env));
         assertTrue(readAllEnumsAt(unknownZeroBytes, 7).isEmpty());
         assertEquals(42, readIntAt(unknownZeroBytes, 15));
         Envelope zeroBack = Protovia.fromBytes(unknownZeroBytes, Envelope.class);
@@ -410,18 +410,18 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(Status.UNKNOWN, defaultTarget.status);
 
         // Without unrelated unknown fields, mutating to UNKNOWN yields 0 bytes.
-        ProtoWriter onlyUnknownEnum = ProtoWriter.growing();
+        ProtoWriter onlyUnknownEnum = ProtoWriter.of(4096);
         onlyUnknownEnum.writeEnum(7, 99);
         Envelope env2 = Protovia.fromBytes(onlyUnknownEnum.toByteArray(), Envelope.class);
         env2.status = Status.UNKNOWN;
-        assertEquals(0, Protovia.sizeOf(env2));
+        assertEquals(0, Protovia.computeSize(env2));
         assertEquals(0, Protovia.toBytes(env2).length);
     }
 
     @Test
     void oneofApplicationMutationSuppressesUnknownOnReencode() {
         // PickerEnvelope (open enum wrapper): decode TAG_10 = 99.
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(10, 99);
         PickerEnvelope env = Protovia.fromBytes(wire.toByteArray(), PickerEnvelope.class);
         assertEquals(new Picker.StatusPick(Status.UNRECOGNIZED), env.choice);
@@ -429,13 +429,13 @@ class UnknownAndMergeSemanticsTest {
 
         // Untouched UNRECOGNIZED preserves 99.
         byte[] untouched = Protovia.toBytes(env);
-        assertEquals(untouched.length, Protovia.sizeOf(env));
+        assertEquals(untouched.length, Protovia.computeSize(env));
         assertEquals(List.of(99), readAllEnumsAt(untouched, 10));
 
         // Mutate to NamePick("changed") -> ONLY TAG_11 = "changed", NO TAG_10 = 99.
         env.choice = new Picker.NamePick("changed");
         byte[] nameBytes = Protovia.toBytes(env);
-        assertEquals(nameBytes.length, Protovia.sizeOf(env));
+        assertEquals(nameBytes.length, Protovia.computeSize(env));
         assertTrue(readAllEnumsAt(nameBytes, 10).isEmpty());
         PickerEnvelope nameBack = Protovia.fromBytes(nameBytes, PickerEnvelope.class);
         assertEquals(new Picker.NamePick("changed"), nameBack.choice);
@@ -444,14 +444,14 @@ class UnknownAndMergeSemanticsTest {
         // Mutate to StatusPick(ACTIVE) -> ONLY TAG_10 = 1, NO 99.
         env.choice = new Picker.StatusPick(Status.ACTIVE);
         byte[] activeBytes = Protovia.toBytes(env);
-        assertEquals(activeBytes.length, Protovia.sizeOf(env));
+        assertEquals(activeBytes.length, Protovia.computeSize(env));
         assertEquals(List.of(1), readAllEnumsAt(activeBytes, 10));
         assertEquals(new Picker.StatusPick(Status.ACTIVE), Protovia.fromBytes(activeBytes, PickerEnvelope.class).choice);
 
         // Mutate to StatusPick(UNKNOWN) -> ONLY TAG_10 = 0, NO 99.
         env.choice = new Picker.StatusPick(Status.UNKNOWN);
         byte[] zeroBytes = Protovia.toBytes(env);
-        assertEquals(zeroBytes.length, Protovia.sizeOf(env));
+        assertEquals(zeroBytes.length, Protovia.computeSize(env));
         assertEquals(List.of(0), readAllEnumsAt(zeroBytes, 10));
 
         // KindPicker (closed enum wrapper): decode TAG_10 = 99 -> choice is null.
@@ -461,17 +461,17 @@ class UnknownAndMergeSemanticsTest {
 
         kindEnv.choice = new KindPicker.KindLabel("changed");
         byte[] kindLabelBytes = Protovia.toBytes(kindEnv);
-        assertEquals(kindLabelBytes.length, Protovia.sizeOf(kindEnv));
+        assertEquals(kindLabelBytes.length, Protovia.computeSize(kindEnv));
         assertTrue(readAllEnumsAt(kindLabelBytes, 10).isEmpty());
         assertEquals(new KindPicker.KindLabel("changed"), Protovia.fromBytes(kindLabelBytes, KindPicker.class).choice);
 
         kindEnv.choice = new KindPicker.KindPick(Kind.ALPHA);
         byte[] kindAlphaBytes = Protovia.toBytes(kindEnv);
-        assertEquals(kindAlphaBytes.length, Protovia.sizeOf(kindEnv));
+        assertEquals(kindAlphaBytes.length, Protovia.computeSize(kindEnv));
         assertEquals(List.of(1), readAllEnumsAt(kindAlphaBytes, 10));
 
         // MultiEnumOneofEnvelope (naked open & closed enums): decode TAG_12 = 99 (naked Status).
-        ProtoWriter nakedWire = ProtoWriter.growing();
+        ProtoWriter nakedWire = ProtoWriter.of(4096);
         nakedWire.writeEnum(12, 99);
         MultiEnumOneofEnvelope multi = Protovia.fromBytes(nakedWire.toByteArray(), MultiEnumOneofEnvelope.class);
         assertEquals(Status.UNRECOGNIZED, multi.choice);
@@ -479,19 +479,19 @@ class UnknownAndMergeSemanticsTest {
 
         multi.choice = Status.ACTIVE;
         byte[] nakedActive = Protovia.toBytes(multi);
-        assertEquals(nakedActive.length, Protovia.sizeOf(multi));
+        assertEquals(nakedActive.length, Protovia.computeSize(multi));
         assertEquals(List.of(1), readAllEnumsAt(nakedActive, 12));
 
         multi.choice = Kind.ALPHA;
         byte[] nakedClosed = Protovia.toBytes(multi);
-        assertEquals(nakedClosed.length, Protovia.sizeOf(multi));
+        assertEquals(nakedClosed.length, Protovia.computeSize(multi));
         assertTrue(readAllEnumsAt(nakedClosed, 12).isEmpty());
         assertEquals(List.of(1), readAllEnumsAt(nakedClosed, 13));
     }
 
     @Test
     void optionalEnumApplicationMutationSuppressesUnknownOnReencode() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(2, 99);
         wire.writeEnum(3, 88);
         OptionalMessageEnumPojo pojo = Protovia.fromBytes(wire.toByteArray(), OptionalMessageEnumPojo.class);
@@ -500,7 +500,7 @@ class UnknownAndMergeSemanticsTest {
 
         // Untouched preserves both 2=99 and 3=88.
         byte[] untouched = Protovia.toBytes(pojo);
-        assertEquals(untouched.length, Protovia.sizeOf(pojo));
+        assertEquals(untouched.length, Protovia.computeSize(pojo));
         assertEquals(List.of(99), readAllEnumsAt(untouched, 2));
         assertEquals(List.of(88), readAllEnumsAt(untouched, 3));
 
@@ -508,14 +508,14 @@ class UnknownAndMergeSemanticsTest {
         pojo.status = Optional.of(Status.UNKNOWN);
         pojo.kind = Optional.of(Kind.UNSPECIFIED);
         byte[] mutated = Protovia.toBytes(pojo);
-        assertEquals(mutated.length, Protovia.sizeOf(pojo));
+        assertEquals(mutated.length, Protovia.computeSize(pojo));
         assertEquals(List.of(0), readAllEnumsAt(mutated, 2));
         assertEquals(List.of(0), readAllEnumsAt(mutated, 3));
     }
 
     @Test
     void repeatedUnknownEnumRemainsPreservedAlongsideKnownValues() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeEnum(1, 1);
         wire.writeEnum(1, 99);
         wire.writeEnum(1, 2);
@@ -524,7 +524,7 @@ class UnknownAndMergeSemanticsTest {
         assertFalse(decoded.unknownFields.isEmpty());
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
         Flags again = Protovia.fromBytes(reencoded, Flags.class);
         assertEquals(List.of(Status.ACTIVE, Status.BANNED), again.flags);
         assertEquals(List.of(99), readAllEnumsAt(reencoded, 1));
@@ -604,7 +604,7 @@ class UnknownAndMergeSemanticsTest {
         byte[] addrPart1 = Protovia.toBytes(new Address("Paris", null));
         byte[] addrPart2 = Protovia.toBytes(new Address(null, "Rue"));
 
-        ProtoWriter entry = ProtoWriter.growing();
+        ProtoWriter entry = ProtoWriter.of(4096);
         entry.writeString(1, "k");
         entry.writeUInt32NoTag(WireType.tag(2, WireType.LEN));
         entry.writeUInt32NoTag(addrPart1.length);
@@ -614,7 +614,7 @@ class UnknownAndMergeSemanticsTest {
         entry.writeRawBytes(addrPart2, 0, addrPart2.length);
         byte[] entryBytes = entry.toByteArray();
 
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         wire.writeUInt32NoTag(WireType.tag(3, WireType.LEN));
         wire.writeUInt32NoTag(entryBytes.length);
         wire.writeRawBytes(entryBytes, 0, entryBytes.length);
@@ -628,15 +628,15 @@ class UnknownAndMergeSemanticsTest {
         byte[] addrPart1 = Protovia.toBytes(new Address("Paris", null));
         byte[] addrPart2 = Protovia.toBytes(new Address(null, "Rue"));
 
-        ProtoWriter entry1 = ProtoWriter.growing();
+        ProtoWriter entry1 = ProtoWriter.of(4096);
         entry1.writeString(1, "k");
         writeLenField(entry1, 2, addrPart1);
 
-        ProtoWriter entry2 = ProtoWriter.growing();
+        ProtoWriter entry2 = ProtoWriter.of(4096);
         entry2.writeString(1, "k");
         writeLenField(entry2, 2, addrPart2);
 
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeLenField(wire, 3, entry1.toByteArray());
         writeLenField(wire, 3, entry2.toByteArray());
 
@@ -647,7 +647,7 @@ class UnknownAndMergeSemanticsTest {
         EnumMapEnvelope existing = new EnumMapEnvelope();
         existing.addresses = new LinkedHashMap<>();
         existing.addresses.put("k", new Address("Paris", "Old"));
-        ProtoWriter delta = ProtoWriter.growing();
+        ProtoWriter delta = ProtoWriter.of(4096);
         writeLenField(delta, 3, entry2.toByteArray());
         EnumMapEnvelope merged = Protovia.mergeFrom(delta.toByteArray(), existing);
         assertEquals(Map.of("k", new Address(null, "Rue")), merged.addresses);
@@ -659,7 +659,7 @@ class UnknownAndMergeSemanticsTest {
 
     @Test
     void mapUnknownEnumWithUnknownSlotPreservesEntryLosslesslyWithoutCorruption() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeStringEnumEntry(wire, 1, "good", 1);      // Status.ACTIVE
         writeStringEnumEntry(wire, 1, "future", 99);   // unknown Status
         writeStringEnumEntry(wire, 1, "neg", -5);      // negative unknown Status
@@ -675,7 +675,7 @@ class UnknownAndMergeSemanticsTest {
         assertFalse(decoded.unknownFields.isEmpty());
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
 
         // Inspect raw wire map entries to verify lossless preservation of unknown entries.
         Map<String, Integer> rawStatuses = readRawStringEnumMap(reencoded, 1);
@@ -696,7 +696,7 @@ class UnknownAndMergeSemanticsTest {
 
     @Test
     void mapUnknownEnumWithoutUnknownSlotDropsEntryWithoutCorruption() {
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeStringEnumEntry(wire, 1, "good", 1);
         writeStringEnumEntry(wire, 1, "future", 99);
         writeStringEnumEntry(wire, 2, "ok", 1);
@@ -709,7 +709,7 @@ class UnknownAndMergeSemanticsTest {
         assertFalse(decoded.kinds.containsKey("futureK"));
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
         assertEquals(Map.of("good", 1), readRawStringEnumMap(reencoded, 1));
         assertEquals(Map.of("ok", 1), readRawStringEnumMap(reencoded, 2));
     }
@@ -717,25 +717,25 @@ class UnknownAndMergeSemanticsTest {
     @Test
     void mapEnumLastWinsWithinSameEntryAndMissingValueUsesDefaultZero() {
         // Entry 1: tag-2 = 99 followed by tag-2 = 1 -> known ACTIVE wins, nothing in unknownFields.
-        ProtoWriter e1 = ProtoWriter.growing();
+        ProtoWriter e1 = ProtoWriter.of(4096);
         e1.writeString(1, "recovered");
         e1.writeEnum(2, 99);
         e1.writeEnum(2, 1);
         byte[] e1Bytes = e1.toByteArray();
 
         // Entry 2: tag-2 = 1 followed by tag-2 = 99 -> unknown wins, captured in unknownFields.
-        ProtoWriter e2 = ProtoWriter.growing();
+        ProtoWriter e2 = ProtoWriter.of(4096);
         e2.writeString(1, "lost");
         e2.writeEnum(2, 1);
         e2.writeEnum(2, 99);
         byte[] e2Bytes = e2.toByteArray();
 
         // Entry 3: key only, missing tag-2 -> defaults to Status.UNKNOWN (0), NOT unknown.
-        ProtoWriter e3 = ProtoWriter.growing();
+        ProtoWriter e3 = ProtoWriter.of(4096);
         e3.writeString(1, "defaultZero");
         byte[] e3Bytes = e3.toByteArray();
 
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeLenField(wire, 1, e1Bytes);
         writeLenField(wire, 1, e2Bytes);
         writeLenField(wire, 1, e3Bytes);
@@ -747,7 +747,7 @@ class UnknownAndMergeSemanticsTest {
         assertFalse(decoded.unknownFields.isEmpty());
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
         Map<String, Integer> raw = readRawStringEnumMap(reencoded, 1);
         assertEquals(1, raw.get("recovered"));
         assertEquals(0, raw.get("defaultZero"));
@@ -761,7 +761,7 @@ class UnknownAndMergeSemanticsTest {
         UUID uUnknown = UUID.fromString("00000000-0000-0000-0000-000000000003");
         UUID uMergedUnknown = UUID.fromString("00000000-0000-0000-0000-000000000004");
 
-        ProtoWriter wire = ProtoWriter.growing();
+        ProtoWriter wire = ProtoWriter.of(4096);
         writeStringEnumEntry(wire, 1, "good", 1);      // Status.ACTIVE
         writeStringEnumEntry(wire, 1, "future", 99);   // unknown Status
         writeStringEnumEntry(wire, 1, "neg", -5);      // negative unknown Status
@@ -775,7 +775,7 @@ class UnknownAndMergeSemanticsTest {
         assertFalse(decoded.unknownFields().isEmpty());
 
         byte[] reencoded = Protovia.toBytes(decoded);
-        assertEquals(reencoded.length, Protovia.sizeOf(decoded));
+        assertEquals(reencoded.length, Protovia.computeSize(decoded));
 
         Map<String, Integer> rawStatuses = readRawStringEnumMap(reencoded, 1);
         assertEquals(1, rawStatuses.get("good"));
@@ -792,7 +792,7 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(decoded, again);
 
         // mergeFrom on record preserves existing entries and accumulates new known + unknown entries.
-        ProtoWriter delta = ProtoWriter.growing();
+        ProtoWriter delta = ProtoWriter.of(4096);
         writeStringEnumEntry(delta, 1, "more", 2);      // Status.BANNED
         writeStringEnumEntry(delta, 1, "future2", 101); // additional unknown Status
         writeStringEnumEntry(delta, 2, uMergedUnknown.toString(), 88);
@@ -801,7 +801,7 @@ class UnknownAndMergeSemanticsTest {
         assertEquals(Map.of("good", Status.ACTIVE, "more", Status.BANNED), merged.statuses());
         assertEquals(Map.of(u1, Kind.UNSPECIFIED, u2, Kind.ALPHA), merged.uuidKinds());
         byte[] mergedBytes = Protovia.toBytes(merged);
-        assertEquals(mergedBytes.length, Protovia.sizeOf(merged));
+        assertEquals(mergedBytes.length, Protovia.computeSize(merged));
         Map<String, Integer> mergedRawStatuses = readRawStringEnumMap(mergedBytes, 1);
         assertEquals(1, mergedRawStatuses.get("good"));
         assertEquals(2, mergedRawStatuses.get("more"));
@@ -820,7 +820,7 @@ class UnknownAndMergeSemanticsTest {
     // -------------------------------------------------------------------------
 
     private static void writeStringEnumEntry(ProtoWriter out, int fieldNumber, String key, int enumNumber) {
-        ProtoWriter entry = ProtoWriter.growing();
+        ProtoWriter entry = ProtoWriter.of(4096);
         entry.writeString(1, key);
         entry.writeEnum(2, enumNumber);
         writeLenField(out, fieldNumber, entry.toByteArray());

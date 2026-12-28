@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
-
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;

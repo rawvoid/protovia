@@ -34,9 +34,9 @@ final class GenTypes {
     static final ClassName PROTO_EXCEPTION = ClassName.get("io.github.rawvoid.protovia", "ProtoException");
     static final ClassName UNKNOWN_FIELDS = ClassName.get("io.github.rawvoid.protovia", "UnknownFields");
     static final ClassName UNKNOWN_FIELDS_BUILDER = UNKNOWN_FIELDS.nestedClass("Builder");
-    static final ClassName PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia.codec", "ProtoCodec");
+    static final ClassName PROTO_CODEC = ClassName.get("io.github.rawvoid.protovia", "ProtoCodec");
     static final ClassName GENERATED_PROTO_CODEC =
-        ClassName.get("io.github.rawvoid.protovia.codec", "GeneratedProtoCodec");
+        ClassName.get("io.github.rawvoid.protovia", "GeneratedProtoCodec");
     static final ClassName GENERATED = ClassName.get("io.github.rawvoid.protovia.runtime", "Generated");
     static final ClassName UNKNOWN_FIELDS_SUPPORT =
         ClassName.get("io.github.rawvoid.protovia.runtime", "UnknownFieldsSupport");
@@ -44,6 +44,7 @@ final class GenTypes {
     static final ClassName PACKED_WIRE = ClassName.get("io.github.rawvoid.protovia.wire", "PackedWire");
     static final ClassName PROTO_READER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoReader");
     static final ClassName PROTO_WRITER = ClassName.get("io.github.rawvoid.protovia.wire", "ProtoWriter");
+    static final ClassName WIRE_SPI = ClassName.get("io.github.rawvoid.protovia.wire", "WireSpi");
     static final ClassName PROTO_MAPS = ClassName.get("io.github.rawvoid.protovia.runtime", "ProtoMaps");
     static final ClassName PROTO_MAPS_KEYED_ENTRY = PROTO_MAPS.nestedClass("KeyedEntry");
     static final ClassName SIZE_CACHE = ClassName.get("io.github.rawvoid.protovia.wire", "SizeCache");

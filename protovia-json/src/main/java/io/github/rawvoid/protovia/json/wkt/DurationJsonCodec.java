@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.json.wkt;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
 import java.time.Duration;
@@ -117,7 +118,7 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
         }
         buf[pos++] = 's';
         buf[pos] = '"';
-        writer.writeRawQuotedAscii(buf);
+        JsonSpi.writeRawQuotedAscii(writer, buf);
     }
 
     @Override

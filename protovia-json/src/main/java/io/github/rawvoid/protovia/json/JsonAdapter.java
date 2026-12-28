@@ -22,7 +22,7 @@ import io.github.rawvoid.protovia.json.io.JsonWriter;
 /**
  * Stateless, thread-safe conversion between a Java value and any single non-null JSON value.
  * Implementations expose {@code public static final INSTANCE} (same convention as {@link JsonCodec}
- * and {@link io.github.rawvoid.protovia.codec.ProtoAdapter}).
+ * and {@link io.github.rawvoid.protovia.ProtoAdapter}).
  *
  * <p>Messages using custom JSON adapters produce custom JSON rather than canonical Proto3 JSON for
  * those fields, which may break interoperability with official {@code JsonFormat} or cross-language
@@ -34,7 +34,7 @@ import io.github.rawvoid.protovia.json.io.JsonWriter;
  * {@link JsonOptions#includingDefaultValues()} is {@code true}.
  *
  * <p>Binding a {@code JsonAdapter} completely bypasses
- * {@link io.github.rawvoid.protovia.codec.ProtoAdapter}, well-known type codecs,
+ * {@link io.github.rawvoid.protovia.ProtoAdapter}, well-known type codecs,
  * {@link io.github.rawvoid.protovia.annotation.ProtoEnum} encoding/decoding (ignoring
  * {@link JsonOptions#printingEnumsAsInts()}), and nested {@code XxxJsonCodec}.
  *

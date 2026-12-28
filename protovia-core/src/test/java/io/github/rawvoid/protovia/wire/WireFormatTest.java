@@ -18,7 +18,7 @@ package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -97,9 +97,9 @@ class WireFormatTest {
 
     @Test
     void varintSlowPathNearLimit() {
-        ProtoWriter w = ProtoWriter.growing();
+        ProtoWriter w = ProtoWriter.of(CodedSize.uint32(300));
         w.writeUInt32NoTag(300);
-        byte[] encoded = w.toByteArray();
+        byte[] encoded = w.finish();
         byte[] padded = new byte[encoded.length];
         System.arraycopy(encoded, 0, padded, 0, encoded.length);
         ProtoReader r = ProtoReader.of(padded, 0, encoded.length);
@@ -366,10 +366,10 @@ class WireFormatTest {
     void writeStringNoTagMatchesLengthPrefixedUtf8() {
         String s = "héllo 世界 𝄞";
         byte[] utf8 = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        ProtoWriter w = ProtoWriter.growing();
-        w.writeStringNoTag(s);
-        byte[] actual = w.toByteArray();
         int lenSize = CodedSize.uint32(utf8.length);
+        ProtoWriter w = ProtoWriter.of(lenSize + utf8.length);
+        w.writeStringNoTag(s);
+        byte[] actual = w.finish();
         assertEquals(lenSize + utf8.length, actual.length);
         ProtoReader r = reader(actual);
         assertEquals(s, r.readString());
@@ -500,13 +500,6 @@ class WireFormatTest {
         assertEquals(2, direct.position());
         assertEquals(10, direct.limit());
 
-        ProtoWriter growingDirect = ProtoWriter.growing();
-        growingDirect.writeBytes(1, direct);
-        byte[] growingDirectBytes = growingDirect.toByteArray();
-        assertEquals(2, direct.position());
-        assertEquals(10, direct.limit());
-        assertArrayEquals(exactDirectBytes, growingDirectBytes);
-
         ProtoReader rd = reader(exactDirectBytes);
         assertEquals(WireType.tag(1, WireType.LEN), rd.readTag());
         assertArrayEquals(payload, rd.readBytes());
@@ -632,16 +625,16 @@ class WireFormatTest {
     void emptyWriterSharesZeroLengthArrayAndRejectsNegativeWriteRawBytes() {
         byte[] a = ProtoWriter.of(0).finish();
         byte[] b = ProtoWriter.of(0).finish();
-        byte[] c = ProtoWriter.growing().toByteArray();
+        byte[] c = ProtoWriter.of(0).toByteArray();
         assertEquals(0, a.length);
         assertSame(a, b);
         assertSame(a, c);
 
-        ProtoWriter w = ProtoWriter.growing();
+        ProtoWriter w = ProtoWriter.of(16);
         assertThrows(IndexOutOfBoundsException.class, () -> w.writeRawBytes(new byte[4], 0, -1));
         assertThrows(IndexOutOfBoundsException.class, () -> w.writeBytesNoTag(new byte[4], 0, -1));
         assertThrows(IllegalArgumentException.class, () -> ProtoWriter.of(-1));
-        assertThrows(IllegalArgumentException.class, () -> ProtoWriter.of(-1, SizeCache.NOOP));
+        assertThrows(IllegalArgumentException.class, () -> WireSpi.newExactWriter(-1, SizeCache.NOOP));
         assertEquals(0, w.position());
 
         // Pre-tag validation: failing calls must not advance writer position
@@ -666,6 +659,15 @@ class WireFormatTest {
         assertArrayEquals(new byte[]{0x08, 0x01}, snap2);
         assertArrayEquals(new byte[]{0x08, 0x01}, exact.finish());
 
+        // finish() rejects under-filled buffers with an accurate size mismatch message
+        ProtoWriter underfilled = ProtoWriter.of(4);
+        underfilled.writeRawByte(0x08);
+        underfilled.writeRawByte(0x01);
+        ProtoException underEx = assertThrows(ProtoException.class, underfilled::finish);
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, underEx.kind());
+        assertTrue(underEx.getMessage().contains("computed 4"));
+        assertTrue(underEx.getMessage().contains("wrote 2"));
+
         // CodedSize sfixed32 / sfixed64
         assertEquals(CodedSize.fixed32(1), CodedSize.sfixed32(1));
         assertEquals(CodedSize.fixed32(16), CodedSize.sfixed32(16));
@@ -674,57 +676,36 @@ class WireFormatTest {
     }
 
     @Test
-    void growingWriterWriteStringNoTagAtBufferBoundaryDoesNotCorrupt() {
-        // Initial growing() buffer is 64 bytes. At pos = 60 (4 bytes remaining), a 1-char string has
-        // maxUtf8 = 3, needed = 4 (fits without growing). Writing the length varint must not trigger
-        // require(5) and wipe already-encoded UTF-8 bytes.
-        for (String sample : new String[]{"a", "é", "中"}) {
-            ProtoWriter w = ProtoWriter.growing();
+    void exactWriterWriteStringNoTagAtExactBoundaryAndOverflow() {
+        String longAscii = "a".repeat(200);
+        String longUtf8 = "é中𝄞".repeat(50);
+        for (String sample : new String[]{"", "a", "é", "中", "héllo 世界 𝄞", longAscii, longUtf8}) {
+            byte[] utf8 = sample.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            int encodedLen = CodedSize.uint32(utf8.length) + utf8.length;
+            assertEquals(encodedLen, CodedSize.stringNoTag(sample), sample);
+
+            ProtoWriter w = ProtoWriter.of(60 + encodedLen);
             for (int i = 0; i < 60; i++) {
                 w.writeRawByte(0x55);
             }
             assertEquals(60, w.position());
             w.writeStringNoTag(sample);
-            byte[] out = w.toByteArray();
-            byte[] utf8 = sample.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(60 + 1 + utf8.length, out.length, sample);
+            byte[] out = w.finish();
             for (int i = 0; i < 60; i++) {
                 assertEquals((byte) 0x55, out[i]);
             }
-            assertEquals((byte) utf8.length, out[60], sample);
-            for (int i = 0; i < utf8.length; i++) {
-                assertEquals(utf8[i], out[61 + i], sample);
-            }
-            ProtoReader r = ProtoReader.of(out, 60, 1 + utf8.length);
+            ProtoReader r = ProtoReader.of(out, 60, encodedLen);
             assertEquals(sample, r.readString());
             assertEquals(0, r.remaining());
-        }
 
-        // At pos = 63 (1 byte remaining), empty string has needed = 1 (fits without growing).
-        ProtoWriter emptyAt63 = ProtoWriter.growing();
-        for (int i = 0; i < 63; i++) {
-            emptyAt63.writeRawByte(0x33);
+            // 1 byte short must fail with ENCODE_ERROR
+            ProtoWriter shortWriter = ProtoWriter.of(60 + encodedLen - 1);
+            for (int i = 0; i < 60; i++) {
+                shortWriter.writeRawByte(0x55);
+            }
+            ProtoException ex = assertThrows(ProtoException.class, () -> shortWriter.writeStringNoTag(sample));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
         }
-        assertEquals(63, emptyAt63.position());
-        emptyAt63.writeStringNoTag("");
-        byte[] emptyOut = emptyAt63.toByteArray();
-        assertEquals(64, emptyOut.length);
-        assertEquals((byte) 0x00, emptyOut[63]);
-        ProtoReader rempty = ProtoReader.of(emptyOut, 63, 1);
-        assertEquals("", rempty.readString());
-        assertEquals(0, rempty.remaining());
-
-        // At pos = 61 (3 bytes remaining), 1-char string needs 4 bytes -> grows before encoding.
-        ProtoWriter growAt61 = ProtoWriter.growing();
-        for (int i = 0; i < 61; i++) {
-            growAt61.writeRawByte(0x22);
-        }
-        growAt61.writeStringNoTag("中");
-        byte[] growOut = growAt61.toByteArray();
-        assertEquals(61 + 4, growOut.length);
-        ProtoReader rgrow = ProtoReader.of(growOut, 61, 4);
-        assertEquals("中", rgrow.readString());
-        assertEquals(0, rgrow.remaining());
     }
 
     @Test
@@ -759,18 +740,12 @@ class WireFormatTest {
             int size = CodedSize.bytes(1, buf);
             ProtoWriter exact = ProtoWriter.of(size);
             exact.writeBytes(1, buf);
+            byte[] copied = exact.toByteArray();
             byte[] exactBytes = exact.finish();
             assertEquals(2, buf.position());
             assertEquals(6, buf.limit());
 
-            // Growing writer
-            ProtoWriter growing = ProtoWriter.growing();
-            growing.writeBytes(1, buf);
-            byte[] growingBytes = growing.toByteArray();
-            assertEquals(2, buf.position());
-            assertEquals(6, buf.limit());
-
-            assertArrayEquals(exactBytes, growingBytes);
+            assertArrayEquals(exactBytes, copied);
             ProtoReader r = reader(exactBytes);
             assertEquals(WireType.tag(1, WireType.LEN), r.readTag());
             assertArrayEquals(expected, r.readBytes());
@@ -853,7 +828,7 @@ class WireFormatTest {
     }
 
     @Test
-    void varintNoTagAllWidthsExactOverflowAndGrowing() {
+    void varintNoTagAllWidthsExactAndOverflow() {
         int[] intValues = {
             0, 1, 127, 128, 16383, 16384, 2097151, 2097152,
             268435455, 268435456, -1, Integer.MIN_VALUE, Integer.MAX_VALUE
@@ -875,17 +850,6 @@ class WireFormatTest {
             ProtoWriter tooShort = ProtoWriter.of(width - 1);
             ProtoException ex = assertThrows(ProtoException.class, () -> tooShort.writeUInt32NoTag(v));
             assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
-
-            // Growing mode forcing mid-varint capacity expansion
-            ProtoWriter growing = ProtoWriter.growing();
-            int pad = 64 - width + 1;
-            for (int i = 0; i < pad; i++) {
-                growing.writeRawByte(0x11);
-            }
-            growing.writeUInt32NoTag(v);
-            byte[] out = growing.toByteArray();
-            assertEquals(pad + width, out.length);
-            assertEquals(v, ProtoReader.of(out, pad, width).readRawVarint32());
         }
 
         long[] longValues = {
@@ -914,17 +878,6 @@ class WireFormatTest {
             ProtoWriter tooShort = ProtoWriter.of(width - 1);
             ProtoException ex = assertThrows(ProtoException.class, () -> tooShort.writeUInt64NoTag(v));
             assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
-
-            // Growing mode forcing mid-varint capacity expansion
-            ProtoWriter growing = ProtoWriter.growing();
-            int pad = 64 - width + 1;
-            for (int i = 0; i < pad; i++) {
-                growing.writeRawByte(0x22);
-            }
-            growing.writeUInt64NoTag(v);
-            byte[] out = growing.toByteArray();
-            assertEquals(pad + width, out.length);
-            assertEquals(v, ProtoReader.of(out, pad, width).readRawVarint64());
         }
     }
 
@@ -938,11 +891,14 @@ class WireFormatTest {
             w.writeInt32(2, 99);
         });
         ProtoReader r = ProtoReader.of(normal, ProtoLimits.of(1024, 1));
-        int old = r.enterMessage();
+        assertEquals(0, r.depth());
+        int old = WireSpi.enterMessage(r);
+        assertEquals(1, r.depth());
         assertEquals(WireType.tag(1, WireType.VARINT), r.readTag());
         assertEquals(42, r.readInt32());
         assertEquals(0, r.readTag());
-        r.exitMessage(old);
+        WireSpi.exitMessage(r, old);
+        assertEquals(0, r.depth());
         // Both depth (back to 0) and currentLimit (back to outer end) must be restored.
         assertEquals(WireType.tag(2, WireType.VARINT), r.readTag());
         assertEquals(99, r.readInt32());
@@ -956,13 +912,16 @@ class WireFormatTest {
             w.writeRawByte(0x01);
         });
         ProtoReader oneDepth = ProtoReader.of(depthData, ProtoLimits.of(1024, 1));
-        int outer = oneDepth.enterMessage();
-        ProtoException depthEx = assertThrows(ProtoException.class, oneDepth::enterMessage);
+        int outer = WireSpi.enterMessage(oneDepth);
+        assertEquals(1, oneDepth.depth());
+        ProtoException depthEx = assertThrows(ProtoException.class, () -> WireSpi.enterMessage(oneDepth));
         assertEquals(ProtoException.Kind.LIMIT_EXCEEDED, depthEx.kind());
+        assertEquals(1, oneDepth.depth());
         assertEquals(2, oneDepth.remaining());
         assertEquals(WireType.tag(1, WireType.VARINT), oneDepth.readTag());
         assertEquals(1, oneDepth.readInt32());
-        oneDepth.exitMessage(outer);
+        WireSpi.exitMessage(oneDepth, outer);
+        assertEquals(0, oneDepth.depth());
         assertEquals(0, oneDepth.remaining());
 
         // Unconsumed bytes in exitMessage throws WIRE_FORMAT AND restores depth and currentLimit.
@@ -975,34 +934,39 @@ class WireFormatTest {
             w.writeRawByte(0x08);
         });
         ProtoReader ur = ProtoReader.of(unconsumed, ProtoLimits.of(1024, 1));
-        int uOld = ur.enterMessage();
+        int uOld = WireSpi.enterMessage(ur);
+        assertEquals(1, ur.depth());
         assertEquals(WireType.tag(1, WireType.VARINT), ur.readTag());
         // Intentionally skip reading the varint value byte.
-        ProtoException unconsumedEx = assertThrows(ProtoException.class, () -> ur.exitMessage(uOld));
+        ProtoException unconsumedEx = assertThrows(ProtoException.class, () -> WireSpi.exitMessage(ur, uOld));
         assertEquals(ProtoException.Kind.WIRE_FORMAT, unconsumedEx.kind());
+        assertEquals(0, ur.depth());
         // Advance past the 1 unconsumed byte and confirm depth=0 and outer limit restored via a new enterMessage.
         assertEquals(7, ur.readInt32());
-        int nextOld = ur.enterMessage();
+        int nextOld = WireSpi.enterMessage(ur);
         assertEquals(WireType.tag(1, WireType.VARINT), ur.readTag());
         assertEquals(8, ur.readInt32());
-        ur.exitMessage(nextOld);
+        WireSpi.exitMessage(ur, nextOld);
+        assertEquals(0, ur.depth());
         assertEquals(0, ur.remaining());
 
         // abortMessage restores depth and currentLimit so a sibling nested message succeeds at maxDepth=1.
         ProtoReader ar = ProtoReader.of(unconsumed, ProtoLimits.of(1024, 1));
-        int aOld = ar.enterMessage();
+        int aOld = WireSpi.enterMessage(ar);
+        assertEquals(1, ar.depth());
         assertEquals(WireType.tag(1, WireType.VARINT), ar.readTag());
-        ar.abortMessage(aOld);
+        WireSpi.abortMessage(ar, aOld);
+        assertEquals(0, ar.depth());
         assertEquals(7, ar.readInt32());
-        int aNext = ar.enterMessage();
+        int aNext = WireSpi.enterMessage(ar);
         assertEquals(WireType.tag(1, WireType.VARINT), ar.readTag());
         assertEquals(8, ar.readInt32());
-        ar.exitMessage(aNext);
+        WireSpi.exitMessage(ar, aNext);
         assertEquals(0, ar.remaining());
     }
 
     @Test
-    void writeRawShortExactOverflowGrowingAndTagParity() {
+    void writeRawShortExactOverflowAndTagParity() {
         for (int fieldNumber : new int[]{16, 2047}) {
             for (int wireType = 0; wireType <= 5; wireType++) {
                 int tag = WireType.tag(fieldNumber, wireType);
@@ -1013,27 +977,16 @@ class WireFormatTest {
                 byte[] expected = ref.finish();
 
                 ProtoWriter exact = ProtoWriter.of(2);
-                exact.writeRawShort(le2);
+                WireSpi.writeRawShort(exact, le2);
                 assertArrayEquals(expected, exact.finish(), "f=" + fieldNumber + " wt=" + wireType);
 
                 ProtoWriter oneShort = ProtoWriter.of(1);
-                ProtoException ex1 = assertThrows(ProtoException.class, () -> oneShort.writeRawShort(le2));
+                ProtoException ex1 = assertThrows(ProtoException.class, () -> WireSpi.writeRawShort(oneShort, le2));
                 assertEquals(ProtoException.Kind.ENCODE_ERROR, ex1.kind());
 
                 ProtoWriter zeroRoom = ProtoWriter.of(0);
-                ProtoException ex0 = assertThrows(ProtoException.class, () -> zeroRoom.writeRawShort(le2));
+                ProtoException ex0 = assertThrows(ProtoException.class, () -> WireSpi.writeRawShort(zeroRoom, le2));
                 assertEquals(ProtoException.Kind.ENCODE_ERROR, ex0.kind());
-
-                // Growing writer at pos = 63 forces resize mid-short.
-                ProtoWriter growing = ProtoWriter.growing();
-                for (int i = 0; i < 63; i++) {
-                    growing.writeRawByte(0x33);
-                }
-                growing.writeRawShort(le2);
-                byte[] out = growing.toByteArray();
-                assertEquals(65, out.length);
-                assertEquals(expected[0], out[63]);
-                assertEquals(expected[1], out[64]);
             }
         }
     }
@@ -1047,45 +1000,45 @@ class WireFormatTest {
         assertEquals(8, seeded.lastTag());
 
         // Match advances pos by 1 and preserves lastTag.
-        assertTrue(seeded.matchTag1(127));
+        assertTrue(WireSpi.matchTag1(seeded, 127));
         assertEquals(2, seeded.position());
         assertEquals(8, seeded.lastTag());
 
         // Mismatch returns false without changing pos or lastTag.
-        assertFalse(seeded.matchTag1(8));
+        assertFalse(WireSpi.matchTag1(seeded, 8));
         assertEquals(2, seeded.position());
         assertEquals(8, seeded.lastTag());
 
         // Match second tag (16).
-        assertTrue(seeded.matchTag1(16));
+        assertTrue(WireSpi.matchTag1(seeded, 16));
         assertEquals(3, seeded.position());
         assertEquals(8, seeded.lastTag());
 
         // EOF returns false without changing pos or lastTag.
-        assertFalse(seeded.matchTag1(16));
+        assertFalse(WireSpi.matchTag1(seeded, 16));
         assertEquals(3, seeded.position());
         assertEquals(8, seeded.lastTag());
 
         // Empty buffer EOF returns false.
         ProtoReader empty = reader(new byte[0]);
-        assertFalse(empty.matchTag1(8));
+        assertFalse(WireSpi.matchTag1(empty, 8));
         assertEquals(0, empty.position());
         assertEquals(0, empty.lastTag());
 
         // Boundary sweep for all valid 1-byte tags 8..127.
         for (int tag = 8; tag <= 127; tag++) {
             ProtoReader r = reader(bytes(tag));
-            assertTrue(r.matchTag1(tag), "tag=" + tag);
+            assertTrue(WireSpi.matchTag1(r, tag), "tag=" + tag);
             assertEquals(1, r.position());
             assertEquals(0, r.lastTag());
-            assertFalse(r.matchTag1(tag), "eof tag=" + tag);
+            assertFalse(WireSpi.matchTag1(r, tag), "eof tag=" + tag);
         }
 
         // Multi-byte continuation byte (>= 0x80) never matches a positive 1-byte tag.
         for (byte[] multi : new byte[][]{bytes(0x80), bytes(0x88, 0x00), bytes(0xFF, 0x01)}) {
             ProtoReader r = reader(multi);
-            assertFalse(r.matchTag1(8), toHex(multi));
-            assertFalse(r.matchTag1(127), toHex(multi));
+            assertFalse(WireSpi.matchTag1(r, 8), toHex(multi));
+            assertFalse(WireSpi.matchTag1(r, 127), toHex(multi));
             assertEquals(0, r.position());
             assertEquals(0, r.lastTag());
         }
@@ -1093,8 +1046,8 @@ class WireFormatTest {
         // Sliced buffer respects currentLimit, not backing array length.
         byte[] backing = bytes(0x08, 0x10);
         ProtoReader sliced = ProtoReader.of(backing, 0, 1);
-        assertTrue(sliced.matchTag1(8));
-        assertFalse(sliced.matchTag1(16));
+        assertTrue(WireSpi.matchTag1(sliced, 8));
+        assertFalse(WireSpi.matchTag1(sliced, 16));
         assertEquals(1, sliced.position());
     }
 
@@ -1114,23 +1067,23 @@ class WireFormatTest {
                 assertEquals(8, r.lastTag());
 
                 // Mismatch (different second byte) leaves pos and lastTag unchanged.
-                assertFalse(r.matchTag2(tagLE ^ 0x0100), "f=" + fieldNumber + " wt=" + wireType);
+                assertFalse(WireSpi.matchTag2(r, tagLE ^ 0x0100), "f=" + fieldNumber + " wt=" + wireType);
                 assertEquals(1, r.position());
                 assertEquals(8, r.lastTag());
 
                 // Match advances pos by 2 and leaves lastTag unchanged.
-                assertTrue(r.matchTag2(tagLE), "f=" + fieldNumber + " wt=" + wireType);
+                assertTrue(WireSpi.matchTag2(r, tagLE), "f=" + fieldNumber + " wt=" + wireType);
                 assertEquals(3, r.position());
                 assertEquals(8, r.lastTag());
 
                 // 0 bytes remaining returns false.
-                assertFalse(r.matchTag2(tagLE));
+                assertFalse(WireSpi.matchTag2(r, tagLE));
                 assertEquals(3, r.position());
                 assertEquals(8, r.lastTag());
 
                 // 1 byte remaining at EOF (currentLimit - p == 1) returns false without OOB.
                 ProtoReader oneLeft = reader(bytes(b0));
-                assertFalse(oneLeft.matchTag2(tagLE), "1-byte EOF f=" + fieldNumber + " wt=" + wireType);
+                assertFalse(WireSpi.matchTag2(oneLeft, tagLE), "1-byte EOF f=" + fieldNumber + " wt=" + wireType);
                 assertEquals(0, oneLeft.position());
                 assertEquals(0, oneLeft.lastTag());
 
@@ -1138,7 +1091,7 @@ class WireFormatTest {
                 ProtoReader sliced = ProtoReader.of(bytes(0x08, b0, b1), 0, 2);
                 assertEquals(8, sliced.readTag());
                 assertEquals(1, sliced.position());
-                assertFalse(sliced.matchTag2(tagLE), "sliced 1-byte EOF f=" + fieldNumber + " wt=" + wireType);
+                assertFalse(WireSpi.matchTag2(sliced, tagLE), "sliced 1-byte EOF f=" + fieldNumber + " wt=" + wireType);
                 assertEquals(1, sliced.position());
                 assertEquals(8, sliced.lastTag());
             }
@@ -1147,19 +1100,19 @@ class WireFormatTest {
         // 0 bytes remaining on empty buffer.
         ProtoReader empty = reader(new byte[0]);
         int tag16LE = ((128 & 0x7F) | 0x80) | ((128 >>> 7) << 8);
-        assertFalse(empty.matchTag2(tag16LE));
+        assertFalse(WireSpi.matchTag2(empty, tag16LE));
         assertEquals(0, empty.position());
         assertEquals(0, empty.lastTag());
 
         // Mismatch when first byte differs or input is a 3-byte tag sequence.
         ProtoReader threeByte = reader(bytes(0x80, 0x80, 0x01));
-        assertFalse(threeByte.matchTag2(tag16LE));
+        assertFalse(WireSpi.matchTag2(threeByte, tag16LE));
         assertEquals(0, threeByte.position());
         assertEquals(0, threeByte.lastTag());
     }
 
     private static byte[] write(WriterOp op) {
-        ProtoWriter writer = ProtoWriter.growing();
+        ProtoWriter writer = ProtoWriter.of(4096);
         op.write(writer);
         return writer.toByteArray();
     }

@@ -1649,4 +1649,32 @@ class JsonWriterTest {
     private static byte[] utf8(String s) {
         return s.getBytes(StandardCharsets.UTF_8);
     }
+
+    @Test
+    void toJsonStringByteModeFallbackHandlesAsciiLatin1CjkAndEmoji() throws Exception {
+        Field stringTargetField = JsonWriter.class.getDeclaredField("stringTarget");
+        stringTargetField.setAccessible(true);
+        Field cbufField = JsonWriter.class.getDeclaredField("cbuf");
+        cbufField.setAccessible(true);
+
+        JsonWriter writer = JsonWriter.of(JsonOptions.DEFAULT);
+        assertEquals(Boolean.FALSE, stringTargetField.get(writer));
+
+        writer.beginObject();
+        writer.writeFieldName("ascii");
+        writer.writeString("hello world");
+        writer.writeFieldName("latin1");
+        writer.writeString("café ñ ü ß");
+        writer.writeFieldName("cjk");
+        writer.writeString("中文日本語한국어");
+        writer.writeFieldName("emoji");
+        writer.writeString("😀🚀");
+        writer.endObject();
+
+        assertNull(cbufField.get(writer));
+        String expected = "{\"ascii\":\"hello world\",\"latin1\":\"café ñ ü ß\","
+            + "\"cjk\":\"中文日本語한국어\",\"emoji\":\"😀🚀\"}";
+        assertEquals(expected, writer.toJsonString());
+        assertArrayEquals(utf8(expected), writer.toUtf8Bytes());
+    }
 }

@@ -39,8 +39,8 @@ import java.util.*;
  */
 final class AdapterResolver {
 
-    static final String PROTO_ADAPTER = "io.github.rawvoid.protovia.codec.ProtoAdapter";
-    static final String PROTO_ADAPTER_UNSET = "io.github.rawvoid.protovia.codec.ProtoAdapter.Unset";
+    static final String PROTO_ADAPTER = "io.github.rawvoid.protovia.ProtoAdapter";
+    static final String PROTO_ADAPTER_UNSET = "io.github.rawvoid.protovia.ProtoAdapter.Unset";
     static final String PROTO_FIELD_ANN = "io.github.rawvoid.protovia.annotation.ProtoField";
     static final String PROTO_ONEOF_ANN = "io.github.rawvoid.protovia.annotation.ProtoOneof";
     static final String PROTO_USE_ADAPTERS_ANN = "io.github.rawvoid.protovia.annotation.ProtoUseAdapters";

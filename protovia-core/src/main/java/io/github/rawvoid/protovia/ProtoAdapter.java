@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.codec;
+package io.github.rawvoid.protovia;
 
 /**
  * Stateless, thread-safe conversion between a Java value and a proto scalar.

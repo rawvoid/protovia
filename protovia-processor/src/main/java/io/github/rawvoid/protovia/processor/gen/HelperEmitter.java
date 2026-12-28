@@ -245,7 +245,7 @@ final class HelperEmitter {
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int entrySize = writer.takeSizeOrNegative()");
+        body.addStatement("int entrySize = $T.takeSizeOrNegative(writer)", WIRE_SPI);
         body.beginControlFlow("if (entrySize < 0)");
         body.addStatement("entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
         body.endControlFlow();
@@ -292,10 +292,10 @@ final class HelperEmitter {
         }
         int kTag = WireType.tag(1, unpackedWire(key));
         int vTag = WireType.tag(2, unpackedWire(value));
-        body.beginControlFlow("if (reader.matchTag1($L))", kTag);
+        body.beginControlFlow("if ($T.matchTag1(reader, $L))", WIRE_SPI, kTag);
         mapPartAssign(body, key, kLoop, false);
         body.endControlFlow();
-        body.beginControlFlow("if (reader.matchTag1($L))", vTag);
+        body.beginControlFlow("if ($T.matchTag1(reader, $L))", WIRE_SPI, vTag);
         mapPartAssign(body, value, vLoop, true);
         body.endControlFlow();
         body.beginControlFlow("if (reader.remaining() > 0)");

@@ -16,13 +16,14 @@
 
 package io.github.rawvoid.protovia.json;
 
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.json.runtime.JsonCodecLookup;
 import io.github.rawvoid.protovia.json.wkt.AnyJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.DurationJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.TimestampJsonCodec;
 import io.github.rawvoid.protovia.json.wkt.WrapperJsonCodecs;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
+import io.github.rawvoid.protovia.runtime.CodecSupport;
 import io.github.rawvoid.protovia.wkt.AnyCodec;
 import io.github.rawvoid.protovia.wkt.DurationCodec;
 import io.github.rawvoid.protovia.wkt.TimestampCodec;
@@ -133,14 +134,11 @@ public final class JsonTypeRegistry {
         }
 
         /**
-         * Registers a paired binary and JSON codec for a message type.
-         *
-         * <p>Only {@code ConfiguredJsonCodec} views created via
-         * {@link JsonCodec#withOptions(JsonOptions)} are unwrapped to their root codec on
-         * registration. {@code google.protobuf.Any} encoding and decoding still apply the active
-         * {@link JsonOptions} and enforce active {@code ProtoLimits} via
-         * {@code ProtoCodec.withLimits(...)}, so a {@code BoundedProtoCodec} passed at registration
-         * time is not unwrapped for identity or equality checks.
+         * Registers a paired binary and JSON codec for a message type. Configured codec views
+         * created via {@link ProtoCodec#withLimits(io.github.rawvoid.protovia.ProtoLimits)} or
+         * {@link JsonCodec#withOptions(JsonOptions)} are unwrapped to their underlying root codecs;
+         * active {@link JsonOptions} and safety limits are applied dynamically during
+         * {@code google.protobuf.Any} encoding and decoding.
          *
          * @param protoCodec binary codec for {@code T}
          * @param jsonCodec  JSON codec for {@code T}
@@ -153,11 +151,12 @@ public final class JsonTypeRegistry {
         public <T> Builder add(ProtoCodec<T> protoCodec, JsonCodec<T> jsonCodec) {
             Objects.requireNonNull(protoCodec, "protoCodec");
             Objects.requireNonNull(jsonCodec, "jsonCodec");
+            ProtoCodec<T> rootProto = CodecSupport.unwrap(protoCodec);
             JsonCodec<T> rootJson = jsonCodec instanceof ConfiguredJsonCodec<T> c
                 ? c.delegate()
                 : jsonCodec;
 
-            Class<?> protoType = Objects.requireNonNull(protoCodec.type(), "protoCodec.type()");
+            Class<?> protoType = Objects.requireNonNull(rootProto.type(), "protoCodec.type()");
             Class<?> jsonType = Objects.requireNonNull(rootJson.type(), "jsonCodec.type()");
             if (!protoType.equals(jsonType)) {
                 throw new IllegalArgumentException(
@@ -165,7 +164,7 @@ public final class JsonTypeRegistry {
                         + ", jsonCodec=" + jsonType.getName());
             }
 
-            String protoFullName = protoCodec.protoFullName();
+            String protoFullName = rootProto.protoFullName();
             if (protoFullName == null || protoFullName.isBlank()) {
                 throw new IllegalArgumentException("protoCodec.protoFullName() must not be null or blank");
             }
@@ -181,7 +180,7 @@ public final class JsonTypeRegistry {
 
             Entry<?> builtin = Builtins.BY_NAME.get(protoFullName);
             if (builtin != null) {
-                if (builtin.protoCodec() == protoCodec && builtin.jsonCodec() == rootJson) {
+                if (builtin.protoCodec() == rootProto && builtin.jsonCodec() == rootJson) {
                     return this;
                 }
                 throw new IllegalArgumentException("Cannot override built-in type: " + protoFullName);
@@ -192,14 +191,14 @@ public final class JsonTypeRegistry {
 
             Entry<?> existing = entries.get(protoFullName);
             if (existing != null) {
-                if ((existing.protoCodec() == protoCodec || existing.protoCodec().equals(protoCodec))
+                if ((existing.protoCodec() == rootProto || existing.protoCodec().equals(rootProto))
                     && (existing.jsonCodec() == rootJson || existing.jsonCodec().equals(rootJson))) {
                     return this;
                 }
                 throw new IllegalArgumentException("Duplicate type registration for: " + protoFullName);
             }
 
-            entries.put(protoFullName, new Entry<>(protoCodec, rootJson));
+            entries.put(protoFullName, new Entry<>(rootProto, rootJson));
             return this;
         }
 

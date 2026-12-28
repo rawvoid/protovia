@@ -31,7 +31,7 @@ import io.github.rawvoid.protovia.processor.model.Names;
 import javax.lang.model.element.Modifier;
 
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.messageType;
 
 /**
@@ -56,7 +56,7 @@ public final class JsonCodecGenerator {
         TypeSpec.Builder type = TypeSpec.classBuilder(model.jsonCodecSimpleName)
             .addAnnotation(GENERATED)
             .addModifiers(Modifier.PUBLIC, Modifier.FINAL)
-            .superclass(ParameterizedTypeName.get(JSON_CODEC, msgType));
+            .superclass(ParameterizedTypeName.get(GENERATED_JSON_CODEC, msgType));
 
         type.addField(FieldSpec.builder(codecType, "INSTANCE")
             .addModifiers(Modifier.PUBLIC, Modifier.STATIC, Modifier.FINAL)

@@ -36,8 +36,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_OPTIONS;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.OBJECTS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.PROTO_EXCEPTION;
@@ -250,23 +251,27 @@ final class JsonWriteEmitter {
     private static void writeKey(CodeBlock.Builder b, JsonSlots.Slot slot) {
         boolean jsonAscii = JsonSlots.isAscii(slot.keyJsonLiteral());
         if (!slot.hasDistinctProtoName()) {
-            b.addStatement("writer.$L($L)",
+            b.addStatement("$T.$L(writer, $L)",
+                JSON_SPI,
                 jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
                 slot.keyJsonConst());
             return;
         }
         boolean protoAscii = JsonSlots.isAscii(slot.keyProtoLiteral());
         if (protoAscii == jsonAscii) {
-            b.addStatement("writer.$L(_presNames ? $L : $L)",
+            b.addStatement("$T.$L(writer, _presNames ? $L : $L)",
+                JSON_SPI,
                 jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
                 slot.keyProtoConst(), slot.keyJsonConst());
         } else {
             b.beginControlFlow("if (_presNames)");
-            b.addStatement("writer.$L($L)",
+            b.addStatement("$T.$L(writer, $L)",
+                JSON_SPI,
                 protoAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
                 slot.keyProtoConst());
             b.nextControlFlow("else");
-            b.addStatement("writer.$L($L)",
+            b.addStatement("$T.$L(writer, $L)",
+                JSON_SPI,
                 jsonAscii ? "writeRawAsciiFieldName" : "writeRawFieldName",
                 slot.keyJsonConst());
             b.endControlFlow();
@@ -826,14 +831,18 @@ final class JsonWriteEmitter {
             b.beginControlFlow("if ($L != null)", f);
             b.addStatement("$T _m = $L.orElse(null)", ClassName.get(field.messageType), f);
             b.beginControlFlow("if (_m != null)");
-            b.addStatement("_est += $LL + ($T.compareUnsigned(depth, $L) < 0 ? $T.estimateNestedJsonSize($L, _m, depth + 1) : 32L)",
-                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, JSON_CODEC, jsonCodecInstance(field));
+            b.addStatement(
+                "_est += $LL + ($T.compareUnsigned(depth, $L) < 0"
+                    + " ? $T.estimateNestedJsonSize($L, _m, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, GENERATED_JSON_CODEC, jsonCodecInstance(field));
             b.endControlFlow();
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", f);
-            b.addStatement("_est += $LL + ($T.compareUnsigned(depth, $L) < 0 ? $T.estimateNestedJsonSize($L, $L, depth + 1) : 32L)",
-                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, JSON_CODEC, jsonCodecInstance(field), f);
+            b.addStatement(
+                "_est += $LL + ($T.compareUnsigned(depth, $L) < 0"
+                    + " ? $T.estimateNestedJsonSize($L, $L, depth + 1) : 32L)",
+                keyOverhead, Integer.class, MAX_ESTIMATE_DEPTH, GENERATED_JSON_CODEC, jsonCodecInstance(field), f);
             b.endControlFlow();
         }
     }
@@ -869,7 +878,7 @@ final class JsonWriteEmitter {
             MAX_ESTIMATE_DEPTH,
             field.array ? f + "[0]" : f + ".get(0)");
         b.addStatement("long _elem = _first != null ? (long) $T.estimateNestedJsonSize($L, _first, depth + 1) + 1L : 33L",
-            JSON_CODEC,
+            GENERATED_JSON_CODEC,
             jsonCodecInstance(element));
         b.addStatement("_est += $LL + (long) _n * _elem", fixed);
         b.endControlFlow();

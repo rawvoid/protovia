@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.codec;
+package io.github.rawvoid.protovia;
 
 import io.github.rawvoid.protovia.wire.SizeCache;
 
@@ -30,7 +30,7 @@ import io.github.rawvoid.protovia.wire.SizeCache;
 public abstract class GeneratedProtoCodec<T> extends ProtoCodec<T> {
 
     /**
-     * Constructs a generated codec enforcing {@link io.github.rawvoid.protovia.ProtoLimits#DEFAULT}.
+     * Constructs a generated codec enforcing {@link ProtoLimits#DEFAULT}.
      */
     protected GeneratedProtoCodec() {
     }
