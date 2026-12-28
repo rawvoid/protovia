@@ -16,7 +16,6 @@
 
 package io.github.rawvoid.protovia.processor.gen.json;
 
-import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import org.junit.jupiter.api.Test;
 
@@ -27,12 +26,12 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Verifies compile-time {@link JsonSlots#fnv1a32(String)} hash parity with runtime
+ * Verifies compile-time {@link JsonMessagePlan#fnv1a32(String)} hash parity with runtime
  * {@link JsonSpi#hashFieldName(String)} and {@link JsonSpi#hashFieldName(byte[])}.
  *
  * @author Rawvoid
  */
-class JsonSlotsHashParityTest {
+class JsonHashParityTest {
 
     @Test
     void fnv1a32MatchesRuntimeJsonReaderHashAcrossUtf8AndSurrogateCases() {
@@ -65,11 +64,11 @@ class JsonSlotsHashParityTest {
         for (String name : samples) {
             int expectedFromString = JsonSpi.hashFieldName(name);
             int expectedFromUtf8 = JsonSpi.hashFieldName(name.getBytes(StandardCharsets.UTF_8));
-            int actual = JsonSlots.fnv1a32(name);
+            int actual = JsonMessagePlan.fnv1a32(name);
             assertEquals(expectedFromUtf8, expectedFromString,
                 () -> "runtime hash mismatch for " + describe(name));
             assertEquals(expectedFromString, actual,
-                () -> "JsonSlots.fnv1a32 mismatch for " + describe(name));
+                () -> "JsonMessagePlan.fnv1a32 mismatch for " + describe(name));
         }
     }
 

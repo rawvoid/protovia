@@ -49,6 +49,13 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonAdapterRead;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonAdapterWrite;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonStringAdapterFrom;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonStringAdapterTo;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitProtoAdapterToWire;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.readScalar;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.writeScalar;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_READER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_RUNTIME;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
@@ -58,7 +65,8 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCod
 
 /**
  * Emits private helper methods (enum conversion and map read/write) for a generated
- * {@code XxxJsonCodec}.
+ * {@code XxxJsonCodec}, mirroring
+ * {@link io.github.rawvoid.protovia.processor.gen.wire.WireHelperEmitter}.
  *
  * @author Rawvoid
  */
@@ -71,17 +79,16 @@ final class JsonHelperEmitter {
      * Emits all required private helper methods onto {@code type}.
      *
      * @param type target codec class builder
-     * @param plan precomputed JSON plan containing slots and resolved adapter bindings
+     * @param plan precomputed JSON plan containing enums, maps, and resolved adapter bindings
      */
     static void emit(TypeSpec.Builder type, JsonMessagePlan plan) {
-        JsonSlots slots = plan.slots();
-        for (EnumModel enumModel : slots.uniqueEnums()) {
+        for (EnumModel enumModel : plan.uniqueEnums()) {
             type.addMethod(EmitSupport.buildEnumNumberOf(enumModel));
             type.addMethod(buildEnumJsonNameOf(enumModel));
             type.addMethod(buildEnumJsonWrite(enumModel));
             type.addMethod(buildEnumJsonRead(enumModel));
         }
-        for (FieldModel field : slots.mapFields()) {
+        for (FieldModel field : plan.mapFields()) {
             type.addMethod(buildMapWrite(field, plan));
             type.addMethod(buildMapRead(field, plan));
         }
@@ -129,7 +136,7 @@ final class JsonHelperEmitter {
     private static MethodSpec buildEnumJsonRead(EnumModel enumModel) {
         Map<Integer, List<EnumModel.Constant>> byHash = new HashMap<>();
         for (EnumModel.Constant c : enumModel.constants) {
-            int hash = JsonSlots.fnv1a32(enumModel.protoConstantName(c));
+            int hash = JsonMessagePlan.fnv1a32(enumModel.protoConstantName(c));
             byHash.computeIfAbsent(hash, ignored -> new ArrayList<>()).add(c);
         }
         List<Integer> sortedHashes = new ArrayList<>(byHash.keySet());
@@ -284,20 +291,11 @@ final class JsonHelperEmitter {
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
         if (keyAdapter != null) {
-            body.addStatement("$T _kw = $T.INSTANCE.toJsonString(_k)",
-                String.class, ClassName.get(keyAdapter.adapterType()));
-            body.beginControlFlow("if (_kw == null)");
-            body.addStatement("throw $T.encodeError($S)",
-                PROTO_EXCEPTION,
-                keyAdapter.adapterType().getQualifiedName() + ".toJsonString returned null for field " + field.name);
-            body.endControlFlow();
+            emitJsonStringAdapterTo(body, keyAdapter, "_kw", "_k", "field " + field.name);
             body.addStatement("writer.writeFieldName(_kw)");
         } else if (mapKey.adapterType != null) {
-            body.addStatement("$T _kw = $L.toWire(_k)", wireBoxedType(mapKey), adapterInstance(mapKey));
-            body.beginControlFlow("if (_kw == null)");
-            body.addStatement("throw $T.encodeError($S)",
-                PROTO_EXCEPTION, "adapted map key returned null for field " + field.name);
-            body.endControlFlow();
+            emitProtoAdapterToWire(
+                body, mapKey, "_kw", "_k", "adapted map key returned null for field " + field.name);
             emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_kw"));
         } else {
             emitWriteFieldName(body, mapKey.protoType, CodeBlock.of("_k"));
@@ -334,25 +332,20 @@ final class JsonHelperEmitter {
     private static void emitWriteMapValue(
         CodeBlock.Builder body, FieldModel field, String valueExpr, JsonAdapterRef valAdapter) {
         if (valAdapter != null) {
-            body.addStatement("$T.INSTANCE.writeTo(writer, $L)",
-                ClassName.get(valAdapter.adapterType()), valueExpr);
+            emitJsonAdapterWrite(body, valAdapter, valueExpr);
             return;
         }
         FieldModel mapValue = field.mapValue;
         if (mapValue.adapterType != null) {
-            body.addStatement("$T _vw = $L.toWire($L)",
-                wireBoxedType(mapValue), adapterInstance(mapValue), valueExpr);
-            body.beginControlFlow("if (_vw == null)");
-            body.addStatement("throw $T.encodeError($S)",
-                PROTO_EXCEPTION, "adapted map value returned null for field " + field.name);
-            body.endControlFlow();
-            body.addStatement("writer.$L(_vw)", scalarWriteMethod(mapValue.protoType));
+            emitProtoAdapterToWire(
+                body, mapValue, "_vw", valueExpr, "adapted map value returned null for field " + field.name);
+            body.addStatement("$L", writeScalar(mapValue.protoType, "_vw"));
         } else if (mapValue.kind == FieldKind.ENUM) {
             body.addStatement("$L(writer, $L)", JsonNames.enumJsonWrite(mapValue.enumModel), valueExpr);
         } else if (mapValue.kind == FieldKind.MESSAGE) {
             body.addStatement("$L.writeTo(writer, $L)", jsonCodecInstance(mapValue), valueExpr);
         } else {
-            body.addStatement("writer.$L($L)", scalarWriteMethod(mapValue.protoType), valueExpr);
+            body.addStatement("$L", writeScalar(mapValue.protoType, valueExpr));
         }
     }
 
@@ -371,13 +364,7 @@ final class JsonHelperEmitter {
         body.addStatement("reader.beginObject()");
         body.beginControlFlow("while (reader.nextField())");
         if (keyAdapter != null) {
-            body.addStatement("$T _k = $T.INSTANCE.fromJsonString(reader.fieldName())",
-                boxedKey, ClassName.get(keyAdapter.adapterType()));
-            body.beginControlFlow("if (_k == null)");
-            body.addStatement("throw $T.decodeError($S)",
-                PROTO_EXCEPTION,
-                keyAdapter.adapterType().getQualifiedName() + ".fromJsonString returned null for field " + field.name);
-            body.endControlFlow();
+            emitJsonStringAdapterFrom(body, keyAdapter, boxedKey, "_k", "reader.fieldName()", "field " + field.name);
         } else {
             CodeBlock keyRead = readMapKeyExpr(mapKey.protoType);
             if (mapKey.adapterType != null) {
@@ -439,53 +426,14 @@ final class JsonHelperEmitter {
     private static void emitReadNonEnumMapValue(
         CodeBlock.Builder body, FieldModel field, FieldModel mapValue, JsonAdapterRef valAdapter) {
         if (valAdapter != null) {
-            body.addStatement("$T _v = $T.INSTANCE.readFrom(reader)",
-                TypeName.get(valAdapter.targetType()), ClassName.get(valAdapter.adapterType()));
-            body.beginControlFlow("if (_v == null)");
-            body.addStatement("throw $T.decodeError($S)",
-                PROTO_EXCEPTION,
-                valAdapter.adapterType().getQualifiedName() + ".readFrom returned null for field " + field.name);
-            body.endControlFlow();
+            emitJsonAdapterRead(body, valAdapter, "_v", "field " + field.name);
             return;
         }
         TypeName boxedVal = boxedType(mapValue);
-        if (mapValue.adapterType != null) {
-            body.addStatement("$T _v = $L.fromWire($L)",
-                boxedVal, adapterInstance(mapValue), readScalarExpr(mapValue, true));
-        } else if (mapValue.kind == FieldKind.MESSAGE) {
+        if (mapValue.kind == FieldKind.MESSAGE) {
             body.addStatement("$T _v = $L.readFrom(reader)", boxedVal, jsonCodecInstance(mapValue));
         } else {
-            body.addStatement("$T _v = $L", boxedVal, readScalarExpr(mapValue, false));
+            body.addStatement("$T _v = $L", boxedVal, readScalar(mapValue));
         }
-    }
-
-    private static String scalarWriteMethod(ProtoType protoType) {
-        return switch (protoType) {
-            case INT32, SINT32, SFIXED32 -> "writeInt32";
-            case UINT32, FIXED32 -> "writeUInt32";
-            case INT64, SINT64, SFIXED64 -> "writeInt64";
-            case UINT64, FIXED64 -> "writeUInt64";
-            case BOOL -> "writeBool";
-            case FLOAT -> "writeFloat";
-            case DOUBLE -> "writeDouble";
-            case STRING -> "writeString";
-            case BYTES -> "writeBytes";
-            default -> throw new IllegalStateException("unsupported JSON scalar protoType: " + protoType);
-        };
-    }
-
-    private static CodeBlock readScalarExpr(FieldModel part, boolean adapted) {
-        return switch (part.protoType) {
-            case INT32, SINT32, SFIXED32 -> CodeBlock.of("reader.readInt32()");
-            case UINT32, FIXED32 -> CodeBlock.of("reader.readUInt32()");
-            case INT64, SINT64, SFIXED64 -> CodeBlock.of("reader.readInt64()");
-            case UINT64, FIXED64 -> CodeBlock.of("reader.readUInt64()");
-            case BOOL -> CodeBlock.of("reader.readBool()");
-            case FLOAT -> CodeBlock.of("reader.readFloat()");
-            case DOUBLE -> CodeBlock.of("reader.readDouble()");
-            case STRING -> CodeBlock.of("reader.readString()");
-            case BYTES -> CodeBlock.of(!adapted && part.byteBuffer ? "reader.readByteBuffer()" : "reader.readBytes()");
-            default -> throw new IllegalStateException("unsupported JSON scalar protoType: " + part.protoType);
-        };
     }
 }

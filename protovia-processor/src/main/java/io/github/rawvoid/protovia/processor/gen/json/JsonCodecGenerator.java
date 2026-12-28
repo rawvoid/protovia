@@ -17,18 +17,17 @@
 package io.github.rawvoid.protovia.processor.gen.json;
 
 import com.palantir.javapoet.ArrayTypeName;
-import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
 
 import javax.lang.model.element.Modifier;
 import java.util.regex.Pattern;
 
-import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_RUNTIME;
@@ -53,24 +52,21 @@ public final class JsonCodecGenerator {
      */
     public String generate(JsonMessagePlan plan) {
         MessageModel model = plan.model();
-        JsonSlots slots = plan.slots();
-        TypeName msgType = messageType(model);
-        ClassName codecType = ClassName.get(model.packageName, model.jsonCodecSimpleName);
 
         TypeSpec.Builder type = EmitSupport.codecClassBuilder(
-            model, codecType, GENERATED_JSON_CODEC, JSON_CODEC,
-            t -> emitByteConstants(t, slots));
+            model, plan.codecType(), GENERATED_JSON_CODEC, JSON_CODEC,
+            t -> emitByteConstants(t, plan));
 
-        JsonWriteEmitter.emit(type, plan, msgType);
-        JsonSizeHintEmitter.emit(type, plan, msgType);
-        JsonReadEmitter.emit(type, codecType, plan, msgType);
+        JsonWriteEmitter.emit(type, plan);
+        JsonSizeHintEmitter.emit(type, plan);
+        JsonReadEmitter.emit(type, plan);
         JsonHelperEmitter.emit(type, plan);
 
         return EmitSupport.renderCodecFile(model.packageName, type.build(), BYTE_CONSTANTS_PATTERN);
     }
 
-    private static void emitByteConstants(TypeSpec.Builder type, JsonSlots slots) {
-        for (JsonSlots.Slot slot : slots.slots()) {
+    private static void emitByteConstants(TypeSpec.Builder type, JsonMessagePlan plan) {
+        for (Slot slot : plan.slots()) {
             type.addField(byteConstantField(slot.keyJsonConst(), slot.keyJsonLiteral()));
             if (slot.hasDistinctProtoName()) {
                 type.addField(byteConstantField(slot.keyProtoConst(), slot.keyProtoLiteral()));
@@ -80,7 +76,7 @@ public final class JsonCodecGenerator {
                 type.addField(byteConstantField(slot.nameProtoConst(), slot.protoName()));
             }
         }
-        for (EnumModel enumModel : slots.uniqueEnums()) {
+        for (EnumModel enumModel : plan.uniqueEnums()) {
             for (EnumModel.Constant c : enumModel.constants) {
                 type.addField(asciiField(
                     JsonNames.enumConstField(enumModel, c.name()),
@@ -90,7 +86,7 @@ public final class JsonCodecGenerator {
     }
 
     private static FieldSpec byteConstantField(String name, String literal) {
-        String fn = JsonSlots.isAscii(literal) ? "ascii" : "utf8";
+        String fn = JsonMessagePlan.isAscii(literal) ? "ascii" : "utf8";
         return FieldSpec.builder(ArrayTypeName.of(TypeName.BYTE), name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)
             .initializer("$T.$L($S)", JSON_RUNTIME, fn, literal)
