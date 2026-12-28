@@ -105,6 +105,10 @@ final class JsonDoubleParser {
             return negative ? -d : d;
         }
 
+        return tryParseDoubleEiselLemire(negative, sig, exp10);
+    }
+
+    private static double tryParseDoubleEiselLemire(boolean negative, long sig, int exp10) {
         if (exp10 < MIN_DOUBLE_EXP10 || exp10 > MAX_DOUBLE_EXP10) {
             return Double.NaN;
         }
@@ -189,6 +193,10 @@ final class JsonDoubleParser {
             return negative ? -f : f;
         }
 
+        return tryParseFloatEiselLemire(negative, sig, exp10);
+    }
+
+    private static float tryParseFloatEiselLemire(boolean negative, long sig, int exp10) {
         if (exp10 < MIN_FLOAT_EXP10 || exp10 > MAX_FLOAT_EXP10) {
             return Float.NaN;
         }

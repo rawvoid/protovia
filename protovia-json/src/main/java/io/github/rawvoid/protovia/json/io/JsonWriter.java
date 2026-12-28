@@ -1274,9 +1274,67 @@ public final class JsonWriter {
     void writeRawQuotedAscii(byte[] quotedBytes) {
         Objects.requireNonNull(quotedBytes, "quotedBytes");
         if (cbuf != null) {
-            JsonCharWriterOps.writeRawQuotedAsciiChar(this, quotedBytes);
+            writeRawQuotedAsciiChar(quotedBytes);
             return;
         }
+        int len = quotedBytes.length;
+        int p = this.pos;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && len <= bufLimit - p - 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                byte[] dst = this.buf;
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                System.arraycopy(quotedBytes, 0, dst, p, len);
+                this.pos = p + len;
+                return;
+            }
+        }
+        writeRawQuotedAsciiSlow(quotedBytes);
+    }
+
+    private void writeRawQuotedAsciiChar(byte[] quotedBytes) {
+        int len = quotedBytes.length;
+        int p = this.pos;
+        char[] dst = this.cbuf;
+        if (!prettyPrint
+            && pendingAnyTypeUrl == null
+            && depth > 0
+            && len <= dst.length - p - 1
+            && p <= safeCharLimit
+            && len <= safeCharLimit - p - 1) {
+            byte state = topState();
+            if (state == STATE_OBJECT_VALUE
+                || state == STATE_ARRAY_EMPTY
+                || state == STATE_ARRAY_NONEMPTY) {
+                if (state == STATE_ARRAY_NONEMPTY) {
+                    dst[p++] = ',';
+                } else {
+                    setTopState(state == STATE_OBJECT_VALUE
+                        ? STATE_OBJECT_NONEMPTY
+                        : STATE_ARRAY_NONEMPTY);
+                }
+                for (int i = 0; i < len; i++) {
+                    dst[p + i] = (char) quotedBytes[i];
+                }
+                this.pos = p + len;
+                return;
+            }
+        }
+        JsonCharWriterOps.writeRawQuotedAsciiChar(this, quotedBytes);
+    }
+
+    private void writeRawQuotedAsciiSlow(byte[] quotedBytes) {
         beforeScalarValue();
         ensureCapacity(quotedBytes.length);
         System.arraycopy(quotedBytes, 0, buf, pos, quotedBytes.length);
@@ -1909,5 +1967,33 @@ public final class JsonWriter {
             newCap = minCapacity;
         }
         cbuf = Arrays.copyOf(cbuf, newCap);
+    }
+
+    // ---- WKT SPI (package-private, exposed via JsonSpi) ----
+
+    boolean hasPendingAny() {
+        return pendingAnyTypeUrl != null;
+    }
+
+    byte currentTopState() {
+        return topState();
+    }
+
+    void prepareScalarBytes(int len) {
+        beforeScalarValueWithCapacity(len);
+    }
+
+    void writeTimestamp(
+        int year, int month, int day,
+        int hour, int minute, int second,
+        int fracValue, int fracDigits) {
+        JsonWktWriterOps.writeTimestamp(
+            this, year, month, day, hour, minute, second, fracValue, fracDigits);
+    }
+
+    void writeDuration(
+        boolean negative, long absSeconds,
+        int fracValue, int fracDigits) {
+        JsonWktWriterOps.writeDuration(this, negative, absSeconds, fracValue, fracDigits);
     }
 }

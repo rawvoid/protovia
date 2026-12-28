@@ -84,64 +84,40 @@ final class JsonStrings {
      * @return packed {@code (seqLen << 24) | codePoint}
      */
     static int decodeUtf8Char(byte[] buf, int pos, int limit, int baseOffset) {
-        int b0 = buf[pos] & 0xFF;
-        if (b0 >= 0xE0 && b0 <= 0xEF) {
-            if (limit - pos < 3) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            int b1 = buf[pos + 1] & 0xFF;
-            int b2 = buf[pos + 2] & 0xFF;
-            if ((b2 & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            if (b0 == 0xE0) {
-                if (b1 < 0xA0 || b1 > 0xBF) {
-                    throw invalidUtf8(pos - baseOffset);
+        byte b0 = buf[pos];
+        if (b0 >= (byte) 0xE0) {
+            if (b0 < (byte) 0xF0) {
+                if (limit - pos >= 3) {
+                    byte b1 = buf[pos + 1];
+                    byte b2 = buf[pos + 2];
+                    if (b1 <= (byte) 0xBF
+                        && (b0 != (byte) 0xE0 || b1 >= (byte) 0xA0)
+                        && (b0 != (byte) 0xED || b1 < (byte) 0xA0)
+                        && b2 <= (byte) 0xBF) {
+                        return (3 << 24) | ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+                    }
                 }
-            } else if (b0 == 0xED) {
-                if (b1 < 0x80 || b1 > 0x9F) {
-                    throw invalidUtf8(pos - baseOffset);
+            } else if (b0 <= (byte) 0xF4 && limit - pos >= 4) {
+                byte b1 = buf[pos + 1];
+                byte b2 = buf[pos + 2];
+                byte b3 = buf[pos + 3];
+                if (b1 <= (byte) 0xBF
+                    && (b0 != (byte) 0xF0 || b1 >= (byte) 0x90)
+                    && (b0 != (byte) 0xF4 || b1 < (byte) 0x90)
+                    && b2 <= (byte) 0xBF
+                    && b3 <= (byte) 0xBF) {
+                    return (4 << 24)
+                        | ((b0 & 0x07) << 18)
+                        | ((b1 & 0x3F) << 12)
+                        | ((b2 & 0x3F) << 6)
+                        | (b3 & 0x3F);
                 }
-            } else if ((b1 & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
             }
-            int cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
-            return (3 << 24) | cp;
-        }
-        if (b0 >= 0xC2 && b0 <= 0xDF) {
-            if (limit - pos < 2) {
-                throw invalidUtf8(pos - baseOffset);
+        } else if (b0 >= (byte) 0xC2 && limit - pos >= 2) {
+            byte b1 = buf[pos + 1];
+            if (b1 <= (byte) 0xBF) {
+                return (2 << 24) | ((b0 & 0x1F) << 6) | (b1 & 0x3F);
             }
-            int b1 = buf[pos + 1] & 0xFF;
-            if ((b1 & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            int cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
-            return (2 << 24) | cp;
-        }
-        if (b0 >= 0xF0 && b0 <= 0xF4) {
-            if (limit - pos < 4) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            int b1 = buf[pos + 1] & 0xFF;
-            int b2 = buf[pos + 2] & 0xFF;
-            int b3 = buf[pos + 3] & 0xFF;
-            if ((b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            if (b0 == 0xF0) {
-                if (b1 < 0x90 || b1 > 0xBF) {
-                    throw invalidUtf8(pos - baseOffset);
-                }
-            } else if (b0 == 0xF4) {
-                if (b1 < 0x80 || b1 > 0x8F) {
-                    throw invalidUtf8(pos - baseOffset);
-                }
-            } else if ((b1 & 0xC0) != 0x80) {
-                throw invalidUtf8(pos - baseOffset);
-            }
-            int cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
-            return (4 << 24) | cp;
         }
         throw invalidUtf8(pos - baseOffset);
     }

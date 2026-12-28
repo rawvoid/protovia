@@ -93,6 +93,65 @@ class JsonSpiTest {
             JsonSpi.fieldNameHash(hashReader));
         assertTrue(JsonSpi.fieldNameEquals(hashReader, "alpha".getBytes(StandardCharsets.UTF_8)));
         assertFalse(JsonSpi.fieldNameEquals(hashReader, "beta".getBytes(StandardCharsets.UTF_8)));
+
+        // Direct WKT write & zero-alloc slice read SPI round-trip
+        JsonWriter wktWriter = JsonWriter.of();
+        wktWriter.beginObject();
+        wktWriter.writeFieldName("ts");
+        JsonSpi.writeTimestamp(wktWriter, 2026, 3, 4, 5, 6, 7, 123, 3);
+        wktWriter.writeFieldName("dur");
+        JsonSpi.writeDuration(wktWriter, true, 12L, 500, 3);
+        wktWriter.endObject();
+        String wktJson = wktWriter.toJsonString();
+        assertEquals("{\"ts\":\"2026-03-04T05:06:07.123Z\",\"dur\":\"-12.500s\"}", wktJson);
+
+        for (JsonReader sliceReader : List.of(
+            JsonReader.of(wktJson.getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of(wktJson))) {
+            sliceReader.beginObject();
+            assertTrue(sliceReader.nextField());
+            String tsSlice = JsonSpi.readStringSlice(
+                sliceReader,
+                (b, s, e) -> new String(b, s, e - s, StandardCharsets.UTF_8),
+                String::substring);
+            assertEquals("2026-03-04T05:06:07.123Z", tsSlice);
+            assertTrue(sliceReader.nextField());
+            String durSlice = JsonSpi.readStringSlice(
+                sliceReader,
+                (b, s, e) -> new String(b, s, e - s, StandardCharsets.UTF_8),
+                String::substring);
+            assertEquals("-12.500s", durSlice);
+            assertFalse(sliceReader.nextField());
+            sliceReader.endObject();
+            sliceReader.ensureEnd();
+        }
+
+        // Canonical @type-first Any SPI round-trip (both String and UTF-8, including peek/tryConsumeNull/mark/rewind)
+        String anyJson = "{\"@type\":\"type.googleapis.com/demo.Item\",\"x\":1}";
+        for (JsonReader anyReader : List.of(
+            JsonReader.of(anyJson.getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of(anyJson))) {
+            assertEquals("type.googleapis.com/demo.Item", JsonSpi.tryBeginAnyAtType(anyReader));
+            int openedToken = JsonSpi.beginOpenedAnyObject(anyReader);
+            assertEquals(JsonToken.BEGIN_OBJECT, anyReader.peek());
+            assertFalse(anyReader.tryConsumeNull());
+            JsonSpi.Mark pendingMark = JsonSpi.mark(anyReader);
+            anyReader.beginObject();
+            assertTrue(anyReader.nextField());
+            assertEquals("x", anyReader.fieldName());
+            assertEquals(1, anyReader.readInt32());
+            JsonSpi.rewindTo(anyReader, pendingMark);
+            assertEquals(JsonToken.BEGIN_OBJECT, anyReader.peek());
+            assertFalse(anyReader.tryConsumeNull());
+            anyReader.beginObject();
+            assertTrue(anyReader.nextField());
+            assertEquals("x", anyReader.fieldName());
+            assertEquals(1, anyReader.readInt32());
+            assertFalse(anyReader.nextField());
+            anyReader.endObject();
+            JsonSpi.endOpenedAnyObject(anyReader, openedToken, true);
+            anyReader.ensureEnd();
+        }
     }
 
     @Test
@@ -104,9 +163,13 @@ class JsonSpiTest {
             "tryMatchField",
             "tryEndObject",
             "tryReadStringSlice",
+            "readStringSlice",
             "stringSliceHash",
             "stringSliceEqualsQuoted",
             "stringSlice",
+            "tryBeginAnyAtType",
+            "beginOpenedAnyObject",
+            "endOpenedAnyObject",
             "mark",
             "rewindTo",
             "pushIgnoreAtTypeForNextObject",
@@ -119,7 +182,12 @@ class JsonSpiTest {
             "writeRawQuotedAscii",
             "beginAnyObject",
             "endAnyObject",
-            "abortAnyObject"));
+            "abortAnyObject",
+            "hasPendingAny",
+            "currentTopState",
+            "prepareScalarBytes",
+            "writeTimestamp",
+            "writeDuration"));
 
         assertNoPublicMethods(JsonSpi.class, Set.of("ascii", "utf8", "compareUtf8"));
         for (Field field : JsonSpi.class.getFields()) {

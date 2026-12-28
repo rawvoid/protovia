@@ -572,6 +572,213 @@ class AnyJsonCodecTest {
             () -> AnyJsonCodec.INSTANCE.withOptions(nonObjectOpts).toJson(emptyPacked));
     }
 
+    @Test
+    void canonicalAtTypeFirstFastPathUtf8AndStringWithWhitespaceAndEdgeCases() {
+        SampleMsg sample = new SampleMsg("fast", 99);
+        Instant ts = Instant.parse("2026-05-06T07:08:09.123Z");
+        String sampleType = ProtoAny.typeUrl(SAMPLE_FULL_NAME);
+        String tsType = "type.googleapis.com/google.protobuf.Timestamp";
+
+        // Both UTF-8 bytes and String inputs for compact, spaced, and pretty-printed @type-first
+        List<String> sampleVariants = List.of(
+            "{\"@type\":\"" + sampleType + "\",\"name\":\"fast\",\"count\":99}",
+            "  {  \"@type\" : \"" + sampleType + "\" , \"name\" : \"fast\" , \"count\" : 99 }  ",
+            prettyAnyCodec.toJson(SAMPLE_PROTO_CODEC.pack(sample)));
+        for (String json : sampleVariants) {
+            assertEquals(sample, SAMPLE_PROTO_CODEC.unpack(anyCodec.fromJson(json)));
+            assertEquals(sample,
+                SAMPLE_PROTO_CODEC.unpack(anyCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))));
+        }
+
+        List<String> tsVariants = List.of(
+            "{\"@type\":\"" + tsType + "\",\"value\":\"2026-05-06T07:08:09.123Z\"}",
+            " { \"@type\" : \"" + tsType + "\" , \"value\" : \"2026-05-06T07:08:09.123Z\" } ",
+            prettyAnyCodec.toJson(TimestampProtoCodec.INSTANCE.pack(ts)));
+        for (String json : tsVariants) {
+            assertEquals(ts, TimestampProtoCodec.INSTANCE.unpack(anyCodec.fromJson(json)));
+            assertEquals(ts,
+                TimestampProtoCodec.INSTANCE.unpack(anyCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))));
+        }
+
+        // Empty {} on both UTF-8 and String readers
+        ProtoAny empty = new ProtoAny("", new byte[0]);
+        for (String json : List.of("{}", "  {  }  ")) {
+            assertEquals(empty, anyCodec.fromJson(json));
+            assertEquals(empty, anyCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        // Key starting with "@type" prefix (not equal to "@type") falls back cleanly
+        String prefixKey = "{\"@type_extra\":1,\"@type\":\"" + sampleType + "\",\"name\":\"fast\",\"count\":99}";
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(prefixKey));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+            () -> anyCodec.fromBytes(prefixKey.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(sample, SAMPLE_PROTO_CODEC.unpack(ignoringAnyCodec.fromJson(prefixKey)));
+        assertEquals(sample,
+            SAMPLE_PROTO_CODEC.unpack(ignoringAnyCodec.fromBytes(prefixKey.getBytes(StandardCharsets.UTF_8))));
+
+        // Outer @type-first regular message containing inner out-of-order @type regular message
+        ChildWithTypeField child = new ChildWithTypeField("c-type", "lbl");
+        OuterMsg outer = new OuterMsg("o", child, SAMPLE_PROTO_CODEC.pack(sample));
+        String outerFirstInnerReordered =
+            "{\"@type\":\"type.googleapis.com/test.OuterMsg\","
+                + "\"name\":\"o\","
+                + "\"child\":{\"@type\":\"c-type\",\"label\":\"lbl\"},"
+                + "\"nestedAny\":{\"name\":\"fast\",\"count\":99,\"@type\":\"" + sampleType + "\"}}";
+        assertEquals(outer, OUTER_PROTO_CODEC.unpack(anyCodec.fromJson(outerFirstInnerReordered)));
+        assertEquals(outer, OUTER_PROTO_CODEC.unpack(
+            anyCodec.fromBytes(outerFirstInnerReordered.getBytes(StandardCharsets.UTF_8))));
+
+        // Syntax errors on @type-first fast path rejected on both UTF-8 and String readers
+        for (String bad : List.of(
+            "null",
+            "123",
+            "[]",
+            "\"str\"",
+            "{",
+            "{\"@type\":\"" + sampleType + "\"",
+            "{\"@type\":\"" + sampleType + "\",}",
+            "{\"@type\":\"" + sampleType + "\" \"name\":\"a\"}",
+            "{\"@type\":\"" + tsType + "\",}",
+            "{\"@type\":\"" + tsType + "\"",
+            "{\"@type\":\"" + sampleType + "\",\"@type\":\"" + sampleType + "\"}",
+            "{\"@type\":\"" + tsType + "\",\"@type\":\"" + tsType + "\"}")) {
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> anyCodec.fromJson(bad));
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+                () -> anyCodec.fromBytes(bad.getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    @Test
+    void openedAnyObjectSupportsPeekTryConsumeNullAndCleansUpOnDelegateFailure() {
+        JsonCodec<SampleMsg> peekingCodec = new JsonCodec<>() {
+            @Override
+            public Class<SampleMsg> type() {
+                return SampleMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return SAMPLE_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleMsg value) {
+                SAMPLE_JSON_CODEC.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleMsg readFrom(JsonReader reader) {
+                assertEquals(io.github.rawvoid.protovia.json.io.JsonToken.BEGIN_OBJECT, reader.peek());
+                assertEquals(false, reader.tryConsumeNull());
+                return SAMPLE_JSON_CODEC.readFrom(reader);
+            }
+        };
+        JsonCodec<EmptyMsg> throwingReadCodec = new JsonCodec<>() {
+            @Override
+            public Class<EmptyMsg> type() {
+                return EmptyMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return EMPTY_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, EmptyMsg value) {
+                EMPTY_JSON_CODEC.writeTo(writer, value);
+            }
+
+            @Override
+            public EmptyMsg readFrom(JsonReader reader) {
+                throw new IllegalStateException("boom before read beginObject");
+            }
+        };
+        JsonCodec<EmptyMsg> nonObjectReadCodec = new JsonCodec<>() {
+            @Override
+            public Class<EmptyMsg> type() {
+                return EmptyMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return EMPTY_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, EmptyMsg value) {
+                EMPTY_JSON_CODEC.writeTo(writer, value);
+            }
+
+            @Override
+            public EmptyMsg readFrom(JsonReader reader) {
+                return EmptyMsg.INSTANCE;
+            }
+        };
+
+        String sampleJson = "{\"@type\":\"type.googleapis.com/test.SampleMsg\",\"name\":\"p\",\"count\":5}";
+        JsonCodec<ProtoAny> peekingAny = AnyJsonCodec.INSTANCE.withOptions(JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(SAMPLE_PROTO_CODEC, peekingCodec).build())
+            .build());
+        assertEquals(new SampleMsg("p", 5), SAMPLE_PROTO_CODEC.unpack(peekingAny.fromJson(sampleJson)));
+        assertEquals(new SampleMsg("p", 5),
+            SAMPLE_PROTO_CODEC.unpack(peekingAny.fromBytes(sampleJson.getBytes(StandardCharsets.UTF_8))));
+
+        String emptyJson = "{\"@type\":\"type.googleapis.com/test.EmptyMsg\"}";
+        JsonOptions throwingOpts = JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(EMPTY_PROTO_CODEC, throwingReadCodec).build())
+            .build();
+        IllegalStateException thrown = assertThrows(
+            IllegalStateException.class,
+            () -> AnyJsonCodec.INSTANCE.withOptions(throwingOpts).fromJson(emptyJson));
+        assertEquals("boom before read beginObject", thrown.getMessage());
+
+        JsonOptions nonObjectOpts = JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(EMPTY_PROTO_CODEC, nonObjectReadCodec).build())
+            .build();
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+            () -> AnyJsonCodec.INSTANCE.withOptions(nonObjectOpts).fromJson(emptyJson));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+            () -> AnyJsonCodec.INSTANCE.withOptions(nonObjectOpts)
+                .fromBytes(emptyJson.getBytes(StandardCharsets.UTF_8)));
+
+        // Custom special-mapping codec accepting "value": null (e.g. google.protobuf.Value semantics)
+        JsonCodec<EmptyMsg> nullableSpecialCodec = new JsonCodec<>() {
+            @Override
+            public Class<EmptyMsg> type() {
+                return EmptyMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return EMPTY_FULL_NAME;
+            }
+
+            @Override
+            public boolean hasSpecialJsonMapping() {
+                return true;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, EmptyMsg value) {
+                writer.writeNull();
+            }
+
+            @Override
+            public EmptyMsg readFrom(JsonReader reader) {
+                assertTrue(reader.tryConsumeNull());
+                return EmptyMsg.INSTANCE;
+            }
+        };
+        JsonCodec<ProtoAny> nullableSpecialAny = AnyJsonCodec.INSTANCE.withOptions(JsonOptions.builder()
+            .typeRegistry(JsonTypeRegistry.builder().add(EMPTY_PROTO_CODEC, nullableSpecialCodec).build())
+            .build());
+        String nullValJson = "{\"@type\":\"type.googleapis.com/test.EmptyMsg\",\"value\":null}";
+        assertEquals(EMPTY_PROTO_CODEC.pack(EmptyMsg.INSTANCE), nullableSpecialAny.fromJson(nullValJson));
+        assertEquals(EMPTY_PROTO_CODEC.pack(EmptyMsg.INSTANCE),
+            nullableSpecialAny.fromBytes(nullValJson.getBytes(StandardCharsets.UTF_8)));
+    }
+
     // ---- Hand-written test fixtures ----
 
     private static final String SAMPLE_FULL_NAME = "test.SampleMsg";

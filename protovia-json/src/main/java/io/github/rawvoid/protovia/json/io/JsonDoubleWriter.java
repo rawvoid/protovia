@@ -68,11 +68,9 @@ final class JsonDoubleWriter {
 
         int bq = (int) (bits >>> 52);
         long t = bits & DOUBLE_MANT_MASK;
-        int q;
-        long c;
         if (bq > 0) {
-            q = bq - 1075;
-            c = DOUBLE_C_MIN | t;
+            int q = bq - 1075;
+            long c = DOUBLE_C_MIN | t;
             int shift = -q;
             if (shift > 0 && shift < 53) {
                 long f = c >>> shift;
@@ -89,11 +87,12 @@ final class JsonDoubleWriter {
                     return toCharsDouble(f, 0, buf, pos);
                 }
             }
-        } else {
-            q = DOUBLE_Q_MIN;
-            c = t;
+            return writeDoubleSchubfach(c, q, buf, pos);
         }
+        return writeDoubleSchubfach(t, DOUBLE_Q_MIN, buf, pos);
+    }
 
+    private static int writeDoubleSchubfach(long c, int q, byte[] buf, int pos) {
         int out = (int) c & 1;
         long cb = c << 2;
         long cbr = cb + 2L;
@@ -124,30 +123,36 @@ final class JsonDoubleWriter {
         long vb = rop(g1, g0, cb << h);
         long vbl = rop(g1, g0, cbl << h);
         long vbr = rop(g1, g0, cbr << h);
-        long lower = vbl + out;
-        long upper = vbr - out;
+        return selectAndFormatDouble(vb, vbl + out, vbr - out, k, buf, pos);
+    }
 
+    private static int selectAndFormatDouble(
+        long vb, long lower, long upper, int k, byte[] buf, int pos) {
         long s = vb >>> 2;
+        long chosen = 0L;
+        int e = k;
         if (s >= 100L) {
             long sp = s / 10L;
             long sp10 = sp * 10L;
             boolean upin = lower <= (sp10 << 2);
             boolean wpin = ((sp10 + 10L) << 2) <= upper;
             if (upin != wpin) {
-                return toCharsDouble(upin ? sp : sp + 1L, k + 1, buf, pos);
+                chosen = upin ? sp : sp + 1L;
+                e = k + 1;
             }
         }
-
-        long tp = s + 1L;
-        boolean uin = lower <= (s << 2);
-        boolean win = (tp << 2) <= upper;
-        if (uin != win) {
-            return toCharsDouble(uin ? s : tp, k, buf, pos);
+        if (chosen == 0L) {
+            long tp = s + 1L;
+            boolean uin = lower <= (s << 2);
+            boolean win = (tp << 2) <= upper;
+            if (uin != win) {
+                chosen = uin ? s : tp;
+            } else {
+                long cmp = vb - ((s + tp) << 1);
+                chosen = (cmp < 0L || (cmp == 0L && (s & 1L) == 0L)) ? s : tp;
+            }
         }
-
-        long cmp = vb - ((s + tp) << 1);
-        long chosen = (cmp < 0L || (cmp == 0L && (s & 1L) == 0L)) ? s : tp;
-        return toCharsDouble(chosen, k, buf, pos);
+        return toCharsDouble(chosen, e, buf, pos);
     }
 
     /**
@@ -177,11 +182,9 @@ final class JsonDoubleWriter {
 
         int bq = bits >>> 23;
         int t = bits & FLOAT_MANT_MASK;
-        int q;
-        int c;
         if (bq > 0) {
-            q = bq - 150;
-            c = FLOAT_C_MIN | t;
+            int q = bq - 150;
+            int c = FLOAT_C_MIN | t;
             int shift = -q;
             if (shift > 0 && shift < 24) {
                 int f = c >>> shift;
@@ -195,11 +198,12 @@ final class JsonDoubleWriter {
                     return end + 2;
                 }
             }
-        } else {
-            q = FLOAT_Q_MIN;
-            c = t;
+            return writeFloatSchubfach(c, q, buf, pos);
         }
+        return writeFloatSchubfach(t, FLOAT_Q_MIN, buf, pos);
+    }
 
+    private static int writeFloatSchubfach(int c, int q, byte[] buf, int pos) {
         int out = c & 1;
         long cb = (long) c << 2;
         long cbr = cb + 2L;
@@ -230,30 +234,36 @@ final class JsonDoubleWriter {
         long vb = rop(g1, g0, cb << h);
         long vbl = rop(g1, g0, cbl << h);
         long vbr = rop(g1, g0, cbr << h);
-        long lower = vbl + out;
-        long upper = vbr - out;
+        return selectAndFormatFloat(vb, vbl + out, vbr - out, k, buf, pos);
+    }
 
+    private static int selectAndFormatFloat(
+        long vb, long lower, long upper, int k, byte[] buf, int pos) {
         int s = (int) (vb >>> 2);
+        int chosen = 0;
+        int e = k;
         if (s >= 100) {
             int sp = s / 10;
             int sp10 = sp * 10;
             boolean upin = lower <= ((long) sp10 << 2);
             boolean wpin = ((long) (sp10 + 10) << 2) <= upper;
             if (upin != wpin) {
-                return toCharsFloat(upin ? sp : sp + 1, k + 1, buf, pos);
+                chosen = upin ? sp : sp + 1;
+                e = k + 1;
             }
         }
-
-        int tp = s + 1;
-        boolean uin = lower <= ((long) s << 2);
-        boolean win = ((long) tp << 2) <= upper;
-        if (uin != win) {
-            return toCharsFloat(uin ? s : tp, k, buf, pos);
+        if (chosen == 0) {
+            int tp = s + 1;
+            boolean uin = lower <= ((long) s << 2);
+            boolean win = ((long) tp << 2) <= upper;
+            if (uin != win) {
+                chosen = uin ? s : tp;
+            } else {
+                long cmp = vb - ((long) (s + tp) << 1);
+                chosen = (cmp < 0L || (cmp == 0L && (s & 1) == 0)) ? s : tp;
+            }
         }
-
-        long cmp = vb - ((long) (s + tp) << 1);
-        int chosen = (cmp < 0L || (cmp == 0L && (s & 1) == 0)) ? s : tp;
-        return toCharsFloat(chosen, k, buf, pos);
+        return toCharsFloat(chosen, e, buf, pos);
     }
 
     /**
@@ -270,33 +280,19 @@ final class JsonDoubleWriter {
     }
 
     private static int toCharsDouble(long f, int e, byte[] buf, int pos) {
-        int len = JsonNumbers.positiveLongLength(f);
-        int exp = e + len - 1;
         long q = f / 10L;
         if (f == q * 10L) {
-            f = q;
-            len--;
-            while (f >= 100L) {
-                q = f / 100L;
-                if (f != q * 100L) {
-                    break;
-                }
-                f = q;
-                len -= 2;
-            }
-            if (f >= 10L) {
-                q = f / 10L;
-                if (f == q * 10L) {
-                    f = q;
-                    len--;
-                }
-            }
+            long packed = trimTrailingZerosLong(q);
+            f = packed & 0x00FF_FFFF_FFFF_FFFFL;
+            e += (int) (packed >>> 56);
         }
+        int len = JsonNumbers.positiveLongLength(f);
+        int exp = e + len - 1;
 
         if (exp >= 0 && exp <= 6) {
             int intDigits = exp + 1;
             if (len <= intDigits) {
-                JsonNumbers.writePositiveLong(f, buf, pos + len);
+                JsonNumbers.writePositiveInt((int) f, buf, pos + len);
                 int p = pos + len;
                 int zerosEnd = pos + intDigits;
                 while (p < zerosEnd) {
@@ -325,6 +321,47 @@ final class JsonDoubleWriter {
             return end;
         }
 
+        return toCharsDoubleScientific(f, len, exp, buf, pos);
+    }
+
+    /**
+     * Strips remaining trailing decimal zeros from {@code f = orig / 10} where {@code 1 <= f < 10^16}
+     * (at most 15 remaining zeros), returning {@code ((long) totalTrimmedZeros << 56) | trimmed}.
+     */
+    private static long trimTrailingZerosLong(long f) {
+        int zeros = 1;
+        if (f >= 100_000_000L) {
+            long q = f / 100_000_000L;
+            if (f == q * 100_000_000L) {
+                f = q;
+                zeros += 8;
+            }
+        }
+        if (f >= 10_000L) {
+            long q = f / 10_000L;
+            if (f == q * 10_000L) {
+                f = q;
+                zeros += 4;
+            }
+        }
+        if (f >= 100L) {
+            long q = f / 100L;
+            if (f == q * 100L) {
+                f = q;
+                zeros += 2;
+            }
+        }
+        if (f >= 10L) {
+            long q = f / 10L;
+            if (f == q * 10L) {
+                f = q;
+                zeros++;
+            }
+        }
+        return ((long) zeros << 56) | f;
+    }
+
+    private static int toCharsDoubleScientific(long f, int len, int exp, byte[] buf, int pos) {
         if (len == 1) {
             buf[pos] = (byte) ('0' + f);
             buf[pos + 1] = '.';
@@ -341,28 +378,14 @@ final class JsonDoubleWriter {
     }
 
     private static int toCharsFloat(int f, int e, byte[] buf, int pos) {
-        int len = JsonNumbers.positiveIntLength(f);
-        int exp = e + len - 1;
         int q = f / 10;
         if (f == q * 10) {
-            f = q;
-            len--;
-            while (f >= 100) {
-                q = f / 100;
-                if (f != q * 100) {
-                    break;
-                }
-                f = q;
-                len -= 2;
-            }
-            if (f >= 10) {
-                q = f / 10;
-                if (f == q * 10) {
-                    f = q;
-                    len--;
-                }
-            }
+            int packed = trimTrailingZerosInt(q);
+            f = packed & 0x0FFF_FFFF;
+            e += packed >>> 28;
         }
+        int len = JsonNumbers.positiveIntLength(f);
+        int exp = e + len - 1;
 
         if (exp >= 0 && exp <= 6) {
             int intDigits = exp + 1;
@@ -396,6 +419,40 @@ final class JsonDoubleWriter {
             return end;
         }
 
+        return toCharsFloatScientific(f, len, exp, buf, pos);
+    }
+
+    /**
+     * Strips remaining trailing decimal zeros from {@code f = orig / 10} where {@code 1 <= f < 10^8}
+     * (at most 7 remaining zeros), returning {@code (totalTrimmedZeros << 28) | trimmed}.
+     */
+    private static int trimTrailingZerosInt(int f) {
+        int zeros = 1;
+        if (f >= 10_000) {
+            int q = f / 10_000;
+            if (f == q * 10_000) {
+                f = q;
+                zeros += 4;
+            }
+        }
+        if (f >= 100) {
+            int q = f / 100;
+            if (f == q * 100) {
+                f = q;
+                zeros += 2;
+            }
+        }
+        if (f >= 10) {
+            int q = f / 10;
+            if (f == q * 10) {
+                f = q;
+                zeros++;
+            }
+        }
+        return (zeros << 28) | f;
+    }
+
+    private static int toCharsFloatScientific(int f, int len, int exp, byte[] buf, int pos) {
         if (len == 1) {
             buf[pos] = (byte) ('0' + f);
             buf[pos + 1] = '.';

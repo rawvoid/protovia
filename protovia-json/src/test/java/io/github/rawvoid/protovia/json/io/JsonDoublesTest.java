@@ -130,6 +130,23 @@ class JsonDoublesTest {
             assertDoubleWriteAndRoundTrip(v, buf);
         }
 
+        // All decimal powers of 10 (plus multiples) across binary64 range to stress trailing-zero trimming.
+        for (int exp = -324; exp <= 308; exp++) {
+            double p10 = Double.parseDouble("1e" + exp);
+            if (Double.isFinite(p10)) {
+                assertDoubleWriteAndRoundTrip(p10, buf);
+                assertDoubleWriteAndRoundTrip(-p10, buf);
+            }
+            double p10m9 = Double.parseDouble("9e" + exp);
+            if (Double.isFinite(p10m9)) {
+                assertDoubleWriteAndRoundTrip(p10m9, buf);
+            }
+            double p10m125 = Double.parseDouble("1.25e" + exp);
+            if (Double.isFinite(p10m125)) {
+                assertDoubleWriteAndRoundTrip(p10m125, buf);
+            }
+        }
+
         // Tiny subnormals 1..100 (both signs), explicitly covering DOUBLE_C_TINY (1, 2).
         for (long bits = 1L; bits <= 100L; bits++) {
             assertDoubleWriteAndRoundTrip(Double.longBitsToDouble(bits), buf);
@@ -175,6 +192,23 @@ class JsonDoublesTest {
         };
         for (float v : specials) {
             assertFloatWriteAndRoundTrip(v, buf);
+        }
+
+        // All decimal powers of 10 (plus multiples) across binary32 range to stress trailing-zero trimming.
+        for (int exp = -45; exp <= 38; exp++) {
+            float p10 = Float.parseFloat("1e" + exp);
+            if (Float.isFinite(p10)) {
+                assertFloatWriteAndRoundTrip(p10, buf);
+                assertFloatWriteAndRoundTrip(-p10, buf);
+            }
+            float p10m9 = Float.parseFloat("9e" + exp);
+            if (Float.isFinite(p10m9)) {
+                assertFloatWriteAndRoundTrip(p10m9, buf);
+            }
+            float p10m125 = Float.parseFloat("1.25e" + exp);
+            if (Float.isFinite(p10m125)) {
+                assertFloatWriteAndRoundTrip(p10m125, buf);
+            }
         }
 
         // Tiny subnormals 1..100 (both signs), explicitly covering FLOAT_C_TINY (1..7).
@@ -503,6 +537,73 @@ class JsonDoublesTest {
             assertEquals(
                 Float.floatToRawIntBits(Float.parseFloat("18446744073709551615")),
                 Float.floatToRawIntBits(fUMax));
+        }
+    }
+
+    @Test
+    void clingerVsEiselLemireTrailingZerosAndScientificNotationBoundaries() {
+        // Clinger fast path vs Eisel-Lemire slow path transitions (both signs, +/- exp10).
+        assertEquals(
+            Double.doubleToRawLongBits(-9007199254740992e22),
+            Double.doubleToRawLongBits(JsonDoubles.tryParseDouble(true, 1L << 53, 22)));
+        assertEquals(
+            Double.doubleToRawLongBits(-9007199254740992e-22),
+            Double.doubleToRawLongBits(JsonDoubles.tryParseDouble(true, 1L << 53, -22)));
+        assertEquals(
+            Double.doubleToRawLongBits(Double.parseDouble("-9007199254740993e-23")),
+            Double.doubleToRawLongBits(JsonDoubles.tryParseDouble(true, (1L << 53) + 1L, -23)));
+        assertEquals(
+            Float.floatToRawIntBits(-16777216e10f),
+            Float.floatToRawIntBits(JsonDoubles.tryParseFloat(true, 1L << 24, 10)));
+        assertEquals(
+            Float.floatToRawIntBits(-16777216e-10f),
+            Float.floatToRawIntBits(JsonDoubles.tryParseFloat(true, 1L << 24, -10)));
+        assertEquals(
+            Float.floatToRawIntBits(Float.parseFloat("-16777217e-11")),
+            Float.floatToRawIntBits(JsonDoubles.tryParseFloat(true, (1L << 24) + 1L, -11)));
+
+        // Non-finite quoted literals via JsonNumbers + JsonWriter parity.
+        for (String lit : new String[]{"NaN", "Infinity", "-Infinity"}) {
+            byte[] b = ascii(lit);
+            double d = JsonNumbers.parseDouble(b, 0, b.length, true, 0);
+            float f = JsonNumbers.parseFloat(b, 0, b.length, true, 0);
+            JsonWriter wd = JsonWriter.of();
+            wd.writeDouble(d);
+            assertEquals("\"" + lit + "\"", wd.toJsonString());
+            JsonWriter wf = JsonWriter.of();
+            wf.writeFloat(f);
+            assertEquals("\"" + lit + "\"", wf.toJsonString());
+        }
+
+        // Trailing-zero trimming & scientific notation boundaries (1-digit & multi-digit mantissa,
+        // 1-, 2-, and 3-digit positive/negative exponents, exact integers >= 10^7, subnormals).
+        byte[] dbuf = newCanaryBuffer(JsonDoubles.MAX_DOUBLE_BYTES);
+        double[] doubleEdgeCases = {
+            0.0d, -0.0d, 1.0d, -1.0d, 10.0d, 100.0d, 1000.0d, 100_000.0d,
+            9_999_999.0d, 10_000_000.0d, 12_345_678.0d, 100_000_000.0d,
+            1e6d, 1e7d, 1e8d, 1e10d, 1e20d, 1e100d, 1e300d,
+            1.2e7d, 1.23e100d, -1.23e100d,
+            1e-3d, 1e-4d, 1e-5d, 1e-10d, 1e-100d, 1e-300d,
+            1.2e-4d, 1.23e-100d, -1.23e-100d,
+            0.001d, 0.01d, 0.1d, 0.0009999999999999999d,
+            Double.MIN_VALUE, Double.longBitsToDouble(2L), Double.MIN_NORMAL, Double.MAX_VALUE
+        };
+        for (double v : doubleEdgeCases) {
+            assertDoubleWriteAndRoundTrip(v, dbuf);
+        }
+
+        byte[] fbuf = newCanaryBuffer(JsonDoubles.MAX_FLOAT_BYTES);
+        float[] floatEdgeCases = {
+            0.0f, -0.0f, 1.0f, -1.0f, 10.0f, 100.0f, 1000.0f, 100_000.0f,
+            8_388_607.0f, 8_388_608.0f, 9_999_999.0f, 1e7f, 1e8f, 1e10f, 1e20f, 1e38f,
+            1.2e7f, 1.23e20f, -1.23e38f,
+            1e-3f, 1e-4f, 1e-5f, 1e-10f, 1e-20f, 1e-38f,
+            1.2e-4f, 1.23e-20f, -1.23e-38f,
+            0.001f, 0.01f, 0.1f,
+            Float.MIN_VALUE, Float.intBitsToFloat(7), Float.MIN_NORMAL, Float.MAX_VALUE
+        };
+        for (float v : floatEdgeCases) {
+            assertFloatWriteAndRoundTrip(v, fbuf);
         }
     }
 

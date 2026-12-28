@@ -26,11 +26,13 @@ import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.ProtoviaJson;
 import org.openjdk.jmh.annotations.*;
 
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,23 +55,38 @@ public class RealisticJsonBench {
     private MetricBatch telemetryBatch10;
     private DocumentPayload sparseDocumentSparse;
     private FeedPage mixedLocaleFeed;
+    private NumericPayload numericPayload;
 
     private byte[] nestedCatalogSingleUtf8;
     private byte[] nestedCatalogBatch20Utf8;
+    private byte[] nestedCatalogBatch20DefaultUtf8;
+    private byte[] nestedCatalogBatch20PrettyUtf8;
+    private byte[] nestedCatalogBatch20PreserveNamesUtf8;
     private byte[] telemetryBatch10Utf8;
     private byte[] sparseDocumentSparseUtf8;
+    private byte[] sparseDocumentOutOfOrderUtf8;
     private byte[] mixedLocaleFeedUtf8;
+    private byte[] numericPayloadUtf8;
 
     private String nestedCatalogSingleJson;
     private String nestedCatalogBatch20Json;
+    private String nestedCatalogBatch20DefaultJson;
+    private String nestedCatalogBatch20PrettyJson;
+    private String nestedCatalogBatch20PreserveNamesJson;
     private String telemetryBatch10Json;
     private String sparseDocumentSparseJson;
+    private String sparseDocumentOutOfOrderJson;
     private String mixedLocaleFeedJson;
+    private String numericPayloadJson;
 
     private JsonCodec<CatalogEnvelope> catalogCodec;
+    private JsonCodec<CatalogEnvelope> catalogDefaultCodec;
+    private JsonCodec<CatalogEnvelope> catalogPrettyCodec;
+    private JsonCodec<CatalogEnvelope> catalogPreserveNamesCodec;
     private JsonCodec<MetricBatch> metricBatchCodec;
     private JsonCodec<DocumentPayload> documentCodec;
     private JsonCodec<FeedPage> feedPageCodec;
+    private JsonCodec<NumericPayload> numericCodec;
 
     private ObjectWriter jacksonCatalogWriter;
     private ObjectReader jacksonCatalogReader;
@@ -96,24 +113,41 @@ public class RealisticJsonBench {
         telemetryBatch10 = RealisticJsonSamples.telemetryBatch10();
         sparseDocumentSparse = RealisticJsonSamples.sparseDocumentSparse();
         mixedLocaleFeed = RealisticJsonSamples.mixedLocaleFeed();
+        numericPayload = RealisticJsonSamples.numericPayload();
 
         JsonOptions includeDefaults = JsonOptions.DEFAULT.withIncludeDefaultValues(true);
+        JsonOptions prettyOptions = includeDefaults.withPrettyPrint(true);
+        JsonOptions preserveNamesOptions = includeDefaults.withPreserveProtoFieldNames(true);
         catalogCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(includeDefaults);
+        catalogDefaultCodec = ProtoviaJson.codec(CatalogEnvelope.class);
+        catalogPrettyCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(prettyOptions);
+        catalogPreserveNamesCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(preserveNamesOptions);
         metricBatchCodec = ProtoviaJson.codec(MetricBatch.class).withOptions(includeDefaults);
         documentCodec = ProtoviaJson.codec(DocumentPayload.class);
         feedPageCodec = ProtoviaJson.codec(FeedPage.class).withOptions(includeDefaults);
+        numericCodec = ProtoviaJson.codec(NumericPayload.class);
 
         nestedCatalogSingleUtf8 = catalogCodec.toBytes(nestedCatalogSingle);
         nestedCatalogBatch20Utf8 = catalogCodec.toBytes(nestedCatalogBatch20);
+        nestedCatalogBatch20DefaultUtf8 = catalogDefaultCodec.toBytes(nestedCatalogBatch20);
+        nestedCatalogBatch20PrettyUtf8 = catalogPrettyCodec.toBytes(nestedCatalogBatch20);
+        nestedCatalogBatch20PreserveNamesUtf8 = catalogPreserveNamesCodec.toBytes(nestedCatalogBatch20);
         telemetryBatch10Utf8 = metricBatchCodec.toBytes(telemetryBatch10);
         sparseDocumentSparseUtf8 = documentCodec.toBytes(sparseDocumentSparse);
         mixedLocaleFeedUtf8 = feedPageCodec.toBytes(mixedLocaleFeed);
+        numericPayloadUtf8 = numericCodec.toBytes(numericPayload);
 
         nestedCatalogSingleJson = catalogCodec.toJson(nestedCatalogSingle);
         nestedCatalogBatch20Json = catalogCodec.toJson(nestedCatalogBatch20);
+        nestedCatalogBatch20DefaultJson = catalogDefaultCodec.toJson(nestedCatalogBatch20);
+        nestedCatalogBatch20PrettyJson = catalogPrettyCodec.toJson(nestedCatalogBatch20);
+        nestedCatalogBatch20PreserveNamesJson = catalogPreserveNamesCodec.toJson(nestedCatalogBatch20);
         telemetryBatch10Json = metricBatchCodec.toJson(telemetryBatch10);
         sparseDocumentSparseJson = documentCodec.toJson(sparseDocumentSparse);
+        sparseDocumentOutOfOrderJson = RealisticJsonSamples.reverseTopLevelJsonFields(sparseDocumentSparseJson);
+        sparseDocumentOutOfOrderUtf8 = sparseDocumentOutOfOrderJson.getBytes(StandardCharsets.UTF_8);
         mixedLocaleFeedJson = feedPageCodec.toJson(mixedLocaleFeed);
+        numericPayloadJson = numericCodec.toJson(numericPayload);
 
         ObjectMapper jacksonMapper = new ObjectMapper();
         jacksonCatalogWriter = jacksonMapper.writerFor(CatalogEnvelope.class);
@@ -544,5 +578,105 @@ public class RealisticJsonBench {
     @Benchmark
     public FeedPage fastjson2StringDeserializeMixedLocaleFeed() {
         return JSON.parseObject(mixedLocaleFeedJson, FeedPage.class);
+    }
+
+    // ---- NumericPayload (Protovia Proto3 JSON: quoted 64-bit, Base64 bytes, primitive lists) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeNumericPayload() {
+        return numericCodec.toBytes(numericPayload);
+    }
+
+    @Benchmark
+    public NumericPayload protoviaUtf8DeserializeNumericPayload() {
+        return numericCodec.fromBytes(numericPayloadUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeNumericPayload() {
+        return numericCodec.toJson(numericPayload);
+    }
+
+    @Benchmark
+    public NumericPayload protoviaStringDeserializeNumericPayload() {
+        return numericCodec.fromJson(numericPayloadJson);
+    }
+
+    // ---- SparseDocumentOutOfOrder (guardrail for skip-omitted on reversed keys) ----
+
+    @Benchmark
+    public DocumentPayload protoviaUtf8DeserializeSparseDocumentOutOfOrder() {
+        return documentCodec.fromBytes(sparseDocumentOutOfOrderUtf8);
+    }
+
+    @Benchmark
+    public DocumentPayload protoviaStringDeserializeSparseDocumentOutOfOrder() {
+        return documentCodec.fromJson(sparseDocumentOutOfOrderJson);
+    }
+
+    // ---- NestedCatalogBatch20Default (JsonOptions.DEFAULT: omit default values) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeNestedCatalogBatch20Default() {
+        return catalogDefaultCodec.toBytes(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaUtf8DeserializeNestedCatalogBatch20Default() {
+        return catalogDefaultCodec.fromBytes(nestedCatalogBatch20DefaultUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeNestedCatalogBatch20Default() {
+        return catalogDefaultCodec.toJson(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaStringDeserializeNestedCatalogBatch20Default() {
+        return catalogDefaultCodec.fromJson(nestedCatalogBatch20DefaultJson);
+    }
+
+    // ---- NestedCatalogBatch20Pretty (prettyPrint guardrail) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeNestedCatalogBatch20Pretty() {
+        return catalogPrettyCodec.toBytes(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaUtf8DeserializeNestedCatalogBatch20Pretty() {
+        return catalogPrettyCodec.fromBytes(nestedCatalogBatch20PrettyUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeNestedCatalogBatch20Pretty() {
+        return catalogPrettyCodec.toJson(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaStringDeserializeNestedCatalogBatch20Pretty() {
+        return catalogPrettyCodec.fromJson(nestedCatalogBatch20PrettyJson);
+    }
+
+    // ---- NestedCatalogBatch20PreserveProtoNames (preserveProtoFieldNames guardrail) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeNestedCatalogBatch20PreserveProtoNames() {
+        return catalogPreserveNamesCodec.toBytes(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaUtf8DeserializeNestedCatalogBatch20PreserveProtoNames() {
+        return catalogPreserveNamesCodec.fromBytes(nestedCatalogBatch20PreserveNamesUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeNestedCatalogBatch20PreserveProtoNames() {
+        return catalogPreserveNamesCodec.toJson(nestedCatalogBatch20);
+    }
+
+    @Benchmark
+    public CatalogEnvelope protoviaStringDeserializeNestedCatalogBatch20PreserveProtoNames() {
+        return catalogPreserveNamesCodec.fromJson(nestedCatalogBatch20PreserveNamesJson);
     }
 }

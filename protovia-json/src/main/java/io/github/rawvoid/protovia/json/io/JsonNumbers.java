@@ -903,6 +903,10 @@ final class JsonNumbers {
         return finishInteger(mag, negative, unsigned, bits32, errSrc, errPos);
     }
 
+    private static ProtoException decodeErrorAt(String prefix, String errSrc, int errPos) {
+        return ProtoException.decodeError(prefix + errByte(errSrc, errPos));
+    }
+
     /**
      * Parses a strict canonical decimal integer map key (no whitespace, {@code +}, decimals,
      * exponents, or leading zeros; unsigned keys reject {@code -}).
@@ -910,19 +914,18 @@ final class JsonNumbers {
     private static long parseStrictDecimalInteger(
         byte[] buf, int start, int end, String errSrc, int errPos, boolean unsigned, boolean bits32) {
         if (start >= end) {
-            throw ProtoException.decodeError("empty integer map key at byte " + errByte(errSrc, errPos));
+            throw decodeErrorAt("empty integer map key at byte ", errSrc, errPos);
         }
         int p = start;
         boolean negative = false;
         if (buf[p] == '-') {
             if (unsigned) {
-                throw ProtoException.decodeError(
-                    "negative unsigned integer map key at byte " + errByte(errSrc, errPos));
+                throw decodeErrorAt("negative unsigned integer map key at byte ", errSrc, errPos);
             }
             negative = true;
             p++;
             if (p >= end) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", errSrc, errPos);
             }
         }
         int intStart = p;
@@ -930,12 +933,12 @@ final class JsonNumbers {
         if (first == '0') {
             p++;
             if (negative || p != end) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", errSrc, errPos);
             }
             return 0L;
         }
         if (first < '1' || first > '9') {
-            throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
+            throw decodeErrorAt("invalid integer map key at byte ", errSrc, errPos);
         }
         int intLen = end - intStart;
         int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
@@ -943,7 +946,7 @@ final class JsonNumbers {
         for (int i = intStart; i < end; i++) {
             byte b = buf[i];
             if (!isDigit(b)) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(errSrc, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", errSrc, errPos);
             }
             if (intLen > maxDigits) {
                 continue; // keep checking characters so syntax errors vs range are clean
@@ -951,12 +954,12 @@ final class JsonNumbers {
             int d = b - '0';
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                 || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                throw ProtoException.decodeError("integer map key out of range at byte " + errByte(errSrc, errPos));
+                throw decodeErrorAt("integer map key out of range at byte ", errSrc, errPos);
             }
             mag = mag * 10L + d;
         }
         if (intLen > maxDigits) {
-            throw ProtoException.decodeError("integer map key out of range at byte " + errByte(errSrc, errPos));
+            throw decodeErrorAt("integer map key out of range at byte ", errSrc, errPos);
         }
         return finishInteger(mag, negative, unsigned, bits32, errSrc, errPos);
     }
@@ -964,19 +967,18 @@ final class JsonNumbers {
     private static long parseStrictDecimalIntegerStr(
         String s, int start, int end, int errPos, boolean unsigned, boolean bits32) {
         if (start >= end) {
-            throw ProtoException.decodeError("empty integer map key at byte " + errByte(s, errPos));
+            throw decodeErrorAt("empty integer map key at byte ", s, errPos);
         }
         int p = start;
         boolean negative = false;
         if (s.charAt(p) == '-') {
             if (unsigned) {
-                throw ProtoException.decodeError(
-                    "negative unsigned integer map key at byte " + errByte(s, errPos));
+                throw decodeErrorAt("negative unsigned integer map key at byte ", s, errPos);
             }
             negative = true;
             p++;
             if (p >= end) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", s, errPos);
             }
         }
         int intStart = p;
@@ -984,12 +986,12 @@ final class JsonNumbers {
         if (first == '0') {
             p++;
             if (negative || p != end) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", s, errPos);
             }
             return 0L;
         }
         if (first < '1' || first > '9') {
-            throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
+            throw decodeErrorAt("invalid integer map key at byte ", s, errPos);
         }
         int intLen = end - intStart;
         int maxDigits = bits32 ? 10 : (unsigned ? 20 : 19);
@@ -997,7 +999,7 @@ final class JsonNumbers {
         for (int i = intStart; i < end; i++) {
             char c = s.charAt(i);
             if (!isDigit(c)) {
-                throw ProtoException.decodeError("invalid integer map key at byte " + errByte(s, errPos));
+                throw decodeErrorAt("invalid integer map key at byte ", s, errPos);
             }
             if (intLen > maxDigits) {
                 continue;
@@ -1005,12 +1007,12 @@ final class JsonNumbers {
             int d = c - '0';
             if (Long.compareUnsigned(mag, UNSIGNED_LONG_MAX_DIV_10) > 0
                 || (mag == UNSIGNED_LONG_MAX_DIV_10 && d > 5)) {
-                throw ProtoException.decodeError("integer map key out of range at byte " + errByte(s, errPos));
+                throw decodeErrorAt("integer map key out of range at byte ", s, errPos);
             }
             mag = mag * 10L + d;
         }
         if (intLen > maxDigits) {
-            throw ProtoException.decodeError("integer map key out of range at byte " + errByte(s, errPos));
+            throw decodeErrorAt("integer map key out of range at byte ", s, errPos);
         }
         return finishInteger(mag, negative, unsigned, bits32, s, errPos);
     }

@@ -61,6 +61,7 @@ public final class JsonReader {
     static final byte STATE_ARRAY_VALUE = 6;
     static final byte STATE_ARRAY_AFTER_VALUE = 7;
     static final byte STATE_ARRAY_END = 8;
+    static final byte STATE_OBJECT_PENDING_ANY = 9;
 
     static final byte SKIP_OBJ_START = 1;
     static final byte SKIP_OBJ_NEXT = 2;
@@ -254,6 +255,9 @@ public final class JsonReader {
      * @return next token kind, or {@link JsonToken#EOF} at end of input
      */
     public JsonToken peek() {
+        if (ignoreAtTypeSize != 0 && depth > 0 && topState() == STATE_OBJECT_PENDING_ANY) {
+            return JsonToken.BEGIN_OBJECT;
+        }
         return buf != null ? peekUtf8() : JsonStringReaderOps.peekStr(this);
     }
 
@@ -288,7 +292,10 @@ public final class JsonReader {
             JsonStringReaderOps.beginObjectStr(this);
             return;
         }
-        ensureValuePosition();
+        if (ensureValuePositionOrPendingAny()) {
+            setTopState(STATE_OBJECT_AFTER_VALUE);
+            return;
+        }
         skipWhitespace();
         if (pos >= limit || buf[pos] != '{') {
             throw ProtoException.decodeError("expected '{' at byte " + byteOffset());
@@ -628,7 +635,9 @@ public final class JsonReader {
         if (buf == null) {
             return tryConsumeNullStr();
         }
-        ensureValuePosition();
+        if (ensureValuePositionOrPendingAny()) {
+            return false;
+        }
         int p = pos;
         if (p < limit && buf[p] != 'n' && (buf[p] & 0xFF) > ' ') {
             return false;
@@ -656,7 +665,9 @@ public final class JsonReader {
     }
 
     private boolean tryConsumeNullStr() {
-        ensureValuePosition();
+        if (ensureValuePositionOrPendingAny()) {
+            return false;
+        }
         String s = this.str;
         int lim = this.limit;
         int p = this.pos;
@@ -2393,7 +2404,195 @@ public final class JsonReader {
         return ByteBuffer.wrap(readBytes());
     }
 
-    // ---- Any SPI (package-private, exposed via JsonSpi) ----
+    // ---- Any & WKT SPI (package-private, exposed via JsonSpi) ----
+
+    <T> T readStringSlice(
+        JsonSpi.ByteSliceParser<T> byteParser,
+        JsonSpi.CharSliceParser<T> charParser) {
+        if (buf == null) {
+            return readStringSliceStr(byteParser, charParser);
+        }
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespace();
+        if (pos >= limit || buf[pos] != '"') {
+            throw ProtoException.decodeError("expected JSON string at byte " + byteOffset());
+        }
+        readQuotedSlice();
+        finishValue();
+        return byteParser.parse(sliceBuf, sliceStart, sliceEnd);
+    }
+
+    private <T> T readStringSliceStr(
+        JsonSpi.ByteSliceParser<T> byteParser,
+        JsonSpi.CharSliceParser<T> charParser) {
+        ensureValuePosition();
+        hasActiveField = false;
+        skipWhitespaceStr();
+        if (pos >= limit || str.charAt(pos) != '"') {
+            throw ProtoException.decodeError(
+                "expected JSON string at byte " + JsonStringReaderOps.errByte(this, pos));
+        }
+        JsonStringReaderOps.readQuotedSliceStr(this);
+        finishValue();
+        if (sliceBuf != null) {
+            return byteParser.parse(sliceBuf, sliceStart, sliceEnd);
+        }
+        return charParser.parse(str, sliceStart, sliceEnd);
+    }
+
+    String tryBeginAnyAtType() {
+        return buf != null ? tryBeginAnyAtTypeUtf8() : tryBeginAnyAtTypeStr();
+    }
+
+    private String tryBeginAnyAtTypeUtf8() {
+        ensureValuePosition();
+        skipWhitespace();
+        byte[] b = this.buf;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim || b[p] != '{') {
+            throw expectedOpenBrace(p - baseOffset);
+        }
+        if (depth >= maxDepth) {
+            throw maxDepthExceeded(p - baseOffset);
+        }
+        p++;
+        while (p < lim && JsonNumbers.isWhitespace(b[p])) {
+            p++;
+        }
+        if (p >= lim) {
+            return null;
+        }
+        if (b[p] == '}') {
+            this.pos = p + 1;
+            this.hasActiveField = false;
+            this.hasActiveSlice = false;
+            finishValue();
+            return "";
+        }
+        if (lim - p < 8
+            || b[p] != '"'
+            || b[p + 1] != '@'
+            || b[p + 2] != 't'
+            || b[p + 3] != 'y'
+            || b[p + 4] != 'p'
+            || b[p + 5] != 'e'
+            || b[p + 6] != '"') {
+            return null;
+        }
+        p += 7;
+        while (p < lim && JsonNumbers.isWhitespace(b[p])) {
+            p++;
+        }
+        if (p >= lim || b[p] != ':') {
+            return null;
+        }
+        return finishBeginAnyAtType(p + 1);
+    }
+
+    private String tryBeginAnyAtTypeStr() {
+        ensureValuePosition();
+        skipWhitespaceStr();
+        String s = this.str;
+        int lim = this.limit;
+        int p = this.pos;
+        if (p >= lim || s.charAt(p) != '{') {
+            throw expectedOpenBrace(JsonStringReaderOps.errByte(this, p));
+        }
+        if (depth >= maxDepth) {
+            throw maxDepthExceeded(JsonStringReaderOps.errByte(this, p));
+        }
+        p++;
+        while (p < lim && JsonNumbers.isWhitespace(s.charAt(p))) {
+            p++;
+        }
+        if (p >= lim) {
+            return null;
+        }
+        if (s.charAt(p) == '}') {
+            this.pos = p + 1;
+            this.hasActiveField = false;
+            this.hasActiveSlice = false;
+            finishValue();
+            return "";
+        }
+        if (lim - p < 8
+            || s.charAt(p) != '"'
+            || s.charAt(p + 1) != '@'
+            || s.charAt(p + 2) != 't'
+            || s.charAt(p + 3) != 'y'
+            || s.charAt(p + 4) != 'p'
+            || s.charAt(p + 5) != 'e'
+            || s.charAt(p + 6) != '"') {
+            return null;
+        }
+        p += 7;
+        while (p < lim && JsonNumbers.isWhitespace(s.charAt(p))) {
+            p++;
+        }
+        if (p >= lim || s.charAt(p) != ':') {
+            return null;
+        }
+        return finishBeginAnyAtType(p + 1);
+    }
+
+    private String finishBeginAnyAtType(int afterColonPos) {
+        this.pos = afterColonPos;
+        this.hasActiveField = false;
+        this.hasActiveSlice = false;
+        finishValue();
+        pushContainer(STATE_OBJECT_VALUE);
+        String typeUrl = readString();
+        if (typeUrl.isEmpty()) {
+            throw ProtoException.decodeError("invalid @type in Any: ");
+        }
+        return typeUrl;
+    }
+
+    private ProtoException expectedOpenBrace(long offset) {
+        return ProtoException.decodeError("expected '{' at byte " + offset);
+    }
+
+    private ProtoException maxDepthExceeded(long offset) {
+        return ProtoException.limitExceeded(
+            "JSON nesting depth exceeds max depth " + maxDepth + " at byte " + offset);
+    }
+
+    int beginOpenedAnyObject() {
+        if (depth == 0) {
+            throw new IllegalStateException("not inside an opened Any JSON object");
+        }
+        byte state = topState();
+        if (state == STATE_OBJECT_PENDING_ANY) {
+            throw new IllegalStateException("previous beginOpenedAnyObject was not consumed");
+        }
+        if (state != STATE_OBJECT_AFTER_VALUE) {
+            throw new IllegalStateException("not positioned after @type in an opened Any JSON object");
+        }
+        int token = ignoreAtTypeSize;
+        ensureIgnoreAtTypeCapacity(token);
+        ignoreAtTypeDepths[token] = depth;
+        ignoreAtTypeSeen[token] = true;
+        ignoreAtTypeSize = token + 1;
+        setTopState(STATE_OBJECT_PENDING_ANY);
+        return token;
+    }
+
+    void endOpenedAnyObject(int token, boolean completed) {
+        boolean unconsumed = token >= 0
+            && token < ignoreAtTypeSize
+            && depth == ignoreAtTypeDepths[token]
+            && depth > 0
+            && topState() == STATE_OBJECT_PENDING_ANY;
+        if (unconsumed) {
+            setTopState(STATE_OBJECT_AFTER_VALUE);
+        }
+        popIgnoreAtType(token);
+        if (completed && unconsumed) {
+            throw ProtoException.decodeError("Any delegate codec did not read a JSON object");
+        }
+    }
 
     JsonSpi.Mark mark() {
         byte[] overflowSnapshot = depth > 16
@@ -2451,6 +2650,14 @@ public final class JsonReader {
 
     int pushIgnoreAtTypeForNextObject() {
         int token = ignoreAtTypeSize;
+        ensureIgnoreAtTypeCapacity(token);
+        ignoreAtTypeDepths[token] = depth + 1;
+        ignoreAtTypeSeen[token] = false;
+        ignoreAtTypeSize = token + 1;
+        return token;
+    }
+
+    private void ensureIgnoreAtTypeCapacity(int token) {
         if (ignoreAtTypeDepths == null) {
             ignoreAtTypeDepths = new int[4];
             ignoreAtTypeSeen = new boolean[4];
@@ -2468,10 +2675,6 @@ public final class JsonReader {
             ignoreAtTypeDepths = Arrays.copyOf(ignoreAtTypeDepths, newLen);
             ignoreAtTypeSeen = Arrays.copyOf(ignoreAtTypeSeen, newLen);
         }
-        ignoreAtTypeDepths[token] = depth + 1;
-        ignoreAtTypeSeen[token] = false;
-        ignoreAtTypeSize = token + 1;
-        return token;
     }
 
     void popIgnoreAtType(int token) {
@@ -2526,6 +2729,23 @@ public final class JsonReader {
         if (state != STATE_OBJECT_VALUE && state != STATE_ARRAY_VALUE) {
             throw new IllegalStateException("not positioned at a JSON value");
         }
+    }
+
+    boolean ensureValuePositionOrPendingAny() {
+        if (depth == 0) {
+            if (rootState != ROOT_BEFORE) {
+                throw new IllegalStateException("root JSON value already consumed");
+            }
+            return false;
+        }
+        byte state = topState();
+        if (state == STATE_OBJECT_VALUE || state == STATE_ARRAY_VALUE) {
+            return false;
+        }
+        if (state == STATE_OBJECT_PENDING_ANY) {
+            return true;
+        }
+        throw new IllegalStateException("not positioned at a JSON value");
     }
 
     void finishValue() {

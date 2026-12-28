@@ -16,6 +16,9 @@
 
 package io.github.rawvoid.protovia.bench;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
@@ -24,12 +27,16 @@ import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricState;
+import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+import io.github.rawvoid.protovia.collect.DoubleArrayList;
+import io.github.rawvoid.protovia.collect.IntArrayList;
+import io.github.rawvoid.protovia.collect.LongArrayList;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,6 +49,8 @@ import java.util.Map;
  * @author Rawvoid
  */
 final class RealisticJsonSamples {
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     private RealisticJsonSamples() {
     }
@@ -139,6 +148,85 @@ final class RealisticJsonSamples {
         }
         page.cards = cards;
         return page;
+    }
+
+    static NumericPayload numericPayload() {
+        NumericPayload sample = new NumericPayload();
+        sample.id = -1_234_567_890_123L;
+        sample.timestampMs = 1_798_330_000_123L;
+        sample.delta = -98_765_432_109L;
+        sample.hash = 0x9E3779B97F4A7C15L;
+        sample.checksum = -0x5A3C2E1F;
+        sample.active = true;
+        sample.verified = true;
+
+        byte[] payload = new byte[64];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i * 31 + 7);
+        }
+        sample.payload = payload;
+
+        IntArrayList intSeries = new IntArrayList(256);
+        for (int i = 0; i < 256; i++) {
+            int value = switch (i & 3) {
+                case 0 -> i >>> 2;
+                case 1 -> 128 + i * 37;
+                case 2 -> 20_000 + i * 199;
+                default -> -(i * 17 + 1);
+            };
+            intSeries.addInt(value);
+        }
+        sample.intSeries = intSeries;
+
+        LongArrayList longSeries = new LongArrayList(128);
+        for (int i = 0; i < 128; i++) {
+            long value = switch (i & 7) {
+                case 0 -> i;                                  // 1-byte varint
+                case 1 -> 1_000L + i;                         // 2-byte varint
+                case 2 -> 100_000L + i * 17L;                 // 3-byte varint
+                case 3 -> 10_000_000L + i * 1_009L;           // 4-byte varint
+                case 4 -> 1_000_000_000L + i * 100_003L;      // 5-byte varint
+                case 5 -> 1_798_330_000_000L + i * 1_000L;    // 6-byte varint
+                case 6 -> 10_000_000_000_000L + i * 1_000_003L; // 7-byte varint
+                default -> 1_000_000_000_000_000L + i * 100_000_007L; // 8-byte varint
+            };
+            longSeries.addLong(value);
+        }
+        sample.longSeries = longSeries;
+
+        DoubleArrayList doubleSeries = new DoubleArrayList(128);
+        for (int i = 0; i < 128; i++) {
+            doubleSeries.addDouble((i - 64) * 1.125 + (i % 7) * 0.015625 + (i % 3 == 0 ? 1000.25 : 0.0));
+        }
+        sample.doubleSeries = doubleSeries;
+
+        sample.label = "numeric-payload-benchmark-label-0123456789abcdef-wire-series-v01";
+        return sample;
+    }
+
+    /**
+     * Reorders the top-level fields of a JSON object into reverse order while keeping all field
+     * names, values, and nested structures intact.
+     *
+     * @param canonicalJson compact JSON object string
+     * @return JSON object string with top-level keys reversed
+     */
+    static String reverseTopLevelJsonFields(String canonicalJson) {
+        try {
+            JsonNode tree = JSON_MAPPER.readTree(canonicalJson);
+            if (!(tree instanceof ObjectNode objectNode)) {
+                throw new IllegalArgumentException("Expected top-level JSON object");
+            }
+            List<Map.Entry<String, JsonNode>> entries = new ArrayList<>(objectNode.properties());
+            ObjectNode reversed = JSON_MAPPER.createObjectNode();
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                Map.Entry<String, JsonNode> entry = entries.get(i);
+                reversed.set(entry.getKey(), entry.getValue());
+            }
+            return JSON_MAPPER.writeValueAsString(reversed);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to reverse top-level JSON fields", e);
+        }
     }
 
     private static CatalogEnvelope buildCatalogEnvelope(int count) {

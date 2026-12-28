@@ -18,6 +18,8 @@ package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.json.JsonOptions;
 
+import java.util.Objects;
+
 /**
  * Generated-code and well-known-type JSON SPI gateway colocated in
  * {@code io.github.rawvoid.protovia.json.io} so {@link JsonReader} and {@link JsonWriter} expose
@@ -72,6 +74,48 @@ public final class JsonSpi {
      */
     public static boolean fieldNameEquals(JsonReader reader, byte[] expectedUtf8) {
         return reader.fieldNameEquals(expectedUtf8);
+    }
+
+    /**
+     * Parser receiving a validated UTF-8 byte slice of a JSON string token without intermediate
+     * {@link String} allocation.
+     *
+     * @param <T> parsed value type
+     * @implNote Internal runtime SPI used by well-known-type JSON codecs.
+     */
+    @FunctionalInterface
+    public interface ByteSliceParser<T> {
+
+        /**
+         * Parses {@code buf[start..end)} as a value of type {@code T}.
+         *
+         * @param buf   backing UTF-8 byte buffer (input or reader scratch)
+         * @param start inclusive start index
+         * @param end   exclusive end index
+         * @return parsed value
+         */
+        T parse(byte[] buf, int start, int end);
+    }
+
+    /**
+     * Parser receiving a validated ASCII {@link String} slice of a JSON string token without
+     * intermediate substring allocation.
+     *
+     * @param <T> parsed value type
+     * @implNote Internal runtime SPI used by well-known-type JSON codecs.
+     */
+    @FunctionalInterface
+    public interface CharSliceParser<T> {
+
+        /**
+         * Parses {@code str.substring(start, end)} without allocating a substring.
+         *
+         * @param str   source JSON string
+         * @param start inclusive start index
+         * @param end   exclusive end index
+         * @return parsed value
+         */
+        T parse(String str, int start, int end);
     }
 
     // ---- Any mark / rewind SPI ----
@@ -176,6 +220,69 @@ public final class JsonSpi {
      */
     public static String stringSlice(JsonReader reader) {
         return reader.stringSlice();
+    }
+
+    /**
+     * Consumes and validates a JSON string token without computing FNV-1a hashes or allocating a
+     * {@link String}, invoking {@code byteParser} for UTF-8 / unescaped-scratch slices or
+     * {@code charParser} for plain ASCII slices in {@link String}-backed readers.
+     *
+     * @param reader     source reader
+     * @param byteParser non-null UTF-8 byte-slice parser
+     * @param charParser non-null ASCII char-slice parser
+     * @param <T>        parsed value type
+     * @return parsed value
+     */
+    public static <T> T readStringSlice(
+        JsonReader reader,
+        ByteSliceParser<T> byteParser,
+        CharSliceParser<T> charParser) {
+        Objects.requireNonNull(reader, "reader");
+        Objects.requireNonNull(byteParser, "byteParser");
+        Objects.requireNonNull(charParser, "charParser");
+        return reader.readStringSlice(byteParser, charParser);
+    }
+
+    /**
+     * Fast-path entry for {@code google.protobuf.Any}: consumes an empty JSON object {@code {}}
+     * (returning {@code ""}) or opens a JSON object whose first field is literal {@code "@type"}
+     * and returns its non-empty type URL string while leaving {@code reader} inside the open
+     * object. Returns {@code null} without mutating object state when the first field is not
+     * literal {@code "@type"} (so the caller falls back to {@link #mark(JsonReader)} two-pass
+     * scanning).
+     *
+     * @param reader source reader positioned at an {@code Any} JSON object value
+     * @return {@code ""} for empty {@code {}}, non-empty type URL when {@code "@type"} is first,
+     *         or {@code null} to fall back to two-pass scanning
+     */
+    public static String tryBeginAnyAtType(JsonReader reader) {
+        return reader.tryBeginAnyAtType();
+    }
+
+    /**
+     * Arms one-shot resumption of an already-opened {@code Any} JSON object (entered via
+     * {@link #tryBeginAnyAtType(JsonReader)}) so the delegate regular-message codec's initial
+     * {@link JsonReader#beginObject()} continues reading remaining fields without rewinding,
+     * while rejecting any duplicate {@code "@type"} at the current object depth.
+     *
+     * @param reader source reader inside the already-opened {@code Any} object
+     * @return opaque stack token to pass to {@link #endOpenedAnyObject(JsonReader, int, boolean)}
+     */
+    public static int beginOpenedAnyObject(JsonReader reader) {
+        return reader.beginOpenedAnyObject();
+    }
+
+    /**
+     * Restores {@code "@type"}-ignore state after {@link #beginOpenedAnyObject(JsonReader)} and,
+     * when {@code completed} is {@code true}, verifies that the delegate codec consumed the
+     * pending opened object via {@link JsonReader#beginObject()}.
+     *
+     * @param reader    source reader
+     * @param token     token returned by {@link #beginOpenedAnyObject(JsonReader)}
+     * @param completed {@code true} if the delegate codec returned normally
+     */
+    public static void endOpenedAnyObject(JsonReader reader, int token, boolean completed) {
+        reader.endOpenedAnyObject(token, completed);
     }
 
     /**
@@ -295,5 +402,44 @@ public final class JsonSpi {
      */
     public static void abortAnyObject(JsonWriter writer) {
         writer.abortAnyObject();
+    }
+
+    /**
+     * Formats and writes a validated canonical RFC 3339 UTC timestamp string directly into
+     * {@code writer}'s active buffer without intermediate allocations.
+     *
+     * @param writer     destination writer
+     * @param year       calendar year ({@code 1..9999})
+     * @param month      calendar month ({@code 1..12})
+     * @param day        calendar day ({@code 1..31})
+     * @param hour       hour of day ({@code 0..23})
+     * @param minute     minute of hour ({@code 0..59})
+     * @param second     second of minute ({@code 0..59})
+     * @param fracValue  scaled fractional value matching {@code fracDigits}
+     * @param fracDigits fractional digit count ({@code 0}, {@code 3}, {@code 6}, or {@code 9})
+     */
+    public static void writeTimestamp(
+        JsonWriter writer,
+        int year, int month, int day,
+        int hour, int minute, int second,
+        int fracValue, int fracDigits) {
+        writer.writeTimestamp(year, month, day, hour, minute, second, fracValue, fracDigits);
+    }
+
+    /**
+     * Formats and writes a validated canonical Proto3 JSON duration string directly into
+     * {@code writer}'s active buffer without intermediate allocations.
+     *
+     * @param writer     destination writer
+     * @param negative   {@code true} if the duration is negative
+     * @param absSeconds non-negative whole seconds ({@code 0..315576000000})
+     * @param fracValue  scaled fractional value matching {@code fracDigits}
+     * @param fracDigits fractional digit count ({@code 0}, {@code 3}, {@code 6}, or {@code 9})
+     */
+    public static void writeDuration(
+        JsonWriter writer,
+        boolean negative, long absSeconds,
+        int fracValue, int fracDigits) {
+        writer.writeDuration(negative, absSeconds, fracValue, fracDigits);
     }
 }

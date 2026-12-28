@@ -1677,4 +1677,197 @@ class JsonWriterTest {
         assertEquals(expected, writer.toJsonString());
         assertArrayEquals(utf8(expected), writer.toUtf8Bytes());
     }
+
+    @Test
+    void compactWriteRawQuotedAsciiFastPathBoundariesAndGuards() throws Exception {
+        byte[] enumA = utf8("\"ENUM_A\"");
+        byte[] enumB = utf8("\"ENUM_B\"");
+
+        // 1. Compact byte[], Latin-1 forString, and promoted char[] forString parity across
+        // STATE_OBJECT_VALUE, STATE_ARRAY_EMPTY, STATE_ARRAY_NONEMPTY, and depth > 16 overflowStack.
+        Field cbufField = JsonWriter.class.getDeclaredField("cbuf");
+        cbufField.setAccessible(true);
+
+        for (int mode = 0; mode < 3; mode++) {
+            JsonWriter w = mode == 0
+                ? JsonWriter.of()
+                : JsonWriter.forString(JsonOptions.DEFAULT, 128);
+            w.beginObject();
+            if (mode == 2) {
+                w.writeFieldName("中");
+                w.writeRawQuotedAscii(enumA);
+                assertNotNull(cbufField.get(w), "mode 2 must be in promoted char[] mode");
+            } else {
+                w.writeFieldName("k");
+                w.writeRawQuotedAscii(enumA);
+            }
+            w.writeFieldName("arr");
+            w.beginArray();
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+            w.endArray();
+            // Deep nesting (> 16) to exercise overflowStack topState/setTopState in fast path.
+            w.writeFieldName("deep");
+            for (int d = 0; d < 18; d++) {
+                w.beginArray();
+            }
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+            for (int d = 0; d < 18; d++) {
+                w.endArray();
+            }
+            w.endObject();
+
+            String prefix = mode == 2 ? "{\"中\":\"ENUM_A\"" : "{\"k\":\"ENUM_A\"";
+            String expected = prefix
+                + ",\"arr\":[\"ENUM_A\",\"ENUM_B\"],\"deep\":"
+                + "[".repeat(18) + "\"ENUM_A\",\"ENUM_B\"" + "]".repeat(18) + "}";
+            assertEquals(expected, w.toJsonString(), "mode=" + mode);
+            assertUtf8Parity(w, "mode=" + mode);
+        }
+
+        // 2. Root value, null check, pending Any guard, and protocol misuse guards (byte[] & char[]).
+        JsonWriter rootW = JsonWriter.of();
+        rootW.writeRawQuotedAscii(enumA);
+        assertEquals("\"ENUM_A\"", rootW.toJsonString());
+        assertThrows(IllegalStateException.class, () -> rootW.writeRawQuotedAscii(enumB));
+
+        assertThrows(NullPointerException.class, () -> JsonWriter.of().writeRawQuotedAscii(null));
+        assertThrows(IllegalStateException.class, () -> {
+            JsonWriter w = JsonWriter.of();
+            w.beginObject();
+            w.writeRawQuotedAscii(enumA);
+        });
+        assertThrows(IllegalStateException.class, () -> {
+            JsonWriter w = JsonWriter.of();
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+        });
+        assertThrows(IllegalStateException.class, () -> {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 64);
+            w.beginObject();
+            w.writeFieldName("中");
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+        });
+        assertEncodeError(() -> {
+            JsonWriter w = JsonWriter.of();
+            w.beginAnyObject("type.googleapis.com/Test");
+            w.writeRawQuotedAscii(enumA);
+        });
+
+        // 3. Exact maxMessageSize boundaries (triggers slow fallback when len == bufLimit - pos).
+        // {"a":"ENUM_A"} -> value-exact 13, full 14.
+        JsonWriter wExactObj = JsonWriter.of(JsonOptions.builder().limits(13, 10).build(), 13);
+        wExactObj.beginObject();
+        wExactObj.writeFieldName("a");
+        wExactObj.writeRawQuotedAscii(enumA);
+        assertEquals(13, wExactObj.size());
+        assertLimitExceeded(wExactObj::endObject);
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(12, 10).build(), 12);
+            w.beginObject();
+            w.writeFieldName("a");
+            w.writeRawQuotedAscii(enumA);
+        });
+
+        // ["ENUM_A","ENUM_B"] -> 19 bytes exact vs 18 bytes limit exceeded.
+        JsonWriter wExactArr = JsonWriter.of(JsonOptions.builder().limits(19, 10).build(), 19);
+        wExactArr.beginArray();
+        wExactArr.writeRawQuotedAscii(enumA);
+        wExactArr.writeRawQuotedAscii(enumB);
+        wExactArr.endArray();
+        assertEquals("[\"ENUM_A\",\"ENUM_B\"]", wExactArr.toJsonString());
+        assertLimitExceeded(() -> {
+            JsonWriter w = JsonWriter.of(JsonOptions.builder().limits(18, 10).build(), 18);
+            w.beginArray();
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+            w.endArray();
+        });
+
+        // Promoted char[] exact UTF-8 limit for object & array enum writes.
+        assertForStringExactLimit("{\"中\":\"ENUM_A\"}", w -> {
+            w.beginObject();
+            w.writeFieldName("中");
+            w.writeRawQuotedAscii(enumA);
+            w.endObject();
+        });
+        assertForStringExactLimit("[\"中\",\"ENUM_A\",\"ENUM_B\"]", w -> {
+            w.beginArray();
+            w.writeString("中");
+            w.writeRawQuotedAscii(enumA);
+            w.writeRawQuotedAscii(enumB);
+            w.endArray();
+        });
+    }
+
+    @Test
+    void writeQuotedStringCharEscapeAndExactBudgetSlowTail() throws Exception {
+        Field cbufField = JsonWriter.class.getDeclaredField("cbuf");
+        cbufField.setAccessible(true);
+
+        // Short (< 24) and long (>= 24) plain & escaped keys/values in promoted char[] mode,
+        // both within safeCharLimit and under tight maxMessageSize (writeQuotedStringCharExactSlow).
+        String longPlain = "plain_key_over_24_chars_日本語😀";
+        String longEscaped = "escaped_key_over_24_chars_\"\\\n\u0000_中";
+        for (boolean pretty : new boolean[]{false, true}) {
+            JsonOptions opts = JsonOptions.builder().prettyPrint(pretty).build();
+            JsonWriter w = JsonWriter.forString(opts, 64);
+            w.beginObject();
+            w.writeFieldName("中");
+            assertNotNull(cbufField.get(w));
+            w.writeString("short\"esc\u0001");
+            w.writeFieldName(longPlain);
+            w.writeString(longPlain);
+            w.writeFieldName(longEscaped);
+            w.writeString(longEscaped);
+            w.endObject();
+
+            JsonWriter ref = JsonWriter.of(opts);
+            ref.beginObject();
+            ref.writeFieldName("中");
+            ref.writeString("short\"esc\u0001");
+            ref.writeFieldName(longPlain);
+            ref.writeString(longPlain);
+            ref.writeFieldName(longEscaped);
+            ref.writeString(longEscaped);
+            ref.endObject();
+            assertEquals(ref.toJsonString(), w.toJsonString(), "pretty=" + pretty);
+            assertArrayEquals(ref.toUtf8Bytes(), w.toUtf8Bytes(), "pretty=" + pretty);
+        }
+
+        // Exact UTF-8 budget slow tail on field name (suffixLen == 2) and pretty field name (suffixLen == 3).
+        assertForStringExactLimit("{\"中\":1,\"a\\nb\":2}", w -> {
+            w.beginObject();
+            w.writeFieldName("中");
+            w.writeInt32(1);
+            w.writeFieldName("a\nb");
+            w.writeInt32(2);
+            w.endObject();
+        });
+        String expectedPretty = "{\n  \"中\": 1,\n  \"k\\\"\\u0000\": 2\n}";
+        int exactPretty = utf8(expectedPretty).length;
+        JsonWriter wPrettyOk = JsonWriter.forString(
+            JsonOptions.builder().prettyPrint(true).limits(exactPretty, 10).build(), 32);
+        wPrettyOk.beginObject();
+        wPrettyOk.writeFieldName("中");
+        wPrettyOk.writeInt32(1);
+        wPrettyOk.writeFieldName("k\"\u0000");
+        wPrettyOk.writeInt32(2);
+        wPrettyOk.endObject();
+        assertEquals(expectedPretty, wPrettyOk.toJsonString());
+        assertLimitExceeded(() -> {
+            JsonWriter wFail = JsonWriter.forString(
+                JsonOptions.builder().prettyPrint(true).limits(exactPretty - 1, 10).build(), 32);
+            wFail.beginObject();
+            wFail.writeFieldName("中");
+            wFail.writeInt32(1);
+            wFail.writeFieldName("k\"\u0000");
+            wFail.writeInt32(2);
+            wFail.endObject();
+        });
+    }
 }
