@@ -354,7 +354,7 @@ class DeterministicProcessorTest {
             package demo;
             import io.github.rawvoid.protovia.ProtoType;
             import io.github.rawvoid.protovia.annotation.ProtoScalar;
-            import io.github.rawvoid.protovia.codec.ProtoAdapter;
+            import io.github.rawvoid.protovia.ProtoAdapter;
             import java.util.UUID;
             @ProtoScalar(ProtoType.STRING)
             public final class UuidString implements ProtoAdapter<UUID, String> {

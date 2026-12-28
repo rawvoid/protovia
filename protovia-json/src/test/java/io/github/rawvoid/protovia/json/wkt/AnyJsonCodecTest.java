@@ -19,11 +19,12 @@ package io.github.rawvoid.protovia.json.wkt;
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.JsonTypeRegistry;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
@@ -599,11 +600,11 @@ class AnyJsonCodecTest {
         public void writeTo(JsonWriter w, SampleMsg v) {
             w.beginObject();
             if (!v.name().isEmpty()) {
-                w.writeRawFieldName(KEY_NAME);
+                JsonSpi.writeRawFieldName(w, KEY_NAME);
                 w.writeString(v.name());
             }
             if (v.count() != 0) {
-                w.writeRawFieldName(KEY_COUNT);
+                JsonSpi.writeRawFieldName(w, KEY_COUNT);
                 w.writeInt32(v.count());
             }
             w.endObject();
@@ -756,11 +757,11 @@ class AnyJsonCodecTest {
         public void writeTo(JsonWriter w, ChildWithTypeField v) {
             w.beginObject();
             if (!v.atType().isEmpty()) {
-                w.writeRawFieldName(KEY_AT_TYPE);
+                JsonSpi.writeRawFieldName(w, KEY_AT_TYPE);
                 w.writeString(v.atType());
             }
             if (!v.label().isEmpty()) {
-                w.writeRawFieldName(KEY_LABEL);
+                JsonSpi.writeRawFieldName(w, KEY_LABEL);
                 w.writeString(v.label());
             }
             w.endObject();
@@ -860,15 +861,15 @@ class AnyJsonCodecTest {
         public void writeTo(JsonWriter w, OuterMsg v) {
             w.beginObject();
             if (!v.name().isEmpty()) {
-                w.writeRawFieldName(KEY_NAME);
+                JsonSpi.writeRawFieldName(w, KEY_NAME);
                 w.writeString(v.name());
             }
             if (v.child() != null) {
-                w.writeRawFieldName(KEY_CHILD);
+                JsonSpi.writeRawFieldName(w, KEY_CHILD);
                 CHILD_JSON_CODEC.writeTo(w, v.child());
             }
             if (v.nestedAny() != null) {
-                w.writeRawFieldName(KEY_NESTED_ANY);
+                JsonSpi.writeRawFieldName(w, KEY_NESTED_ANY);
                 AnyJsonCodec.INSTANCE.writeTo(w, v.nestedAny());
             }
             w.endObject();
@@ -951,7 +952,7 @@ class AnyJsonCodecTest {
         public void writeTo(JsonWriter w, NodeMsg v) {
             w.beginObject();
             if (v.child() != null) {
-                w.writeRawFieldName(KEY_CHILD);
+                JsonSpi.writeRawFieldName(w, KEY_CHILD);
                 writeTo(w, v.child());
             }
             w.endObject();
@@ -1047,7 +1048,7 @@ class AnyJsonCodecTest {
         public void writeTo(JsonWriter w, RepeatedInt32Msg v) {
             w.beginObject();
             if (!v.values().isEmpty()) {
-                w.writeRawFieldName(KEY_VALUES);
+                JsonSpi.writeRawFieldName(w, KEY_VALUES);
                 w.beginArray();
                 for (int n : v.values()) {
                     w.writeInt32(n);

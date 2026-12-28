@@ -1,0 +1,186 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.wire;
+
+import java.util.Objects;
+
+/**
+ * Generated-code and runtime wire SPI gateway colocated in {@code io.github.rawvoid.protovia.wire}
+ * so {@link ProtoReader} and {@link ProtoWriter} expose only clean, stable user APIs.
+ *
+ * @implNote Generated-code runtime SPI; not a stable user API. Generated codecs and
+ *     {@code protovia-core} must come from matching versions.
+ * @author Rawvoid
+ */
+public final class WireSpi {
+
+    private WireSpi() {
+    }
+
+    /**
+     * Consumer receiving the validated wire tag and raw payload slice of an unknown field without
+     * intermediate byte-array allocation.
+     *
+     * @implNote Internal runtime SPI used by {@link io.github.rawvoid.protovia.UnknownFields.Builder}.
+     */
+    @FunctionalInterface
+    public interface RawFieldSink {
+
+        /**
+         * Appends one raw captured field ({@code tag} varint plus {@code buffer[offset..offset+length)}).
+         *
+         * @param tag    validated protobuf wire tag
+         * @param buffer source backing buffer
+         * @param offset payload start offset in {@code buffer}
+         * @param length payload byte count
+         */
+        void appendRawField(int tag, byte[] buffer, int offset, int length);
+    }
+
+    /**
+     * Speculatively matches a 1-byte wire tag at the current position without mutating
+     * {@link ProtoReader#lastTag()} or advancing on mismatch.
+     *
+     * @param reader source reader
+     * @param tag    expected 1-byte wire tag value ({@code 8..127})
+     * @return {@code true} if the next byte equals {@code tag} and the reader advanced by 1 byte
+     */
+    public static boolean matchTag1(ProtoReader reader, int tag) {
+        int p = reader.pos;
+        if (p < reader.currentLimit && reader.buffer[p] == (byte) tag) {
+            reader.pos = p + 1;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Speculatively matches a 2-byte varint wire tag in little-endian {@code short} order
+     * at the current position without mutating {@link ProtoReader#lastTag()} or advancing on mismatch.
+     *
+     * @param reader source reader
+     * @param tagLE  little-endian 2-byte varint encoding of the expected tag
+     * @return {@code true} if the next 2 bytes equal {@code tagLE} and the reader advanced by 2 bytes
+     */
+    public static boolean matchTag2(ProtoReader reader, int tagLE) {
+        int p = reader.pos;
+        if (reader.currentLimit - p >= 2
+            && (short) ProtoReader.SHORT_LE.get(reader.buffer, p) == (short) tagLE) {
+            reader.pos = p + 2;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Consumes a nested message length prefix, checks nesting depth, and restricts subsequent
+     * reads to the nested span. Every successful call must be paired with either
+     * {@link #exitMessage(ProtoReader, int)} or {@link #abortMessage(ProtoReader, int)}.
+     *
+     * @param reader source reader
+     * @return previous limit to pass to {@link #exitMessage} or {@link #abortMessage}
+     */
+    public static int enterMessage(ProtoReader reader) {
+        return reader.enterMessage();
+    }
+
+    /**
+     * Completes a nested message read opened by {@link #enterMessage(ProtoReader)}, restoring
+     * {@code oldLimit} and decrementing nesting depth.
+     *
+     * @param reader   source reader
+     * @param oldLimit value returned by {@link #enterMessage(ProtoReader)}
+     */
+    public static void exitMessage(ProtoReader reader, int oldLimit) {
+        reader.exitMessage(oldLimit);
+    }
+
+    /**
+     * Restores {@code oldLimit} and decrements nesting depth after a nested message read fails.
+     *
+     * @param reader   source reader
+     * @param oldLimit value returned by {@link #enterMessage(ProtoReader)}
+     */
+    public static void abortMessage(ProtoReader reader, int oldLimit) {
+        reader.abortMessage(oldLimit);
+    }
+
+    /**
+     * Captures the field at {@link ProtoReader#lastTag()}, advances past its payload, and passes
+     * the tag and backing payload slice directly to {@code sink}.
+     *
+     * @param reader source reader positioned immediately after {@link ProtoReader#readTag()}
+     * @param sink   destination raw field sink
+     */
+    public static void captureField(ProtoReader reader, RawFieldSink sink) {
+        Objects.requireNonNull(reader, "reader");
+        Objects.requireNonNull(sink, "sink");
+        reader.captureField(sink);
+    }
+
+    /**
+     * Writes two pre-encoded little-endian bytes (such as a 2-byte varint field tag).
+     *
+     * @param writer   destination writer
+     * @param le2Bytes two bytes packed in little-endian order: low byte in bits {@code 0..7},
+     *                 high byte in bits {@code 8..15}
+     */
+    public static void writeRawShort(ProtoWriter writer, int le2Bytes) {
+        byte[] buf = writer.buffer;
+        int p = writer.pos;
+        if (buf.length - p >= 2) {
+            ProtoWriter.SHORT_LE.set(buf, p, (short) le2Bytes);
+            writer.pos = p + 2;
+            return;
+        }
+        throw writer.overflow(2);
+    }
+
+    /**
+     * Returns the next precomputed size from {@code writer}'s {@link SizeCache}, or {@code -1} if
+     * none is queued.
+     *
+     * @param writer destination writer
+     * @return next precomputed size, or {@code -1} when exhausted
+     */
+    public static int takeSizeOrNegative(ProtoWriter writer) {
+        return writer.takeSizeOrNegative();
+    }
+
+    /**
+     * Returns the next cached auxiliary object from {@code writer}'s {@link SizeCache}, or
+     * {@code null} if none is queued.
+     *
+     * @param writer destination writer
+     * @param <T>    expected cached object type
+     * @return next cached auxiliary object, or {@code null} when exhausted
+     */
+    public static <T> T takeObjectOrNull(ProtoWriter writer) {
+        return writer.takeObjectOrNull();
+    }
+
+    /**
+     * Creates an exact-size {@link ProtoWriter} wired to a precomputed {@link SizeCache}.
+     *
+     * @param size  exact encoded size
+     * @param sizes cache filled by {@code computeSize(value, cache)}
+     * @return exact-size writer
+     */
+    public static ProtoWriter newExactWriter(int size, SizeCache sizes) {
+        return ProtoWriter.of(size, sizes);
+    }
+}

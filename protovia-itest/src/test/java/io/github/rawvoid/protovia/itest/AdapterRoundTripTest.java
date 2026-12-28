@@ -116,7 +116,7 @@ class AdapterRoundTripTest {
 
     @Test
     void invalidUuidPayloadThrowsProtoException() {
-        ProtoWriter writer = ProtoWriter.growing();
+        ProtoWriter writer = ProtoWriter.of(4096);
         writer.writeString(7, "not-a-uuid");
         ProtoException ex = assertThrows(ProtoException.class,
             () -> Protovia.fromBytes(writer.toByteArray(), Dated.class));
@@ -151,7 +151,7 @@ class AdapterRoundTripTest {
         Audit onlyCreated = new Audit();
         onlyCreated.created = created;
         byte[] createdBytes = Protovia.toBytes(onlyCreated);
-        ProtoWriter expected = ProtoWriter.growing();
+        ProtoWriter expected = ProtoWriter.of(4096);
         expected.writeInt64(2, created.toEpochMilli());
         assertArrayEquals(expected.toByteArray(), createdBytes);
 
@@ -179,7 +179,7 @@ class AdapterRoundTripTest {
         assertEquals(updated, back.updated);
         assertEquals(ttl, back.ttl);
 
-        ProtoWriter expected = ProtoWriter.growing();
+        ProtoWriter expected = ProtoWriter.of(4096);
         expected.writeInt64(1, created.toEpochMilli());
         expected.writeInt64(2, updated.toEpochMilli());
         expected.writeInt64(3, ttl.toMillis());
@@ -214,7 +214,7 @@ class AdapterRoundTripTest {
         assertEquals(user, back);
     }
 
-    private static <T> byte[] encode(io.github.rawvoid.protovia.codec.ProtoCodec<T> codec, T value) {
+    private static <T> byte[] encode(io.github.rawvoid.protovia.ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         io.github.rawvoid.protovia.wire.ProtoWriter writer =
             io.github.rawvoid.protovia.wire.ProtoWriter.of(size);

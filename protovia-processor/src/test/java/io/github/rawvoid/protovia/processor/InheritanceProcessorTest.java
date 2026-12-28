@@ -727,7 +727,7 @@ class InheritanceProcessorTest {
             package demo;
             import io.github.rawvoid.protovia.ProtoType;
             import io.github.rawvoid.protovia.annotation.ProtoScalar;
-            import io.github.rawvoid.protovia.codec.ProtoAdapter;
+            import io.github.rawvoid.protovia.ProtoAdapter;
             import java.time.LocalDate;
             @ProtoScalar(ProtoType.INT32)
             public final class LocalDateEpochDay implements ProtoAdapter<LocalDate, Integer> {

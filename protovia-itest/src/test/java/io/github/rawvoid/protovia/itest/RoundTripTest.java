@@ -120,7 +120,7 @@ class RoundTripTest {
 
     @Test
     void repeatedUnknownEnumDoesNotThrowOnRewrite() {
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeEnum(1, 1);
         extra.writeEnum(1, 99);
         extra.writeEnum(1, 2);
@@ -149,7 +149,7 @@ class RoundTripTest {
     void unknownEnumRewrittenViaUnknownFields() {
         Envelope env = new Envelope();
         env.name = "n";
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeRawBytes(Protovia.toBytes(env), 0, Protovia.toBytes(env).length);
         extra.writeInt32(7, 99);
         Envelope back = Protovia.fromBytes(extra.toByteArray(), Envelope.class);
@@ -237,7 +237,7 @@ class RoundTripTest {
     void packedWriteRejectsNullElement() {
         User user = new User();
         user.setRanks(Arrays.asList(1, null, 3));
-        ProtoWriter writer = ProtoWriter.growing();
+        ProtoWriter writer = ProtoWriter.of(4096);
         assertThrows(ProtoException.class, () -> UserProtoCodec.INSTANCE.writeTo(writer, user));
     }
 
@@ -338,7 +338,7 @@ class RoundTripTest {
         c.target = new Phone("1");
         ProtoException toBytes = assertThrows(ProtoException.class, () -> Protovia.toBytes(c));
         assertTrue(toBytes.getMessage().contains("unexpected type"));
-        ProtoException size = assertThrows(ProtoException.class, () -> Protovia.sizeOf(c));
+        ProtoException size = assertThrows(ProtoException.class, () -> Protovia.computeSize(c));
         assertTrue(size.getMessage().contains("unexpected type"));
     }
 
@@ -379,7 +379,7 @@ class RoundTripTest {
 
     @Test
     void oneofUnknownEnumWithSentinelRewrittenViaUnknownFields() {
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeString(1, "n");
         extra.writeInt32(10, 99);
         PickerEnvelope back = Protovia.fromBytes(extra.toByteArray(), PickerEnvelope.class);
@@ -394,7 +394,7 @@ class RoundTripTest {
 
     @Test
     void oneofUnknownEnumWithSentinelWithoutUnknownFieldsDoesNotThrow() {
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeString(1, "n");
         extra.writeInt32(10, 99);
         Picker back = Protovia.fromBytes(extra.toByteArray(), Picker.class);
@@ -410,7 +410,7 @@ class RoundTripTest {
 
     @Test
     void oneofUnknownEnumClosedRewrittenViaUnknownFields() {
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeInt32(10, 99);
         KindPicker back = Protovia.fromBytes(extra.toByteArray(), KindPicker.class);
         assertNull(back.choice);
@@ -423,7 +423,7 @@ class RoundTripTest {
 
     @Test
     void oneofUnknownEnumClosedWithoutUnknownFieldsIsDropped() {
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeInt32(10, 99);
         KindPickerBare back = Protovia.fromBytes(extra.toByteArray(), KindPickerBare.class);
         assertNull(back.choice);
@@ -447,7 +447,7 @@ class RoundTripTest {
         env.name = "keep";
         byte[] known = Protovia.toBytes(env);
 
-        ProtoWriter extra = ProtoWriter.growing();
+        ProtoWriter extra = ProtoWriter.of(4096);
         extra.writeRawBytes(known, 0, known.length);
         extra.writeInt32(15, 42);
         extra.writeString(16, "x");

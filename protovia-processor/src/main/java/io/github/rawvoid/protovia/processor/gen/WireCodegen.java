@@ -88,10 +88,10 @@ final class WireCodegen {
 
     static CodeBlock matchTagExpr(int tagValue, String tagConst) {
         if ((tagValue & ~0x7F) == 0) {
-            return CodeBlock.of("reader.matchTag1($L)", tagConst);
+            return CodeBlock.of("$T.matchTag1(reader, $L)", WIRE_SPI, tagConst);
         }
         if ((tagValue & ~0x3FFF) == 0) {
-            return CodeBlock.of("reader.matchTag2($L_LE)", tagConst);
+            return CodeBlock.of("$T.matchTag2(reader, $L_LE)", WIRE_SPI, tagConst);
         }
         throw new IllegalStateException("tag exceeds 2 bytes: " + tagValue);
     }
@@ -129,19 +129,22 @@ final class WireCodegen {
         return spec != null && !field.array && javaType(field).equals(primitiveListType(spec));
     }
 
-    static String packedWireSuffix(ProtoType protoType) {
+    enum PackedOp {
+        READ,
+        SIZE,
+        WRITE
+    }
+
+    static String packedWireSuffix(ProtoType protoType, PackedOp op) {
         return switch (protoType) {
             case INT32 -> "Int32";
-            case UINT32 -> "UInt32";
+            case UINT32 -> op == PackedOp.READ ? "Int32" : "UInt32";
             case SINT32 -> "SInt32";
-            case FIXED32 -> "Fixed32";
-            case SFIXED32 -> "SFixed32";
+            case FIXED32, SFIXED32 -> "Fixed32";
             case FLOAT -> "Float";
-            case INT64 -> "Int64";
-            case UINT64 -> "UInt64";
+            case INT64, UINT64 -> "Int64";
             case SINT64 -> "SInt64";
-            case FIXED64 -> "Fixed64";
-            case SFIXED64 -> "SFixed64";
+            case FIXED64, SFIXED64 -> "Fixed64";
             case DOUBLE -> "Double";
             case BOOL -> "Bool";
             default -> throw new IllegalStateException("non-packable proto type: " + protoType);
@@ -164,22 +167,25 @@ final class WireCodegen {
             if (packedFixedWidth(field.element) > 0) {
                 return packedFixedLengthExpr(field, var);
             }
-            return CodeBlock.of("$T.size$L($L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), var);
+            return CodeBlock.of("$T.size$L($L)",
+                PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.SIZE), var);
         }
         return CodeBlock.of("$T.size$L($L, $S)",
-            PACKED_WIRE, packedWireSuffix(field.element.protoType), var, field.name);
+            PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.SIZE), var, field.name);
     }
 
     static CodeBlock packedWireWriteCall(FieldModel field, String var) {
         if (field.array || isConcretePrimitiveList(field)) {
-            return CodeBlock.of("$T.write$L(writer, $L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), var);
+            return CodeBlock.of("$T.write$L(writer, $L)",
+                PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.WRITE), var);
         }
         return CodeBlock.of("$T.write$L(writer, $L, $S)",
-            PACKED_WIRE, packedWireSuffix(field.element.protoType), var, field.name);
+            PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.WRITE), var, field.name);
     }
 
     static CodeBlock packedWireReadCall(FieldModel field, String target) {
-        return CodeBlock.of("$T.read$L(reader, $L)", PACKED_WIRE, packedWireSuffix(field.element.protoType), target);
+        return CodeBlock.of("$T.read$L(reader, $L)",
+            PACKED_WIRE, packedWireSuffix(field.element.protoType, PackedOp.READ), target);
     }
 
     static List<Integer> oneofEnumNumbers(FieldModel field) {
@@ -309,7 +315,7 @@ final class WireCodegen {
 
     static void assignToWireForWrite(CodeBlock.Builder b, FieldModel field, String javaValue, String wireVar) {
         if (cachesAdaptedWire(field)) {
-            b.addStatement("$T $L = writer.takeObjectOrNull()", wireLocalType(field), wireVar);
+            b.addStatement("$T $L = $T.takeObjectOrNull(writer)", wireLocalType(field), wireVar, WIRE_SPI);
             b.beginControlFlow("if ($L == null)", wireVar);
             b.addStatement("$L = $L.toWire($L)", wireVar, adapterInstance(field), javaValue);
             b.endControlFlow();
@@ -364,7 +370,7 @@ final class WireCodegen {
                 b.addStatement("$T $L = $L", arrayType, sorted, sortCall);
                 b.addStatement("cache.pushObject($L)", sorted);
             } else {
-                b.addStatement("$T $L = writer.takeObjectOrNull()", arrayType, sorted);
+                b.addStatement("$T $L = $T.takeObjectOrNull(writer)", arrayType, sorted, WIRE_SPI);
                 b.beginControlFlow("if ($L == null)", sorted);
                 b.addStatement("$L = $L", sorted, sortCall);
                 b.endControlFlow();
@@ -380,7 +386,7 @@ final class WireCodegen {
                 b.addStatement("$T $L = $L", arrayType, sorted, sortCall);
                 b.addStatement("cache.pushObject($L)", sorted);
             } else {
-                b.addStatement("$T $L = writer.takeObjectOrNull()", arrayType, sorted);
+                b.addStatement("$T $L = $T.takeObjectOrNull(writer)", arrayType, sorted, WIRE_SPI);
                 b.beginControlFlow("if ($L == null)", sorted);
                 b.addStatement("$L = $L", sorted, sortCall);
                 b.endControlFlow();
@@ -437,9 +443,9 @@ final class WireCodegen {
             b.addStatement("writer.writeRawByte($L)", tagExpr);
         } else if ((tagValue & ~0x3FFF) == 0) {
             if (tagExpr instanceof String name) {
-                b.addStatement("writer.writeRawShort($L_LE)", name);
+                b.addStatement("$T.writeRawShort(writer, $L_LE)", WIRE_SPI, name);
             } else {
-                b.addStatement("writer.writeRawShort($L)", encodeTwoByteVarintLe(tagValue));
+                b.addStatement("$T.writeRawShort(writer, $L)", WIRE_SPI, encodeTwoByteVarintLe(tagValue));
             }
         } else {
             b.addStatement("writer.writeUInt32NoTag($L)", tagExpr);
@@ -453,7 +459,7 @@ final class WireCodegen {
             b.addStatement("$L.writeTo(writer, $L)", codec, value);
             return;
         }
-        b.addStatement("int $L = writer.takeSizeOrNegative()", sizeLocal);
+        b.addStatement("int $L = $T.takeSizeOrNegative(writer)", sizeLocal, WIRE_SPI);
         b.beginControlFlow("if ($L < 0)", sizeLocal);
         b.addStatement("$L = $L.computeSize($L)", sizeLocal, codec, value);
         b.endControlFlow();
@@ -463,13 +469,13 @@ final class WireCodegen {
 
     static void emitReadMessageFresh(
         CodeBlock.Builder b, FieldModel field, TypeName valueType, String resultVar) {
-        b.addStatement("int _old = reader.enterMessage()");
+        b.addStatement("int _old = $T.enterMessage(reader)", WIRE_SPI);
         b.addStatement("$T $L", valueType, resultVar);
         emitReadMessageFreshBody(b, field, resultVar);
     }
 
     static void emitReadMessageFreshAssign(CodeBlock.Builder b, FieldModel field, String resultVar) {
-        b.addStatement("int _old = reader.enterMessage()");
+        b.addStatement("int _old = $T.enterMessage(reader)", WIRE_SPI);
         emitReadMessageFreshBody(b, field, resultVar);
     }
 
@@ -478,16 +484,16 @@ final class WireCodegen {
         b.beginControlFlow("try");
         b.addStatement("$L = $L.readFrom(reader)", resultVar, codec);
         b.nextControlFlow("catch ($T _t)", Throwable.class);
-        b.addStatement("reader.abortMessage(_old)");
+        b.addStatement("$T.abortMessage(reader, _old)", WIRE_SPI);
         b.addStatement("throw _t");
         b.endControlFlow();
-        b.addStatement("reader.exitMessage(_old)");
+        b.addStatement("$T.exitMessage(reader, _old)", WIRE_SPI);
     }
 
     static void emitReadMessageMerge(
         CodeBlock.Builder b, FieldModel field, TypeName valueType, String currentVar, String resultVar) {
         CodeBlock codec = codecInstance(field);
-        b.addStatement("int _old = reader.enterMessage()");
+        b.addStatement("int _old = $T.enterMessage(reader)", WIRE_SPI);
         if (!currentVar.equals(resultVar)) {
             b.addStatement("$T $L", valueType, resultVar);
         }
@@ -495,10 +501,10 @@ final class WireCodegen {
         b.addStatement("$L = $L == null ? $L.readFrom(reader) : $L.mergeFrom(reader, $L)",
             resultVar, currentVar, codec, codec, currentVar);
         b.nextControlFlow("catch ($T _t)", Throwable.class);
-        b.addStatement("reader.abortMessage(_old)");
+        b.addStatement("$T.abortMessage(reader, _old)", WIRE_SPI);
         b.addStatement("throw _t");
         b.endControlFlow();
-        b.addStatement("reader.exitMessage(_old)");
+        b.addStatement("$T.exitMessage(reader, _old)", WIRE_SPI);
     }
 
     static boolean isKnownRandomAccessList(FieldModel field) {

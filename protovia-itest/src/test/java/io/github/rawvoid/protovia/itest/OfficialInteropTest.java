@@ -520,7 +520,7 @@ class OfficialInteropTest {
         userDescriptor = fd.findMessageTypeByName("User");
     }
 
-    private static <T> byte[] encode(io.github.rawvoid.protovia.codec.ProtoCodec<T> codec, T value) {
+    private static <T> byte[] encode(io.github.rawvoid.protovia.ProtoCodec<T> codec, T value) {
         int size = codec.computeSize(value);
         io.github.rawvoid.protovia.wire.ProtoWriter w =
             io.github.rawvoid.protovia.wire.ProtoWriter.of(size);

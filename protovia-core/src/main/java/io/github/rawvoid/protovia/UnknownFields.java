@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia;
 import io.github.rawvoid.protovia.runtime.UnknownFieldsSupport;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
+import io.github.rawvoid.protovia.wire.WireSpi;
 import io.github.rawvoid.protovia.wire.WireType;
 
 import java.util.Arrays;
@@ -245,13 +246,13 @@ public final class UnknownFields {
 
     /**
      * Mutable amortized-O(1) accumulator for building {@link UnknownFields}. Not thread-safe.
-     * Allocates a backing {@link ProtoWriter} lazily on the first mutation; if never mutated,
+     * Allocates its backing buffer lazily on the first mutation; if never mutated,
      * {@link #build()} returns the seeded {@link UnknownFields} directly without copying.
      */
     public static final class Builder {
 
         private UnknownFields base;
-        private ProtoWriter buffer;
+        private RawBuffer buffer;
         private long presentMask;
 
         private Builder(UnknownFields existing) {
@@ -259,11 +260,12 @@ public final class UnknownFields {
             this.presentMask = existing.isEmpty() ? 0L : -1L;
         }
 
-        private ProtoWriter ensureBuffer() {
+        private RawBuffer ensureBuffer() {
             if (buffer == null) {
-                buffer = ProtoWriter.growing();
+                int initial = Math.max(64, base.bytes.length);
+                buffer = new RawBuffer(initial);
                 if (!base.isEmpty()) {
-                    buffer.writeRawBytes(base.bytes, 0, base.bytes.length);
+                    buffer.writeBytes(base.bytes, 0, base.bytes.length);
                 }
                 base = EMPTY;
             }
@@ -280,7 +282,7 @@ public final class UnknownFields {
             Objects.requireNonNull(reader, "reader");
             int tag = reader.lastTag();
             validateFieldTag(tag);
-            reader.captureFieldTo(ensureBuffer());
+            WireSpi.captureField(reader, ensureBuffer());
             presentMask |= fieldBit(WireType.fieldNumber(tag));
             return this;
         }
@@ -295,9 +297,9 @@ public final class UnknownFields {
          */
         public Builder mergeVarint(int tag, int number) {
             validateVarintTag(tag);
-            ProtoWriter out = ensureBuffer();
-            out.writeUInt32NoTag(tag);
-            out.writeInt32NoTag(number);
+            RawBuffer out = ensureBuffer();
+            out.writeVarint32(tag);
+            out.writeInt32(number);
             presentMask |= fieldBit(WireType.fieldNumber(tag));
             return this;
         }
@@ -313,9 +315,10 @@ public final class UnknownFields {
         public Builder mergeLengthDelimited(int tag, byte[] payload) {
             Objects.requireNonNull(payload, "payload");
             validateLengthDelimitedTag(tag);
-            ProtoWriter out = ensureBuffer();
-            out.writeUInt32NoTag(tag);
-            out.writeBytesNoTag(payload);
+            RawBuffer out = ensureBuffer();
+            out.writeVarint32(tag);
+            out.writeVarint32(payload.length);
+            out.writeBytes(payload, 0, payload.length);
             presentMask |= fieldBit(WireType.fieldNumber(tag));
             return this;
         }
@@ -335,7 +338,7 @@ public final class UnknownFields {
                 presentMask = -1L;
                 return this;
             }
-            ensureBuffer().writeRawBytes(other.bytes, 0, other.bytes.length);
+            ensureBuffer().writeBytes(other.bytes, 0, other.bytes.length);
             presentMask = -1L;
             return this;
         }
@@ -376,10 +379,11 @@ public final class UnknownFields {
         }
 
         private Builder removeMatching(int singleField, int[] multiFields, long queryMask) {
-            byte[] source = buffer == null ? base.bytes : buffer.toByteArray();
-            ProtoReader r = internalReader(source);
+            byte[] source = buffer == null ? base.bytes : buffer.buf;
+            int sourceLen = buffer == null ? base.bytes.length : buffer.pos;
+            ProtoReader r = ProtoReader.of(source, 0, sourceLen, UNLIMITED);
             int runStart = 0;
-            ProtoWriter kept = null;
+            RawBuffer kept = null;
             long newMask = 0L;
             while (true) {
                 int start = r.position();
@@ -396,10 +400,10 @@ public final class UnknownFields {
                     : (queryMask & bit) != 0L && containsField(multiFields, multiFields.length, fn);
                 if (matched) {
                     if (kept == null) {
-                        kept = ProtoWriter.growing();
+                        kept = new RawBuffer(Math.max(64, sourceLen));
                     }
                     if (start > runStart) {
-                        kept.writeRawBytes(source, runStart, start - runStart);
+                        kept.writeBytes(source, runStart, start - runStart);
                     }
                     runStart = end;
                 } else {
@@ -410,10 +414,10 @@ public final class UnknownFields {
             if (kept == null) {
                 return this;
             }
-            if (source.length > runStart) {
-                kept.writeRawBytes(source, runStart, source.length - runStart);
+            if (sourceLen > runStart) {
+                kept.writeBytes(source, runStart, sourceLen - runStart);
             }
-            if (kept.position() == 0) {
+            if (kept.pos == 0) {
                 base = EMPTY;
                 buffer = null;
             } else {
@@ -424,7 +428,7 @@ public final class UnknownFields {
         }
 
         public boolean isEmpty() {
-            return buffer == null ? base.isEmpty() : buffer.position() == 0;
+            return buffer == null ? base.isEmpty() : buffer.pos == 0;
         }
 
         /**
@@ -435,7 +439,7 @@ public final class UnknownFields {
             if (buffer == null) {
                 return base;
             }
-            if (buffer.position() == 0) {
+            if (buffer.pos == 0) {
                 base = EMPTY;
                 buffer = null;
                 presentMask = 0L;
@@ -445,6 +449,76 @@ public final class UnknownFields {
             base = built;
             buffer = null;
             return built;
+        }
+    }
+
+    private static final class RawBuffer implements WireSpi.RawFieldSink {
+
+        private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+
+        byte[] buf;
+        int pos;
+
+        RawBuffer(int initialCapacity) {
+            this.buf = new byte[initialCapacity];
+        }
+
+        void ensure(int needed) {
+            if (needed <= buf.length - pos) {
+                return;
+            }
+            if (needed > MAX_ARRAY_SIZE - pos) {
+                throw ProtoException.encodeError("unknown fields buffer overflow: need " + needed + " bytes at " + pos);
+            }
+            int minCap = pos + needed;
+            int doubled = buf.length > (MAX_ARRAY_SIZE >>> 1) ? MAX_ARRAY_SIZE : buf.length << 1;
+            buf = Arrays.copyOf(buf, Math.max(doubled, minCap));
+        }
+
+        void writeVarint32(int value) {
+            ensure(5);
+            int p = pos;
+            while ((value & ~0x7F) != 0) {
+                buf[p++] = (byte) (value | 0x80);
+                value >>>= 7;
+            }
+            buf[p++] = (byte) value;
+            pos = p;
+        }
+
+        void writeInt32(int value) {
+            if (value >= 0) {
+                writeVarint32(value);
+                return;
+            }
+            ensure(10);
+            long v = value;
+            int p = pos;
+            while ((v & ~0x7FL) != 0L) {
+                buf[p++] = (byte) ((int) v | 0x80);
+                v >>>= 7;
+            }
+            buf[p++] = (byte) v;
+            pos = p;
+        }
+
+        void writeBytes(byte[] src, int offset, int length) {
+            if (length == 0) {
+                return;
+            }
+            ensure(length);
+            System.arraycopy(src, offset, buf, pos, length);
+            pos += length;
+        }
+
+        @Override
+        public void appendRawField(int tag, byte[] src, int offset, int length) {
+            writeVarint32(tag);
+            writeBytes(src, offset, length);
+        }
+
+        byte[] toByteArray() {
+            return pos == 0 ? EMPTY_BYTES : Arrays.copyOf(buf, pos);
         }
     }
 }

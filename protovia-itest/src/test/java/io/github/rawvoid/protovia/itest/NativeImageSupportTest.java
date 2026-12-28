@@ -18,7 +18,7 @@ package io.github.rawvoid.protovia.itest;
 
 import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.itest.model.Account;
 import io.github.rawvoid.protovia.itest.model.AccountJsonCodec;
 import io.github.rawvoid.protovia.itest.model.Address;

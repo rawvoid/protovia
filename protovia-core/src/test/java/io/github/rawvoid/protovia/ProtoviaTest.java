@@ -16,8 +16,6 @@
 
 package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.codec.GeneratedProtoCodec;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
 import io.github.rawvoid.protovia.runtime.CodecLookup;
 import io.github.rawvoid.protovia.support.BrokenCodecTarget;
 import io.github.rawvoid.protovia.support.MismatchedTypeTarget;
@@ -80,7 +78,7 @@ class ProtoviaTest {
         byte[] bytes = Protovia.toBytes(user);
         User back = Protovia.fromBytes(bytes, User.class);
         assertEquals(user, back);
-        assertEquals(bytes.length, Protovia.sizeOf(user));
+        assertEquals(bytes.length, Protovia.computeSize(user));
     }
 
     @Test
@@ -857,7 +855,7 @@ class ProtoviaTest {
         assertArrayEquals(new byte[]{0x00}, emptyCount.bytes.toByteArray());
 
         CountingOutputStream largeCount = new CountingOutputStream();
-        assertTrue(Protovia.sizeOf(u2) >= 128);
+        assertTrue(Protovia.computeSize(u2) >= 128);
         Protovia.writeDelimited(largeCount, u2);
         assertEquals(1, largeCount.writeCalls.get());
         assertEquals(u2, Protovia.readDelimited(new ByteArrayInputStream(largeCount.bytes.toByteArray()), User.class));
@@ -1375,11 +1373,11 @@ class ProtoviaTest {
         assertEquals(ProtoException.Kind.WIRE_FORMAT,
             assertThrows(ProtoException.class,
                 () -> io.github.rawvoid.protovia.adapter.UuidStringAdapter.INSTANCE.fromWire("not-a-uuid")).kind());
-        ProtoWriter badTs = ProtoWriter.growing();
+        ProtoWriter badTs = ProtoWriter.of(CodedSize.int32(2, 1_000_000_000));
         badTs.writeInt32(2, 1_000_000_000);
         assertEquals(ProtoException.Kind.WIRE_FORMAT,
             assertThrows(ProtoException.class,
-                () -> TimestampCodec.INSTANCE.readFrom(ProtoReader.of(badTs.toByteArray()))).kind());
+                () -> TimestampCodec.INSTANCE.readFrom(ProtoReader.of(badTs.finish()))).kind());
 
         // ENCODE_ERROR
         assertEquals(ProtoException.Kind.ENCODE_ERROR,

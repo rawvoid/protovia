@@ -19,7 +19,7 @@ package io.github.rawvoid.protovia.adapter;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.annotation.ProtoScalar;
-import io.github.rawvoid.protovia.codec.ProtoAdapter;
+import io.github.rawvoid.protovia.ProtoAdapter;
 
 import java.math.BigDecimal;
 

@@ -23,29 +23,31 @@ import java.util.Arrays;
  * and auxiliary cached objects (such as sorted deterministic map entries).
  *
  * <p>Slots are reserved in pre-order before recursing, then filled with the computed size. Writers
- * consume the same slots in pre-order, so a nested {@code computeSize} never runs twice. Backing
- * arrays are allocated lazily so flat messages allocate neither array.
+ * consume the same slots in pre-order via {@link #takeOrNegative()} and {@link #takeObjectOrNull()},
+ * so a nested {@code computeSize} never runs twice. Backing arrays start as shared empty singletons
+ * so flat messages allocate neither array.
  *
- * <p>{@link #NOOP} discards reservations and cached objects; callers check {@link #hasNext()} and
- * {@link #hasNextObject()} before taking.
+ * <p>{@link #NOOP} discards reservations and cached objects; {@link #takeOrNegative()} returns
+ * {@code -1} and {@link #takeObjectOrNull()} returns {@code null}.
  *
- * @implNote
- * <p>Generated-code runtime SPI; not a stable user API. Generated codecs and {@code protovia-core}
- * must come from matching versions.
- *
+ * @implNote Generated-code runtime SPI; not a stable user API. Generated codecs and
+ *     {@code protovia-core} must come from matching versions.
  * @author Rawvoid
  */
 public final class SizeCache {
 
-    public static final SizeCache NOOP = new SizeCache(true);
+    private static final int[] EMPTY_INTS = new int[0];
+    private static final Object[] EMPTY_OBJECTS = new Object[0];
     private static final int INITIAL_CAPACITY = 8;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
+    public static final SizeCache NOOP = new SizeCache(true);
+
     private final boolean noop;
-    private int[] slots;
+    private int[] slots = EMPTY_INTS;
     private int writePos;
     private int readPos;
-    private Object[] objects;
+    private Object[] objects = EMPTY_OBJECTS;
     private int objWritePos;
     private int objReadPos;
 
@@ -60,7 +62,7 @@ public final class SizeCache {
     public int reserve() {
         int[] s = slots;
         int p = writePos;
-        if (s == null || p == s.length) {
+        if (p == s.length) {
             return growAndReserve();
         }
         writePos = p + 1;
@@ -72,7 +74,9 @@ public final class SizeCache {
             return -1;
         }
         int[] s = slots;
-        slots = s == null ? new int[INITIAL_CAPACITY] : Arrays.copyOf(s, growCapacity(s.length));
+        slots = s.length == 0
+            ? new int[INITIAL_CAPACITY]
+            : Arrays.copyOf(s, growCapacity(s.length));
         return writePos++;
     }
 
@@ -84,17 +88,6 @@ public final class SizeCache {
 
     public void push(int size) {
         set(reserve(), size);
-    }
-
-    public boolean hasNext() {
-        return readPos < writePos;
-    }
-
-    public int take() {
-        if (!hasNext()) {
-            throw new IllegalStateException("SizeCache is empty");
-        }
-        return slots[readPos++];
     }
 
     /**
@@ -112,11 +105,9 @@ public final class SizeCache {
     }
 
     public void pushObject(Object value) {
-        pushObject(value, objects, objWritePos);
-    }
-
-    private void pushObject(Object value, Object[] objs, int p) {
-        if (objs == null || p == objs.length) {
+        Object[] objs = objects;
+        int p = objWritePos;
+        if (p == objs.length) {
             growAndPushObject(value);
             return;
         }
@@ -129,22 +120,11 @@ public final class SizeCache {
             return;
         }
         Object[] objs = objects;
-        objs = objs == null ? new Object[INITIAL_CAPACITY] : Arrays.copyOf(objs, growCapacity(objs.length));
+        objs = objs.length == 0
+            ? new Object[INITIAL_CAPACITY]
+            : Arrays.copyOf(objs, growCapacity(objs.length));
         objects = objs;
         objs[objWritePos++] = value;
-    }
-
-    public boolean hasNextObject() {
-        return objReadPos < objWritePos;
-    }
-
-    public Object takeObject() {
-        if (!hasNextObject()) {
-            throw new IllegalStateException("SizeCache object cache is empty");
-        }
-        Object value = objects[objReadPos];
-        objects[objReadPos++] = null;
-        return value;
     }
 
     /**

@@ -17,10 +17,11 @@
 package io.github.rawvoid.protovia.wkt;
 
 import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.codec.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
+import io.github.rawvoid.protovia.wire.WireSpi;
 
 /**
  * {@code google.protobuf.Any}: {@code string type_url = 1; bytes value = 2}.
@@ -83,10 +84,10 @@ public final class AnyCodec extends ProtoCodec<ProtoAny> {
     public ProtoAny mergeFrom(ProtoReader reader, ProtoAny existing) {
         String typeUrl = existing != null ? existing.typeUrl() : "";
         byte[] value = existing != null ? existing.value() : EMPTY;
-        if (reader.matchTag1(10)) {
+        if (WireSpi.matchTag1(reader, 10)) {
             typeUrl = reader.readString();
         }
-        if (reader.matchTag1(18)) {
+        if (WireSpi.matchTag1(reader, 18)) {
             value = reader.readBytes();
         }
         if (reader.remaining() > 0) {

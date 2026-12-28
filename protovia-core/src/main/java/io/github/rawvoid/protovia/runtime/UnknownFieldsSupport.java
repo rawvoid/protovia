@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.runtime;
 import io.github.rawvoid.protovia.UnknownFields;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 
+import java.lang.invoke.MethodHandles;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -32,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class UnknownFieldsSupport {
 
-    private static final AtomicReference<Access> ACCESS = new AtomicReference<>();
+    private static final AtomicReference<Access> BOOTSTRAP = new AtomicReference<>();
 
     private UnknownFieldsSupport() {
     }
@@ -57,8 +58,8 @@ public final class UnknownFieldsSupport {
      */
     public static void register(Access impl) {
         Objects.requireNonNull(impl, "impl");
-        Objects.requireNonNull(UnknownFields.EMPTY);
-        if (!ACCESS.compareAndSet(null, impl)) {
+        ensureUnknownFieldsInitialized();
+        if (!BOOTSTRAP.compareAndSet(null, impl)) {
             throw new IllegalStateException("UnknownFieldsSupport already initialized");
         }
     }
@@ -74,7 +75,7 @@ public final class UnknownFieldsSupport {
      */
     public static int serializedSizeExcluding(UnknownFields fields, int[] excludedFieldNumbers, int count) {
         Objects.requireNonNull(fields, "fields");
-        return ACCESS.get().serializedSizeExcluding(fields, excludedFieldNumbers, count);
+        return Holder.ACCESS.serializedSizeExcluding(fields, excludedFieldNumbers, count);
     }
 
     /**
@@ -90,6 +91,27 @@ public final class UnknownFieldsSupport {
         UnknownFields fields, ProtoWriter writer, int[] excludedFieldNumbers, int count) {
         Objects.requireNonNull(fields, "fields");
         Objects.requireNonNull(writer, "writer");
-        ACCESS.get().writeToExcluding(fields, writer, excludedFieldNumbers, count);
+        Holder.ACCESS.writeToExcluding(fields, writer, excludedFieldNumbers, count);
+    }
+
+    private static void ensureUnknownFieldsInitialized() {
+        try {
+            MethodHandles.lookup().ensureInitialized(UnknownFields.class);
+        } catch (IllegalAccessException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static final class Holder {
+        static final Access ACCESS = init();
+
+        private static Access init() {
+            ensureUnknownFieldsInitialized();
+            Access access = BOOTSTRAP.get();
+            if (access == null) {
+                throw new IllegalStateException("UnknownFieldsSupport not initialized");
+            }
+            return access;
+        }
     }
 }

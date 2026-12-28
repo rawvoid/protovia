@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-package io.github.rawvoid.protovia.codec;
+package io.github.rawvoid.protovia;
 
-import io.github.rawvoid.protovia.ProtoAny;
-import io.github.rawvoid.protovia.ProtoLimits;
+import io.github.rawvoid.protovia.runtime.CodecSupport;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 
@@ -48,6 +47,10 @@ import java.util.Objects;
  * @author Rawvoid
  */
 public abstract class ProtoCodec<T> {
+
+    static {
+        CodecSupport.register(CodecOperations::unwrap);
+    }
 
     private final ProtoLimits limits;
 
@@ -92,7 +95,7 @@ public abstract class ProtoCodec<T> {
      *
      * <p>Serialized messages exceeding {@link Integer#MAX_VALUE} bytes (~2 GiB) are not supported
      * and may overflow {@code int}; negative results are rejected during encoding with
-     * {@link io.github.rawvoid.protovia.ProtoException.Kind#ENCODE_ERROR}.
+     * {@link ProtoException.Kind#ENCODE_ERROR}.
      *
      * @param value message to measure; must not be {@code null}
      * @return encoded size in bytes, excluding any outer length prefix
@@ -342,7 +345,7 @@ public abstract class ProtoCodec<T> {
      *
      * @param any packed Any
      * @return unpacked instance
-     * @throws io.github.rawvoid.protovia.ProtoException if {@code any} does not match this codec
+     * @throws ProtoException if {@code any} does not match this codec
      */
     public final T unpack(ProtoAny any) {
         return CodecOperations.unpack(this, any);

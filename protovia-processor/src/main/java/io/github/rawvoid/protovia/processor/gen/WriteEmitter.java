@@ -223,7 +223,7 @@ final class WriteEmitter {
                 CodeBlock fallback = bulk
                     ? packedWireSizeCall(field, field.localName)
                     : CodeBlock.of("$L($L)", packedSizeOf(field), field.localName);
-                b.addStatement("int $L = writer.takeSizeOrNegative()", packed);
+                b.addStatement("int $L = $T.takeSizeOrNegative(writer)", packed, WIRE_SPI);
                 b.beginControlFlow("if ($L < 0)", packed);
                 b.addStatement("$L = $L", packed, fallback);
                 b.endControlFlow();

@@ -104,16 +104,18 @@ class CodedSizeTest {
             "中".repeat(60)
         };
         for (String s : strings) {
-            ProtoWriter w = ProtoWriter.growing();
+            int expected = CodedSize.stringNoTag(s);
+            ProtoWriter w = ProtoWriter.of(expected);
             w.writeStringNoTag(s);
-            assertEquals(w.toByteArray().length, CodedSize.stringNoTag(s), "len=" + s.length());
+            assertEquals(expected, w.finish().length, "len=" + s.length());
         }
 
         for (int len : new int[]{0, 1, 127, 128, 256}) {
             byte[] data = new byte[len];
-            ProtoWriter w = ProtoWriter.growing();
+            int expected = CodedSize.bytesNoTag(data);
+            ProtoWriter w = ProtoWriter.of(expected);
             w.writeBytesNoTag(data);
-            assertEquals(w.toByteArray().length, CodedSize.bytesNoTag(data), "bytes len=" + len);
+            assertEquals(expected, w.finish().length, "bytes len=" + len);
         }
 
         // Heap, sliced heap, direct, read-only, and empty ByteBuffers preserve position and limit.
