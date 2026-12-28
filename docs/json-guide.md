@@ -189,7 +189,7 @@ String json = AnyJsonCodec.INSTANCE.withOptions(options).toJson(packed);
 ProtoAny back = AnyJsonCodec.INSTANCE.withOptions(options).fromJson(json);
 ```
 
-- `JsonTypeRegistry` also exposes `EMPTY`, `find(String protoFullName)` (returning `JsonTypeRegistry.Entry<T>(protoCodec, jsonCodec)` or `null`), and `contains(String protoFullName)`.
+- `JsonTypeRegistry` also exposes `EMPTY`, `toBuilder()`, `find(String protoFullName)` (returning `JsonTypeRegistry.Entry<T>(protoCodec, jsonCodec)` or `null`), and `contains(String protoFullName)`.
 - `Builder.add(protoCodec, jsonCodec)` validates matching Java types and non-blank matching `protoFullName` values, rejects overriding built-ins or conflicting duplicates, and unwraps `ConfiguredJsonCodec` views from `withOptions(...)` to their root codec.
 - `AnyJsonCodec` applies the active `JsonOptions` and enforces active `ProtoLimits` (including remaining nesting depth) when encoding and decoding packed payloads.
 

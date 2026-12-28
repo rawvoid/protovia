@@ -63,6 +63,13 @@ public final class JsonTypeRegistry {
     }
 
     /**
+     * @return a new builder initialized with this registry's custom entries
+     */
+    public Builder toBuilder() {
+        return new Builder(entries);
+    }
+
+    /**
      * Looks up a registered binary/JSON codec pair by protobuf full name.
      * Built-in well-known types are checked first, followed by custom entries.
      *
@@ -130,6 +137,10 @@ public final class JsonTypeRegistry {
         private final Map<String, Entry<?>> entries = new HashMap<>();
 
         private Builder() {
+        }
+
+        private Builder(Map<String, Entry<?>> existing) {
+            this.entries.putAll(existing);
         }
 
         /**

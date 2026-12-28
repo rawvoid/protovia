@@ -195,13 +195,13 @@ public final class UnknownFields {
 
     private static void validateVarintTag(int tag) {
         if (WireType.fieldNumber(tag) == 0 || WireType.wireType(tag) != WireType.VARINT) {
-            throw ProtoException.invalidTag(tag);
+            throw ProtoException.decodeError("invalid tag " + tag);
         }
     }
 
     private static void validateLengthDelimitedTag(int tag) {
         if (WireType.fieldNumber(tag) == 0 || WireType.wireType(tag) != WireType.LEN) {
-            throw ProtoException.invalidTag(tag);
+            throw ProtoException.decodeError("invalid tag " + tag);
         }
     }
 

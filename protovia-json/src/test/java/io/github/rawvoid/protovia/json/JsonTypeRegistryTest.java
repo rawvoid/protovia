@@ -115,6 +115,34 @@ class JsonTypeRegistryTest {
     }
 
     @Test
+    void toBuilderCopiesEntriesAndPreservesValidation() {
+        assertSame(JsonTypeRegistry.EMPTY, JsonTypeRegistry.EMPTY.toBuilder().build());
+
+        JsonTypeRegistry base = JsonTypeRegistry.builder()
+            .add(SAMPLE_PROTO_CODEC, SAMPLE_JSON_CODEC)
+            .build();
+
+        JsonTypeRegistry.Builder derivedBuilder = base.toBuilder();
+        JsonTypeRegistry extended = derivedBuilder
+            .add(EMPTY_PROTO_CODEC, EMPTY_JSON_CODEC)
+            .build();
+
+        assertTrue(base.contains(SAMPLE_FULL_NAME));
+        assertFalse(base.contains(EMPTY_FULL_NAME));
+        assertTrue(extended.contains(SAMPLE_FULL_NAME));
+        assertTrue(extended.contains(EMPTY_FULL_NAME));
+        assertEquals(base, base.toBuilder().build());
+
+        // Duplicate conflicting registration and built-in override checks still apply.
+        assertThrows(IllegalArgumentException.class, () ->
+            base.toBuilder().add(new NoOpProtoCodec<>(SampleMsg.class, SAMPLE_FULL_NAME), SAMPLE_JSON_CODEC));
+        assertThrows(IllegalArgumentException.class, () ->
+            base.toBuilder().add(
+                new NoOpProtoCodec<>(Instant.class, "google.protobuf.Timestamp"),
+                TimestampJsonCodec.INSTANCE));
+    }
+
+    @Test
     void addByClassAndAddAllWork() {
         try {
             Protovia.register(SampleMsg.class, SAMPLE_PROTO_CODEC);

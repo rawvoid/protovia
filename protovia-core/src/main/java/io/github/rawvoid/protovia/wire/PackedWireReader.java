@@ -623,10 +623,10 @@ final class PackedWireReader {
     }
 
     private static ProtoException fixed32Alignment(int rem) {
-        return ProtoException.truncated("packed fixed32 length " + rem + " is not a multiple of 4");
+        return WireExceptions.truncated("packed fixed32 length " + rem + " is not a multiple of 4");
     }
 
     private static ProtoException fixed64Alignment(int rem) {
-        return ProtoException.truncated("packed fixed64 length " + rem + " is not a multiple of 8");
+        return WireExceptions.truncated("packed fixed64 length " + rem + " is not a multiple of 8");
     }
 }

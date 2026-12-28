@@ -1362,14 +1362,21 @@ class ProtoviaTest {
         assertThrows(NullPointerException.class,
             () -> new ProtoException(null, "msg", new RuntimeException()));
 
-        // WIRE_FORMAT
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.invalidTag(0).kind());
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.malformedVarint().kind());
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncatedVarint().kind());
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncated(4).kind());
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.truncated("bad").kind());
-        assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.negativeSize().kind());
+        // DECODE_ERROR
         assertEquals(ProtoException.Kind.DECODE_ERROR, ProtoException.decodeError("bad").kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> ProtoReader.of(new byte[]{0}).readTag()).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class,
+                () -> ProtoReader.of(new byte[]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1}).readRawVarint64()).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> ProtoReader.of(new byte[]{-1}).readRawVarint32()).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> ProtoReader.of(new byte[]{1, 2}).readRawLittleEndian32()).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> ProtoReader.of(new byte[0]).pushLimit(-1)).kind());
+        assertEquals(ProtoException.Kind.DECODE_ERROR,
+            assertThrows(ProtoException.class, () -> ProtoReader.of(new byte[0]).pushLimit(4)).kind());
         assertEquals(ProtoException.Kind.DECODE_ERROR,
             assertThrows(ProtoException.class,
                 () -> io.github.rawvoid.protovia.adapter.UuidStringAdapter.INSTANCE.fromWire("not-a-uuid")).kind());

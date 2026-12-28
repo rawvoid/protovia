@@ -192,7 +192,7 @@ final class ProtoCodecOperations {
         }
         int length = readRawVarint32(firstByte, in);
         if (length < 0) {
-            throw ProtoException.negativeSize();
+            throw ProtoException.decodeError("negative length-delimited size");
         }
         if (length > limits.maxMessageSize()) {
             throw ProtoException.limitExceeded("message exceeds max size " + limits.maxMessageSize());
@@ -202,7 +202,7 @@ final class ProtoCodecOperations {
         }
         byte[] data = in.readNBytes(length);
         if (data.length < length) {
-            throw ProtoException.truncated(length);
+            throw ProtoException.decodeError("truncated message, needed " + length + " bytes");
         }
         return readFrom(codec, data, 0, data.length, limits);
     }
@@ -246,7 +246,7 @@ final class ProtoCodecOperations {
         for (; offset < 32; offset += 7) {
             int b = in.read();
             if (b == -1) {
-                throw ProtoException.truncatedVarint();
+                throw ProtoException.decodeError("truncated varint");
             }
             result |= (b & 0x7F) << offset;
             if ((b & 0x80) == 0) {
@@ -256,12 +256,12 @@ final class ProtoCodecOperations {
         for (; offset < 64; offset += 7) {
             int b = in.read();
             if (b == -1) {
-                throw ProtoException.truncatedVarint();
+                throw ProtoException.decodeError("truncated varint");
             }
             if ((b & 0x80) == 0) {
                 return result;
             }
         }
-        throw ProtoException.malformedVarint();
+        throw ProtoException.decodeError("malformed varint");
     }
 }

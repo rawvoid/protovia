@@ -72,30 +72,6 @@ public class ProtoException extends RuntimeException {
         return kind;
     }
 
-    public static ProtoException invalidTag(int tag) {
-        return decodeError("invalid tag " + tag);
-    }
-
-    public static ProtoException malformedVarint() {
-        return decodeError("malformed varint");
-    }
-
-    public static ProtoException truncatedVarint() {
-        return decodeError("truncated varint");
-    }
-
-    public static ProtoException truncated(int needed) {
-        return decodeError("truncated message, needed " + needed + " bytes");
-    }
-
-    public static ProtoException truncated(String detail) {
-        return decodeError("truncated message: " + detail);
-    }
-
-    public static ProtoException negativeSize() {
-        return decodeError("negative length-delimited size");
-    }
-
     public static ProtoException decodeError(String message) {
         return new ProtoException(Kind.DECODE_ERROR, message);
     }
