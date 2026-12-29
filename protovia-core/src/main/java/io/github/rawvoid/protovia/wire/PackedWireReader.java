@@ -26,8 +26,8 @@ import io.github.rawvoid.protovia.collect.LongArrayList;
 
 import java.util.Collection;
 
-import static io.github.rawvoid.protovia.wire.ProtoReader.INT_LE;
-import static io.github.rawvoid.protovia.wire.ProtoReader.LONG_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.INT_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.LONG_LE;
 
 /**
  * Bulk packed-repeated scalar decode kernels backing {@link PackedWire}.
@@ -78,30 +78,75 @@ final class PackedWireReader {
         }
         int[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
-        while (p < limit) {
-            byte b = buf[p];
-            if (b >= 0) {
-                dst[dstIdx++] = b;
-                p++;
-            } else if (limit - p >= 2) {
-                byte b1 = buf[p + 1];
-                if (b1 >= 0) {
-                    dst[dstIdx++] = (b & 0x7F) | (b1 << 7);
-                    p += 2;
-                } else {
-                    reader.pos = p;
-                    dst[dstIdx++] = readVarint32Slow(reader, oldLimit);
-                    p = reader.pos;
-                }
+        int safeLimit = limit - 10;
+        while (p <= safeLimit) {
+            int x = buf[p++];
+            if (x >= 0) {
+                dst[dstIdx++] = x;
+            } else if ((x ^= (buf[p++] << 7)) < 0) {
+                dst[dstIdx++] = x ^ (~0 << 7);
+            } else if ((x ^= (buf[p++] << 14)) >= 0) {
+                dst[dstIdx++] = x ^ ((~0 << 7) ^ (~0 << 14));
+            } else if ((x ^= (buf[p++] << 21)) < 0) {
+                dst[dstIdx++] = x ^ ((~0 << 7) ^ (~0 << 14) ^ (~0 << 21));
             } else {
-                reader.pos = p;
-                dst[dstIdx++] = readVarint32Slow(reader, oldLimit);
-                p = reader.pos;
+                p = readVarint32Wide(reader, oldLimit, buf, p, x, dst, dstIdx++, false);
             }
         }
-        reader.pos = p;
+        if (p < limit) {
+            dstIdx = readVarint32Tail(reader, oldLimit, buf, p, limit, dst, dstIdx, false);
+        }
+        reader.pos = limit;
         CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
+    }
+
+    private static int readVarint32Wide(
+        ProtoReader reader, int oldLimit, byte[] buf, int p, int x, int[] dst, int dstIdx, boolean zigzag) {
+        int y = buf[p++];
+        x ^= y << 28;
+        x ^= (~0 << 7) ^ (~0 << 14) ^ (~0 << 21) ^ (~0 << 28);
+        if (y < 0
+            && buf[p++] < 0
+            && buf[p++] < 0
+            && buf[p++] < 0
+            && buf[p++] < 0
+            && buf[p++] < 0) {
+            throw malformedVarint(reader, oldLimit);
+        }
+        dst[dstIdx] = zigzag ? ZigZag.decode32(x) : x;
+        return p;
+    }
+
+    private static int readVarint32Tail(
+        ProtoReader reader, int oldLimit, byte[] buf, int p, int limit, int[] dst, int dstIdx, boolean zigzag) {
+        while (p < limit) {
+            byte b0 = buf[p++];
+            if (b0 >= 0) {
+                dst[dstIdx++] = zigzag ? ZigZag.decode32(b0) : b0;
+                continue;
+            }
+            int result = b0 & 0x7F;
+            int shift = 7;
+            while (true) {
+                if (p >= limit) {
+                    throw truncatedVarint(reader, oldLimit);
+                }
+                byte b = buf[p++];
+                if (shift < 32) {
+                    result |= (b & 0x7F) << shift;
+                }
+                if (b >= 0) {
+                    break;
+                }
+                shift += 7;
+                if (shift >= 70) {
+                    throw malformedVarint(reader, oldLimit);
+                }
+            }
+            dst[dstIdx++] = zigzag ? ZigZag.decode32(result) : result;
+        }
+        return dstIdx;
     }
 
     static void readInt32(ProtoReader reader, Collection<Integer> target) {
@@ -140,28 +185,25 @@ final class PackedWireReader {
         }
         int[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
-        while (p < limit) {
-            byte b = buf[p];
-            if (b >= 0) {
-                dst[dstIdx++] = ZigZag.decode32(b);
-                p++;
-            } else if (limit - p >= 2) {
-                byte b1 = buf[p + 1];
-                if (b1 >= 0) {
-                    dst[dstIdx++] = ZigZag.decode32((b & 0x7F) | (b1 << 7));
-                    p += 2;
-                } else {
-                    reader.pos = p;
-                    dst[dstIdx++] = ZigZag.decode32(readVarint32Slow(reader, oldLimit));
-                    p = reader.pos;
-                }
+        int safeLimit = limit - 10;
+        while (p <= safeLimit) {
+            int x = buf[p++];
+            if (x >= 0) {
+                dst[dstIdx++] = ZigZag.decode32(x);
+            } else if ((x ^= (buf[p++] << 7)) < 0) {
+                dst[dstIdx++] = ZigZag.decode32(x ^ (~0 << 7));
+            } else if ((x ^= (buf[p++] << 14)) >= 0) {
+                dst[dstIdx++] = ZigZag.decode32(x ^ ((~0 << 7) ^ (~0 << 14)));
+            } else if ((x ^= (buf[p++] << 21)) < 0) {
+                dst[dstIdx++] = ZigZag.decode32(x ^ ((~0 << 7) ^ (~0 << 14) ^ (~0 << 21)));
             } else {
-                reader.pos = p;
-                dst[dstIdx++] = ZigZag.decode32(readVarint32Slow(reader, oldLimit));
-                p = reader.pos;
+                p = readVarint32Wide(reader, oldLimit, buf, p, x, dst, dstIdx++, true);
             }
         }
-        reader.pos = p;
+        if (p < limit) {
+            dstIdx = readVarint32Tail(reader, oldLimit, buf, p, limit, dst, dstIdx, true);
+        }
+        reader.pos = limit;
         CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
@@ -322,30 +364,89 @@ final class PackedWireReader {
         }
         long[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
-        while (p < limit) {
-            byte b = buf[p];
-            if (b >= 0) {
-                dst[dstIdx++] = b;
-                p++;
-            } else if (limit - p >= 2) {
-                byte b1 = buf[p + 1];
-                if (b1 >= 0) {
-                    dst[dstIdx++] = (b & 0x7F) | (b1 << 7);
-                    p += 2;
-                } else {
-                    reader.pos = p;
-                    dst[dstIdx++] = readVarint64Slow(reader, oldLimit);
-                    p = reader.pos;
-                }
+        int safeLimit = limit - 10;
+        while (p <= safeLimit) {
+            long x;
+            int y = buf[p++];
+            if (y >= 0) {
+                x = y;
+            } else if ((y ^= (buf[p++] << 7)) < 0) {
+                x = y ^ (~0 << 7);
+            } else if ((y ^= (buf[p++] << 14)) >= 0) {
+                x = y ^ ((~0 << 7) ^ (~0 << 14));
+            } else if ((y ^= (buf[p++] << 21)) < 0) {
+                x = y ^ ((~0 << 7) ^ (~0 << 14) ^ (~0 << 21));
+            } else if ((x = y ^ ((long) buf[p++] << 28)) >= 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28);
+            } else if ((x ^= ((long) buf[p++] << 35)) < 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28) ^ (~0L << 35);
+            } else if ((x ^= ((long) buf[p++] << 42)) >= 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28) ^ (~0L << 35) ^ (~0L << 42);
+            } else if ((x ^= ((long) buf[p++] << 49)) < 0L) {
+                x ^= (~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49);
+            } else if ((x ^= ((long) buf[p++] << 56)) >= 0L) {
+                x ^= (~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49)
+                    ^ (~0L << 56);
             } else {
-                reader.pos = p;
-                dst[dstIdx++] = readVarint64Slow(reader, oldLimit);
-                p = reader.pos;
+                byte b9 = buf[p++];
+                if (b9 < 0) {
+                    throw malformedVarint(reader, oldLimit);
+                }
+                x ^= ((long) b9 << 63)
+                    ^ ((~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49)
+                    ^ (~0L << 56)
+                    ^ (~0L << 63));
             }
+            dst[dstIdx++] = x;
         }
-        reader.pos = p;
+        if (p < limit) {
+            dstIdx = readVarint64Tail(reader, oldLimit, buf, p, limit, dst, dstIdx, false);
+        }
+        reader.pos = limit;
         CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
+    }
+
+    private static int readVarint64Tail(
+        ProtoReader reader, int oldLimit, byte[] buf, int p, int limit, long[] dst, int dstIdx, boolean zigzag) {
+        while (p < limit) {
+            long result = 0L;
+            int shift = 0;
+            while (true) {
+                if (p >= limit) {
+                    throw truncatedVarint(reader, oldLimit);
+                }
+                byte b = buf[p++];
+                result |= (long) (b & 0x7F) << shift;
+                if (b >= 0) {
+                    break;
+                }
+                shift += 7;
+                if (shift >= 70) {
+                    throw malformedVarint(reader, oldLimit);
+                }
+            }
+            dst[dstIdx++] = zigzag ? ZigZag.decode64(result) : result;
+        }
+        return dstIdx;
     }
 
     static void readInt64(ProtoReader reader, Collection<Long> target) {
@@ -384,28 +485,63 @@ final class PackedWireReader {
         }
         long[] dst = CollectSpi.rawArray(target);
         int dstIdx = target.size();
-        while (p < limit) {
-            byte b = buf[p];
-            if (b >= 0) {
-                dst[dstIdx++] = ZigZag.decode64(b);
-                p++;
-            } else if (limit - p >= 2) {
-                byte b1 = buf[p + 1];
-                if (b1 >= 0) {
-                    dst[dstIdx++] = ZigZag.decode64((b & 0x7F) | (b1 << 7));
-                    p += 2;
-                } else {
-                    reader.pos = p;
-                    dst[dstIdx++] = ZigZag.decode64(readVarint64Slow(reader, oldLimit));
-                    p = reader.pos;
-                }
+        int safeLimit = limit - 10;
+        while (p <= safeLimit) {
+            long x;
+            int y = buf[p++];
+            if (y >= 0) {
+                x = y;
+            } else if ((y ^= (buf[p++] << 7)) < 0) {
+                x = y ^ (~0 << 7);
+            } else if ((y ^= (buf[p++] << 14)) >= 0) {
+                x = y ^ ((~0 << 7) ^ (~0 << 14));
+            } else if ((y ^= (buf[p++] << 21)) < 0) {
+                x = y ^ ((~0 << 7) ^ (~0 << 14) ^ (~0 << 21));
+            } else if ((x = y ^ ((long) buf[p++] << 28)) >= 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28);
+            } else if ((x ^= ((long) buf[p++] << 35)) < 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28) ^ (~0L << 35);
+            } else if ((x ^= ((long) buf[p++] << 42)) >= 0L) {
+                x ^= (~0L << 7) ^ (~0L << 14) ^ (~0L << 21) ^ (~0L << 28) ^ (~0L << 35) ^ (~0L << 42);
+            } else if ((x ^= ((long) buf[p++] << 49)) < 0L) {
+                x ^= (~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49);
+            } else if ((x ^= ((long) buf[p++] << 56)) >= 0L) {
+                x ^= (~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49)
+                    ^ (~0L << 56);
             } else {
-                reader.pos = p;
-                dst[dstIdx++] = ZigZag.decode64(readVarint64Slow(reader, oldLimit));
-                p = reader.pos;
+                byte b9 = buf[p++];
+                if (b9 < 0) {
+                    throw malformedVarint(reader, oldLimit);
+                }
+                x ^= ((long) b9 << 63)
+                    ^ ((~0L << 7)
+                    ^ (~0L << 14)
+                    ^ (~0L << 21)
+                    ^ (~0L << 28)
+                    ^ (~0L << 35)
+                    ^ (~0L << 42)
+                    ^ (~0L << 49)
+                    ^ (~0L << 56)
+                    ^ (~0L << 63));
             }
+            dst[dstIdx++] = ZigZag.decode64(x);
         }
-        reader.pos = p;
+        if (p < limit) {
+            dstIdx = readVarint64Tail(reader, oldLimit, buf, p, limit, dst, dstIdx, true);
+        }
+        reader.pos = limit;
         CollectSpi.setSizeAfterAppend(target, dstIdx);
         reader.popLimit(oldLimit);
     }
@@ -604,13 +740,14 @@ final class PackedWireReader {
         reader.currentLimit = oldLimit;
     }
 
-    private static int readVarint32Slow(ProtoReader reader, int oldLimit) {
-        try {
-            return reader.readRawVarint32Slow();
-        } catch (Throwable t) {
-            restoreLimit(reader, oldLimit);
-            throw t;
-        }
+    private static ProtoException malformedVarint(ProtoReader reader, int oldLimit) {
+        restoreLimit(reader, oldLimit);
+        return WireExceptions.malformedVarint();
+    }
+
+    private static ProtoException truncatedVarint(ProtoReader reader, int oldLimit) {
+        restoreLimit(reader, oldLimit);
+        return WireExceptions.truncatedVarint();
     }
 
     private static long readVarint64Slow(ProtoReader reader, int oldLimit) {

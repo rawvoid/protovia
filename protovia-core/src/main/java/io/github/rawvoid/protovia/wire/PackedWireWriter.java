@@ -29,9 +29,9 @@ import java.util.List;
 import java.util.RandomAccess;
 
 import static io.github.rawvoid.protovia.wire.PackedWire.nullElement;
-import static io.github.rawvoid.protovia.wire.ProtoWriter.INT_LE;
-import static io.github.rawvoid.protovia.wire.ProtoWriter.LONG_LE;
-import static io.github.rawvoid.protovia.wire.ProtoWriter.SHORT_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.INT_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.LONG_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.SHORT_LE;
 
 /**
  * Bulk packed-repeated scalar encode kernels backing {@link PackedWire}.
@@ -62,25 +62,23 @@ final class PackedWireWriter {
     private static void writeInt32(ProtoWriter writer, int[] src, int n) {
         byte[] buf = writer.buffer;
         int p = writer.pos;
-        int limit = buf.length;
-        for (int i = 0; i < n; i++) {
-            int v = src[i];
-            if ((v & ~0x7F) == 0 && p < limit) {
+        int safeLimit = buf.length - 10;
+        int i = 0;
+        while (i < n && p <= safeLimit) {
+            int v = src[i++];
+            if ((v & ~0x7F) == 0) {
                 buf[p++] = (byte) v;
-            } else if ((v & ~0x3FFF) == 0 && limit - p >= 2) {
+            } else if ((v & ~0x3FFF) == 0) {
                 SHORT_LE.set(buf, p, (short) (((v & 0x7F) | 0x80) | ((v >>> 7) << 8)));
                 p += 2;
             } else {
-                writer.pos = p;
-                if (v >= 0) {
-                    writer.writeUInt32NoTagSlow(v);
-                } else {
-                    writer.writeUInt64NoTagSlow(v);
-                }
-                p = writer.pos;
+                p = writeInt32Multi(buf, p, v);
             }
         }
         writer.pos = p;
+        while (i < n) {
+            writer.writeInt32NoTag(src[i++]);
+        }
     }
 
     private static void writeInt32Boxed(ProtoWriter writer, Collection<Integer> values, String fieldName) {
@@ -121,21 +119,23 @@ final class PackedWireWriter {
     private static void writeUInt32(ProtoWriter writer, int[] src, int n) {
         byte[] buf = writer.buffer;
         int p = writer.pos;
-        int limit = buf.length;
-        for (int i = 0; i < n; i++) {
-            int v = src[i];
-            if ((v & ~0x7F) == 0 && p < limit) {
+        int safeLimit = buf.length - 5;
+        int i = 0;
+        while (i < n && p <= safeLimit) {
+            int v = src[i++];
+            if ((v & ~0x7F) == 0) {
                 buf[p++] = (byte) v;
-            } else if ((v & ~0x3FFF) == 0 && limit - p >= 2) {
+            } else if ((v & ~0x3FFF) == 0) {
                 SHORT_LE.set(buf, p, (short) (((v & 0x7F) | 0x80) | ((v >>> 7) << 8)));
                 p += 2;
             } else {
-                writer.pos = p;
-                writer.writeUInt32NoTagSlow(v);
-                p = writer.pos;
+                p = writeUInt32Multi(buf, p, v);
             }
         }
         writer.pos = p;
+        while (i < n) {
+            writer.writeUInt32NoTag(src[i++]);
+        }
     }
 
     private static void writeUInt32Boxed(ProtoWriter writer, Collection<Integer> values, String fieldName) {
@@ -176,21 +176,23 @@ final class PackedWireWriter {
     private static void writeSInt32(ProtoWriter writer, int[] src, int n) {
         byte[] buf = writer.buffer;
         int p = writer.pos;
-        int limit = buf.length;
-        for (int i = 0; i < n; i++) {
-            int v = ZigZag.encode32(src[i]);
-            if ((v & ~0x7F) == 0 && p < limit) {
+        int safeLimit = buf.length - 5;
+        int i = 0;
+        while (i < n && p <= safeLimit) {
+            int v = ZigZag.encode32(src[i++]);
+            if ((v & ~0x7F) == 0) {
                 buf[p++] = (byte) v;
-            } else if ((v & ~0x3FFF) == 0 && limit - p >= 2) {
+            } else if ((v & ~0x3FFF) == 0) {
                 SHORT_LE.set(buf, p, (short) (((v & 0x7F) | 0x80) | ((v >>> 7) << 8)));
                 p += 2;
             } else {
-                writer.pos = p;
-                writer.writeUInt32NoTagSlow(v);
-                p = writer.pos;
+                p = writeUInt32Multi(buf, p, v);
             }
         }
         writer.pos = p;
+        while (i < n) {
+            writer.writeSInt32NoTag(src[i++]);
+        }
     }
 
     private static void writeSInt32Boxed(ProtoWriter writer, Collection<Integer> values, String fieldName) {
@@ -349,22 +351,24 @@ final class PackedWireWriter {
     private static void writeInt64(ProtoWriter writer, long[] src, int n) {
         byte[] buf = writer.buffer;
         int p = writer.pos;
-        int limit = buf.length;
-        for (int i = 0; i < n; i++) {
-            long v = src[i];
-            if ((v & ~0x7FL) == 0L && p < limit) {
+        int safeLimit = buf.length - 10;
+        int i = 0;
+        while (i < n && p <= safeLimit) {
+            long v = src[i++];
+            if ((v & ~0x7FL) == 0L) {
                 buf[p++] = (byte) v;
-            } else if ((v & ~0x3FFFL) == 0L && limit - p >= 2) {
+            } else if ((v & ~0x3FFFL) == 0L) {
                 int iv = (int) v;
                 SHORT_LE.set(buf, p, (short) (((iv & 0x7F) | 0x80) | ((iv >>> 7) << 8)));
                 p += 2;
             } else {
-                writer.pos = p;
-                writer.writeUInt64NoTagSlow(v);
-                p = writer.pos;
+                p = writeVarint64Multi(buf, p, v);
             }
         }
         writer.pos = p;
+        while (i < n) {
+            writer.writeUInt64NoTag(src[i++]);
+        }
     }
 
     private static void writeInt64Boxed(ProtoWriter writer, Collection<Long> values, String fieldName) {
@@ -405,22 +409,24 @@ final class PackedWireWriter {
     private static void writeSInt64(ProtoWriter writer, long[] src, int n) {
         byte[] buf = writer.buffer;
         int p = writer.pos;
-        int limit = buf.length;
-        for (int i = 0; i < n; i++) {
-            long v = ZigZag.encode64(src[i]);
-            if ((v & ~0x7FL) == 0L && p < limit) {
+        int safeLimit = buf.length - 10;
+        int i = 0;
+        while (i < n && p <= safeLimit) {
+            long v = ZigZag.encode64(src[i++]);
+            if ((v & ~0x7FL) == 0L) {
                 buf[p++] = (byte) v;
-            } else if ((v & ~0x3FFFL) == 0L && limit - p >= 2) {
+            } else if ((v & ~0x3FFFL) == 0L) {
                 int iv = (int) v;
                 SHORT_LE.set(buf, p, (short) (((iv & 0x7F) | 0x80) | ((iv >>> 7) << 8)));
                 p += 2;
             } else {
-                writer.pos = p;
-                writer.writeUInt64NoTagSlow(v);
-                p = writer.pos;
+                p = writeVarint64Multi(buf, p, v);
             }
         }
         writer.pos = p;
+        while (i < n) {
+            writer.writeUInt64NoTag(ZigZag.encode64(src[i++]));
+        }
     }
 
     private static void writeSInt64Boxed(ProtoWriter writer, Collection<Long> values, String fieldName) {
@@ -614,6 +620,79 @@ final class PackedWireWriter {
             }
             writer.pos = cur;
         }
+    }
+
+    private static int writeInt32Multi(byte[] buf, int p, int v) {
+        if (v < 0) {
+            ProtoWriter.writeNegativeInt32Fast(buf, p, v);
+            return p + 10;
+        }
+        return writeUInt32Multi(buf, p, v);
+    }
+
+    private static int writeUInt32Multi(byte[] buf, int p, int v) {
+        if ((v & ~0x1F_FFFF) == 0) {
+            SHORT_LE.set(buf, p,
+                (short) (((v & 0x7F) | 0x80) | ((((v >>> 7) & 0x7F) | 0x80) << 8)));
+            buf[p + 2] = (byte) (v >>> 14);
+            return p + 3;
+        }
+        if ((v & ~0x0FFF_FFFF) == 0) {
+            INT_LE.set(buf, p,
+                ((v & 0x7F) | 0x80)
+                    | ((((v >>> 7) & 0x7F) | 0x80) << 8)
+                    | ((((v >>> 14) & 0x7F) | 0x80) << 16)
+                    | ((v >>> 21) << 24));
+            return p + 4;
+        }
+        INT_LE.set(buf, p,
+            ((v & 0x7F) | 0x80)
+                | ((((v >>> 7) & 0x7F) | 0x80) << 8)
+                | ((((v >>> 14) & 0x7F) | 0x80) << 16)
+                | ((((v >>> 21) & 0x7F) | 0x80) << 24));
+        buf[p + 4] = (byte) (v >>> 28);
+        return p + 5;
+    }
+
+    private static int writeVarint64Multi(byte[] buf, int p, long v) {
+        if ((v & ~0x0FFF_FFFFL) == 0L) {
+            return writeUInt32Multi(buf, p, (int) v);
+        }
+        return writeVarint64Wide(buf, p, v);
+    }
+
+    private static int writeVarint64Wide(byte[] buf, int p, long v) {
+        int lo = (int) v;
+        INT_LE.set(buf, p,
+            ((lo & 0x7F) | 0x80)
+                | ((((lo >>> 7) & 0x7F) | 0x80) << 8)
+                | ((((lo >>> 14) & 0x7F) | 0x80) << 16)
+                | ((((lo >>> 21) & 0x7F) | 0x80) << 24));
+        long hi = v >>> 28;
+        if ((hi & ~0x7FL) == 0L) {
+            buf[p + 4] = (byte) hi;
+            return p + 5;
+        }
+        if ((hi & ~0x3FFFL) == 0L) {
+            int h = (int) hi;
+            SHORT_LE.set(buf, p + 4, (short) (((h & 0x7F) | 0x80) | ((h >>> 7) << 8)));
+            return p + 6;
+        }
+        if ((hi & ~0x0FFF_FFFFL) == 0L) {
+            return writeUInt32Multi(buf, p + 4, (int) hi);
+        }
+        int h = (int) hi;
+        INT_LE.set(buf, p + 4,
+            ((h & 0x7F) | 0x80)
+                | ((((h >>> 7) & 0x7F) | 0x80) << 8)
+                | ((((h >>> 14) & 0x7F) | 0x80) << 16)
+                | ((((h >>> 21) & 0x7F) | 0x80) << 24));
+        if (v >= 0L) {
+            buf[p + 8] = (byte) (hi >>> 28);
+            return p + 9;
+        }
+        SHORT_LE.set(buf, p + 8, (short) ((((int) (hi >>> 28) & 0x7F) | 0x80) | (1 << 8)));
+        return p + 10;
     }
 
     private static byte[] checkWritable(ProtoWriter writer, int byteLen) {

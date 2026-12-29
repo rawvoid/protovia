@@ -79,7 +79,7 @@ public final class WireSpi {
     public static boolean matchTag2(ProtoReader reader, int tagLE) {
         int p = reader.pos;
         if (reader.currentLimit - p >= 2
-            && (short) ProtoReader.SHORT_LE.get(reader.buffer, p) == (short) tagLE) {
+            && (short) WireVarHandles.SHORT_LE.get(reader.buffer, p) == (short) tagLE) {
             reader.pos = p + 2;
             return true;
         }
@@ -143,7 +143,7 @@ public final class WireSpi {
         byte[] buf = writer.buffer;
         int p = writer.pos;
         if (buf.length - p >= 2) {
-            ProtoWriter.SHORT_LE.set(buf, p, (short) le2Bytes);
+            WireVarHandles.SHORT_LE.set(buf, p, (short) le2Bytes);
             writer.pos = p + 2;
             return;
         }

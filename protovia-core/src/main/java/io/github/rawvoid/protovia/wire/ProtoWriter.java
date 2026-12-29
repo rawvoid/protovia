@@ -19,12 +19,13 @@ package io.github.rawvoid.protovia.wire;
 import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Objects;
+
+import static io.github.rawvoid.protovia.wire.WireVarHandles.INT_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.LONG_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.SHORT_LE;
 
 /**
  * Exact-size preallocated proto3 encoder. Not thread-safe.
@@ -34,12 +35,6 @@ import java.util.Objects;
 public final class ProtoWriter {
 
     private static final byte[] EMPTY = new byte[0];
-    static final VarHandle SHORT_LE =
-        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-    static final VarHandle INT_LE =
-        MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    static final VarHandle LONG_LE =
-        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     final byte[] buffer;
     private SizeCache sizes;
@@ -368,6 +363,17 @@ public final class ProtoWriter {
         }
     }
 
+    static void writeNegativeInt32Fast(byte[] buf, int p, int v) {
+        long lo8 = ((v & 0x7FL) | 0x80L)
+            | (((((long) (v >>> 7)) & 0x7FL) | 0x80L) << 8)
+            | (((((long) (v >>> 14)) & 0x7FL) | 0x80L) << 16)
+            | (((((long) (v >>> 21)) & 0x7FL) | 0x80L) << 24)
+            | (((((long) (v >>> 28)) & 0x0FL) | 0xF0L) << 32)
+            | 0xFF_FF_FF_00_00_00_00_00L;
+        LONG_LE.set(buf, p, lo8);
+        SHORT_LE.set(buf, p + 8, (short) 0x01FF);
+    }
+
     public void writeUInt32NoTag(int value) {
         if ((value & ~0x7F) == 0) {
             writeRawByte(value);
@@ -446,6 +452,11 @@ public final class ProtoWriter {
     }
 
     private void writeUInt64NoTagWide(byte[] buf, int p, long value) {
+        if ((value >> 31) == -1L) {
+            writeNegativeInt32Fast(buf, p, (int) value);
+            pos = p + 10;
+            return;
+        }
         int v = (int) value;
         INT_LE.set(buf, p,
             ((v & 0x7F) | 0x80)

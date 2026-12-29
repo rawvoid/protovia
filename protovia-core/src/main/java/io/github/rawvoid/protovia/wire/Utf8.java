@@ -18,11 +18,10 @@ package io.github.rawvoid.protovia.wire;
 
 import io.github.rawvoid.protovia.ProtoException;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+
+import static io.github.rawvoid.protovia.wire.WireVarHandles.LONG_LE;
 
 /**
  * UTF-8 encode/decode matching official {@code protobuf-java}:
@@ -40,9 +39,6 @@ final class Utf8 {
      * Maximum UTF-8 bytes produced by one UTF-16 {@code char} (supplementary planes use two chars).
      */
     static final int MAX_BYTES_PER_CHAR = 3;
-
-    private static final VarHandle LONG_LE =
-        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     private Utf8() {
     }

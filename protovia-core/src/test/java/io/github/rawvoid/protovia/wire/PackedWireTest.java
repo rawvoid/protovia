@@ -942,6 +942,207 @@ class PackedWireTest {
         assertEncodeError(() -> PackedWire.sizeDouble(tooManyDouble, "db"));
     }
 
+    @Test
+    void fullWidthVarintsAndSafeLimitTenBoundaryRoundTrip() {
+        int[] intBoundaries = {
+            0, 1, -1, 127, 128, -128, 16_383, 16_384, -16_384,
+            (1 << 21) - 1, 1 << 21, -(1 << 21),
+            (1 << 28) - 1, 1 << 28, -(1 << 28),
+            Integer.MIN_VALUE, Integer.MAX_VALUE, -2, 0x8000_0001, 0xABCD_EF01
+        };
+        // Test each boundary value as the final element after varying 1B prefix counts (0..12),
+        // exercising both safe-zone (<= limit - 10) and tail (> limit - 10) for write & read.
+        for (int prefixCount = 0; prefixCount <= 12; prefixCount++) {
+            for (int tailVal : intBoundaries) {
+                int[] arr = new int[prefixCount + 1];
+                for (int i = 0; i < prefixCount; i++) {
+                    arr[i] = i;
+                }
+                arr[prefixCount] = tailVal;
+                verifyIntType("int32-p" + prefixCount, arr,
+                    PackedWire::sizeInt32, PackedWire::sizeInt32, PackedWire::sizeInt32,
+                    PackedWire::writeInt32, PackedWire::writeInt32, PackedWire::writeInt32,
+                    PackedWire::readInt32, PackedWire::readInt32,
+                    ProtoWriter::writeInt32NoTag);
+                verifyIntType("uint32-p" + prefixCount, arr,
+                    PackedWire::sizeUInt32, PackedWire::sizeUInt32, PackedWire::sizeUInt32,
+                    PackedWire::writeUInt32, PackedWire::writeUInt32, PackedWire::writeUInt32,
+                    PackedWire::readInt32, PackedWire::readInt32,
+                    ProtoWriter::writeUInt32NoTag);
+                verifyIntType("sint32-p" + prefixCount, arr,
+                    PackedWire::sizeSInt32, PackedWire::sizeSInt32, PackedWire::sizeSInt32,
+                    PackedWire::writeSInt32, PackedWire::writeSInt32, PackedWire::writeSInt32,
+                    PackedWire::readSInt32, PackedWire::readSInt32,
+                    ProtoWriter::writeSInt32NoTag);
+            }
+        }
+
+        // Exact 9 / 10 / 11 byte remaining boundary layouts: prefix + target + trailing 1B elements.
+        int[][] intTailLayouts = {
+            // Remaining 10B at negative int32 (hits safe-zone exactly)
+            {1, 2, -1},
+            // Remaining 11B at negative int32 (hits safe-zone + 1B tail)
+            {1, 2, Integer.MIN_VALUE, 7},
+            // Remaining 9B at 5B uint32 + 4B uint32 (hits tail loop)
+            {1, 2, 3, Integer.MAX_VALUE, (1 << 21) + 5},
+            // Full mixed widths followed by 1..5B and 10B elements
+            intBoundaries
+        };
+        for (int[] layout : intTailLayouts) {
+            verifyIntType("int32-layout", layout,
+                PackedWire::sizeInt32, PackedWire::sizeInt32, PackedWire::sizeInt32,
+                PackedWire::writeInt32, PackedWire::writeInt32, PackedWire::writeInt32,
+                PackedWire::readInt32, PackedWire::readInt32,
+                ProtoWriter::writeInt32NoTag);
+            verifyIntType("uint32-layout", layout,
+                PackedWire::sizeUInt32, PackedWire::sizeUInt32, PackedWire::sizeUInt32,
+                PackedWire::writeUInt32, PackedWire::writeUInt32, PackedWire::writeUInt32,
+                PackedWire::readInt32, PackedWire::readInt32,
+                ProtoWriter::writeUInt32NoTag);
+            verifyIntType("sint32-layout", layout,
+                PackedWire::sizeSInt32, PackedWire::sizeSInt32, PackedWire::sizeSInt32,
+                PackedWire::writeSInt32, PackedWire::writeSInt32, PackedWire::writeSInt32,
+                PackedWire::readSInt32, PackedWire::readSInt32,
+                ProtoWriter::writeSInt32NoTag);
+        }
+
+        // Tail 1B/2B fast path & exact overflow boundary (matches WireBench.Packed 0..255 + small tail cases).
+        int[][] tailFastCases = {
+            java.util.stream.IntStream.range(0, 256).toArray(),
+            {1, 2, 127, 128, 255},
+            {200, 201, 202, 203},
+            {1, 2, 3, 4, 5},
+            {128, 129, -1, 130, 5}
+        };
+        for (int[] sample : tailFastCases) {
+            assertExactAndOverflow("int32-tail", w -> PackedWire.writeInt32(w, sample), PackedWire.sizeInt32(sample),
+                r -> {
+                    IntArrayList out = new IntArrayList();
+                    PackedWire.readInt32(r, out);
+                    assertArrayEquals(sample, out.toIntArray());
+                });
+            assertExactAndOverflow("uint32-tail", w -> PackedWire.writeUInt32(w, sample), PackedWire.sizeUInt32(sample),
+                r -> {
+                    IntArrayList out = new IntArrayList();
+                    PackedWire.readInt32(r, out);
+                    assertArrayEquals(sample, out.toIntArray());
+                });
+            assertExactAndOverflow("sint32-tail", w -> PackedWire.writeSInt32(w, sample), PackedWire.sizeSInt32(sample),
+                r -> {
+                    IntArrayList out = new IntArrayList();
+                    PackedWire.readSInt32(r, out);
+                    assertArrayEquals(sample, out.toIntArray());
+                });
+        }
+
+        long[] longBoundaries = {
+            0L, 1L, -1L, 127L, 128L, -128L, 16_383L, 16_384L, -16_384L,
+            (1L << 21) - 1, 1L << 21,
+            (1L << 28) - 1, 1L << 28,
+            (1L << 35) - 1, 1L << 35,
+            (1L << 42) - 1, 1L << 42,
+            (1L << 49) - 1, 1L << 49,
+            (1L << 56) - 1, 1L << 56,
+            Long.MAX_VALUE, Long.MIN_VALUE, -2L, 0xC100_0000_0000_0000L, 0x8123_4567_89AB_CDEFL
+        };
+        for (int suffixOnes : new int[]{0, 1, 2}) {
+            for (long val : longBoundaries) {
+                long[] arr = new long[3 + suffixOnes];
+                arr[0] = 1L;
+                arr[1] = 2L;
+                arr[2] = val;
+                for (int k = 0; k < suffixOnes; k++) {
+                    arr[3 + k] = 42L + k;
+                }
+                verifyLongType("int64-s" + suffixOnes, arr,
+                    PackedWire::sizeInt64, PackedWire::sizeInt64, PackedWire::sizeInt64,
+                    PackedWire::writeInt64, PackedWire::writeInt64, PackedWire::writeInt64,
+                    PackedWire::readInt64, PackedWire::readInt64,
+                    ProtoWriter::writeUInt64NoTag);
+                verifyLongType("sint64-s" + suffixOnes, arr,
+                    PackedWire::sizeSInt64, PackedWire::sizeSInt64, PackedWire::sizeSInt64,
+                    PackedWire::writeSInt64, PackedWire::writeSInt64, PackedWire::writeSInt64,
+                    PackedWire::readSInt64, PackedWire::readSInt64,
+                    ProtoWriter::writeSInt64NoTag);
+            }
+        }
+        verifyLongType("int64-all", longBoundaries,
+            PackedWire::sizeInt64, PackedWire::sizeInt64, PackedWire::sizeInt64,
+            PackedWire::writeInt64, PackedWire::writeInt64, PackedWire::writeInt64,
+            PackedWire::readInt64, PackedWire::readInt64,
+            ProtoWriter::writeUInt64NoTag);
+        verifyLongType("sint64-all", longBoundaries,
+            PackedWire::sizeSInt64, PackedWire::sizeSInt64, PackedWire::sizeSInt64,
+            PackedWire::writeSInt64, PackedWire::writeSInt64, PackedWire::writeSInt64,
+            PackedWire::readSInt64, PackedWire::readSInt64,
+            ProtoWriter::writeSInt64NoTag);
+    }
+
+    @Test
+    void limitTenBoundaryTruncatedAndMalformedErrorsMatchProtoReader() {
+        // 9B all-continuation (tail loop -> truncated varint)
+        byte[] trunc9 = filled(9, (byte) 0x80);
+        // 1B valid + 9B all-continuation (total 10B -> 1B read in main loop, 9B in tail loop -> truncated varint)
+        byte[] validThenTrunc9 = new byte[10];
+        validThenTrunc9[0] = 0x05;
+        Arrays.fill(validThenTrunc9, 1, 10, (byte) 0x80);
+        // 10B all-continuation (exact safe-zone limit - 10 -> malformed varint)
+        byte[] malformed10 = filled(10, (byte) 0x80);
+        // 1B valid + 10B all-continuation (total 11B -> exact safe-zone on 2nd element -> malformed varint)
+        byte[] validThenMalformed10 = new byte[11];
+        validThenMalformed10[0] = 0x05;
+        Arrays.fill(validThenMalformed10, 1, 11, (byte) 0x80);
+        // 11B malformed varint (10 continuations + terminator -> malformed varint)
+        byte[] malformed11 = bytes(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01);
+
+        for (byte[] trunc : new byte[][]{trunc9, validThenTrunc9}) {
+            assertVarintDecodeErrorMessage(frame(trunc), "truncated varint");
+        }
+        for (byte[] bad : new byte[][]{malformed10, validThenMalformed10, malformed11}) {
+            assertVarintDecodeErrorMessage(frame(bad), "malformed varint");
+        }
+    }
+
+    private static void assertVarintDecodeErrorMessage(byte[] framed, String expectedMessage) {
+        byte[] withTrailer = appendTrailer(framed);
+
+        IntArrayList i1 = new IntArrayList();
+        i1.addInt(99);
+        ProtoReader ri1 = ProtoReader.of(withTrailer);
+        ProtoException exi1 = assertThrows(ProtoException.class, () -> PackedWire.readInt32(ri1, i1));
+        assertEquals(ProtoException.Kind.DECODE_ERROR, exi1.kind());
+        assertEquals(expectedMessage, exi1.getMessage());
+        assertEquals(List.of(99), i1);
+        assertOuterLimitRestored(ri1, withTrailer.length);
+
+        IntArrayList i2 = new IntArrayList();
+        i2.addInt(99);
+        ProtoReader ri2 = ProtoReader.of(withTrailer);
+        ProtoException exi2 = assertThrows(ProtoException.class, () -> PackedWire.readSInt32(ri2, i2));
+        assertEquals(ProtoException.Kind.DECODE_ERROR, exi2.kind());
+        assertEquals(expectedMessage, exi2.getMessage());
+        assertEquals(List.of(99), i2);
+        assertOuterLimitRestored(ri2, withTrailer.length);
+
+        LongArrayList l1 = new LongArrayList();
+        l1.addLong(99L);
+        ProtoReader rl1 = ProtoReader.of(withTrailer);
+        ProtoException exl1 = assertThrows(ProtoException.class, () -> PackedWire.readInt64(rl1, l1));
+        assertEquals(ProtoException.Kind.DECODE_ERROR, exl1.kind());
+        assertEquals(expectedMessage, exl1.getMessage());
+        assertEquals(List.of(99L), l1);
+        assertOuterLimitRestored(rl1, withTrailer.length);
+
+        LongArrayList l2 = new LongArrayList();
+        l2.addLong(99L);
+        ProtoReader rl2 = ProtoReader.of(withTrailer);
+        ProtoException exl2 = assertThrows(ProtoException.class, () -> PackedWire.readSInt64(rl2, l2));
+        assertEquals(ProtoException.Kind.DECODE_ERROR, exl2.kind());
+        assertEquals(expectedMessage, exl2.getMessage());
+        assertEquals(List.of(99L), l2);
+        assertOuterLimitRestored(rl2, withTrailer.length);
+    }
+
     private static void assertEncodeError(Runnable action) {
         ProtoException ex = assertThrows(ProtoException.class, action::run);
         assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());

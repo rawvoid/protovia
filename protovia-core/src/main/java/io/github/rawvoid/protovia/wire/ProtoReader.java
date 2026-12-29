@@ -20,12 +20,12 @@ import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+
+import static io.github.rawvoid.protovia.wire.WireVarHandles.INT_LE;
+import static io.github.rawvoid.protovia.wire.WireVarHandles.LONG_LE;
 
 /**
  * proto3 decoder over a byte slice. Not thread-safe.
@@ -36,12 +36,6 @@ public final class ProtoReader {
 
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
-    static final VarHandle SHORT_LE =
-        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-    static final VarHandle INT_LE =
-        MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    static final VarHandle LONG_LE =
-        MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
     final byte[] buffer;
     private final ProtoLimits limits;
