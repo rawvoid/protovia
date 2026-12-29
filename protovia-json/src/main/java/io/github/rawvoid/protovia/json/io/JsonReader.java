@@ -45,7 +45,7 @@ public final class JsonReader {
     private static final int INITIAL_SCRATCH_CAPACITY = 64;
     private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
     // 10^17: largest sig < MAX_FAST_SIG has 17 digits, so sig * 10 + d fits in 18 digits (< 10^18).
-    private static final long MAX_FAST_SIG = 100_000_000_000_000_000L;
+    static final long MAX_FAST_SIG = 100_000_000_000_000_000L;
 
     private static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
@@ -73,9 +73,9 @@ public final class JsonReader {
     private static final byte[] AT_TYPE_BYTES = "@type".getBytes(StandardCharsets.US_ASCII);
     private static final int AT_TYPE_HASH = JsonStrings.fnv1a32(AT_TYPE_BYTES, 0, AT_TYPE_BYTES.length);
 
-    private final byte[] buf;
+    final byte[] buf;
     final String str;
-    private final int baseOffset;
+    final int baseOffset;
     final int limit;
     private final JsonOptions options;
     final int maxDepth;
@@ -707,27 +707,32 @@ public final class JsonReader {
 
     private int tryMatchFieldUtf8(byte[] key) {
         if (depth == 0 || ignoreAtTypeSize != 0) {
-            return -1;
+            return JsonSpi.MATCH_EXIT;
         }
         byte state = topState();
         int p = this.pos;
         int lim = this.limit;
-        if (p >= lim) {
-            return -1;
-        }
         byte[] b = this.buf;
         if (state == STATE_OBJECT_AFTER_VALUE) {
-            if (b[p] != ',' || ++p >= lim) {
-                return -1;
+            if (p >= lim || b[p] != ',') {
+                return JsonSpi.MATCH_EXIT;
             }
+            p++;
         } else if (state != STATE_OBJECT_START) {
-            return -1;
+            return JsonSpi.MATCH_EXIT;
         }
+        int rem = lim - p;
         int len = key.length;
-        if (len < 3 || len > lim - p || b[p] != '"' || b[p + 1] != key[1]
-            || key[len - 1] != ':' || key[len - 2] != '"'
+        if (rem < 3 || b[p] != '"' || len < 3) {
+            return JsonSpi.MATCH_EXIT;
+        }
+        if (len > rem
+            || b[p + 1] != key[1]
+            || b[p + len - 1] != ':'
+            || b[p + len - 2] != '"'
+            || b[p + len - 3] != key[len - 3]
             || !Arrays.equals(b, p, p + len, key, 0, len)) {
-            return -1;
+            return classifyMissUtf8(b, p, rem, key);
         }
         p += len;
         if (p < lim) {
@@ -740,36 +745,51 @@ public final class JsonReader {
         this.hasActiveField = false;
         this.hasActiveSlice = false;
         setTopState(STATE_OBJECT_VALUE);
-        return 1;
+        return JsonSpi.MATCH_VALUE;
+    }
+
+    private static int classifyMissUtf8(byte[] b, int p, int rem, byte[] key) {
+        int len = key.length;
+        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+            return JsonSpi.MATCH_EXIT;
+        }
+        if (b[p + 1] == '\\' && key[1] != '\\') {
+            return JsonSpi.MATCH_EXIT;
+        }
+        if (len <= rem && b[p + len - 2] == '"' && JsonNumbers.isWhitespace(b[p + len - 1])) {
+            return JsonSpi.MATCH_EXIT;
+        }
+        return JsonSpi.MATCH_MISS;
     }
 
     private int tryMatchFieldStr(byte[] key) {
         if (depth == 0 || ignoreAtTypeSize != 0) {
-            return -1;
+            return JsonSpi.MATCH_EXIT;
         }
         byte state = topState();
         int p = this.pos;
         int lim = this.limit;
-        if (p >= lim) {
-            return -1;
-        }
         String s = this.str;
         if (state == STATE_OBJECT_AFTER_VALUE) {
-            if (s.charAt(p) != ',' || ++p >= lim) {
-                return -1;
+            if (p >= lim || s.charAt(p) != ',') {
+                return JsonSpi.MATCH_EXIT;
             }
+            p++;
         } else if (state != STATE_OBJECT_START) {
-            return -1;
+            return JsonSpi.MATCH_EXIT;
         }
+        int rem = lim - p;
         int len = key.length;
-        if (len < 3 || len > lim - p || s.charAt(p) != '"' || key[0] != '"'
-            || key[len - 1] != ':' || key[len - 2] != '"') {
-            return -1;
+        if (rem < 3 || s.charAt(p) != '"' || len < 3) {
+            return JsonSpi.MATCH_EXIT;
         }
-        for (int i = 1; i < len; i++) {
-            if (s.charAt(p + i) != key[i]) {
-                return -1;
-            }
+        if (len > rem
+            || s.charAt(p + 1) != key[1]
+            || s.charAt(p + len - 1) != ':'
+            || s.charAt(p + len - 2) != '"'
+            || s.charAt(p + len - 3) != key[len - 3]
+            || !matchMiddleStr(s, p, key, len)) {
+            return classifyMissStr(s, p, rem, key);
         }
         p += len;
         if (p < lim) {
@@ -782,7 +802,33 @@ public final class JsonReader {
         this.hasActiveField = false;
         this.hasActiveSlice = false;
         setTopState(STATE_OBJECT_VALUE);
-        return 1;
+        return JsonSpi.MATCH_VALUE;
+    }
+
+    private static boolean matchMiddleStr(String s, int p, byte[] key, int len) {
+        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+            return false;
+        }
+        for (int i = 2, end = len - 3; i < end; i++) {
+            if (s.charAt(p + i) != key[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int classifyMissStr(String s, int p, int rem, byte[] key) {
+        int len = key.length;
+        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+            return JsonSpi.MATCH_EXIT;
+        }
+        if (s.charAt(p + 1) == '\\' && key[1] != '\\') {
+            return JsonSpi.MATCH_EXIT;
+        }
+        if (len <= rem && s.charAt(p + len - 2) == '"' && JsonNumbers.isWhitespace(s.charAt(p + len - 1))) {
+            return JsonSpi.MATCH_EXIT;
+        }
+        return JsonSpi.MATCH_MISS;
     }
 
     private int tryMatchFieldAfterColonSlow(int p) {

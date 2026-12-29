@@ -20,13 +20,14 @@ import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.PrimitiveBatchOp;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.RepeatedPlan;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.WriteChunk;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.WriteFlags;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
-import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 import javax.lang.model.element.Modifier;
 import java.util.List;
@@ -48,9 +49,12 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.writeKey;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.writeScalar;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.writeScalarDefault;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_OPTIONS;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.RANDOM_ACCESS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.enumJsonWrite;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.listWrite;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.mapWrite;
 
 /**
@@ -263,45 +267,47 @@ final class JsonWriteEmitter {
     private static void emitRepeated(
         CodeBlock.Builder b, FieldModel field, JsonMessagePlan plan, Slot slot) {
         String f = field.localName;
+        RepeatedPlan rp = plan.repeatedPlan(field);
+        JsonAdapterRef elemAdapter = plan.elementAdapter(field);
         b.beginControlFlow("if ($L)", presentRepeated(field));
         writeKey(b, slot);
-        b.addStatement("writer.beginArray()");
-
-        JsonAdapterRef elemAdapter = plan.elementAdapter(field);
-        if (elemAdapter != null) {
-            b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-            emitNullElementCheck(b, field.element, "_item", field.name);
-            emitJsonAdapterWrite(b, elemAdapter, "_item");
-            b.endControlFlow();
-        } else {
-            PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
-            if (field.array) {
-                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-                emitRepeatedElement(b, field, "_item");
-                b.endControlFlow();
-            } else if (spec != null && PrimitiveListSpec.isConcreteList(field)) {
-                // Direct indexed loop avoids JEP 441 subtype pattern compile error on concrete *ArrayList fields.
-                b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", f);
-                b.addStatement("$L", writeScalar(field.element.protoType, f + "." + spec.get() + "(_i)"));
-                b.endControlFlow();
-            } else if (spec != null) {
-                b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(spec));
-                b.beginControlFlow("for (int _i = 0, _n = _prim.size(); _i < _n; _i++)");
-                b.addStatement("$L", writeScalar(field.element.protoType, "_prim." + spec.get() + "(_i)"));
-                b.endControlFlow();
-                b.nextControlFlow("else");
-                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-                emitRepeatedElement(b, field, "_item");
-                b.endControlFlow();
-                b.endControlFlow();
-            } else {
-                b.beginControlFlow("for ($T _item : $L)", javaType(field.element), f);
-                emitRepeatedElement(b, field, "_item");
-                b.endControlFlow();
+        switch (rp.strategy()) {
+            case PRIMITIVE_LIST -> b.addStatement(
+                "$T.$L(writer, $L)", JSON_SPI, rp.primitiveBatchOp().writeMethod(), f);
+            case DIRECT_RANDOM_ACCESS -> emitIndexedRepeatedArray(b, field, elemAdapter, f);
+            case RANDOM_ACCESS_DISPATCH -> {
+                if (rp.hasPrimitiveBatch()) {
+                    PrimitiveBatchOp batchOp = rp.primitiveBatchOp();
+                    b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(batchOp.listSpec()));
+                    b.addStatement("$T.$L(writer, _prim)", JSON_SPI, batchOp.writeMethod());
+                    b.nextControlFlow("else if ($L instanceof $T)", f, RANDOM_ACCESS);
+                    emitIndexedRepeatedArray(b, field, elemAdapter, f);
+                    b.nextControlFlow("else");
+                    b.addStatement("$L(writer, $L)", listWrite(field), f);
+                    b.endControlFlow();
+                } else {
+                    b.beginControlFlow("if ($L instanceof $T)", f, RANDOM_ACCESS);
+                    emitIndexedRepeatedArray(b, field, elemAdapter, f);
+                    b.nextControlFlow("else");
+                    b.addStatement("$L(writer, $L)", listWrite(field), f);
+                    b.endControlFlow();
+                }
             }
+            case ITERABLE -> {
+                if (rp.hasPrimitiveBatch()) {
+                    PrimitiveBatchOp batchOp = rp.primitiveBatchOp();
+                    b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(batchOp.listSpec()));
+                    b.addStatement("$T.$L(writer, _prim)", JSON_SPI, batchOp.writeMethod());
+                    b.nextControlFlow("else");
+                    emitForEachRepeatedArray(b, field, elemAdapter, f);
+                    b.endControlFlow();
+                } else {
+                    emitForEachRepeatedArray(b, field, elemAdapter, f);
+                }
+            }
+            case NONE -> throw new IllegalStateException(
+                "unexpected repeated traversal strategy NONE for field " + field.name);
         }
-
-        b.addStatement("writer.endArray()");
         b.nextControlFlow("else if (_incDef)");
         writeKey(b, slot);
         b.addStatement("writer.beginArray()");
@@ -309,10 +315,32 @@ final class JsonWriteEmitter {
         b.endControlFlow();
     }
 
-    private static void emitRepeatedElement(CodeBlock.Builder b, FieldModel field, String itemVar) {
+    private static void emitIndexedRepeatedArray(
+        CodeBlock.Builder b, FieldModel field, JsonAdapterRef elemAdapter, String listVar) {
+        b.addStatement("writer.beginArray()");
+        b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", listVar);
+        b.addStatement("$T _item = $L.get(_i)", javaType(field.element), listVar);
+        emitRepeatedElement(b, field, elemAdapter, "_item");
+        b.endControlFlow();
+        b.addStatement("writer.endArray()");
+    }
+
+    private static void emitForEachRepeatedArray(
+        CodeBlock.Builder b, FieldModel field, JsonAdapterRef elemAdapter, String iterableVar) {
+        b.addStatement("writer.beginArray()");
+        b.beginControlFlow("for ($T _item : $L)", javaType(field.element), iterableVar);
+        emitRepeatedElement(b, field, elemAdapter, "_item");
+        b.endControlFlow();
+        b.addStatement("writer.endArray()");
+    }
+
+    static void emitRepeatedElement(
+        CodeBlock.Builder b, FieldModel field, JsonAdapterRef elemAdapter, String itemVar) {
         FieldModel element = field.element;
         emitNullElementCheck(b, element, itemVar, field.name);
-        if (element.kind == FieldKind.ENUM) {
+        if (elemAdapter != null) {
+            emitJsonAdapterWrite(b, elemAdapter, itemVar);
+        } else if (element.kind == FieldKind.ENUM) {
             b.addStatement("$L(writer, $L)", enumJsonWrite(element.enumModel), itemVar);
         } else if (element.kind == FieldKind.MESSAGE) {
             b.addStatement("$L.writeTo(writer, $L)", jsonCodecInstance(element), itemVar);

@@ -1895,44 +1895,65 @@ class JsonReaderTest {
             assertEquals(0, r.depth(), mode);
             r.ensureEnd();
 
-            // Whitespace between null and ',' falls back cleanly to nextField().
+            // Whitespace between null and ',' exits speculation cleanly so nextField() handles it.
             String spacedNull = "{\"beta\": null ,\"c\":\"ok\"}";
             JsonReader sn = stringMode ? JsonReader.of(spacedNull) : JsonReader.of(utf8(spacedNull));
             sn.beginObject();
-            assertEquals(0, sn.tryMatchField(keyB), mode);
-            assertEquals(-1, sn.tryMatchField(keyC), mode);
+            assertEquals(JsonSpi.MATCH_NULL, sn.tryMatchField(keyB), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, sn.tryMatchField(keyC), mode);
             assertTrue(sn.nextField(), mode);
             assertEquals("c", sn.fieldName(), mode);
             assertEquals("ok", sn.readString(), mode);
             assertTrue(sn.tryEndObject(), mode);
             sn.ensureEnd();
 
-            // 2. Empty object {} -> tryMatchField returns -1, tryEndObject succeeds.
+            // 2. Empty object {} -> tryMatchField returns MATCH_EXIT, tryEndObject succeeds.
             JsonReader empty = stringMode ? JsonReader.of("{}") : JsonReader.of(utf8("{}"));
             empty.beginObject();
-            assertEquals(-1, empty.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, empty.tryMatchField(keyA), mode);
             assertTrue(empty.tryEndObject(), mode);
             empty.ensureEnd();
 
-            // 3. Mismatches leave position and state untouched so nextField() fallback works.
-            for (String fallbackJson : new String[]{
+            // 3. Mismatches leave position and state untouched so skip-omitted / nextField() fallback works.
+            for (String compactMissJson : new String[]{
                 "{\"c\":\"x\",\"a\":1}",
-                "{ \"a\":1}",
-                "{\"a\":1, \"beta\":\"v\"}",
-                "{\"\\u0061\":7}",
                 "{\"z\":9}",
                 "{\"a\":1,\"extra\":2}"
             }) {
                 JsonReader fr = stringMode
-                    ? JsonReader.of(fallbackJson)
-                    : JsonReader.of(utf8(fallbackJson));
+                    ? JsonReader.of(compactMissJson)
+                    : JsonReader.of(utf8(compactMissJson));
                 fr.beginObject();
                 int first = fr.tryMatchField(keyA);
                 if (first > 0) {
                     fr.readInt32();
                 }
-                assertEquals(-1, fr.tryMatchField(keyLong), mode + " " + fallbackJson);
-                assertEquals(-1, fr.tryMatchField(keyB), mode + " " + fallbackJson);
+                assertEquals(JsonSpi.MATCH_MISS, fr.tryMatchField(keyLong), mode + " " + compactMissJson);
+                assertEquals(JsonSpi.MATCH_MISS, fr.tryMatchField(keyB), mode + " " + compactMissJson);
+                if (!fr.tryEndObject()) {
+                    while (fr.nextField()) {
+                        fr.skipValue();
+                    }
+                    fr.endObject();
+                }
+                fr.ensureEnd();
+            }
+
+            for (String exitFallbackJson : new String[]{
+                "{ \"a\":1}",
+                "{\"a\":1, \"beta\":\"v\"}",
+                "{\"\\u0061\":7}"
+            }) {
+                JsonReader fr = stringMode
+                    ? JsonReader.of(exitFallbackJson)
+                    : JsonReader.of(utf8(exitFallbackJson));
+                fr.beginObject();
+                int first = fr.tryMatchField(keyA);
+                if (first > 0) {
+                    fr.readInt32();
+                }
+                assertEquals(JsonSpi.MATCH_EXIT, fr.tryMatchField(keyLong), mode + " " + exitFallbackJson);
+                assertEquals(JsonSpi.MATCH_EXIT, fr.tryMatchField(keyB), mode + " " + exitFallbackJson);
                 if (!fr.tryEndObject()) {
                     while (fr.nextField()) {
                         fr.skipValue();
@@ -1950,25 +1971,25 @@ class JsonReaderTest {
             nak.beginObject();
             int nakRes = nak.tryMatchField(keyUtf8);
             if (stringMode) {
-                assertEquals(-1, nakRes, mode);
+                assertEquals(JsonSpi.MATCH_MISS, nakRes, mode);
                 assertTrue(nak.nextField(), mode);
                 assertEquals("标签", nak.fieldName(), mode);
                 assertEquals(11, nak.readInt32(), mode);
                 assertFalse(nak.nextField(), mode);
                 nak.endObject();
             } else {
-                assertEquals(1, nakRes, mode);
+                assertEquals(JsonSpi.MATCH_VALUE, nakRes, mode);
                 assertEquals(11, nak.readInt32(), mode);
                 assertTrue(nak.tryEndObject(), mode);
             }
             nak.ensureEnd();
 
-            // 5. Active @type ignore scope forces -1 fallback so nextField() strips @type.
+            // 5. Active @type ignore scope forces MATCH_EXIT so nextField() strips @type.
             String anyJson = "{\"a\":1,\"@type\":\"type.googleapis.com/Demo\"}";
             JsonReader ar = stringMode ? JsonReader.of(anyJson) : JsonReader.of(utf8(anyJson));
             int tok = ar.pushIgnoreAtTypeForNextObject();
             ar.beginObject();
-            assertEquals(-1, ar.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, ar.tryMatchField(keyA), mode);
             assertTrue(ar.nextField(), mode);
             assertEquals("a", ar.fieldName(), mode);
             assertEquals(1, ar.readInt32(), mode);
@@ -1982,9 +2003,9 @@ class JsonReaderTest {
                 ? JsonReader.of("{\"a\":1,}")
                 : JsonReader.of(utf8("{\"a\":1,}"));
             trailingComma.beginObject();
-            assertEquals(1, trailingComma.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, trailingComma.tryMatchField(keyA), mode);
             assertEquals(1, trailingComma.readInt32(), mode);
-            assertEquals(-1, trailingComma.tryMatchField(keyB), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, trailingComma.tryMatchField(keyB), mode);
             assertFalse(trailingComma.tryEndObject(), mode);
             assertWireFormat(trailingComma::nextField, mode + " trailing comma");
 
@@ -1997,7 +2018,7 @@ class JsonReaderTest {
             for (String trunc : new String[]{"{\"a\":", "{\"a\":   "}) {
                 JsonReader tr = stringMode ? JsonReader.of(trunc) : JsonReader.of(utf8(trunc));
                 tr.beginObject();
-                assertEquals(1, tr.tryMatchField(keyA), mode + " " + trunc);
+                assertEquals(JsonSpi.MATCH_VALUE, tr.tryMatchField(keyA), mode + " " + trunc);
                 assertWireFormat(tr::readInt32, mode + " " + trunc);
             }
 
@@ -2007,7 +2028,7 @@ class JsonReaderTest {
                 ? JsonReader.of(ctrlAfterColon)
                 : JsonReader.of(utf8(ctrlAfterColon));
             cr.beginObject();
-            assertEquals(1, cr.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, cr.tryMatchField(keyA), mode);
             assertWireFormat(cr::readInt32, mode);
 
             // Null right before EOF is consumed cleanly and nextField() reports unterminated object.
@@ -2015,33 +2036,33 @@ class JsonReaderTest {
                 ? JsonReader.of("{\"a\":null")
                 : JsonReader.of(utf8("{\"a\":null"));
             nullEof.beginObject();
-            assertEquals(0, nullEof.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_NULL, nullEof.tryMatchField(keyA), mode);
             assertFalse(nullEof.tryEndObject(), mode);
             assertWireFormat(nullEof::nextField, mode);
 
-            // 7. Defensive guards: null key -> NPE; malformed SPI keys / invalid states -> -1 / false.
+            // 7. Defensive guards: null key -> NPE; malformed SPI keys / invalid states -> MATCH_EXIT / false.
             JsonReader guard = stringMode ? JsonReader.of("{\"a\":1}") : JsonReader.of(utf8("{\"a\":1}"));
             assertThrows(NullPointerException.class, () -> guard.tryMatchField(null), mode);
-            assertEquals(-1, guard.tryMatchField(keyA), mode + " depth 0");
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(keyA), mode + " depth 0");
             assertFalse(guard.tryEndObject(), mode + " depth 0");
             guard.beginObject();
-            assertEquals(-1, guard.tryMatchField(new byte[0]), mode);
-            assertEquals(-1, guard.tryMatchField(utf8("\"a")), mode);
-            assertEquals(-1, guard.tryMatchField(utf8("\"a\"x")), mode);
-            assertEquals(-1, guard.tryMatchField(utf8("xa\":")), mode);
-            assertEquals(-1, guard.tryMatchField(utf8("\"ab:")), mode);
-            assertEquals(1, guard.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(new byte[0]), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(utf8("\"a")), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(utf8("\"a\"x")), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(utf8("xa\":")), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(utf8("\"ab:")), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, guard.tryMatchField(keyA), mode);
             // Now in STATE_OBJECT_VALUE: neither tryMatchField nor tryEndObject mutates state.
-            assertEquals(-1, guard.tryMatchField(keyB), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, guard.tryMatchField(keyB), mode);
             assertFalse(guard.tryEndObject(), mode);
             assertEquals(1, guard.readInt32(), mode);
             assertTrue(guard.tryEndObject(), mode);
             guard.ensureEnd();
 
-            // Inside array: tryMatchField -> -1, tryEndObject -> false.
+            // Inside array: tryMatchField -> MATCH_EXIT, tryEndObject -> false.
             JsonReader arrR = stringMode ? JsonReader.of("[1]") : JsonReader.of(utf8("[1]"));
             arrR.beginArray();
-            assertEquals(-1, arrR.tryMatchField(keyA), mode);
+            assertEquals(JsonSpi.MATCH_EXIT, arrR.tryMatchField(keyA), mode);
             assertFalse(arrR.tryEndObject(), mode);
             assertTrue(arrR.nextElement(), mode);
             assertEquals(1, arrR.readInt32(), mode);

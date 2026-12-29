@@ -114,6 +114,16 @@ public final class IntArrayList extends AbstractPrimitiveList<Integer> {
         return values;
     }
 
+    int[] ensureRawArray(int minCapacity) {
+        if (minCapacity < 0) {
+            throw new OutOfMemoryError("list capacity overflow");
+        }
+        if (minCapacity > values.length) {
+            values = Arrays.copyOf(values, grow(values.length, minCapacity));
+        }
+        return values;
+    }
+
     void setSizeAfterAppend(int newSize) {
         if (newSize < size || newSize > values.length) {
             throw new IndexOutOfBoundsException(

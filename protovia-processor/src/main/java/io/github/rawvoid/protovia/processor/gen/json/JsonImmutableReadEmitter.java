@@ -103,7 +103,7 @@ final class JsonImmutableReadEmitter {
         instantiate(b, model, false);
         type.addMethod(readFromSpec(msgType, b.build()));
         if (speculate) {
-            emitRepeatedReadHelpers(type, plan);
+            emitRepeatedReadHelpers(type, plan, false);
         }
     }
 

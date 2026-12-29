@@ -26,9 +26,11 @@ import javax.tools.JavaFileObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -78,6 +80,7 @@ class GeneratedCodecInvariantsTest {
             assertAllPrivateMethodsUnderscorePrefixed(
                 "demo." + model + "ProtoCodec", protoSrc, !"Nested".equals(model));
             assertAllPrivateMethodsUnderscorePrefixed("demo." + model + "JsonCodec", jsonSrc, true);
+            assertNoOverloadedOrUnusedPrivateHelpers("demo." + model + "JsonCodec", jsonSrc);
 
             assertTrue(protoSrc.contains("public static final ProtoCodec<" + model + "> INSTANCE ="),
                 model + "ProtoCodec.INSTANCE must be declared as ProtoCodec<" + model + ">");
@@ -142,6 +145,23 @@ class GeneratedCodecInvariantsTest {
         }
         if (expectAtLeastOne) {
             assertTrue(count > 0, codecName + " expected at least one private helper method");
+        }
+    }
+
+    private static void assertNoOverloadedOrUnusedPrivateHelpers(String codecName, String source) {
+        Matcher matcher = PRIVATE_METHOD.matcher(source);
+        Set<String> declared = new HashSet<>();
+        while (matcher.find()) {
+            String methodName = matcher.group(1);
+            assertTrue(declared.add(methodName),
+                codecName + " declares overloaded private helper method: " + methodName);
+            Matcher refs = Pattern.compile("\\b" + Pattern.quote(methodName) + "\\s*\\(").matcher(source);
+            int occurrences = 0;
+            while (refs.find()) {
+                occurrences++;
+            }
+            assertTrue(occurrences >= 2,
+                codecName + " declares unused private helper method: " + methodName);
         }
     }
 

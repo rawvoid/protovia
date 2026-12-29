@@ -58,4 +58,8 @@ final class JsonNames {
     static String repeatedRead(FieldModel field) {
         return "_readRepeated_" + field.number;
     }
+
+    static String listWrite(FieldModel field) {
+        return "_writeList_" + field.number;
+    }
 }

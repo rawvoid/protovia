@@ -2675,7 +2675,7 @@ class JsonCodecContainersAndStructuresTest {
 
         String sixtyFourSrc = bundle.generatedSource("demo.SixtyFourFieldsJsonCodec");
         assertTrue(sixtyFourSrc.contains("tryMatchField("), sixtyFourSrc);
-        assertTrue(sixtyFourSrc.contains("_seen = -1L;"), sixtyFourSrc);
+        assertTrue(sixtyFourSrc.contains("_seen |= 1L << 63;"), sixtyFourSrc);
         Map<String, Integer> sixtyFourLengths = assertAllMethodsUnderLimit(
             bundle.compilation(), "demo/SixtyFourFieldsJsonCodec.class");
         assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);

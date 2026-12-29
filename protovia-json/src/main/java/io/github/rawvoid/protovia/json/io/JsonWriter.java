@@ -69,7 +69,7 @@ public final class JsonWriter {
     private final JsonOptions options;
     final int maxMessageSize;
     final int safeCharLimit;
-    private final int maxDepth;
+    final int maxDepth;
     final boolean prettyPrint;
     final boolean stringTarget;
     private final int sizeHint;

@@ -27,11 +27,15 @@ import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 import io.github.rawvoid.protovia.wire.WireType;
 
+import javax.lang.model.element.TypeElement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.canBeRandomAccess;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.declaredTypeElement;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implementsRandomAccess;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.CHUNK_SIZE;
@@ -517,11 +521,16 @@ public final class WireMessagePlan {
 
     private static boolean isKnownRandomAccessList(FieldModel field) {
         return PrimitiveListSpec.isConcreteList(field)
-            || ARRAY_LIST.equals(rawTypeName(javaType(field)));
+            || ARRAY_LIST.equals(rawTypeName(javaType(field)))
+            || implementsRandomAccess(declaredTypeElement(field));
     }
 
     private static boolean isKnownNonRandomAccessList(FieldModel field) {
-        return LINKED_LIST.equals(rawTypeName(javaType(field)));
+        if (LINKED_LIST.equals(rawTypeName(javaType(field)))) {
+            return true;
+        }
+        TypeElement te = declaredTypeElement(field);
+        return te != null && !canBeRandomAccess(te);
     }
 
     private static boolean computeCachesIntSize(FieldModel field, boolean cachesPackedSize) {

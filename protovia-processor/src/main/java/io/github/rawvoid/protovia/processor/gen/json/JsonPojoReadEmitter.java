@@ -94,7 +94,7 @@ final class JsonPojoReadEmitter {
         type.addMethod(readFromSpec(msgType, b.build()));
         if (speculate) {
             type.addMethod(pojoReadFallback(plan));
-            emitRepeatedReadHelpers(type, plan);
+            emitRepeatedReadHelpers(type, plan, true);
         }
     }
 
