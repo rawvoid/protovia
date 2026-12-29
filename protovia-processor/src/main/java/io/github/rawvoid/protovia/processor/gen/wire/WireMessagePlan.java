@@ -83,19 +83,27 @@ public final class WireMessagePlan {
      * @param keyTag            wire tag of map entry key (field 1)
      * @param valueTag          wire tag of map entry value (field 2)
      * @param preAdaptedKey     {@code true} when deterministic sorting pre-converts adapted keys
+     * @param cachesEntrySize   {@code true} when {@code _sizeMapEntry} caches the entry length in {@code SizeCache}
      * @param cachesKeyObject   {@code true} when {@code _sizeMapEntry} caches adapted key in {@code SizeCache}
      * @param cachesValueSize   {@code true} when nested message map value caches its size in {@code SizeCache}
      * @param cachesValueObject {@code true} when map value caches an adapted wire object in {@code SizeCache}
+     * @param pureScalarOrEnum  {@code true} when key is non-{@code string} and value is scalar/enum (never {@code string}/{@code bytes}/{@code message}), guaranteeing entry size {@code <= 22} bytes
      * @param lazyValue         {@code true} when map read defers missing-value allocation after entry loop
      */
     record MapEntryPlan(
         int keyTag,
         int valueTag,
         boolean preAdaptedKey,
+        boolean cachesEntrySize,
         boolean cachesKeyObject,
         boolean cachesValueSize,
         boolean cachesValueObject,
+        boolean pureScalarOrEnum,
         boolean lazyValue) {
+
+        boolean sizeHelperNeedsCache() {
+            return cachesEntrySize || cachesValueSize || cachesKeyObject || cachesValueObject;
+        }
     }
 
     /**
@@ -473,7 +481,7 @@ public final class WireMessagePlan {
 
         ListRandomAccessStrategy strategy = listRandomAccessStrategy(field, writesPacked);
         MapEntryPlan mapEntryPlan = field.kind == FieldKind.MAP ? planMapEntry(field) : null;
-        boolean cachesInt = computeCachesIntSize(field, cachesPackedSize);
+        boolean cachesInt = computeCachesIntSize(field, cachesPackedSize, mapEntryPlan);
         boolean cachesObj = computeCachesObject(field, mapEntryPlan);
         boolean listFallbackNeedsCache = strategy == ListRandomAccessStrategy.DISPATCH_WITH_FALLBACK
             && (cachesInt || cachesObj);
@@ -505,15 +513,22 @@ public final class WireMessagePlan {
         boolean cachesKeyObject = !preAdaptedKey && cachesAdaptedWire(field.mapKey);
         boolean cachesValueSize = field.mapValue.kind == FieldKind.MESSAGE && cachesMessageSize(field.mapValue);
         boolean cachesValueObject = field.mapValue.kind == FieldKind.SCALAR && cachesAdaptedWire(field.mapValue);
+        boolean cachesEntrySize = cachesValueSize || cachesKeyObject || cachesValueObject;
+        boolean pureScalarOrEnum = field.mapKey.protoType != ProtoType.STRING
+            && field.mapValue.kind != FieldKind.MESSAGE
+            && field.mapValue.protoType != ProtoType.STRING
+            && field.mapValue.protoType != ProtoType.BYTES;
         boolean lazyValue = field.mapValue.kind == FieldKind.MESSAGE
             || field.mapValue.protoType == ProtoType.BYTES;
         return new MapEntryPlan(
             keyTag,
             valueTag,
             preAdaptedKey,
+            cachesEntrySize,
             cachesKeyObject,
             cachesValueSize,
             cachesValueObject,
+            pureScalarOrEnum,
             lazyValue);
     }
 
@@ -547,10 +562,11 @@ public final class WireMessagePlan {
         return te != null && !canBeRandomAccess(te);
     }
 
-    private static boolean computeCachesIntSize(FieldModel field, boolean cachesPackedSize) {
+    private static boolean computeCachesIntSize(
+        FieldModel field, boolean cachesPackedSize, MapEntryPlan mapEntryPlan) {
         return switch (field.kind) {
             case MESSAGE -> cachesMessageSize(field);
-            case MAP -> true;
+            case MAP -> mapEntryPlan.cachesEntrySize() || mapEntryPlan.cachesValueSize();
             case REPEATED -> cachesPackedSize
                 || (field.element.kind == FieldKind.MESSAGE && cachesMessageSize(field.element));
             case SCALAR, ENUM, ONEOF -> false;
