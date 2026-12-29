@@ -2,6 +2,10 @@ syntax = "proto3";
 
 package bench.synthetic;
 
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
 option java_package = "io.github.rawvoid.protovia.bench.official.synthetic";
 option java_multiple_files = true;
 
@@ -213,4 +217,78 @@ message NumericPayload {
   repeated int64 longSeries = 10;
   repeated double doubleSeries = 11;
   string label = 12;
+}
+
+message EventDetail {
+  int32 code = 1;
+  string name = 2;
+  double score = 3;
+  bool active = 4;
+  MetricState state = 5;
+}
+
+message EventRecord {
+  int32 seq = 1;
+  string source = 2;
+  google.protobuf.Timestamp occurredAt = 3;
+  google.protobuf.Duration elapsed = 4;
+  google.protobuf.Any payload = 5;
+}
+
+message EventBatch {
+  string batchId = 1;
+  google.protobuf.Timestamp createdAt = 2;
+  google.protobuf.Duration window = 3;
+  repeated EventRecord events = 4;
+}
+
+message AlertBody {
+  string code = 1;
+  string summary = 2;
+  int32 severity = 3;
+}
+
+message WebhookBody {
+  string url = 1;
+  string method = 2;
+  int32 timeoutMs = 3;
+}
+
+message NotificationItem {
+  int32 id = 1;
+  string target = 2;
+  oneof payload {
+    AlertBody alert = 3;
+    WebhookBody webhook = 4;
+    string text = 5;
+    int32 numericCode = 6;
+    MetricState state = 7;
+  }
+  bool acknowledged = 8;
+}
+
+message NotificationBatch {
+  string batchId = 1;
+  repeated NotificationItem items = 2;
+}
+
+message OrderSnapshot {
+  int32 orderId = 1;
+  string orderRef = 2;
+  string customerCode = 3;
+  string currency = 4;
+  int32 itemCount = 5;
+  int32 priority = 6;
+  int32 retryCount = 7;
+  double subtotal = 8;
+  double tax = 9;
+  double discount = 10;
+  double total = 11;
+  float weightKg = 12;
+  bool expedited = 13;
+  bool giftWrapped = 14;
+  MetricState state = 15;
+  string region = 16;
+  repeated string tags = 17;
+  RuleBlockB shippingRule = 18;
 }

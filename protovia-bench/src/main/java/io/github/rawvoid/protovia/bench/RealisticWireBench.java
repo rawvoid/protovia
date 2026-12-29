@@ -20,9 +20,12 @@ import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import org.openjdk.jmh.annotations.*;
 
 import java.util.concurrent.TimeUnit;
@@ -46,6 +49,9 @@ public class RealisticWireBench {
     private ProtoCodec<DocumentPayload> documentCodec;
     private ProtoCodec<FeedPage> feedPageCodec;
     private ProtoCodec<NumericPayload> numericCodec;
+    private ProtoCodec<EventBatch> eventBatchCodec;
+    private ProtoCodec<NotificationBatch> notificationBatchCodec;
+    private ProtoCodec<OrderSnapshot> orderSnapshotCodec;
 
     private CatalogEnvelope nestedCatalogSingle;
     private CatalogEnvelope nestedCatalogBatch20;
@@ -53,6 +59,9 @@ public class RealisticWireBench {
     private DocumentPayload sparseDocumentSparse;
     private FeedPage mixedLocaleFeed;
     private NumericPayload numericPayload;
+    private EventBatch eventBatch;
+    private NotificationBatch notificationBatch;
+    private OrderSnapshot orderSnapshot;
 
     private io.github.rawvoid.protovia.bench.official.synthetic.CatalogEnvelope officialNestedCatalogSingle;
     private io.github.rawvoid.protovia.bench.official.synthetic.CatalogEnvelope officialNestedCatalogBatch20;
@@ -60,6 +69,9 @@ public class RealisticWireBench {
     private io.github.rawvoid.protovia.bench.official.synthetic.DocumentPayload officialSparseDocumentSparse;
     private io.github.rawvoid.protovia.bench.official.synthetic.FeedPage officialMixedLocaleFeed;
     private io.github.rawvoid.protovia.bench.official.synthetic.NumericPayload officialNumericPayload;
+    private io.github.rawvoid.protovia.bench.official.synthetic.EventBatch officialEventBatch;
+    private io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch officialNotificationBatch;
+    private io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot officialOrderSnapshot;
 
     private byte[] nestedCatalogSingleBytes;
     private byte[] nestedCatalogBatch20Bytes;
@@ -68,6 +80,9 @@ public class RealisticWireBench {
     private byte[] sparseDocumentOutOfOrderBytes;
     private byte[] mixedLocaleFeedBytes;
     private byte[] numericPayloadBytes;
+    private byte[] eventBatchBytes;
+    private byte[] notificationBatchBytes;
+    private byte[] orderSnapshotBytes;
 
     @Setup
     public void setup() {
@@ -76,6 +91,9 @@ public class RealisticWireBench {
         documentCodec = Protovia.codec(DocumentPayload.class);
         feedPageCodec = Protovia.codec(FeedPage.class);
         numericCodec = Protovia.codec(NumericPayload.class);
+        eventBatchCodec = Protovia.codec(EventBatch.class);
+        notificationBatchCodec = Protovia.codec(NotificationBatch.class);
+        orderSnapshotCodec = Protovia.codec(OrderSnapshot.class);
 
         nestedCatalogSingle = RealisticJsonSamples.nestedCatalogSingle();
         nestedCatalogBatch20 = RealisticJsonSamples.nestedCatalogBatch20();
@@ -83,6 +101,9 @@ public class RealisticWireBench {
         sparseDocumentSparse = RealisticJsonSamples.sparseDocumentSparse();
         mixedLocaleFeed = RealisticJsonSamples.mixedLocaleFeed();
         numericPayload = RealisticWireSamples.numericPayload();
+        eventBatch = RealisticJsonSamples.eventBatch();
+        notificationBatch = RealisticJsonSamples.notificationBatch();
+        orderSnapshot = RealisticJsonSamples.orderSnapshot();
 
         officialNestedCatalogSingle = RealisticWireSamples.officialNestedCatalogSingle();
         officialNestedCatalogBatch20 = RealisticWireSamples.officialNestedCatalogBatch20();
@@ -90,6 +111,9 @@ public class RealisticWireBench {
         officialSparseDocumentSparse = RealisticWireSamples.officialSparseDocumentSparse();
         officialMixedLocaleFeed = RealisticWireSamples.officialMixedLocaleFeed();
         officialNumericPayload = RealisticWireSamples.officialNumericPayload();
+        officialEventBatch = RealisticWireSamples.officialEventBatch();
+        officialNotificationBatch = RealisticWireSamples.officialNotificationBatch();
+        officialOrderSnapshot = RealisticWireSamples.officialOrderSnapshot();
 
         nestedCatalogSingleBytes = officialNestedCatalogSingle.toByteArray();
         nestedCatalogBatch20Bytes = officialNestedCatalogBatch20.toByteArray();
@@ -98,6 +122,9 @@ public class RealisticWireBench {
         sparseDocumentOutOfOrderBytes = RealisticWireSamples.reverseTopLevelFields(sparseDocumentBytes);
         mixedLocaleFeedBytes = officialMixedLocaleFeed.toByteArray();
         numericPayloadBytes = officialNumericPayload.toByteArray();
+        eventBatchBytes = officialEventBatch.toByteArray();
+        notificationBatchBytes = officialNotificationBatch.toByteArray();
+        orderSnapshotBytes = officialOrderSnapshot.toByteArray();
     }
 
     // ---- NestedCatalogSingle ----
@@ -248,5 +275,74 @@ public class RealisticWireBench {
     public io.github.rawvoid.protovia.bench.official.synthetic.NumericPayload officialDeserializeNumericPayload()
         throws Exception {
         return io.github.rawvoid.protovia.bench.official.synthetic.NumericPayload.parseFrom(numericPayloadBytes);
+    }
+
+    // ---- EventBatch (Timestamp, Duration, Any) ----
+
+    @Benchmark
+    public byte[] protoviaSerializeEventBatch() {
+        return eventBatchCodec.toBytes(eventBatch);
+    }
+
+    @Benchmark
+    public byte[] officialSerializeEventBatch() {
+        return officialEventBatch.toByteArray();
+    }
+
+    @Benchmark
+    public EventBatch protoviaDeserializeEventBatch() {
+        return eventBatchCodec.fromBytes(eventBatchBytes);
+    }
+
+    @Benchmark
+    public io.github.rawvoid.protovia.bench.official.synthetic.EventBatch officialDeserializeEventBatch()
+        throws Exception {
+        return io.github.rawvoid.protovia.bench.official.synthetic.EventBatch.parseFrom(eventBatchBytes);
+    }
+
+    // ---- NotificationBatch (@ProtoOneof) ----
+
+    @Benchmark
+    public byte[] protoviaSerializeNotificationBatch() {
+        return notificationBatchCodec.toBytes(notificationBatch);
+    }
+
+    @Benchmark
+    public byte[] officialSerializeNotificationBatch() {
+        return officialNotificationBatch.toByteArray();
+    }
+
+    @Benchmark
+    public NotificationBatch protoviaDeserializeNotificationBatch() {
+        return notificationBatchCodec.fromBytes(notificationBatchBytes);
+    }
+
+    @Benchmark
+    public io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch officialDeserializeNotificationBatch()
+        throws Exception {
+        return io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch.parseFrom(notificationBatchBytes);
+    }
+
+    // ---- OrderSnapshot (18-field Java 21 record) ----
+
+    @Benchmark
+    public byte[] protoviaSerializeOrderSnapshot() {
+        return orderSnapshotCodec.toBytes(orderSnapshot);
+    }
+
+    @Benchmark
+    public byte[] officialSerializeOrderSnapshot() {
+        return officialOrderSnapshot.toByteArray();
+    }
+
+    @Benchmark
+    public OrderSnapshot protoviaDeserializeOrderSnapshot() {
+        return orderSnapshotCodec.fromBytes(orderSnapshotBytes);
+    }
+
+    @Benchmark
+    public io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot officialDeserializeOrderSnapshot()
+        throws Exception {
+        return io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot.parseFrom(orderSnapshotBytes);
     }
 }

@@ -19,25 +19,40 @@ package io.github.rawvoid.protovia.bench;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.rawvoid.protovia.ProtoCodec;
+import io.github.rawvoid.protovia.Protovia;
+import io.github.rawvoid.protovia.bench.model.synthetic.AlertBody;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventDetail;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricState;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationItem;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+import io.github.rawvoid.protovia.bench.model.synthetic.WebhookBody;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
+import io.github.rawvoid.protovia.json.JsonTypeRegistry;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,8 +66,14 @@ import java.util.Map;
 final class RealisticJsonSamples {
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final JsonTypeRegistry EVENT_TYPE_REGISTRY =
+        JsonTypeRegistry.builder().add(EventDetail.class).build();
 
     private RealisticJsonSamples() {
+    }
+
+    static JsonTypeRegistry eventTypeRegistry() {
+        return EVENT_TYPE_REGISTRY;
     }
 
     static CatalogEnvelope nestedCatalogSingle() {
@@ -202,6 +223,121 @@ final class RealisticJsonSamples {
 
         sample.label = "numeric-payload-benchmark-label-0123456789abcdef-wire-series-v01";
         return sample;
+    }
+
+    static EventBatch eventBatch() {
+        ProtoCodec<EventDetail> detailCodec = Protovia.codec(EventDetail.class);
+        MetricState[] states = {
+            MetricState.OK, MetricState.WARN, MetricState.ERROR, MetricState.UNKNOWN
+        };
+        int[] occurredNanos = {0, 123_000_000, 123_456_000, 123_456_789};
+        Duration[] elapsedValues = {
+            Duration.ZERO,
+            Duration.ofSeconds(12, 345_000_000),
+            Duration.ofSeconds(-3, -250_000_000),
+            Duration.ofSeconds(45, 123_456_789),
+            Duration.ofSeconds(-120, 0),
+            Duration.ofSeconds(0, 500_000),
+            Duration.ofSeconds(0, -123_456_789),
+            Duration.ofSeconds(3600, 100_000_000)
+        };
+
+        EventBatch batch = new EventBatch();
+        batch.batchId = "evt-20261227-01";
+        batch.createdAt = Instant.parse("2026-12-27T08:15:30.123456789Z");
+        batch.window = Duration.ofSeconds(312, 345_000_000);
+
+        List<EventRecord> events = new ArrayList<>(elapsedValues.length);
+        for (int i = 0; i < elapsedValues.length; i++) {
+            EventRecord record = new EventRecord();
+            record.seq = i + 1;
+            record.source = "svc-" + (i + 1);
+            record.occurredAt = Instant.ofEpochSecond(1_798_359_330L + i * 60L, occurredNanos[i & 3]);
+            record.elapsed = elapsedValues[i];
+            record.payload = switch (i & 3) {
+                case 0, 1 -> {
+                    EventDetail detail = new EventDetail();
+                    detail.code = 200 + i;
+                    detail.name = "detail-" + (i + 1);
+                    detail.score = 91.25 + i * 1.5;
+                    detail.active = (i & 1) == 0;
+                    detail.state = states[(i == 5) ? 3 : (i % 3)];
+                    yield detailCodec.pack(detail);
+                }
+                case 2 -> TimestampProtoCodec.INSTANCE.pack(
+                    i == 2
+                        ? Instant.parse("2026-12-27T09:00:00.250Z")
+                        : Instant.parse("2026-12-27T10:30:45Z"));
+                default -> DurationProtoCodec.INSTANCE.pack(
+                    i == 3
+                        ? Duration.ofSeconds(75, 500_000_000)
+                        : Duration.ofSeconds(-8, -750_000_000));
+            };
+            events.add(record);
+        }
+        batch.events = events;
+        return batch;
+    }
+
+    static NotificationBatch notificationBatch() {
+        NotificationBatch batch = new NotificationBatch();
+        batch.batchId = "ntf-20261227-01";
+        List<NotificationItem> items = new ArrayList<>(12);
+        for (int i = 0; i < 12; i++) {
+            NotificationItem item = new NotificationItem();
+            item.id = i + 1;
+            item.target = "channel-" + (i % 4 + 1);
+            item.payload = switch (i % 6) {
+                case 0 -> {
+                    AlertBody alert = new AlertBody();
+                    alert.code = "ALRT-" + (100 + i);
+                    alert.summary = "Latency threshold exceeded on node " + (i + 1);
+                    alert.severity = 2 + (i / 6);
+                    yield alert;
+                }
+                case 1 -> {
+                    WebhookBody webhook = new WebhookBody();
+                    webhook.url = "https://example.invalid/hooks/v1/notify/" + (i + 1);
+                    webhook.method = "POST";
+                    webhook.timeoutMs = 2500 + i * 100;
+                    yield webhook;
+                }
+                case 2 -> "Scheduled maintenance window starts at 02:00 UTC (#" + (i + 1) + ")";
+                case 3 -> i == 3 ? 0 : 200 + i;
+                case 4 -> i == 4 ? MetricState.WARN : MetricState.UNKNOWN;
+                default -> null;
+            };
+            // Alternate parity across the two 6-item cycles so every variant (including unset) covers both values.
+            item.acknowledged = ((i + i / 6) & 1) == 0;
+            items.add(item);
+        }
+        batch.items = items;
+        return batch;
+    }
+
+    static OrderSnapshot orderSnapshot() {
+        RuleBlockB shippingRule = new RuleBlockB();
+        shippingRule.fieldB1 = "EXPRESS-GROUND";
+        shippingRule.fieldB2 = "SIGNATURE-REQUIRED";
+        return new OrderSnapshot(
+            42_019,
+            "ORD-20261227-0042",
+            "CUST-9081",
+            "USD",
+            7,
+            2,
+            1,
+            249.5,
+            19.96,
+            15.25,
+            254.21,
+            2.25f,
+            true,
+            false,
+            MetricState.OK,
+            "us-west-2",
+            List.of("express", "fragile", "vip"),
+            shippingRule);
     }
 
     /**

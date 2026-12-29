@@ -23,20 +23,29 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.module.blackbird.BlackbirdModule;
+import com.google.protobuf.util.JsonFormat;
+import io.github.rawvoid.protovia.bench.model.synthetic.AlertBody;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventDetail;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationItem;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+import io.github.rawvoid.protovia.bench.model.synthetic.WebhookBody;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.ProtoviaJson;
@@ -90,7 +99,14 @@ class RealisticJsonParityTest {
         MetricRecord.class,
         DocumentPayload.class,
         FeedPage.class,
-        FeedCard.class
+        FeedCard.class,
+        EventBatch.class,
+        EventRecord.class,
+        EventDetail.class,
+        NotificationBatch.class,
+        NotificationItem.class,
+        AlertBody.class,
+        WebhookBody.class
     );
 
     private record Fixture<T>(
@@ -153,7 +169,15 @@ class RealisticJsonParityTest {
                 feedPageCodec,
                 false,
                 2 * 1024,
-                10 * 1024)
+                10 * 1024),
+            new Fixture<>(
+                "OrderSnapshot",
+                OrderSnapshot.class,
+                RealisticJsonSamples.orderSnapshot(),
+                ProtoviaJson.codec(OrderSnapshot.class).withOptions(INCLUDE_DEFAULTS),
+                false,
+                200,
+                1024)
         );
     }
 
@@ -247,6 +271,102 @@ class RealisticJsonParityTest {
         assertEquals(
             JACKSON_MAPPER.readTree(preserveJson),
             JACKSON_MAPPER.readTree(preserveCodec.toJson(preserveCodec.fromJson(preserveJson))));
+    }
+
+    @Test
+    void eventBatchWktJsonMatchesOfficialJsonFormatAndRoundTrips() throws Exception {
+        JsonOptions eventOptions = JsonOptions.DEFAULT.withTypeRegistry(RealisticJsonSamples.eventTypeRegistry());
+        JsonCodec<EventBatch> codec = ProtoviaJson.codec(EventBatch.class).withOptions(eventOptions);
+        EventBatch sample = RealisticJsonSamples.eventBatch();
+
+        byte[] protoviaUtf8 = codec.toBytes(sample);
+        String protoviaJson = codec.toJson(sample);
+        JsonNode protoviaTree = JACKSON_MAPPER.readTree(protoviaUtf8);
+        assertEquals(protoviaTree, JACKSON_MAPPER.readTree(protoviaJson));
+
+        JsonFormat.TypeRegistry officialRegistry = JsonFormat.TypeRegistry.newBuilder()
+            .add(io.github.rawvoid.protovia.bench.official.synthetic.EventDetail.getDescriptor())
+            .build();
+        JsonFormat.Printer printer = JsonFormat.printer()
+            .usingTypeRegistry(officialRegistry)
+            .omittingInsignificantWhitespace();
+        JsonFormat.Parser parser = JsonFormat.parser().usingTypeRegistry(officialRegistry);
+
+        io.github.rawvoid.protovia.bench.official.synthetic.EventBatch officialSample =
+            RealisticWireSamples.officialEventBatch();
+        String officialJson = printer.print(officialSample);
+        assertEquals(JACKSON_MAPPER.readTree(officialJson), protoviaTree);
+
+        // Verify canonical @type-first ordering on both regular message and special WKT Any payloads
+        assertEquals("@type", protoviaTree.get("events").get(0).get("payload").fieldNames().next());
+        assertEquals(
+            "type.googleapis.com/bench.synthetic.EventDetail",
+            protoviaTree.get("events").get(0).get("payload").get("@type").asText());
+        assertEquals("@type", protoviaTree.get("events").get(2).get("payload").fieldNames().next());
+        assertEquals(
+            "type.googleapis.com/google.protobuf.Timestamp",
+            protoviaTree.get("events").get(2).get("payload").get("@type").asText());
+        assertEquals("@type", protoviaTree.get("events").get(3).get("payload").fieldNames().next());
+        assertEquals(
+            "type.googleapis.com/google.protobuf.Duration",
+            protoviaTree.get("events").get(3).get("payload").get("@type").asText());
+        assertEquals("0s", protoviaTree.get("events").get(0).get("elapsed").asText());
+        assertEquals("-3.250s", protoviaTree.get("events").get(2).get("elapsed").asText());
+        assertEquals("-0.123456789s", protoviaTree.get("events").get(6).get("elapsed").asText());
+
+        // Cross-engine roundtrip: official -> protovia (UTF-8 & String) -> official
+        var parsedFromProtovia = io.github.rawvoid.protovia.bench.official.synthetic.EventBatch.newBuilder();
+        parser.merge(protoviaJson, parsedFromProtovia);
+        assertEquals(officialSample, parsedFromProtovia.build());
+
+        byte[] officialUtf8 = officialJson.getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(protoviaUtf8, codec.toBytes(codec.fromBytes(officialUtf8)));
+        assertEquals(protoviaJson, codec.toJson(codec.fromJson(officialJson)));
+        assertArrayEquals(protoviaUtf8, codec.toBytes(codec.fromBytes(protoviaUtf8)));
+        assertEquals(protoviaJson, codec.toJson(codec.fromJson(protoviaJson)));
+    }
+
+    @Test
+    void notificationBatchOneofJsonMatchesOfficialJsonFormatAndRoundTrips() throws Exception {
+        JsonCodec<NotificationBatch> codec = ProtoviaJson.codec(NotificationBatch.class);
+        NotificationBatch sample = RealisticJsonSamples.notificationBatch();
+
+        byte[] protoviaUtf8 = codec.toBytes(sample);
+        String protoviaJson = codec.toJson(sample);
+        JsonNode protoviaTree = JACKSON_MAPPER.readTree(protoviaUtf8);
+        assertEquals(protoviaTree, JACKSON_MAPPER.readTree(protoviaJson));
+
+        JsonFormat.Printer printer = JsonFormat.printer().omittingInsignificantWhitespace();
+        JsonFormat.Parser parser = JsonFormat.parser();
+
+        io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch officialSample =
+            RealisticWireSamples.officialNotificationBatch();
+        String officialJson = printer.print(officialSample);
+        assertEquals(JACKSON_MAPPER.readTree(officialJson), protoviaTree);
+
+        // Verify active variants, explicit zero int32, explicit UNKNOWN enum, and omitted unset case
+        JsonNode items = protoviaTree.get("items");
+        assertEquals(12, items.size());
+        assertTrue(items.get(0).has("alert"));
+        assertTrue(items.get(1).has("webhook"));
+        assertTrue(items.get(2).has("text"));
+        assertEquals(0, items.get(3).get("numericCode").asInt());
+        assertEquals("METRIC_STATE_WARN", items.get(4).get("state").asText());
+        assertFalse(items.get(5).has("alert") || items.get(5).has("webhook")
+            || items.get(5).has("text") || items.get(5).has("numericCode")
+            || items.get(5).has("state"));
+        assertEquals("METRIC_STATE_UNKNOWN", items.get(10).get("state").asText());
+
+        // Cross-engine roundtrip: protovia -> official and official -> protovia
+        var parsedFromProtovia = io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch.newBuilder();
+        parser.merge(protoviaJson, parsedFromProtovia);
+        assertEquals(officialSample, parsedFromProtovia.build());
+
+        byte[] officialUtf8 = officialJson.getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(protoviaUtf8, codec.toBytes(codec.fromBytes(officialUtf8)));
+        assertEquals(protoviaJson, codec.toJson(codec.fromJson(officialJson)));
+        assertArrayEquals(protoviaUtf8, codec.toBytes(codec.fromBytes(protoviaUtf8)));
+        assertEquals(protoviaJson, codec.toJson(codec.fromJson(protoviaJson)));
     }
 
     private static <T> void verifyFixtureParity(Fixture<T> fixture) throws Exception {
