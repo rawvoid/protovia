@@ -16,26 +16,37 @@
 
 package io.github.rawvoid.protovia.bench;
 
+import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.Timestamp;
 import io.github.rawvoid.protovia.UnknownFields;
+import io.github.rawvoid.protovia.bench.model.synthetic.AlertBody;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricState;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationItem;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockA;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockB;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockC;
 import io.github.rawvoid.protovia.bench.model.synthetic.RuleBlockD;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+import io.github.rawvoid.protovia.bench.model.synthetic.WebhookBody;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.WireType;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -80,6 +91,18 @@ final class RealisticWireSamples {
 
     static io.github.rawvoid.protovia.bench.official.synthetic.NumericPayload officialNumericPayload() {
         return toOfficial(numericPayload());
+    }
+
+    static io.github.rawvoid.protovia.bench.official.synthetic.EventBatch officialEventBatch() {
+        return toOfficial(RealisticJsonSamples.eventBatch());
+    }
+
+    static io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch officialNotificationBatch() {
+        return toOfficial(RealisticJsonSamples.notificationBatch());
+    }
+
+    static io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot officialOrderSnapshot() {
+        return toOfficial(RealisticJsonSamples.orderSnapshot());
     }
 
     /**
@@ -407,6 +430,136 @@ final class RealisticWireSamples {
             b.addAllDoubleSeries(src.doubleSeries);
         }
         setIfPresent(src.label, b::setLabel);
+        return b.build();
+    }
+
+    private static io.github.rawvoid.protovia.bench.official.synthetic.EventBatch toOfficial(
+        EventBatch src) {
+        var b = io.github.rawvoid.protovia.bench.official.synthetic.EventBatch.newBuilder();
+        setIfPresent(src.batchId, b::setBatchId);
+        if (src.createdAt != null) {
+            b.setCreatedAt(toOfficialTimestamp(src.createdAt));
+        }
+        if (src.window != null) {
+            b.setWindow(toOfficialDuration(src.window));
+        }
+        if (src.events != null) {
+            for (EventRecord event : src.events) {
+                b.addEvents(toOfficial(event));
+            }
+        }
+        return b.build();
+    }
+
+    private static io.github.rawvoid.protovia.bench.official.synthetic.EventRecord toOfficial(
+        EventRecord src) {
+        var b = io.github.rawvoid.protovia.bench.official.synthetic.EventRecord.newBuilder();
+        b.setSeq(src.seq);
+        setIfPresent(src.source, b::setSource);
+        if (src.occurredAt != null) {
+            b.setOccurredAt(toOfficialTimestamp(src.occurredAt));
+        }
+        if (src.elapsed != null) {
+            b.setElapsed(toOfficialDuration(src.elapsed));
+        }
+        if (src.payload != null) {
+            b.setPayload(Any.newBuilder()
+                .setTypeUrl(src.payload.typeUrl())
+                .setValue(ByteString.copyFrom(src.payload.value()))
+                .build());
+        }
+        return b.build();
+    }
+
+    private static Timestamp toOfficialTimestamp(Instant value) {
+        return Timestamp.newBuilder()
+            .setSeconds(value.getEpochSecond())
+            .setNanos(value.getNano())
+            .build();
+    }
+
+    private static com.google.protobuf.Duration toOfficialDuration(Duration value) {
+        long seconds = value.getSeconds();
+        int nanos = value.getNano();
+        if (seconds < 0 && nanos > 0) {
+            seconds += 1;
+            nanos -= 1_000_000_000;
+        }
+        return com.google.protobuf.Duration.newBuilder()
+            .setSeconds(seconds)
+            .setNanos(nanos)
+            .build();
+    }
+
+    private static io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch toOfficial(
+        NotificationBatch src) {
+        var b = io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch.newBuilder();
+        setIfPresent(src.batchId, b::setBatchId);
+        if (src.items != null) {
+            for (NotificationItem item : src.items) {
+                b.addItems(toOfficial(item));
+            }
+        }
+        return b.build();
+    }
+
+    private static io.github.rawvoid.protovia.bench.official.synthetic.NotificationItem toOfficial(
+        NotificationItem src) {
+        var b = io.github.rawvoid.protovia.bench.official.synthetic.NotificationItem.newBuilder();
+        b.setId(src.id);
+        setIfPresent(src.target, b::setTarget);
+        if (src.payload instanceof AlertBody alert) {
+            var alertBuilder = io.github.rawvoid.protovia.bench.official.synthetic.AlertBody.newBuilder();
+            setIfPresent(alert.code, alertBuilder::setCode);
+            setIfPresent(alert.summary, alertBuilder::setSummary);
+            alertBuilder.setSeverity(alert.severity);
+            b.setAlert(alertBuilder.build());
+        } else if (src.payload instanceof WebhookBody webhook) {
+            var webhookBuilder = io.github.rawvoid.protovia.bench.official.synthetic.WebhookBody.newBuilder();
+            setIfPresent(webhook.url, webhookBuilder::setUrl);
+            setIfPresent(webhook.method, webhookBuilder::setMethod);
+            webhookBuilder.setTimeoutMs(webhook.timeoutMs);
+            b.setWebhook(webhookBuilder.build());
+        } else if (src.payload instanceof String text) {
+            b.setText(text);
+        } else if (src.payload instanceof Integer code) {
+            b.setNumericCode(code);
+        } else if (src.payload instanceof MetricState state) {
+            b.setState(toOfficial(state));
+        } else if (src.payload != null) {
+            throw new IllegalArgumentException("Unsupported NotificationItem payload: " + src.payload.getClass());
+        }
+        b.setAcknowledged(src.acknowledged);
+        return b.build();
+    }
+
+    private static io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot toOfficial(
+        OrderSnapshot src) {
+        var b = io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot.newBuilder();
+        b.setOrderId(src.orderId());
+        setIfPresent(src.orderRef(), b::setOrderRef);
+        setIfPresent(src.customerCode(), b::setCustomerCode);
+        setIfPresent(src.currency(), b::setCurrency);
+        b.setItemCount(src.itemCount());
+        b.setPriority(src.priority());
+        b.setRetryCount(src.retryCount());
+        b.setSubtotal(src.subtotal());
+        b.setTax(src.tax());
+        b.setDiscount(src.discount());
+        b.setTotal(src.total());
+        b.setWeightKg(src.weightKg());
+        b.setExpedited(src.expedited());
+        b.setGiftWrapped(src.giftWrapped());
+        if (src.state() != null) {
+            b.setState(toOfficial(src.state()));
+        }
+        setIfPresent(src.region(), b::setRegion);
+        if (src.tags() != null) {
+            b.addAllTags(src.tags());
+        }
+        if (src.shippingRule() != null) {
+            b.setShippingRule(toOfficial(src.shippingRule()));
+        }
         return b.build();
     }
 

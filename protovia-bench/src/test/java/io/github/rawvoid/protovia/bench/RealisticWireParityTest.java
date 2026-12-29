@@ -19,27 +19,40 @@ package io.github.rawvoid.protovia.bench;
 import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.Message;
 import com.google.protobuf.Parser;
+import com.google.protobuf.Timestamp;
 import io.github.rawvoid.protovia.Protovia;
+import io.github.rawvoid.protovia.bench.model.synthetic.AlertBody;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEntry;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventDetail;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedCard;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricRecord;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricState;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationItem;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
+import io.github.rawvoid.protovia.bench.model.synthetic.WebhookBody;
 import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.WireType;
+import io.github.rawvoid.protovia.wkt.DurationProtoCodec;
+import io.github.rawvoid.protovia.wkt.TimestampProtoCodec;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -140,7 +153,38 @@ class RealisticWireParityTest {
                 true,
                 0,
                 2_500,
-                3_200)
+                3_200),
+            new Fixture<>(
+                "EventBatch",
+                EventBatch.class,
+                RealisticJsonSamples.eventBatch(),
+                RealisticWireSamples.officialEventBatch(),
+                io.github.rawvoid.protovia.bench.official.synthetic.EventBatch.parser(),
+                true,
+                0,
+                500,
+                1_200),
+            new Fixture<>(
+                "NotificationBatch",
+                NotificationBatch.class,
+                RealisticJsonSamples.notificationBatch(),
+                RealisticWireSamples.officialNotificationBatch(),
+                io.github.rawvoid.protovia.bench.official.synthetic.NotificationBatch.parser(),
+                // Protovia writes regular fields (1, 2, 8) before @ProtoOneof (3..7); wire length and semantics match.
+                false,
+                0,
+                500,
+                1_200),
+            new Fixture<>(
+                "OrderSnapshot",
+                OrderSnapshot.class,
+                RealisticJsonSamples.orderSnapshot(),
+                RealisticWireSamples.officialOrderSnapshot(),
+                io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot.parser(),
+                true,
+                0,
+                100,
+                300)
         );
     }
 
@@ -420,6 +464,113 @@ class RealisticWireParityTest {
             .build()
             .toByteArray();
         assertArrayEquals(singleField, RealisticWireSamples.reverseTopLevelFields(singleField));
+    }
+
+    @Test
+    void eventBatchUnpacksRegularMessageAndSpecialWktAnysInBothEngines() throws Exception {
+        io.github.rawvoid.protovia.bench.official.synthetic.EventBatch official =
+            RealisticWireSamples.officialEventBatch();
+        EventBatch decoded = Protovia.codec(EventBatch.class).fromBytes(official.toByteArray());
+        ProtoCodec<EventDetail> detailCodec = Protovia.codec(EventDetail.class);
+
+        assertEquals("evt-20261227-01", decoded.batchId);
+        assertEquals(Instant.parse("2026-12-27T08:15:30.123456789Z"), decoded.createdAt);
+        assertEquals(Duration.ofSeconds(312, 345_000_000), decoded.window);
+        assertEquals(8, decoded.events.size());
+
+        // Event 0: regular EventDetail message in Any, Duration.ZERO
+        EventRecord e0 = decoded.events.get(0);
+        assertEquals(Duration.ZERO, e0.elapsed);
+        assertTrue(e0.payload.is(detailCodec));
+        EventDetail d0 = detailCodec.unpack(e0.payload);
+        assertEquals(200, d0.code);
+        assertEquals("detail-1", d0.name);
+        assertEquals(MetricState.OK, d0.state);
+        assertTrue(official.getEvents(0).getPayload().is(
+            io.github.rawvoid.protovia.bench.official.synthetic.EventDetail.class));
+        assertEquals(
+            "detail-1",
+            official.getEvents(0).getPayload()
+                .unpack(io.github.rawvoid.protovia.bench.official.synthetic.EventDetail.class)
+                .getName());
+
+        // Event 2: special WKT Timestamp in Any, negative elapsed duration
+        EventRecord e2 = decoded.events.get(2);
+        assertEquals(Duration.ofSeconds(-3, -250_000_000), e2.elapsed);
+        assertTrue(e2.payload.is(TimestampProtoCodec.INSTANCE));
+        assertEquals(
+            Instant.parse("2026-12-27T09:00:00.250Z"),
+            TimestampProtoCodec.INSTANCE.unpack(e2.payload));
+        assertTrue(official.getEvents(2).getPayload().is(Timestamp.class));
+        assertEquals(250_000_000, official.getEvents(2).getPayload().unpack(Timestamp.class).getNanos());
+
+        // Event 3: special WKT Duration in Any
+        EventRecord e3 = decoded.events.get(3);
+        assertEquals(Duration.ofSeconds(45, 123_456_789), e3.elapsed);
+        assertTrue(e3.payload.is(DurationProtoCodec.INSTANCE));
+        assertEquals(
+            Duration.ofSeconds(75, 500_000_000),
+            DurationProtoCodec.INSTANCE.unpack(e3.payload));
+        assertTrue(official.getEvents(3).getPayload().is(com.google.protobuf.Duration.class));
+        assertEquals(75L, official.getEvents(3).getPayload().unpack(com.google.protobuf.Duration.class).getSeconds());
+
+        // Event 5: EventDetail with default enum UNKNOWN omitted on wire
+        EventDetail d5 = detailCodec.unpack(decoded.events.get(5).payload);
+        assertNull(d5.state);
+
+        // Event 7: negative special WKT Duration in Any
+        EventRecord e7 = decoded.events.get(7);
+        assertEquals(
+            Duration.ofSeconds(-8, -750_000_000),
+            DurationProtoCodec.INSTANCE.unpack(e7.payload));
+    }
+
+    @Test
+    void notificationBatchDecodesAllOneofVariantsIncludingZeroEnumAndUnset() {
+        byte[] officialBytes = RealisticWireSamples.officialNotificationBatch().toByteArray();
+        NotificationBatch decoded = Protovia.codec(NotificationBatch.class).fromBytes(officialBytes);
+        assertEquals("ntf-20261227-01", decoded.batchId);
+        assertEquals(12, decoded.items.size());
+
+        AlertBody alert = assertInstanceOf(AlertBody.class, decoded.items.get(0).payload);
+        assertEquals("ALRT-100", alert.code);
+        assertTrue(decoded.items.get(0).acknowledged);
+
+        WebhookBody webhook = assertInstanceOf(WebhookBody.class, decoded.items.get(1).payload);
+        assertEquals("POST", webhook.method);
+        assertFalse(decoded.items.get(1).acknowledged);
+
+        assertEquals(
+            "Scheduled maintenance window starts at 02:00 UTC (#3)",
+            assertInstanceOf(String.class, decoded.items.get(2).payload));
+
+        assertEquals(0, assertInstanceOf(Integer.class, decoded.items.get(3).payload));
+        assertEquals(MetricState.WARN, assertInstanceOf(MetricState.class, decoded.items.get(4).payload));
+        assertNull(decoded.items.get(5).payload);
+        assertFalse(decoded.items.get(5).acknowledged);
+
+        assertEquals(209, assertInstanceOf(Integer.class, decoded.items.get(9).payload));
+        assertEquals(MetricState.UNKNOWN, assertInstanceOf(MetricState.class, decoded.items.get(10).payload));
+        assertNull(decoded.items.get(11).payload);
+        assertTrue(decoded.items.get(11).acknowledged);
+    }
+
+    @Test
+    void orderSnapshotRecordHasEighteenComponentsAndRoundTrips() {
+        assertEquals(18, OrderSnapshot.class.getRecordComponents().length);
+        byte[] officialBytes = RealisticWireSamples.officialOrderSnapshot().toByteArray();
+        OrderSnapshot decoded = Protovia.codec(OrderSnapshot.class).fromBytes(officialBytes);
+        assertEquals(42_019, decoded.orderId());
+        assertEquals("ORD-20261227-0042", decoded.orderRef());
+        assertEquals("USD", decoded.currency());
+        assertEquals(254.21, decoded.total());
+        assertEquals(2.25f, decoded.weightKg());
+        assertTrue(decoded.expedited());
+        assertFalse(decoded.giftWrapped());
+        assertEquals(MetricState.OK, decoded.state());
+        assertEquals(List.of("express", "fragile", "vip"), decoded.tags());
+        assertEquals("EXPRESS-GROUND", decoded.shippingRule().fieldB1);
+        assertEquals("SIGNATURE-REQUIRED", decoded.shippingRule().fieldB2);
     }
 
     private static <T, M extends Message> void verifyFixtureParity(Fixture<T, M> fixture)

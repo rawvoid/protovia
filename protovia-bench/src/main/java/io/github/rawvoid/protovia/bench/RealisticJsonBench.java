@@ -24,9 +24,12 @@ import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.module.blackbird.BlackbirdModule;
 import io.github.rawvoid.protovia.bench.model.synthetic.CatalogEnvelope;
 import io.github.rawvoid.protovia.bench.model.synthetic.DocumentPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.EventBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.FeedPage;
 import io.github.rawvoid.protovia.bench.model.synthetic.MetricBatch;
+import io.github.rawvoid.protovia.bench.model.synthetic.NotificationBatch;
 import io.github.rawvoid.protovia.bench.model.synthetic.NumericPayload;
+import io.github.rawvoid.protovia.bench.model.synthetic.OrderSnapshot;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.ProtoviaJson;
@@ -56,6 +59,9 @@ public class RealisticJsonBench {
     private DocumentPayload sparseDocumentSparse;
     private FeedPage mixedLocaleFeed;
     private NumericPayload numericPayload;
+    private EventBatch eventBatch;
+    private NotificationBatch notificationBatch;
+    private OrderSnapshot orderSnapshot;
 
     private byte[] nestedCatalogSingleUtf8;
     private byte[] nestedCatalogBatch20Utf8;
@@ -67,6 +73,9 @@ public class RealisticJsonBench {
     private byte[] sparseDocumentOutOfOrderUtf8;
     private byte[] mixedLocaleFeedUtf8;
     private byte[] numericPayloadUtf8;
+    private byte[] eventBatchUtf8;
+    private byte[] notificationBatchUtf8;
+    private byte[] orderSnapshotUtf8;
 
     private String nestedCatalogSingleJson;
     private String nestedCatalogBatch20Json;
@@ -78,6 +87,9 @@ public class RealisticJsonBench {
     private String sparseDocumentOutOfOrderJson;
     private String mixedLocaleFeedJson;
     private String numericPayloadJson;
+    private String eventBatchJson;
+    private String notificationBatchJson;
+    private String orderSnapshotJson;
 
     private JsonCodec<CatalogEnvelope> catalogCodec;
     private JsonCodec<CatalogEnvelope> catalogDefaultCodec;
@@ -87,6 +99,9 @@ public class RealisticJsonBench {
     private JsonCodec<DocumentPayload> documentCodec;
     private JsonCodec<FeedPage> feedPageCodec;
     private JsonCodec<NumericPayload> numericCodec;
+    private JsonCodec<EventBatch> eventBatchCodec;
+    private JsonCodec<NotificationBatch> notificationBatchCodec;
+    private JsonCodec<OrderSnapshot> orderSnapshotCodec;
 
     private ObjectWriter jacksonCatalogWriter;
     private ObjectReader jacksonCatalogReader;
@@ -96,6 +111,8 @@ public class RealisticJsonBench {
     private ObjectReader jacksonDocumentReader;
     private ObjectWriter jacksonFeedPageWriter;
     private ObjectReader jacksonFeedPageReader;
+    private ObjectWriter jacksonOrderSnapshotWriter;
+    private ObjectReader jacksonOrderSnapshotReader;
 
     private ObjectWriter blackbirdCatalogWriter;
     private ObjectReader blackbirdCatalogReader;
@@ -105,6 +122,8 @@ public class RealisticJsonBench {
     private ObjectReader blackbirdDocumentReader;
     private ObjectWriter blackbirdFeedPageWriter;
     private ObjectReader blackbirdFeedPageReader;
+    private ObjectWriter blackbirdOrderSnapshotWriter;
+    private ObjectReader blackbirdOrderSnapshotReader;
 
     @Setup
     public void setup() {
@@ -114,10 +133,14 @@ public class RealisticJsonBench {
         sparseDocumentSparse = RealisticJsonSamples.sparseDocumentSparse();
         mixedLocaleFeed = RealisticJsonSamples.mixedLocaleFeed();
         numericPayload = RealisticJsonSamples.numericPayload();
+        eventBatch = RealisticJsonSamples.eventBatch();
+        notificationBatch = RealisticJsonSamples.notificationBatch();
+        orderSnapshot = RealisticJsonSamples.orderSnapshot();
 
         JsonOptions includeDefaults = JsonOptions.DEFAULT.withIncludeDefaultValues(true);
         JsonOptions prettyOptions = includeDefaults.withPrettyPrint(true);
         JsonOptions preserveNamesOptions = includeDefaults.withPreserveProtoFieldNames(true);
+        JsonOptions eventOptions = JsonOptions.DEFAULT.withTypeRegistry(RealisticJsonSamples.eventTypeRegistry());
         catalogCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(includeDefaults);
         catalogDefaultCodec = ProtoviaJson.codec(CatalogEnvelope.class);
         catalogPrettyCodec = ProtoviaJson.codec(CatalogEnvelope.class).withOptions(prettyOptions);
@@ -126,6 +149,9 @@ public class RealisticJsonBench {
         documentCodec = ProtoviaJson.codec(DocumentPayload.class);
         feedPageCodec = ProtoviaJson.codec(FeedPage.class).withOptions(includeDefaults);
         numericCodec = ProtoviaJson.codec(NumericPayload.class);
+        eventBatchCodec = ProtoviaJson.codec(EventBatch.class).withOptions(eventOptions);
+        notificationBatchCodec = ProtoviaJson.codec(NotificationBatch.class);
+        orderSnapshotCodec = ProtoviaJson.codec(OrderSnapshot.class).withOptions(includeDefaults);
 
         nestedCatalogSingleUtf8 = catalogCodec.toBytes(nestedCatalogSingle);
         nestedCatalogBatch20Utf8 = catalogCodec.toBytes(nestedCatalogBatch20);
@@ -136,6 +162,9 @@ public class RealisticJsonBench {
         sparseDocumentSparseUtf8 = documentCodec.toBytes(sparseDocumentSparse);
         mixedLocaleFeedUtf8 = feedPageCodec.toBytes(mixedLocaleFeed);
         numericPayloadUtf8 = numericCodec.toBytes(numericPayload);
+        eventBatchUtf8 = eventBatchCodec.toBytes(eventBatch);
+        notificationBatchUtf8 = notificationBatchCodec.toBytes(notificationBatch);
+        orderSnapshotUtf8 = orderSnapshotCodec.toBytes(orderSnapshot);
 
         nestedCatalogSingleJson = catalogCodec.toJson(nestedCatalogSingle);
         nestedCatalogBatch20Json = catalogCodec.toJson(nestedCatalogBatch20);
@@ -148,6 +177,9 @@ public class RealisticJsonBench {
         sparseDocumentOutOfOrderUtf8 = sparseDocumentOutOfOrderJson.getBytes(StandardCharsets.UTF_8);
         mixedLocaleFeedJson = feedPageCodec.toJson(mixedLocaleFeed);
         numericPayloadJson = numericCodec.toJson(numericPayload);
+        eventBatchJson = eventBatchCodec.toJson(eventBatch);
+        notificationBatchJson = notificationBatchCodec.toJson(notificationBatch);
+        orderSnapshotJson = orderSnapshotCodec.toJson(orderSnapshot);
 
         ObjectMapper jacksonMapper = new ObjectMapper();
         jacksonCatalogWriter = jacksonMapper.writerFor(CatalogEnvelope.class);
@@ -158,6 +190,8 @@ public class RealisticJsonBench {
         jacksonDocumentReader = jacksonMapper.readerFor(DocumentPayload.class);
         jacksonFeedPageWriter = jacksonMapper.writerFor(FeedPage.class);
         jacksonFeedPageReader = jacksonMapper.readerFor(FeedPage.class);
+        jacksonOrderSnapshotWriter = jacksonMapper.writerFor(OrderSnapshot.class);
+        jacksonOrderSnapshotReader = jacksonMapper.readerFor(OrderSnapshot.class);
 
         ObjectMapper blackbirdMapper = new ObjectMapper().registerModule(new BlackbirdModule());
         blackbirdCatalogWriter = blackbirdMapper.writerFor(CatalogEnvelope.class);
@@ -168,6 +202,8 @@ public class RealisticJsonBench {
         blackbirdDocumentReader = blackbirdMapper.readerFor(DocumentPayload.class);
         blackbirdFeedPageWriter = blackbirdMapper.writerFor(FeedPage.class);
         blackbirdFeedPageReader = blackbirdMapper.readerFor(FeedPage.class);
+        blackbirdOrderSnapshotWriter = blackbirdMapper.writerFor(OrderSnapshot.class);
+        blackbirdOrderSnapshotReader = blackbirdMapper.readerFor(OrderSnapshot.class);
     }
 
     // ---- NestedCatalogSingle ----
@@ -678,5 +714,131 @@ public class RealisticJsonBench {
     @Benchmark
     public CatalogEnvelope protoviaStringDeserializeNestedCatalogBatch20PreserveProtoNames() {
         return catalogPreserveNamesCodec.fromJson(nestedCatalogBatch20PreserveNamesJson);
+    }
+
+    // ---- EventBatch (Protovia WKT: Timestamp, Duration, Any with regular + special WKTs) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeEventBatch() {
+        return eventBatchCodec.toBytes(eventBatch);
+    }
+
+    @Benchmark
+    public EventBatch protoviaUtf8DeserializeEventBatch() {
+        return eventBatchCodec.fromBytes(eventBatchUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeEventBatch() {
+        return eventBatchCodec.toJson(eventBatch);
+    }
+
+    @Benchmark
+    public EventBatch protoviaStringDeserializeEventBatch() {
+        return eventBatchCodec.fromJson(eventBatchJson);
+    }
+
+    // ---- NotificationBatch (Protovia @ProtoOneof: message, string, scalar, enum, unset) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeNotificationBatch() {
+        return notificationBatchCodec.toBytes(notificationBatch);
+    }
+
+    @Benchmark
+    public NotificationBatch protoviaUtf8DeserializeNotificationBatch() {
+        return notificationBatchCodec.fromBytes(notificationBatchUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeNotificationBatch() {
+        return notificationBatchCodec.toJson(notificationBatch);
+    }
+
+    @Benchmark
+    public NotificationBatch protoviaStringDeserializeNotificationBatch() {
+        return notificationBatchCodec.fromJson(notificationBatchJson);
+    }
+
+    // ---- OrderSnapshot (18-field Java 21 record across all 4 engines) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeOrderSnapshot() {
+        return orderSnapshotCodec.toBytes(orderSnapshot);
+    }
+
+    @Benchmark
+    public byte[] jacksonUtf8SerializeOrderSnapshot() throws Exception {
+        return jacksonOrderSnapshotWriter.writeValueAsBytes(orderSnapshot);
+    }
+
+    @Benchmark
+    public byte[] blackbirdUtf8SerializeOrderSnapshot() throws Exception {
+        return blackbirdOrderSnapshotWriter.writeValueAsBytes(orderSnapshot);
+    }
+
+    @Benchmark
+    public byte[] fastjson2Utf8SerializeOrderSnapshot() {
+        return JSON.toJSONBytes(orderSnapshot);
+    }
+
+    @Benchmark
+    public OrderSnapshot protoviaUtf8DeserializeOrderSnapshot() {
+        return orderSnapshotCodec.fromBytes(orderSnapshotUtf8);
+    }
+
+    @Benchmark
+    public OrderSnapshot jacksonUtf8DeserializeOrderSnapshot() throws Exception {
+        return jacksonOrderSnapshotReader.readValue(orderSnapshotUtf8);
+    }
+
+    @Benchmark
+    public OrderSnapshot blackbirdUtf8DeserializeOrderSnapshot() throws Exception {
+        return blackbirdOrderSnapshotReader.readValue(orderSnapshotUtf8);
+    }
+
+    @Benchmark
+    public OrderSnapshot fastjson2Utf8DeserializeOrderSnapshot() {
+        return JSON.parseObject(orderSnapshotUtf8, OrderSnapshot.class);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeOrderSnapshot() {
+        return orderSnapshotCodec.toJson(orderSnapshot);
+    }
+
+    @Benchmark
+    public String jacksonStringSerializeOrderSnapshot() throws Exception {
+        return jacksonOrderSnapshotWriter.writeValueAsString(orderSnapshot);
+    }
+
+    @Benchmark
+    public String blackbirdStringSerializeOrderSnapshot() throws Exception {
+        return blackbirdOrderSnapshotWriter.writeValueAsString(orderSnapshot);
+    }
+
+    @Benchmark
+    public String fastjson2StringSerializeOrderSnapshot() {
+        return JSON.toJSONString(orderSnapshot);
+    }
+
+    @Benchmark
+    public OrderSnapshot protoviaStringDeserializeOrderSnapshot() {
+        return orderSnapshotCodec.fromJson(orderSnapshotJson);
+    }
+
+    @Benchmark
+    public OrderSnapshot jacksonStringDeserializeOrderSnapshot() throws Exception {
+        return jacksonOrderSnapshotReader.readValue(orderSnapshotJson);
+    }
+
+    @Benchmark
+    public OrderSnapshot blackbirdStringDeserializeOrderSnapshot() throws Exception {
+        return blackbirdOrderSnapshotReader.readValue(orderSnapshotJson);
+    }
+
+    @Benchmark
+    public OrderSnapshot fastjson2StringDeserializeOrderSnapshot() {
+        return JSON.parseObject(orderSnapshotJson, OrderSnapshot.class);
     }
 }
