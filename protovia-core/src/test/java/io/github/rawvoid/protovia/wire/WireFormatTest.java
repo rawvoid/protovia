@@ -86,7 +86,10 @@ class WireFormatTest {
             r.readTag();
             assertEquals(value, r.readUInt32(), Integer.toHexString(value));
         }
-        long[] longs = {0L, 1L, 127L, 128L, 1L << 28, 1L << 35, 1L << 42, 1L << 49, 1L << 56, -1L, Long.MIN_VALUE};
+        long[] longs = {
+            0L, 1L, 127L, 128L, 1L << 28, 1L << 35, 1L << 42, 1L << 49, 1L << 56,
+            -1L, Integer.MIN_VALUE + 1L, Integer.MIN_VALUE, Integer.MIN_VALUE - 1L, Long.MIN_VALUE
+        };
         for (long value : longs) {
             byte[] actual = write(w -> w.writeUInt64(1, value));
             ProtoReader r = reader(actual);
@@ -1210,6 +1213,46 @@ class WireFormatTest {
             Nested n = new Nested(a);
             n.child = child;
             return n;
+        }
+    }
+
+    @Test
+    void writeInt32NoTagNegativeFastPathAndBoundaries() {
+        int[] negatives = {
+            -1, -2, -127, -128, -129, -16_383, -16_384, -(1 << 21), -(1 << 28),
+            Integer.MIN_VALUE, Integer.MIN_VALUE + 1, 0x8000_0001, 0xABCD_EF01
+        };
+        for (int v : negatives) {
+            // Independent reference 10-byte varint64 encoding of sign-extended (long) v
+            byte[] expected = new byte[10];
+            long u = v;
+            for (int i = 0; i < 9; i++) {
+                expected[i] = (byte) ((u & 0x7FL) | 0x80L);
+                u >>>= 7;
+            }
+            expected[9] = (byte) u;
+
+            // Exact 10-byte remaining buffer (hits fast path at pos == buffer.length - 10)
+            ProtoWriter exact = ProtoWriter.of(10);
+            exact.writeInt32NoTag(v);
+            byte[] out10 = exact.finish();
+            assertArrayEquals(expected, out10, "exact 10B v=" + v);
+            assertEquals(v, ProtoReader.of(out10).readInt32());
+
+            // 11-byte remaining buffer with 1B prefix + 1B trailer
+            ProtoWriter padded = ProtoWriter.of(12);
+            padded.writeRawByte(0x5A);
+            padded.writeInt32NoTag(v);
+            padded.writeRawByte(0x3C);
+            byte[] out12 = padded.finish();
+            assertEquals((byte) 0x5A, out12[0]);
+            assertEquals((byte) 0x3C, out12[11]);
+            assertArrayEquals(expected, java.util.Arrays.copyOfRange(out12, 1, 11), "padded v=" + v);
+
+            // 9-byte remaining buffer throws ENCODE_ERROR
+            ProtoWriter short9 = ProtoWriter.of(9);
+            ProtoException ex = assertThrows(ProtoException.class, () -> short9.writeInt32NoTag(v));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
         }
     }
 }

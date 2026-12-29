@@ -30,13 +30,22 @@ import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
 import org.junit.jupiter.api.Test;
 
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -101,7 +110,8 @@ class RuntimeSupportTest {
 
         for (String name : List.of(
             "io.github.rawvoid.protovia.wire.ZigZag",
-            "io.github.rawvoid.protovia.wire.Utf8")) {
+            "io.github.rawvoid.protovia.wire.Utf8",
+            "io.github.rawvoid.protovia.wire.WireVarHandles")) {
             int mods = Class.forName(name).getModifiers();
             assertPackagePrivate(mods, name);
         }
@@ -117,6 +127,71 @@ class RuntimeSupportTest {
         }
         assertTrue(foundHelpers == mutabilityHelpers.size(),
             "Expected all " + mutabilityHelpers.size() + " ProtoLists mutability helpers, found " + foundHelpers);
+    }
+
+    @Test
+    void utf8AndWireVarHandlesMaintainAcyclicLeafBoundaries() throws Exception {
+        Class<?> varHandlesClass = Class.forName("io.github.rawvoid.protovia.wire.WireVarHandles");
+        for (String ref : referencedClassNames(varHandlesClass)) {
+            assertFalse(ref.startsWith("io/github/rawvoid/protovia/")
+                    && !ref.equals("io/github/rawvoid/protovia/wire/WireVarHandles"),
+                "WireVarHandles must stay a zero-out-degree leaf class, found reference to " + ref);
+        }
+
+        Class<?> utf8Class = Class.forName("io.github.rawvoid.protovia.wire.Utf8");
+        Set<String> forbiddenUtf8Refs = Set.of(
+            "io/github/rawvoid/protovia/wire/ProtoWriter",
+            "io/github/rawvoid/protovia/wire/ProtoReader",
+            "io/github/rawvoid/protovia/wire/CodedSize",
+            "io/github/rawvoid/protovia/wire/WireSpi");
+        for (String ref : referencedClassNames(utf8Class)) {
+            assertFalse(forbiddenUtf8Refs.contains(ref),
+                "Utf8 must not introduce wire cycles by referencing " + ref);
+        }
+    }
+
+    private static Set<String> referencedClassNames(Class<?> cls) throws IOException {
+        String resource = cls.getName().replace('.', '/') + ".class";
+        try (InputStream raw = cls.getClassLoader().getResourceAsStream(resource)) {
+            assertNotNull(raw, "missing classfile " + resource);
+            DataInputStream in = new DataInputStream(raw);
+            assertEquals(0xCAFEBABE, in.readInt());
+            in.readUnsignedShort(); // minor
+            in.readUnsignedShort(); // major
+            int cpCount = in.readUnsignedShort();
+            Map<Integer, String> utf8 = new HashMap<>();
+            List<Integer> classNameIndices = new ArrayList<>();
+            for (int i = 1; i < cpCount; i++) {
+                int tag = in.readUnsignedByte();
+                switch (tag) {
+                    case 1 -> utf8.put(i, in.readUTF());
+                    case 3, 4 -> in.readInt();
+                    case 5, 6 -> {
+                        in.readLong();
+                        i++;
+                    }
+                    case 7 -> classNameIndices.add(in.readUnsignedShort());
+                    case 8, 16, 19, 20 -> in.readUnsignedShort();
+                    case 9, 10, 11, 12, 17, 18 -> {
+                        in.readUnsignedShort();
+                        in.readUnsignedShort();
+                    }
+                    case 15 -> {
+                        in.readUnsignedByte();
+                        in.readUnsignedShort();
+                    }
+                    default -> throw new IOException("unsupported constant pool tag: " + tag);
+                }
+            }
+            Set<String> names = new LinkedHashSet<>();
+            for (int idx : classNameIndices) {
+                String name = utf8.get(idx);
+                if (name != null) {
+                    names.add(name);
+                }
+            }
+            return names;
+        }
     }
 
     private static void assertPackagePrivate(int mods, String label) {
