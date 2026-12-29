@@ -45,23 +45,35 @@ final class WireReadEmitter {
 
     static void emit(TypeSpec.Builder type, WireMessagePlan plan) {
         TypeName msgType = plan.msgType();
-        MethodSpec.Builder readFrom = MethodSpec.methodBuilder("readFrom")
-            .addAnnotation(Override.class)
-            .addModifiers(Modifier.PUBLIC)
-            .returns(msgType)
-            .addParameter(PROTO_READER, "reader");
-        if (plan.model().instantiation.usesLocals()) {
-            readFrom.addStatement("return mergeFrom(reader, null)");
-        } else {
-            readFrom.addStatement("return mergeFrom(reader, new $T())", msgType);
+        if (!plan.speculativeImmutable()) {
+            MethodSpec.Builder readFrom = MethodSpec.methodBuilder("readFrom")
+                .addAnnotation(Override.class)
+                .addModifiers(Modifier.PUBLIC)
+                .returns(msgType)
+                .addParameter(PROTO_READER, "reader");
+            if (plan.model().instantiation.usesLocals()) {
+                readFrom.addStatement("return mergeFrom(reader, null)");
+            } else {
+                readFrom.addStatement("return mergeFrom(reader, new $T())", msgType);
+            }
+            type.addMethod(readFrom.build());
         }
-        type.addMethod(readFrom.build());
 
         if (plan.model().instantiation.usesLocals()) {
             WireImmutableReadEmitter.emit(type, plan);
         } else {
             WirePojoReadEmitter.emit(type, plan);
         }
+    }
+
+    static MethodSpec readFromSpec(TypeName msgType, CodeBlock body) {
+        return MethodSpec.methodBuilder("readFrom")
+            .addAnnotation(Override.class)
+            .addModifiers(Modifier.PUBLIC)
+            .returns(msgType)
+            .addParameter(PROTO_READER, "reader")
+            .addCode(body)
+            .build();
     }
 
     static MethodSpec mergeFromSpec(TypeName msgType, CodeBlock body) {

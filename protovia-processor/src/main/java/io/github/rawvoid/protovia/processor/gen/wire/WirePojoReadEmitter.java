@@ -24,9 +24,7 @@ import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.gen.ReadMode;
-import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.SpecStep;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
-import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 import io.github.rawvoid.protovia.processor.model.MessageModel;
@@ -40,18 +38,9 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.arrayBuild
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.matchTagExpr;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.emitMapEntryReadCall;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.ensureMapDirect;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.ensureRepeatedDirect;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.emitSpecSteps;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readCases;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readEnumField;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readLoop;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readMessage;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readOneofCase;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readPackedSpec;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readScalar;
-import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.repeatedAdd;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.UNKNOWN_FIELDS_BUILDER;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arrayBuilderRef;
@@ -91,9 +80,7 @@ final class WirePojoReadEmitter {
         if (model.unknown != null) {
             unknownLazyInit(b, model);
         }
-        for (SpecStep step : plan.specSteps()) {
-            emitSpecStep(b, step, plan);
-        }
+        emitSpecSteps(b, plan, ReadMode.POJO, false, true);
         b.beginControlFlow("if (reader.remaining() > 0)");
         if (model.unknown != null) {
             b.addStatement("_ub = _mergeFallback(reader, msg, _existingUnknown, _ub)");
@@ -107,65 +94,6 @@ final class WirePojoReadEmitter {
         }
         b.addStatement("return msg");
         return mergeFromSpec(msgType, b.build());
-    }
-
-    private static void emitSpecStep(CodeBlock.Builder b, SpecStep step, WireMessagePlan plan) {
-        WireFieldPlan fp = step.fieldPlan();
-        FieldModel field = fp.field();
-        if (step.oneofCasePlan() != null) {
-            WireOneofCasePlan cp = step.oneofCasePlan();
-            b.beginControlFlow("if ($L)", matchTagExpr(cp.tag(), cp.tagConst(), cp.tagLeConst()));
-            readOneofCase(b, fp, ReadMode.POJO, plan, cp);
-            b.endControlFlow();
-            return;
-        }
-        switch (field.kind) {
-            case SCALAR -> {
-                b.beginControlFlow("if ($L)",
-                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
-                readScalar(b, field, ReadMode.POJO);
-                b.endControlFlow();
-            }
-            case ENUM -> {
-                b.beginControlFlow("if ($L)",
-                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
-                readEnumField(b, fp, ReadMode.POJO, plan);
-                b.endControlFlow();
-            }
-            case MESSAGE -> {
-                b.beginControlFlow("if ($L)",
-                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
-                readMessage(b, field, ReadMode.POJO);
-                b.endControlFlow();
-            }
-            case REPEATED -> emitSpecRepeated(b, fp, plan);
-            case MAP -> {
-                CodeBlock match = matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-                b.beginControlFlow("if ($L)", match);
-                ensureMapDirect(b, field);
-                b.beginControlFlow("do");
-                emitMapEntryReadCall(b, field, ReadMode.POJO, plan);
-                b.endControlFlow("while ($L)", match);
-                b.endControlFlow();
-            }
-            case ONEOF -> throw new IllegalStateException("oneof must be flattened into case steps");
-        }
-    }
-
-    private static void emitSpecRepeated(CodeBlock.Builder b, WireFieldPlan fp, WireMessagePlan plan) {
-        if (fp.writesPacked()) {
-            b.beginControlFlow("if ($L)", matchTagExpr(fp.packedTag(), fp.packedTagConst(), fp.packedLeConst()));
-            readPackedSpec(b, fp, plan);
-            b.endControlFlow();
-            return;
-        }
-        CodeBlock match = matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-        b.beginControlFlow("if ($L)", match);
-        ensureRepeatedDirect(b, fp.field());
-        b.beginControlFlow("do");
-        repeatedAdd(b, fp, ReadMode.POJO, plan);
-        b.endControlFlow("while ($L)", match);
-        b.endControlFlow();
     }
 
     private static MethodSpec mergeFallback(WireMessagePlan plan) {

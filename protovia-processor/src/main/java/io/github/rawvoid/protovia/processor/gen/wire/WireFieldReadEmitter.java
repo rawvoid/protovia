@@ -21,6 +21,7 @@ import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.TypeName;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
 import io.github.rawvoid.protovia.processor.gen.ReadMode;
+import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.SpecStep;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireFieldPlan;
 import io.github.rawvoid.protovia.processor.gen.wire.WireMessagePlan.WireOneofCasePlan;
 import io.github.rawvoid.protovia.processor.model.AccessKind;
@@ -47,8 +48,10 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.oneofCaseType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wrapOptional;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageFresh;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageFreshAssign;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.emitReadMessageMerge;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.fromWire;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.matchTagExpr;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.packedWireReadCall;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireExprs.readCall;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.HASH_MAP;
@@ -83,19 +86,113 @@ final class WireFieldReadEmitter {
     private WireFieldReadEmitter() {
     }
 
+    static void emitSpecSteps(
+        CodeBlock.Builder b,
+        WireMessagePlan plan,
+        ReadMode mode,
+        boolean freshMessage,
+        boolean hasExistingUnknown) {
+        for (SpecStep step : plan.specSteps()) {
+            emitSpecStep(b, step, plan, mode, freshMessage, hasExistingUnknown);
+        }
+    }
+
+    private static void emitSpecStep(
+        CodeBlock.Builder b,
+        SpecStep step,
+        WireMessagePlan plan,
+        ReadMode mode,
+        boolean freshMessage,
+        boolean hasExistingUnknown) {
+        WireFieldPlan fp = step.fieldPlan();
+        FieldModel field = fp.field();
+        if (step.oneofCasePlan() != null) {
+            WireOneofCasePlan cp = step.oneofCasePlan();
+            b.beginControlFlow("if ($L)", matchTagExpr(cp.tag(), cp.tagConst(), cp.tagLeConst()));
+            readOneofCase(b, fp, mode, plan, cp, freshMessage, hasExistingUnknown);
+            b.endControlFlow();
+            return;
+        }
+        switch (field.kind) {
+            case SCALAR -> {
+                b.beginControlFlow("if ($L)",
+                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
+                readScalar(b, field, mode);
+                b.endControlFlow();
+            }
+            case ENUM -> {
+                b.beginControlFlow("if ($L)",
+                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
+                readEnumField(b, fp, mode, plan, hasExistingUnknown);
+                b.endControlFlow();
+            }
+            case MESSAGE -> {
+                b.beginControlFlow("if ($L)",
+                    matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst()));
+                readMessage(b, field, mode, freshMessage);
+                b.endControlFlow();
+            }
+            case REPEATED -> emitSpecRepeated(b, fp, plan, mode, hasExistingUnknown);
+            case MAP -> {
+                CodeBlock match = matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+                b.beginControlFlow("if ($L)", match);
+                if (!mode.usesLocals()) {
+                    ensureMapDirect(b, field);
+                }
+                b.beginControlFlow("do");
+                emitMapEntryReadCall(b, field, mode, plan, hasExistingUnknown);
+                b.endControlFlow("while ($L)", match);
+                b.endControlFlow();
+            }
+            case ONEOF -> throw new IllegalStateException("oneof must be flattened into case steps");
+        }
+    }
+
+    private static void emitSpecRepeated(
+        CodeBlock.Builder b,
+        WireFieldPlan fp,
+        WireMessagePlan plan,
+        ReadMode mode,
+        boolean hasExistingUnknown) {
+        if (fp.writesPacked()) {
+            b.beginControlFlow("if ($L)", matchTagExpr(fp.packedTag(), fp.packedTagConst(), fp.packedLeConst()));
+            readPackedSpec(b, fp, plan, mode, hasExistingUnknown);
+            b.endControlFlow();
+            return;
+        }
+        CodeBlock match = matchTagExpr(fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+        b.beginControlFlow("if ($L)", match);
+        if (!mode.usesLocals()) {
+            ensureRepeatedDirect(b, fp.field());
+        }
+        b.beginControlFlow("do");
+        repeatedAdd(b, fp, mode, plan, hasExistingUnknown);
+        b.endControlFlow("while ($L)", match);
+        b.endControlFlow();
+    }
+
     static void readLoop(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode) {
+        readLoop(b, plan, mode, true);
+    }
+
+    static void readLoop(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, boolean hasExistingUnknown) {
         b.addStatement("int _tag");
         b.beginControlFlow("while ((_tag = reader.readTag()) != 0)");
         b.beginControlFlow("switch (_tag)");
         for (WireFieldPlan fp : plan.fieldPlans()) {
-            readCases(b, fp, mode, plan);
+            readCases(b, fp, mode, plan, hasExistingUnknown);
         }
-        unknownDefault(b, plan, mode);
+        unknownDefault(b, plan, mode, hasExistingUnknown);
         b.endControlFlow();
         b.endControlFlow();
     }
 
     static void readCases(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+        readCases(b, fp, mode, plan, true);
+    }
+
+    private static void readCases(
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         String tag = fp.unpackedTagConst();
         switch (field.kind) {
@@ -106,26 +203,26 @@ final class WireFieldReadEmitter {
             }
             case ENUM -> {
                 b.beginControlFlow("case $L ->", tag);
-                readEnumField(b, fp, mode, plan);
+                readEnumField(b, fp, mode, plan, hasExistingUnknown);
                 b.endControlFlow();
             }
             case MESSAGE -> {
                 b.beginControlFlow("case $L ->", tag);
-                readMessage(b, field, mode);
+                readMessage(b, field, mode, false);
                 b.endControlFlow();
             }
-            case REPEATED -> readRepeated(b, fp, mode, plan);
+            case REPEATED -> readRepeated(b, fp, mode, plan, hasExistingUnknown);
             case MAP -> {
                 b.beginControlFlow("case $L ->", tag);
                 ensureMap(b, field, mode);
-                emitMapEntryReadCall(b, field, mode, plan);
+                emitMapEntryReadCall(b, field, mode, plan, hasExistingUnknown);
                 b.endControlFlow();
             }
-            case ONEOF -> readOneof(b, fp, mode, plan);
+            case ONEOF -> readOneof(b, fp, mode, plan, hasExistingUnknown);
         }
     }
 
-    static void readScalar(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
+    private static void readScalar(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
         CodeBlock read = readCall(field);
         if (field.adapterType != null) {
             read = fromWire(field, read);
@@ -133,14 +230,15 @@ final class WireFieldReadEmitter {
         store(b, field, mode, wrapOptional(field, read));
     }
 
-    static void emitMapEntryReadCall(CodeBlock.Builder b, FieldModel field, ReadMode mode, WireMessagePlan plan) {
+    private static void emitMapEntryReadCall(
+        CodeBlock.Builder b, FieldModel field, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         if (field.mapValue.kind == FieldKind.ENUM && plan.model().unknown != null) {
             if (plan.usesLazyUnknown()) {
                 b.addStatement("$L = $L(reader, $L, $L, $L)",
                     unknownBuilderRef(mode),
                     mapEntryRead(field),
                     mapVar(mode, field),
-                    existingUnknownRef(mode),
+                    existingUnknownRef(mode, hasExistingUnknown),
                     unknownBuilderRef(mode));
             } else {
                 b.addStatement("$L(reader, $L, $L)",
@@ -151,7 +249,8 @@ final class WireFieldReadEmitter {
         }
     }
 
-    static void readEnumField(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+    private static void readEnumField(
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         String tag = fp.unpackedTagConst();
         if (plan.model().unknown == null) {
@@ -167,18 +266,18 @@ final class WireFieldReadEmitter {
         b.addStatement("$T _e = $L(_n)", enumType(field.enumModel), enumFrom(field.enumModel));
         if (field.enumModel.unrecognized != null) {
             b.beginControlFlow("if (_e == $L)", enumConstant(field.enumModel, field.enumModel.unrecognized));
-            mergeUnknownVarint(b, plan, mode, tag);
+            mergeUnknownVarint(b, plan, mode, tag, hasExistingUnknown);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.nextControlFlow("else");
-            removeUnknownField(b, plan, mode, field.number);
+            removeUnknownField(b, plan, mode, field.number, hasExistingUnknown);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.endControlFlow();
         } else {
             b.beginControlFlow("if (_e != null)");
-            removeUnknownField(b, plan, mode, field.number);
+            removeUnknownField(b, plan, mode, field.number, hasExistingUnknown);
             store(b, field, mode, wrapOptional(field, "_e"));
             b.nextControlFlow("else");
-            mergeUnknownVarint(b, plan, mode, tag);
+            mergeUnknownVarint(b, plan, mode, tag, hasExistingUnknown);
             store(b, field, mode, field.javaOptional
                 ? CodeBlock.of("$T.empty()", OPTIONAL)
                 : CodeBlock.of("null"));
@@ -186,20 +285,23 @@ final class WireFieldReadEmitter {
         }
     }
 
-    private static void readOneof(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+    private static void readOneof(
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         for (WireOneofCasePlan cp : fp.oneofCasePlans()) {
             b.beginControlFlow("case $L ->", cp.tagConst());
-            readOneofCase(b, fp, mode, plan, cp);
+            readOneofCase(b, fp, mode, plan, cp, false, hasExistingUnknown);
             b.endControlFlow();
         }
     }
 
-    static void readOneofCase(
+    private static void readOneofCase(
         CodeBlock.Builder b,
         WireFieldPlan fp,
         ReadMode mode,
         WireMessagePlan plan,
-        WireOneofCasePlan cp) {
+        WireOneofCasePlan cp,
+        boolean freshMessage,
+        boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         OneofCaseModel c = cp.oneofCase();
         List<Integer> enumCaseNumbers = fp.oneofEnumNumbers();
@@ -209,16 +311,16 @@ final class WireFieldReadEmitter {
             b.addStatement("reader.skipField()");
             b.endControlFlow();
             b.addStatement("reader.popLimit(_old)");
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
             store(b, field, mode, CodeBlock.of("new $T()", oneofCaseType(c)));
         } else if (c.selfMessage) {
-            readOneofSelfMessage(b, field, mode, c);
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            readOneofSelfMessage(b, field, mode, c, freshMessage);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
         } else if (c.payload.kind == FieldKind.MESSAGE) {
-            readOneofWrappedMessage(b, field, mode, c);
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            readOneofWrappedMessage(b, field, mode, c, freshMessage);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
         } else if (c.payload.kind == FieldKind.ENUM) {
-            readOneofEnum(b, field, mode, plan, cp, enumCaseNumbers);
+            readOneofEnum(b, field, mode, plan, cp, enumCaseNumbers, hasExistingUnknown);
         } else {
             CodeBlock read = readCall(c.payload);
             if (c.payload.adapterType != null) {
@@ -229,13 +331,22 @@ final class WireFieldReadEmitter {
             } else {
                 store(b, field, mode, CodeBlock.of("new $T($L)", oneofCaseType(c), read));
             }
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
         }
     }
 
     private static void readOneofSelfMessage(
-        CodeBlock.Builder b, FieldModel field, ReadMode mode, OneofCaseModel c) {
+        CodeBlock.Builder b, FieldModel field, ReadMode mode, OneofCaseModel c, boolean freshMessage) {
         TypeName caseType = oneofCaseType(c);
+        if (freshMessage) {
+            if (mode.usesLocals()) {
+                emitReadMessageFreshAssign(b, c.payload, mode.localRef(field));
+            } else {
+                emitReadMessageFresh(b, c.payload, caseType, "_val");
+                store(b, field, mode, CodeBlock.of("_val"));
+            }
+            return;
+        }
         if (mode.usesLocals()) {
             b.addStatement("$T _cur = $L instanceof $T _prev ? _prev : null",
                 caseType, mode.localRef(field), caseType);
@@ -248,9 +359,14 @@ final class WireFieldReadEmitter {
     }
 
     private static void readOneofWrappedMessage(
-        CodeBlock.Builder b, FieldModel field, ReadMode mode, OneofCaseModel c) {
+        CodeBlock.Builder b, FieldModel field, ReadMode mode, OneofCaseModel c, boolean freshMessage) {
         TypeName caseType = oneofCaseType(c);
         TypeName payloadType = javaType(c.payload);
+        if (freshMessage) {
+            emitReadMessageFresh(b, c.payload, payloadType, "_val");
+            store(b, field, mode, CodeBlock.of("new $T(_val)", caseType));
+            return;
+        }
         if (mode.usesLocals()) {
             b.addStatement("$T _cur = $L instanceof $T _prev ? _prev.$L : null",
                 payloadType, mode.localRef(field), caseType, c.accessor);
@@ -269,7 +385,8 @@ final class WireFieldReadEmitter {
         ReadMode mode,
         WireMessagePlan plan,
         WireOneofCasePlan cp,
-        List<Integer> enumCaseNumbers) {
+        List<Integer> enumCaseNumbers,
+        boolean hasExistingUnknown) {
         OneofCaseModel c = cp.oneofCase();
         EnumModel enums = c.payload.enumModel;
         if (plan.model().unknown == null) {
@@ -296,26 +413,27 @@ final class WireFieldReadEmitter {
             : CodeBlock.of("new $T(_e)", oneofCaseType(c));
         if (enums.unrecognized != null) {
             b.beginControlFlow("if (_e == $L)", enumConstant(enums, enums.unrecognized));
-            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number);
-            mergeUnknownVarint(b, plan, mode, cp.tagConst());
+            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number, hasExistingUnknown);
+            mergeUnknownVarint(b, plan, mode, cp.tagConst(), hasExistingUnknown);
             store(b, field, mode, constructed);
             b.nextControlFlow("else");
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
             store(b, field, mode, constructed);
             b.endControlFlow();
         } else {
             b.beginControlFlow("if (_e != null)");
-            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers);
+            removeAllOneofUnknowns(b, plan, mode, enumCaseNumbers, hasExistingUnknown);
             store(b, field, mode, constructed);
             b.nextControlFlow("else");
-            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number);
-            mergeUnknownVarint(b, plan, mode, cp.tagConst());
+            removeOtherOneofUnknowns(b, plan, mode, enumCaseNumbers, c.number, hasExistingUnknown);
+            mergeUnknownVarint(b, plan, mode, cp.tagConst(), hasExistingUnknown);
             store(b, field, mode, CodeBlock.of("null"));
             b.endControlFlow();
         }
     }
 
-    private static void readRepeated(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+    private static void readRepeated(
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         if (fp.acceptsPacked() && fp.usesPackedWire()) {
             b.beginControlFlow("case $L, $L ->", fp.unpackedTagConst(), fp.packedTagConst());
@@ -323,7 +441,7 @@ final class WireFieldReadEmitter {
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
             b.addStatement("$L", packedWireReadCall(field, repeatedVar(mode, field)));
             b.nextControlFlow("else");
-            repeatedAdd(b, fp, mode, plan);
+            repeatedAdd(b, fp, mode, plan, hasExistingUnknown);
             b.endControlFlow();
             b.endControlFlow();
             return;
@@ -331,32 +449,44 @@ final class WireFieldReadEmitter {
         if (fp.acceptsPacked()) {
             b.beginControlFlow("case $L, $L ->", fp.unpackedTagConst(), fp.packedTagConst());
             b.beginControlFlow("if (reader.wireType() == $T.LEN)", WIRE_TYPE);
-            emitPackedNonWireBody(b, fp, mode, plan, false);
+            emitPackedNonWireBody(b, fp, mode, plan, false, hasExistingUnknown);
             b.nextControlFlow("else");
             ensureRepeated(b, field, mode);
-            repeatedAdd(b, fp, mode, plan);
+            repeatedAdd(b, fp, mode, plan, hasExistingUnknown);
             b.endControlFlow();
             b.endControlFlow();
         } else {
             b.beginControlFlow("case $L ->", fp.unpackedTagConst());
             ensureRepeated(b, field, mode);
-            repeatedAdd(b, fp, mode, plan);
+            repeatedAdd(b, fp, mode, plan, hasExistingUnknown);
             b.endControlFlow();
         }
     }
 
-    static void readPackedSpec(CodeBlock.Builder b, WireFieldPlan fp, WireMessagePlan plan) {
+    private static void readPackedSpec(
+        CodeBlock.Builder b,
+        WireFieldPlan fp,
+        WireMessagePlan plan,
+        ReadMode mode,
+        boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         if (fp.usesPackedWire()) {
-            ensureRepeatedDirect(b, field);
-            b.addStatement("$L", packedWireReadCall(field, repeatedVar(ReadMode.POJO, field)));
+            if (!mode.usesLocals()) {
+                ensureRepeatedDirect(b, field);
+            }
+            b.addStatement("$L", packedWireReadCall(field, repeatedVar(mode, field)));
             return;
         }
-        emitPackedNonWireBody(b, fp, ReadMode.POJO, plan, true);
+        emitPackedNonWireBody(b, fp, mode, plan, !mode.usesLocals(), hasExistingUnknown);
     }
 
     private static void emitPackedNonWireBody(
-        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean directEnsure) {
+        CodeBlock.Builder b,
+        WireFieldPlan fp,
+        ReadMode mode,
+        WireMessagePlan plan,
+        boolean directEnsure,
+        boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         int width = packedFixedWidth(field.element);
         b.addStatement("int _oldLimit = reader.pushLengthDelimited()");
@@ -383,12 +513,12 @@ final class WireFieldReadEmitter {
             ensureRepeated(b, field, mode);
         }
         b.beginControlFlow("while (reader.remaining() > 0)");
-        repeatedAdd(b, fp, mode, plan);
+        repeatedAdd(b, fp, mode, plan, hasExistingUnknown);
         b.endControlFlow();
         b.addStatement("reader.popLimit(_oldLimit)");
     }
 
-    static void ensureRepeatedDirect(CodeBlock.Builder b, FieldModel field) {
+    private static void ensureRepeatedDirect(CodeBlock.Builder b, FieldModel field) {
         String col = collectionCacheVar(field);
         emitDirectRepeatedEnsure(b, field, col);
         EmitSupport.assign(b, field, "msg", col);
@@ -449,9 +579,14 @@ final class WireFieldReadEmitter {
         b.endControlFlow();
     }
 
-    static void readMessage(CodeBlock.Builder b, FieldModel field, ReadMode mode) {
+    private static void readMessage(CodeBlock.Builder b, FieldModel field, ReadMode mode, boolean freshMessage) {
         if (field.javaOptional) {
             TypeName msgType = optionalValueType(field);
+            if (freshMessage) {
+                emitReadMessageFresh(b, field, msgType, "_val");
+                store(b, field, mode, CodeBlock.of("$T.of(_val)", OPTIONAL));
+                return;
+            }
             String currentExpr = mode.usesLocals() ? mode.localRef(field) : field.accessOn("msg");
             b.addStatement("$T _opt = $L", javaType(field), currentExpr);
             b.addStatement("$T _cur = _opt != null && _opt.isPresent() ? _opt.get() : null", msgType);
@@ -460,6 +595,15 @@ final class WireFieldReadEmitter {
             return;
         }
         TypeName msgType = javaType(field);
+        if (freshMessage) {
+            if (mode.usesLocals()) {
+                emitReadMessageFreshAssign(b, field, mode.localRef(field));
+            } else {
+                emitReadMessageFresh(b, field, msgType, "_val");
+                store(b, field, mode, CodeBlock.of("_val"));
+            }
+            return;
+        }
         String currentExpr = mode.usesLocals() ? mode.localRef(field) : field.accessOn("msg");
         b.addStatement("$T _cur = $L", msgType, currentExpr);
         emitReadMessageMerge(b, field, msgType, "_cur", "_val");
@@ -483,7 +627,8 @@ final class WireFieldReadEmitter {
         b.endControlFlow();
     }
 
-    static void repeatedAdd(CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan) {
+    private static void repeatedAdd(
+        CodeBlock.Builder b, WireFieldPlan fp, ReadMode mode, WireMessagePlan plan, boolean hasExistingUnknown) {
         FieldModel field = fp.field();
         if (field.element.kind == FieldKind.ENUM) {
             EnumModel enums = field.element.enumModel;
@@ -505,7 +650,7 @@ final class WireFieldReadEmitter {
             String tag = fp.unpackedTagConst();
             if (enums.unrecognized != null) {
                 b.beginControlFlow("if (_item == $L)", enumConstant(enums, enums.unrecognized));
-                mergeUnknownVarint(b, plan, mode, tag);
+                mergeUnknownVarint(b, plan, mode, tag, hasExistingUnknown);
                 b.nextControlFlow("else");
                 repeatedAddValue(b, field, mode, CodeBlock.of("_item"));
                 b.endControlFlow();
@@ -513,7 +658,7 @@ final class WireFieldReadEmitter {
                 b.beginControlFlow("if (_item != null)");
                 repeatedAddValue(b, field, mode, CodeBlock.of("_item"));
                 b.nextControlFlow("else");
-                mergeUnknownVarint(b, plan, mode, tag);
+                mergeUnknownVarint(b, plan, mode, tag, hasExistingUnknown);
                 b.endControlFlow();
             }
             return;
@@ -545,7 +690,7 @@ final class WireFieldReadEmitter {
         }
     }
 
-    static void ensureMapDirect(CodeBlock.Builder b, FieldModel field) {
+    private static void ensureMapDirect(CodeBlock.Builder b, FieldModel field) {
         String col = collectionCacheVar(field);
         emitDirectMapEnsure(b, field, col);
         EmitSupport.assign(b, field, "msg", col);
@@ -667,17 +812,25 @@ final class WireFieldReadEmitter {
         return mode == ReadMode.LOCALS_SPLIT ? "_s._ub" : "_ub";
     }
 
-    private static String existingUnknownRef(ReadMode mode) {
+    private static String existingUnknownRef(ReadMode mode, boolean hasExistingUnknown) {
+        if (!hasExistingUnknown) {
+            return "null";
+        }
         return mode == ReadMode.LOCALS_SPLIT ? "_s._existingUnknown" : "_existingUnknown";
     }
 
-    private static void unknownDefault(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode) {
+    private static void unknownDefault(
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, boolean hasExistingUnknown) {
         if (plan.model().unknown != null) {
             if (plan.usesLazyUnknown()) {
                 String ub = unknownBuilderRef(mode);
                 b.beginControlFlow("default ->");
                 b.beginControlFlow("if ($L == null)", ub);
-                b.addStatement("$L = $T.builder($L)", ub, UNKNOWN_FIELDS, existingUnknownRef(mode));
+                if (hasExistingUnknown) {
+                    b.addStatement("$L = $T.builder($L)", ub, UNKNOWN_FIELDS, existingUnknownRef(mode, true));
+                } else {
+                    b.addStatement("$L = $T.builder()", ub, UNKNOWN_FIELDS);
+                }
                 b.endControlFlow();
                 b.addStatement("$L.merge(reader)", ub);
                 b.endControlFlow();
@@ -689,61 +842,75 @@ final class WireFieldReadEmitter {
         }
     }
 
-    private static void mergeUnknownVarint(CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String tag) {
+    private static void mergeUnknownVarint(
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String tag, boolean hasExistingUnknown) {
         if (plan.model().unknown == null) {
             return;
         }
         String ub = unknownBuilderRef(mode);
         if (plan.usesLazyUnknown()) {
-            b.addStatement("$L = _mergeUnknownVarint($L, $L, $L, _n)", ub, ub, existingUnknownRef(mode), tag);
+            b.addStatement("$L = _mergeUnknownVarint($L, $L, $L, _n)",
+                ub, ub, existingUnknownRef(mode, hasExistingUnknown), tag);
         } else {
             b.addStatement("$L.mergeVarint($L, _n)", ub, tag);
         }
     }
 
     private static void removeUnknownField(
-        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, int fieldNumber) {
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, int fieldNumber, boolean hasExistingUnknown) {
         if (plan.model().unknown == null) {
             return;
         }
         String ub = unknownBuilderRef(mode);
         if (plan.usesLazyUnknown()) {
-            b.addStatement("$L = _removeUnknownField($L, $L, $L)", ub, ub, existingUnknownRef(mode), fieldNumber);
+            b.addStatement("$L = _removeUnknownField($L, $L, $L)",
+                ub, ub, existingUnknownRef(mode, hasExistingUnknown), fieldNumber);
         } else {
             b.addStatement("$L.removeField($L)", ub, fieldNumber);
         }
     }
 
     private static void removeAllOneofUnknowns(
-        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, List<Integer> enumCaseNumbers) {
+        CodeBlock.Builder b,
+        WireMessagePlan plan,
+        ReadMode mode,
+        List<Integer> enumCaseNumbers,
+        boolean hasExistingUnknown) {
         if (plan.model().unknown == null || enumCaseNumbers.isEmpty()) {
             return;
         }
         if (enumCaseNumbers.size() == 1) {
-            removeUnknownField(b, plan, mode, enumCaseNumbers.getFirst());
+            removeUnknownField(b, plan, mode, enumCaseNumbers.getFirst(), hasExistingUnknown);
             return;
         }
-        removeUnknownFieldsConst(b, plan, mode, oneofEnumConst(enumCaseNumbers.getFirst()));
+        removeUnknownFieldsConst(b, plan, mode, oneofEnumConst(enumCaseNumbers.getFirst()), hasExistingUnknown);
     }
 
     private static void removeOtherOneofUnknowns(
-        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, List<Integer> enumCaseNumbers, int excluded) {
+        CodeBlock.Builder b,
+        WireMessagePlan plan,
+        ReadMode mode,
+        List<Integer> enumCaseNumbers,
+        int excluded,
+        boolean hasExistingUnknown) {
         if (plan.model().unknown == null || enumCaseNumbers.size() <= 1) {
             return;
         }
         if (enumCaseNumbers.size() == 2) {
             int other = enumCaseNumbers.getFirst() == excluded ? enumCaseNumbers.get(1) : enumCaseNumbers.getFirst();
-            removeUnknownField(b, plan, mode, other);
+            removeUnknownField(b, plan, mode, other, hasExistingUnknown);
             return;
         }
-        removeUnknownFieldsConst(b, plan, mode, oneofEnumExcludedConst(enumCaseNumbers.getFirst(), excluded));
+        removeUnknownFieldsConst(
+            b, plan, mode, oneofEnumExcludedConst(enumCaseNumbers.getFirst(), excluded), hasExistingUnknown);
     }
 
     private static void removeUnknownFieldsConst(
-        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String constName) {
+        CodeBlock.Builder b, WireMessagePlan plan, ReadMode mode, String constName, boolean hasExistingUnknown) {
         String ub = unknownBuilderRef(mode);
         if (plan.usesLazyUnknown()) {
-            b.addStatement("$L = _removeUnknownFields($L, $L, $L)", ub, ub, existingUnknownRef(mode), constName);
+            b.addStatement("$L = _removeUnknownFields($L, $L, $L)",
+                ub, ub, existingUnknownRef(mode, hasExistingUnknown), constName);
         } else {
             b.addStatement("$L.removeFields($L)", ub, constName);
         }

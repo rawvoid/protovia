@@ -83,6 +83,7 @@ public class RealisticWireBench {
     private byte[] eventBatchBytes;
     private byte[] notificationBatchBytes;
     private byte[] orderSnapshotBytes;
+    private byte[] orderSnapshotOutOfOrderBytes;
 
     @Setup
     public void setup() {
@@ -125,6 +126,7 @@ public class RealisticWireBench {
         eventBatchBytes = officialEventBatch.toByteArray();
         notificationBatchBytes = officialNotificationBatch.toByteArray();
         orderSnapshotBytes = officialOrderSnapshot.toByteArray();
+        orderSnapshotOutOfOrderBytes = RealisticWireSamples.reverseTopLevelFields(orderSnapshotBytes);
     }
 
     // ---- NestedCatalogSingle ----
@@ -344,5 +346,10 @@ public class RealisticWireBench {
     public io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot officialDeserializeOrderSnapshot()
         throws Exception {
         return io.github.rawvoid.protovia.bench.official.synthetic.OrderSnapshot.parseFrom(orderSnapshotBytes);
+    }
+
+    @Benchmark
+    public OrderSnapshot protoviaDeserializeOrderSnapshotOutOfOrder() {
+        return orderSnapshotCodec.fromBytes(orderSnapshotOutOfOrderBytes);
     }
 }

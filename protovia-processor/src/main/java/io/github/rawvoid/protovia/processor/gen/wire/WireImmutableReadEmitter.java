@@ -41,6 +41,7 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.defaultVal
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.toArray;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.emitSpecSteps;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readCases;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireFieldReadEmitter.readLoop;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.PROTO_READER;
@@ -50,10 +51,11 @@ import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.arra
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.finalizeArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.initArrayBuilders;
 import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.mergeFromSpec;
+import static io.github.rawvoid.protovia.processor.gen.wire.WireReadEmitter.readFromSpec;
 
 /**
- * Emits {@code mergeFrom} and split helpers for records, {@code @ProtoCreator}, and
- * {@code @ProtoBuilder} messages from a {@link WireMessagePlan}.
+ * Emits {@code readFrom}, {@code mergeFrom}, and split helpers for records, {@code @ProtoCreator},
+ * and {@code @ProtoBuilder} messages from a {@link WireMessagePlan}.
  *
  * @author Rawvoid
  */
@@ -65,14 +67,50 @@ final class WireImmutableReadEmitter {
     static void emit(TypeSpec.Builder type, WireMessagePlan plan) {
         if (plan.splitRead()) {
             emitLocalsSplit(type, plan);
+        } else if (plan.speculativeImmutable()) {
+            type.addMethod(readFromLocalsSpeculative(plan));
+            type.addMethod(mergeFromLocals(plan, true));
         } else {
-            type.addMethod(mergeFromLocals(plan));
+            type.addMethod(mergeFromLocals(plan, false));
         }
     }
 
-    private static MethodSpec mergeFromLocals(WireMessagePlan plan) {
+    private static MethodSpec readFromLocalsSpeculative(WireMessagePlan plan) {
         MessageModel model = plan.model();
         CodeBlock.Builder b = CodeBlock.builder();
+        if (model.record) {
+            for (MessageModel.RecordComponentModel component : model.recordComponents) {
+                recordComponentFreshInit(b, model, component);
+            }
+        } else {
+            for (FieldModel field : model.fields) {
+                fieldLocalFreshInit(b, field);
+            }
+            if (model.unknown != null) {
+                b.addStatement("$T _ub = null", UNKNOWN_FIELDS_BUILDER);
+            }
+        }
+        emitSpecSteps(b, plan, ReadMode.LOCALS, true, false);
+        b.beginControlFlow("if (reader.remaining() > 0)");
+        readLoop(b, plan, ReadMode.LOCALS, false);
+        b.endControlFlow();
+        EmitSupport.instantiate(
+            b,
+            model,
+            (localName, unknown) -> unknown
+                ? CodeBlock.of("_ub == null ? $T.EMPTY : _ub.build()", UNKNOWN_FIELDS)
+                : CodeBlock.of("$L", localName));
+        return readFromSpec(plan.msgType(), b.build());
+    }
+
+    private static MethodSpec mergeFromLocals(WireMessagePlan plan, boolean delegateNullToReadFrom) {
+        MessageModel model = plan.model();
+        CodeBlock.Builder b = CodeBlock.builder();
+        if (delegateNullToReadFrom) {
+            b.beginControlFlow("if (existing == null)");
+            b.addStatement("return readFrom(reader)");
+            b.endControlFlow();
+        }
         if (model.record) {
             for (MessageModel.RecordComponentModel component : model.recordComponents) {
                 recordComponentInit(b, model, component);
@@ -301,6 +339,29 @@ final class WireImmutableReadEmitter {
             b,
             model,
             (localName, unknown) -> CodeBlock.of("$L", splitLocals && !unknown ? "_s." + localName : localName));
+    }
+
+    private static void fieldLocalFreshInit(CodeBlock.Builder b, FieldModel field) {
+        if (field.isCollection()) {
+            b.addStatement("$T $L = $L", javaType(field), field.localName, newImpl(field));
+            return;
+        }
+        b.addStatement("$T $L = $L", javaType(field), field.localName, defaultValue(field.javaType));
+    }
+
+    private static void recordComponentFreshInit(
+        CodeBlock.Builder b, MessageModel model, MessageModel.RecordComponentModel component) {
+        if (model.unknown != null && component.name().equals(model.unknown.name())) {
+            b.addStatement("$T _ub = null", UNKNOWN_FIELDS_BUILDER);
+            return;
+        }
+        String local = Names.safeLocal(component.name());
+        FieldModel field = component.field();
+        if (field != null && field.isCollection()) {
+            b.addStatement("$T $L = $L", javaType(component.type()), local, newImpl(field));
+            return;
+        }
+        b.addStatement("$T $L = $L", javaType(component.type()), local, defaultValue(component.type()));
     }
 
     private static void fieldLocalInit(CodeBlock.Builder b, FieldModel field) {

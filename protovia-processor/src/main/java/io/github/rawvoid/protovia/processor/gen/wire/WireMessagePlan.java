@@ -49,12 +49,19 @@ import static io.github.rawvoid.protovia.processor.gen.wire.WireGenTypes.rawType
  *
  * <p>Computes all wire codegen policy once per {@link MessageModel}—including tag constants,
  * 2-byte little-endian tag eligibility, {@code SizeCache} requirements, map-entry layout, lazy
- * unknown-field capture, wide-DTO chunk splits, speculative POJO matching steps, and list
+ * unknown-field capture, wide-DTO chunk splits, speculative matching steps, and list
  * traversal strategies—so every emitter consumes a single source of truth.
  *
  * @author Rawvoid
  */
 public final class WireMessagePlan {
+
+    /**
+     * Maximum field-unit budget for speculative ordered tag matching on immutable
+     * ({@code ReadMode.LOCALS}) messages, keeping {@code readFrom} well below HotSpot's
+     * {@code HugeMethodLimit}.
+     */
+    static final int IMMUTABLE_SPEC_MAX_UNITS = 36;
 
     /**
      * Traversal strategy for unpacked repeated fields during {@code computeSize} / {@code writeTo}.
@@ -162,7 +169,7 @@ public final class WireMessagePlan {
     }
 
     /**
-     * One canonical ascending wire-number step in speculative POJO decoding.
+     * One canonical ascending wire-number step in speculative decoding.
      *
      * @param number        wire field number
      * @param fieldPlan     owning field plan
@@ -185,6 +192,7 @@ public final class WireMessagePlan {
     private final boolean usesLazyUnknown;
     private final boolean needsSizeCache;
     private final boolean speculativePojo;
+    private final boolean speculativeImmutable;
     private final List<SpecStep> specSteps;
     private final List<WireFieldPlan> arrayFields;
     private final List<WireFieldPlan> collectionFields;
@@ -205,6 +213,7 @@ public final class WireMessagePlan {
         boolean usesLazyUnknown,
         boolean needsSizeCache,
         boolean speculativePojo,
+        boolean speculativeImmutable,
         List<SpecStep> specSteps,
         List<WireFieldPlan> arrayFields,
         List<WireFieldPlan> collectionFields) {
@@ -222,6 +231,7 @@ public final class WireMessagePlan {
         this.usesLazyUnknown = usesLazyUnknown;
         this.needsSizeCache = needsSizeCache;
         this.speculativePojo = speculativePojo;
+        this.speculativeImmutable = speculativeImmutable;
         this.specSteps = specSteps;
         this.arrayFields = arrayFields;
         this.collectionFields = collectionFields;
@@ -278,11 +288,14 @@ public final class WireMessagePlan {
         boolean needsSizeCache = immutableFieldPlans.stream().anyMatch(WireFieldPlan::needsSizeCache);
 
         List<SpecStep> specSteps = buildSpecSteps(immutableFieldPlans);
-        boolean speculativePojo = !model.instantiation.usesLocals()
-            && !splitRead
+        boolean speculativeBase = !splitRead
             && !immutableFieldPlans.isEmpty()
             && arrayFields.isEmpty()
             && allStepsOneOrTwoByte(specSteps);
+        boolean speculativePojo = !model.instantiation.usesLocals() && speculativeBase;
+        boolean speculativeImmutable = model.instantiation.usesLocals()
+            && speculativeBase
+            && totalUnits <= IMMUTABLE_SPEC_MAX_UNITS;
 
         return new WireMessagePlan(
             model,
@@ -299,6 +312,7 @@ public final class WireMessagePlan {
             usesLazyUnknown,
             needsSizeCache,
             speculativePojo,
+            speculativeImmutable,
             specSteps,
             List.copyOf(arrayFields),
             List.copyOf(collectionFields));
@@ -675,6 +689,10 @@ public final class WireMessagePlan {
 
     boolean speculativePojo() {
         return speculativePojo;
+    }
+
+    boolean speculativeImmutable() {
+        return speculativeImmutable;
     }
 
     List<SpecStep> specSteps() {

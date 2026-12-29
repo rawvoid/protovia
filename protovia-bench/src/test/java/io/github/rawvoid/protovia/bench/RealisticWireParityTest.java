@@ -559,7 +559,8 @@ class RealisticWireParityTest {
     void orderSnapshotRecordHasEighteenComponentsAndRoundTrips() {
         assertEquals(18, OrderSnapshot.class.getRecordComponents().length);
         byte[] officialBytes = RealisticWireSamples.officialOrderSnapshot().toByteArray();
-        OrderSnapshot decoded = Protovia.codec(OrderSnapshot.class).fromBytes(officialBytes);
+        ProtoCodec<OrderSnapshot> codec = Protovia.codec(OrderSnapshot.class);
+        OrderSnapshot decoded = codec.fromBytes(officialBytes);
         assertEquals(42_019, decoded.orderId());
         assertEquals("ORD-20261227-0042", decoded.orderRef());
         assertEquals("USD", decoded.currency());
@@ -571,6 +572,11 @@ class RealisticWireParityTest {
         assertEquals(List.of("express", "fragile", "vip"), decoded.tags());
         assertEquals("EXPRESS-GROUND", decoded.shippingRule().fieldB1);
         assertEquals("SIGNATURE-REQUIRED", decoded.shippingRule().fieldB2);
+
+        byte[] reversedBytes = RealisticWireSamples.reverseTopLevelFields(officialBytes);
+        assertFalse(Arrays.equals(officialBytes, reversedBytes));
+        OrderSnapshot decodedReversed = codec.fromBytes(reversedBytes);
+        assertArrayEquals(officialBytes, codec.toBytes(decodedReversed));
     }
 
     private static <T, M extends Message> void verifyFixtureParity(Fixture<T, M> fixture)
