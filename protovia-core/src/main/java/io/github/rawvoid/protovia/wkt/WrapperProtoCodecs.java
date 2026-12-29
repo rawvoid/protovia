@@ -67,8 +67,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, DoubleValue value) {
             double v = value.value();
             if (Double.doubleToRawLongBits(v) != 0L) {
-                writer.writeRawByte(9);
-                writer.writeDoubleNoTag(v);
+                WireSpi.writeTag1Double(writer, 9, v);
             }
         }
 
@@ -120,8 +119,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, FloatValue value) {
             float v = value.value();
             if (Float.floatToRawIntBits(v) != 0) {
-                writer.writeRawByte(13);
-                writer.writeFloatNoTag(v);
+                WireSpi.writeTag1Float(writer, 13, v);
             }
         }
 
@@ -174,8 +172,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, Int64Value value) {
             long v = value.value();
             if (v != 0L) {
-                writer.writeRawByte(8);
-                writer.writeUInt64NoTag(v);
+                WireSpi.writeTag1Int64(writer, 8, v);
             }
         }
 
@@ -228,8 +225,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, UInt64Value value) {
             long v = value.value();
             if (v != 0L) {
-                writer.writeRawByte(8);
-                writer.writeUInt64NoTag(v);
+                WireSpi.writeTag1Int64(writer, 8, v);
             }
         }
 
@@ -282,8 +278,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, Int32Value value) {
             int v = value.value();
             if (v != 0) {
-                writer.writeRawByte(8);
-                writer.writeInt32NoTag(v);
+                WireSpi.writeTag1Int32(writer, 8, v);
             }
         }
 
@@ -336,8 +331,7 @@ public final class WrapperProtoCodecs {
         public void writeTo(ProtoWriter writer, UInt32Value value) {
             int v = value.value();
             if (v != 0) {
-                writer.writeRawByte(8);
-                writer.writeUInt32NoTag(v);
+                WireSpi.writeTag1UInt32(writer, 8, v);
             }
         }
 
@@ -389,8 +383,7 @@ public final class WrapperProtoCodecs {
         @Override
         public void writeTo(ProtoWriter writer, BoolValue value) {
             if (value.value()) {
-                writer.writeRawByte(8);
-                writer.writeRawByte(1);
+                WireSpi.writeRawShort(writer, 8 | 0x0100);
             }
         }
 

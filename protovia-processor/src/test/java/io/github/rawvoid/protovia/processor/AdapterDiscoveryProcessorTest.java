@@ -61,7 +61,7 @@ class AdapterDiscoveryProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeUInt64NoTag(_wire_2)");
+            .contains("WireSpi.writeTag1Int64(writer, TAG_2, _wire_2)");
         assertThat(compilation)
             .generatedSourceFile("demo.AuditProtoCodec")
             .contentsAsUtf8String()

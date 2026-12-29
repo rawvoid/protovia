@@ -330,7 +330,7 @@ class AdapterProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeInt32NoTag(_itemWire)");
+            .contains("WireSpi.writeTag1Int32(writer, TAG_2, _itemWire)");
         assertThat(compilation)
             .generatedSourceFile("demo.PersonProtoCodec")
             .contentsAsUtf8String()
@@ -668,11 +668,7 @@ class AdapterProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeRawByte(TAG_10)");
-        assertThat(compilation)
-            .generatedSourceFile("demo.HolderProtoCodec")
-            .contentsAsUtf8String()
-            .contains("writeInt32NoTag(_wire_10)");
+            .contains("WireSpi.writeTag1Int32(writer, TAG_10, _wire_10)");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()

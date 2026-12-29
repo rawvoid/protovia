@@ -151,6 +151,152 @@ public final class WireSpi {
     }
 
     /**
+     * Writes a 1-byte wire tag fused with a signed varint {@code int32} or {@code enum} value.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  signed 32-bit integer value
+     */
+    public static void writeTag1Int32(ProtoWriter writer, int tag, int value) {
+        writer.writeTag1Int32(tag, value);
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with an unsigned varint {@code uint32} or length prefix.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  unsigned 32-bit integer or non-negative length
+     */
+    public static void writeTag1UInt32(ProtoWriter writer, int tag, int value) {
+        writer.writeTag1UInt32(tag, value);
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a ZigZag-encoded {@code sint32} value.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  signed 32-bit integer value
+     */
+    public static void writeTag1SInt32(ProtoWriter writer, int tag, int value) {
+        writer.writeTag1UInt32(tag, ZigZag.encode32(value));
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a 64-bit varint ({@code int64} or {@code uint64}).
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  64-bit integer value
+     */
+    public static void writeTag1Int64(ProtoWriter writer, int tag, long value) {
+        writer.writeTag1Int64(tag, value);
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a ZigZag-encoded {@code sint64} value.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  signed 64-bit integer value
+     */
+    public static void writeTag1SInt64(ProtoWriter writer, int tag, long value) {
+        writer.writeTag1Int64(tag, ZigZag.encode64(value));
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a 32-bit little-endian fixed value
+     * ({@code fixed32} or {@code sfixed32}).
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  32-bit value
+     */
+    public static void writeTag1Fixed32(ProtoWriter writer, int tag, int value) {
+        writer.writeTag1Fixed32(tag, value);
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a 32-bit IEEE 754 {@code float} value.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  float value
+     */
+    public static void writeTag1Float(ProtoWriter writer, int tag, float value) {
+        writer.writeTag1Fixed32(tag, Float.floatToRawIntBits(value));
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a 64-bit little-endian fixed value
+     * ({@code fixed64} or {@code sfixed64}).
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  64-bit value
+     */
+    public static void writeTag1Fixed64(ProtoWriter writer, int tag, long value) {
+        writer.writeTag1Fixed64(tag, value);
+    }
+
+    /**
+     * Writes a 1-byte wire tag fused with a 64-bit IEEE 754 {@code double} value.
+     *
+     * @param writer destination writer
+     * @param tag    1-byte wire tag ({@code 8..127})
+     * @param value  double value
+     */
+    public static void writeTag1Double(ProtoWriter writer, int tag, double value) {
+        writer.writeTag1Fixed64(tag, Double.doubleToRawLongBits(value));
+    }
+
+    /**
+     * Writes a 2-byte little-endian varint wire tag fused with a {@code true} boolean payload byte.
+     *
+     * @param writer destination writer
+     * @param tagLe  little-endian 2-byte varint encoding of the field tag
+     */
+    public static void writeTag2BoolTrue(ProtoWriter writer, int tagLe) {
+        writer.writeTag2BoolTrue(tagLe);
+    }
+
+    /**
+     * Writes a 2-byte little-endian varint wire tag fused with a signed varint {@code int32}
+     * or {@code enum} value.
+     *
+     * @param writer destination writer
+     * @param tagLe  little-endian 2-byte varint encoding of the field tag
+     * @param value  signed 32-bit integer value
+     */
+    public static void writeTag2Int32(ProtoWriter writer, int tagLe, int value) {
+        writer.writeTag2Int32(tagLe, value);
+    }
+
+    /**
+     * Writes a 2-byte little-endian varint wire tag fused with a 64-bit little-endian fixed value
+     * ({@code fixed64} or {@code sfixed64}).
+     *
+     * @param writer destination writer
+     * @param tagLe  little-endian 2-byte varint encoding of the field tag
+     * @param value  64-bit value
+     */
+    public static void writeTag2Fixed64(ProtoWriter writer, int tagLe, long value) {
+        writer.writeTag2Fixed64(tagLe, value);
+    }
+
+    /**
+     * Writes a 2-byte little-endian varint wire tag fused with a 64-bit IEEE 754 {@code double} value.
+     *
+     * @param writer destination writer
+     * @param tagLe  little-endian 2-byte varint encoding of the field tag
+     * @param value  double value
+     */
+    public static void writeTag2Double(ProtoWriter writer, int tagLe, double value) {
+        writer.writeTag2Fixed64(tagLe, Double.doubleToRawLongBits(value));
+    }
+
+    /**
      * Returns the next precomputed size from {@code writer}'s {@link SizeCache}, or {@code -1} if
      * none is queued.
      *

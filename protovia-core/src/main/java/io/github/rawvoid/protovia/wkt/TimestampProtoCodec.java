@@ -67,12 +67,10 @@ public final class TimestampProtoCodec extends ProtoCodec<Instant> {
         long seconds = value.getEpochSecond();
         int nanos = value.getNano();
         if (seconds != 0L) {
-            writer.writeRawByte(8);
-            writer.writeUInt64NoTag(seconds);
+            WireSpi.writeTag1Int64(writer, 8, seconds);
         }
         if (nanos != 0) {
-            writer.writeRawByte(16);
-            writer.writeInt32NoTag(nanos);
+            WireSpi.writeTag1Int32(writer, 16, nanos);
         }
     }
 

@@ -262,8 +262,8 @@ final class WireHelperEmitter {
             body.beginControlFlow("if (_entrySize < 0)");
             body.addStatement("_entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
             body.endControlFlow();
-            writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+            writeTaggedLength(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                CodeBlock.of("_entrySize"));
             mapEntryPartWrite(
                 body, field.mapKey, "k", mp.keyTag(), mp.preAdaptedKey(), false, mp.cachesKeyObject());
             mapEntryPartWrite(
@@ -285,21 +285,23 @@ final class WireHelperEmitter {
                 body.addStatement("int _entrySize = 0");
                 mapEntrySizeAdd(body, field.mapKey, kVar, 1, "_entrySize", kPre, false, false);
                 mapEntrySizeAdd(body, field.mapValue, vVar, 2, "_entrySize", vPre, false, false);
-                writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                 if (mp.pureScalarOrEnum()) {
-                    body.addStatement("writer.writeRawByte(_entrySize)");
+                    writeTaggedSmallLength(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        "_entrySize");
                 } else {
-                    body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+                    writeTaggedLength(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        CodeBlock.of("_entrySize"));
                 }
                 mapEntryPartWrite(body, field.mapKey, kVar, mp.keyTag(), kPre, false, false);
                 mapEntryPartWrite(body, field.mapValue, vVar, mp.valueTag(), vPre, false, false);
             } else {
                 body.addStatement("int _entrySize = $L(k, v)", mapEntrySizeOf(field));
-                writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
                 if (mp.pureScalarOrEnum()) {
-                    body.addStatement("writer.writeRawByte(_entrySize)");
+                    writeTaggedSmallLength(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        "_entrySize");
                 } else {
-                    body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+                    writeTaggedLength(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        CodeBlock.of("_entrySize"));
                 }
                 mapEntryPartWrite(body, field.mapKey, "k", mp.keyTag(), mp.preAdaptedKey(), false, false);
                 mapEntryPartWrite(body, field.mapValue, "v", mp.valueTag(), false, false, false);
@@ -519,15 +521,13 @@ final class WireHelperEmitter {
         boolean cachesWire) {
         String p = "_" + var;
         if (part.kind == FieldKind.MESSAGE) {
-            writeLiteralTag(b, tag);
-            writeMessagePayload(b, part, var, p + "Size", cachesSize);
+            writeTaggedMessage(b, part, tag, null, null, var, p + "Size", cachesSize);
             return;
         }
         if (part.kind == FieldKind.ENUM) {
             b.addStatement("int $LN = $L($L)", p, enumNumberOf(part.enumModel), var);
             b.beginControlFlow("if ($LN != 0)", p);
-            writeLiteralTag(b, tag);
-            b.addStatement("writer.writeInt32NoTag($LN)", p);
+            writeTaggedInt32(b, tag, null, null, CodeBlock.of("$LN", p));
             b.endControlFlow();
             return;
         }
@@ -541,8 +541,7 @@ final class WireHelperEmitter {
         } else {
             b.beginControlFlow("if ($L)", mapDefaultSkip(part, var));
         }
-        writeLiteralTag(b, tag);
-        b.addStatement("$L", writeNoTag("writer", part, writeValue));
+        writeTaggedScalar(b, part, tag, null, null, writeValue, true);
         b.endControlFlow();
     }
 

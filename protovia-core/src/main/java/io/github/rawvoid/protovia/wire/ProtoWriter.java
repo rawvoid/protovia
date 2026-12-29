@@ -559,6 +559,269 @@ public final class ProtoWriter {
         pos += length;
     }
 
+    void writeTag1Int32(int tag, int value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if ((value & ~0x7F) == 0 && buf.length - p >= 2) {
+            SHORT_LE.set(buf, p, (short) ((tag & 0xFF) | (value << 8)));
+            pos = p + 2;
+            return;
+        }
+        writeTag1Int32Slow(tag, value);
+    }
+
+    private void writeTag1Int32Slow(int tag, int value) {
+        if (value < 0) {
+            require(11);
+            int p = pos;
+            byte[] buf = buffer;
+            buf[p] = (byte) tag;
+            writeNegativeInt32Fast(buf, p + 1, value);
+            pos = p + 11;
+            return;
+        }
+        writeTag1UInt32Slow(tag, value);
+    }
+
+    void writeTag1UInt32(int tag, int value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if ((value & ~0x7F) == 0 && buf.length - p >= 2) {
+            SHORT_LE.set(buf, p, (short) ((tag & 0xFF) | (value << 8)));
+            pos = p + 2;
+            return;
+        }
+        writeTag1UInt32Slow(tag, value);
+    }
+
+    private void writeTag1UInt32Slow(int tag, int value) {
+        if ((value & ~0x3FFF) == 0) {
+            if ((value & ~0x7F) == 0) {
+                require(2);
+                int p = pos;
+                SHORT_LE.set(buffer, p, (short) ((tag & 0xFF) | (value << 8)));
+                pos = p + 2;
+                return;
+            }
+            require(3);
+            int p = pos;
+            byte[] buf = buffer;
+            buf[p] = (byte) tag;
+            SHORT_LE.set(buf, p + 1, (short) (((value & 0x7F) | 0x80) | ((value >>> 7) << 8)));
+            pos = p + 3;
+            return;
+        }
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 6) {
+            buf[p] = (byte) tag;
+            if ((value & ~0x1F_FFFF) == 0) {
+                SHORT_LE.set(buf, p + 1,
+                    (short) (((value & 0x7F) | 0x80) | ((((value >>> 7) & 0x7F) | 0x80) << 8)));
+                buf[p + 3] = (byte) (value >>> 14);
+                pos = p + 4;
+            } else if ((value & ~0x0FFF_FFFF) == 0) {
+                INT_LE.set(buf, p + 1,
+                    ((value & 0x7F) | 0x80)
+                        | ((((value >>> 7) & 0x7F) | 0x80) << 8)
+                        | ((((value >>> 14) & 0x7F) | 0x80) << 16)
+                        | ((value >>> 21) << 24));
+                pos = p + 5;
+            } else {
+                INT_LE.set(buf, p + 1,
+                    ((value & 0x7F) | 0x80)
+                        | ((((value >>> 7) & 0x7F) | 0x80) << 8)
+                        | ((((value >>> 14) & 0x7F) | 0x80) << 16)
+                        | ((((value >>> 21) & 0x7F) | 0x80) << 24));
+                buf[p + 5] = (byte) (value >>> 28);
+                pos = p + 6;
+            }
+            return;
+        }
+        require(1 + CodedSize.uint32NoTag(value));
+        p = pos;
+        buf = buffer;
+        buf[p++] = (byte) tag;
+        while ((value & ~0x7F) != 0) {
+            buf[p++] = (byte) (value | 0x80);
+            value >>>= 7;
+        }
+        buf[p++] = (byte) value;
+        pos = p;
+    }
+
+    void writeTag1Int64(int tag, long value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if ((value & ~0x7FL) == 0L && buf.length - p >= 2) {
+            SHORT_LE.set(buf, p, (short) ((tag & 0xFF) | (((int) value) << 8)));
+            pos = p + 2;
+            return;
+        }
+        writeTag1Int64Slow(tag, value);
+    }
+
+    private void writeTag1Int64Slow(int tag, long value) {
+        if ((value & ~0x0FFF_FFFFL) == 0L) {
+            writeTag1UInt32Slow(tag, (int) value);
+            return;
+        }
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 11) {
+            buf[p] = (byte) tag;
+            writeUInt64NoTagWide(buf, p + 1, value);
+            return;
+        }
+        require(1 + CodedSize.uint64NoTag(value));
+        p = pos;
+        buf = buffer;
+        buf[p++] = (byte) tag;
+        while ((value & ~0x7FL) != 0L) {
+            buf[p++] = (byte) ((int) value | 0x80);
+            value >>>= 7;
+        }
+        buf[p++] = (byte) value;
+        pos = p;
+    }
+
+    void writeTag1Fixed32(int tag, int value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 5) {
+            buf[p] = (byte) tag;
+            INT_LE.set(buf, p + 1, value);
+            pos = p + 5;
+            return;
+        }
+        writeTag1Fixed32Slow(tag, value);
+    }
+
+    private void writeTag1Fixed32Slow(int tag, int value) {
+        require(5);
+        int p = pos;
+        byte[] buf = buffer;
+        buf[p] = (byte) tag;
+        INT_LE.set(buf, p + 1, value);
+        pos = p + 5;
+    }
+
+    void writeTag1Fixed64(int tag, long value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 9) {
+            buf[p] = (byte) tag;
+            LONG_LE.set(buf, p + 1, value);
+            pos = p + 9;
+            return;
+        }
+        writeTag1Fixed64Slow(tag, value);
+    }
+
+    private void writeTag1Fixed64Slow(int tag, long value) {
+        require(9);
+        int p = pos;
+        byte[] buf = buffer;
+        buf[p] = (byte) tag;
+        LONG_LE.set(buf, p + 1, value);
+        pos = p + 9;
+    }
+
+    void writeTag2BoolTrue(int tagLe) {
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 3) {
+            SHORT_LE.set(buf, p, (short) tagLe);
+            buf[p + 2] = 1;
+            pos = p + 3;
+            return;
+        }
+        writeTag2BoolTrueSlow(tagLe);
+    }
+
+    private void writeTag2BoolTrueSlow(int tagLe) {
+        require(3);
+        int p = pos;
+        byte[] buf = buffer;
+        SHORT_LE.set(buf, p, (short) tagLe);
+        buf[p + 2] = 1;
+        pos = p + 3;
+    }
+
+    void writeTag2Int32(int tagLe, int value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if ((value & ~0x7F) == 0 && buf.length - p >= 3) {
+            SHORT_LE.set(buf, p, (short) tagLe);
+            buf[p + 2] = (byte) value;
+            pos = p + 3;
+            return;
+        }
+        writeTag2Int32Slow(tagLe, value);
+    }
+
+    private void writeTag2Int32Slow(int tagLe, int value) {
+        if (value < 0) {
+            require(12);
+            int p = pos;
+            byte[] buf = buffer;
+            SHORT_LE.set(buf, p, (short) tagLe);
+            writeNegativeInt32Fast(buf, p + 2, value);
+            pos = p + 12;
+            return;
+        }
+        if ((value & ~0x7F) == 0) {
+            require(3);
+            int p = pos;
+            byte[] buf = buffer;
+            SHORT_LE.set(buf, p, (short) tagLe);
+            buf[p + 2] = (byte) value;
+            pos = p + 3;
+            return;
+        }
+        if ((value & ~0x3FFF) == 0) {
+            require(4);
+            int p = pos;
+            byte[] buf = buffer;
+            INT_LE.set(buf, p,
+                (tagLe & 0xFFFF) | (((value & 0x7F) | 0x80) << 16) | ((value >>> 7) << 24));
+            pos = p + 4;
+            return;
+        }
+        require(2 + CodedSize.uint32NoTag(value));
+        int p = pos;
+        byte[] buf = buffer;
+        SHORT_LE.set(buf, p, (short) tagLe);
+        p += 2;
+        while ((value & ~0x7F) != 0) {
+            buf[p++] = (byte) (value | 0x80);
+            value >>>= 7;
+        }
+        buf[p++] = (byte) value;
+        pos = p;
+    }
+
+    void writeTag2Fixed64(int tagLe, long value) {
+        int p = pos;
+        byte[] buf = buffer;
+        if (buf.length - p >= 10) {
+            SHORT_LE.set(buf, p, (short) tagLe);
+            LONG_LE.set(buf, p + 2, value);
+            pos = p + 10;
+            return;
+        }
+        writeTag2Fixed64Slow(tagLe, value);
+    }
+
+    private void writeTag2Fixed64Slow(int tagLe, long value) {
+        require(10);
+        int p = pos;
+        byte[] buf = buffer;
+        SHORT_LE.set(buf, p, (short) tagLe);
+        LONG_LE.set(buf, p + 2, value);
+        pos = p + 10;
+    }
+
     void require(int needed) {
         if (needed < 0) {
             throw ProtoException.encodeError("negative write size: " + needed);
