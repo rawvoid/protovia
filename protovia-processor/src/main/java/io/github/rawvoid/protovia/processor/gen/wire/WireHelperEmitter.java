@@ -220,27 +220,33 @@ final class WireHelperEmitter {
     private static MethodSpec mapEntrySize(WireFieldPlan fp) {
         FieldModel field = fp.field();
         MapEntryPlan mp = fp.mapEntryPlan();
+        boolean needsCache = mp.sizeHelperNeedsCache();
         CodeBlock.Builder body = CodeBlock.builder();
         body.beginControlFlow("if (k == null || v == null)");
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int _entrySlot = cache.reserve()");
+        if (mp.cachesEntrySize()) {
+            body.addStatement("int _entrySlot = cache.reserve()");
+        }
         body.addStatement("int _entrySize = 0");
         mapEntrySizeAdd(
             body, field.mapKey, "k", 1, "_entrySize", mp.preAdaptedKey(), false, mp.cachesKeyObject());
         mapEntrySizeAdd(
             body, field.mapValue, "v", 2, "_entrySize", false, mp.cachesValueSize(), mp.cachesValueObject());
-        body.addStatement("cache.set(_entrySlot, _entrySize)");
+        if (mp.cachesEntrySize()) {
+            body.addStatement("cache.set(_entrySlot, _entrySize)");
+        }
         body.addStatement("return _entrySize");
-        return MethodSpec.methodBuilder(mapEntrySizeOf(field))
+        MethodSpec.Builder method = MethodSpec.methodBuilder(mapEntrySizeOf(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
             .addParameter(mapEntryKeyParamType(field, mp), "k")
-            .addParameter(boxedType(field.mapValue), "v")
-            .addParameter(SIZE_CACHE, "cache")
-            .addCode(body.build())
-            .build();
+            .addParameter(boxedType(field.mapValue), "v");
+        if (needsCache) {
+            method.addParameter(SIZE_CACHE, "cache");
+        }
+        return method.addCode(body.build()).build();
     }
 
     private static MethodSpec mapEntryWriteMethod(WireFieldPlan fp) {
@@ -251,16 +257,54 @@ final class WireHelperEmitter {
         body.addStatement("throw $T.encodeError($S)",
             PROTO_EXCEPTION, "map entry for field " + field.name + " cannot contain null");
         body.endControlFlow();
-        body.addStatement("int _entrySize = $T.takeSizeOrNegative(writer)", WIRE_SPI);
-        body.beginControlFlow("if (_entrySize < 0)");
-        body.addStatement("_entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
-        body.endControlFlow();
-        writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-        body.addStatement("writer.writeUInt32NoTag(_entrySize)");
-        mapEntryPartWrite(
-            body, field.mapKey, "k", mp.keyTag(), mp.preAdaptedKey(), false, mp.cachesKeyObject());
-        mapEntryPartWrite(
-            body, field.mapValue, "v", mp.valueTag(), false, mp.cachesValueSize(), mp.cachesValueObject());
+        if (mp.cachesEntrySize()) {
+            body.addStatement("int _entrySize = $T.takeSizeOrNegative(writer)", WIRE_SPI);
+            body.beginControlFlow("if (_entrySize < 0)");
+            body.addStatement("_entrySize = $L(k, v, $T.NOOP)", mapEntrySizeOf(field), SIZE_CACHE);
+            body.endControlFlow();
+            writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+            body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+            mapEntryPartWrite(
+                body, field.mapKey, "k", mp.keyTag(), mp.preAdaptedKey(), false, mp.cachesKeyObject());
+            mapEntryPartWrite(
+                body, field.mapValue, "v", mp.valueTag(), false, mp.cachesValueSize(), mp.cachesValueObject());
+        } else {
+            boolean keyUncachedAdapter = !mp.preAdaptedKey() && field.mapKey.adapterType != null;
+            boolean valUncachedAdapter = field.mapValue.adapterType != null;
+            if (keyUncachedAdapter || valUncachedAdapter) {
+                if (keyUncachedAdapter) {
+                    assignToWire(body, field.mapKey, "k", "_kWire");
+                }
+                if (valUncachedAdapter) {
+                    assignToWire(body, field.mapValue, "v", "_vWire");
+                }
+                String kVar = keyUncachedAdapter ? "_kWire" : "k";
+                String vVar = valUncachedAdapter ? "_vWire" : "v";
+                boolean kPre = mp.preAdaptedKey() || keyUncachedAdapter;
+                boolean vPre = valUncachedAdapter;
+                body.addStatement("int _entrySize = 0");
+                mapEntrySizeAdd(body, field.mapKey, kVar, 1, "_entrySize", kPre, false, false);
+                mapEntrySizeAdd(body, field.mapValue, vVar, 2, "_entrySize", vPre, false, false);
+                writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+                if (mp.pureScalarOrEnum()) {
+                    body.addStatement("writer.writeRawByte(_entrySize)");
+                } else {
+                    body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+                }
+                mapEntryPartWrite(body, field.mapKey, kVar, mp.keyTag(), kPre, false, false);
+                mapEntryPartWrite(body, field.mapValue, vVar, mp.valueTag(), vPre, false, false);
+            } else {
+                body.addStatement("int _entrySize = $L(k, v)", mapEntrySizeOf(field));
+                writeTag(body, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
+                if (mp.pureScalarOrEnum()) {
+                    body.addStatement("writer.writeRawByte(_entrySize)");
+                } else {
+                    body.addStatement("writer.writeUInt32NoTag(_entrySize)");
+                }
+                mapEntryPartWrite(body, field.mapKey, "k", mp.keyTag(), mp.preAdaptedKey(), false, false);
+                mapEntryPartWrite(body, field.mapValue, "v", mp.valueTag(), false, false, false);
+            }
+        }
         return MethodSpec.methodBuilder(mapEntryWrite(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
@@ -445,9 +489,9 @@ final class WireHelperEmitter {
             return;
         }
         if (part.kind == FieldKind.ENUM) {
-            b.addStatement("int $LN = $L($L)", p, enumNumberOf(part.enumModel), var);
-            b.beginControlFlow("if ($LN != 0)", p);
-            b.addStatement("$L += $L", sizeVar, enumSizeCall(number, CodeBlock.of("$LN", p)));
+            b.addStatement("int $LSizeN = $L($L)", p, enumNumberOf(part.enumModel), var);
+            b.beginControlFlow("if ($LSizeN != 0)", p);
+            b.addStatement("$L += $L", sizeVar, enumSizeCall(number, CodeBlock.of("$LSizeN", p)));
             b.endControlFlow();
             return;
         }

@@ -325,6 +325,10 @@ final class WireSizeEmitter {
                 b.addStatement("_size += $L", lengthDelimitedSizeCall(field.number, sizeExpr));
             }
         } else {
+            if (fp.cachesIntSize()) {
+                String countExpr = field.array ? field.localName + ".length" : field.localName + ".size()";
+                b.addStatement("cache.ensureAdditional($L)", countExpr);
+            }
             switch (fp.listRandomAccessStrategy()) {
                 case DIRECT_RANDOM_ACCESS -> {
                     b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", field.localName);
@@ -361,9 +365,13 @@ final class WireSizeEmitter {
         FieldModel field = fp.field();
         MapEntryPlan mp = fp.mapEntryPlan();
         b.beginControlFlow("if ($L != null && !$L.isEmpty())", field.localName, field.localName);
+        if (fp.cachesIntSize()) {
+            b.addStatement("cache.ensureAdditional($L.size())", field.localName);
+        }
         beginMapLoop(b, fp, true);
-        CodeBlock entrySize = CodeBlock.of("$L($L, $L, cache)",
-            mapEntrySizeOf(field), mapEntryKeyExpr(mp), mapEntryValueExpr(mp));
+        CodeBlock entrySize = mp.sizeHelperNeedsCache()
+            ? CodeBlock.of("$L($L, $L, cache)", mapEntrySizeOf(field), mapEntryKeyExpr(mp), mapEntryValueExpr(mp))
+            : CodeBlock.of("$L($L, $L)", mapEntrySizeOf(field), mapEntryKeyExpr(mp), mapEntryValueExpr(mp));
         b.addStatement("_size += $L", lengthDelimitedSizeCall(field.number, entrySize));
         b.endControlFlow();
         b.endControlFlow();

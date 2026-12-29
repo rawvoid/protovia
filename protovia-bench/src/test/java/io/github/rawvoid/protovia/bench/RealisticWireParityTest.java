@@ -41,6 +41,7 @@ import io.github.rawvoid.protovia.bench.model.synthetic.PolicyGroup;
 import io.github.rawvoid.protovia.bench.model.synthetic.SegmentNode;
 import io.github.rawvoid.protovia.bench.model.synthetic.WebhookBody;
 import io.github.rawvoid.protovia.ProtoCodec;
+import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.collect.DoubleArrayList;
 import io.github.rawvoid.protovia.collect.IntArrayList;
 import io.github.rawvoid.protovia.collect.LongArrayList;
@@ -186,6 +187,14 @@ class RealisticWireParityTest {
                 100,
                 300)
         );
+    }
+
+    @Test
+    void stringMapMessagesAndContainersUseSizeCache() {
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(DocumentPayload.class)).needsSizeCache());
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(MetricRecord.class)).needsSizeCache());
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(MetricBatch.class)).needsSizeCache());
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(CatalogEnvelope.class)).needsSizeCache());
     }
 
     @Test

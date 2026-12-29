@@ -248,6 +248,92 @@ class WireMessagePlanTest {
                 public class MapMsg {
                   @ProtoField(number = 1) public Map<String, Integer> scores;
                 }
+                """),
+            JavaFileObjects.forSourceString("demo.PureScalarMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class PureScalarMapMsg {
+                  @ProtoField(number = 1) public Map<Integer, Double> metrics;
+                  @ProtoField(number = 2) public Map<Long, Color> colors;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.BytesMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.nio.ByteBuffer;
+                import java.util.Map;
+                @ProtoMessage
+                public class BytesMapMsg {
+                  @ProtoField(number = 1) public Map<Long, byte[]> blobs;
+                  @ProtoField(number = 2) public Map<Integer, ByteBuffer> buffers;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.StringMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class StringMapMsg {
+                  @ProtoField(number = 1) public Map<String, String> labels;
+                  @ProtoField(number = 2) public Map<Integer, String> names;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.DeterministicScalarMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class DeterministicScalarMapMsg {
+                  @ProtoField(number = 1) @ProtoDeterministic public Map<String, String> labels;
+                  @ProtoField(number = 2) @ProtoDeterministic public Map<Integer, Long> counters;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.MessageMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class MessageMapMsg {
+                  @ProtoField(number = 1) public Map<String, FlatScalarEnum> children;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.AdaptedStrMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class AdaptedStrMapMsg {
+                  @ProtoField(number = 1) public Map<StrVal, Integer> entries;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.AdaptedBytesMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class AdaptedBytesMapMsg {
+                  @ProtoField(number = 1) public Map<String, BytesVal> entries;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.AdaptedLongMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Map;
+                @ProtoMessage
+                public class AdaptedLongMapMsg {
+                  @ProtoField(number = 1) public Map<LongVal, Integer> entries;
+                }
                 """));
 
         assertFalse(plans.get("demo.FlatScalarEnum").needsSizeCache());
@@ -255,6 +341,9 @@ class WireMessagePlanTest {
         assertFalse(plans.get("demo.O1WktMsg").needsSizeCache());
         assertFalse(plans.get("demo.DirectO1WktOneof").needsSizeCache());
         assertFalse(plans.get("demo.AdaptedLongMsg").needsSizeCache());
+        assertFalse(plans.get("demo.PureScalarMapMsg").needsSizeCache());
+        assertFalse(plans.get("demo.BytesMapMsg").needsSizeCache());
+        assertFalse(plans.get("demo.AdaptedLongMapMsg").needsSizeCache());
 
         assertTrue(plans.get("demo.StringValueMsg").needsSizeCache());
         assertTrue(plans.get("demo.AnyMsg").needsSizeCache());
@@ -262,13 +351,68 @@ class WireMessagePlanTest {
         assertTrue(plans.get("demo.AdaptedBytesMsg").needsSizeCache());
         assertTrue(plans.get("demo.VarintPackedMsg").needsSizeCache());
         assertTrue(plans.get("demo.MapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.StringMapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.DeterministicScalarMapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.MessageMapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.AdaptedStrMapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.AdaptedBytesMapMsg").needsSizeCache());
 
         assertTrue(plans.get("demo.AdaptedStrMsg").fieldPlans().getFirst().cachesObject());
         assertTrue(plans.get("demo.AdaptedBytesMsg").fieldPlans().getFirst().cachesObject());
         assertFalse(plans.get("demo.AdaptedLongMsg").fieldPlans().getFirst().cachesObject());
         assertTrue(plans.get("demo.VarintPackedMsg").fieldPlans().getFirst().cachesPackedSize());
+
         assertTrue(plans.get("demo.MapMsg").fieldPlans().getFirst().cachesIntSize());
         assertFalse(plans.get("demo.MapMsg").fieldPlans().getFirst().cachesObject());
+        assertTrue(plans.get("demo.MapMsg").fieldPlans().getFirst().mapEntryPlan().cachesEntrySize());
+        for (WireFieldPlan fp : plans.get("demo.PureScalarMapMsg").fieldPlans()) {
+            assertFalse(fp.cachesIntSize());
+            assertFalse(fp.cachesObject());
+            assertTrue(fp.mapEntryPlan().pureScalarOrEnum());
+            assertFalse(fp.mapEntryPlan().cachesEntrySize());
+        }
+        for (WireFieldPlan fp : plans.get("demo.BytesMapMsg").fieldPlans()) {
+            assertFalse(fp.cachesIntSize());
+            assertFalse(fp.cachesObject());
+            assertFalse(fp.mapEntryPlan().pureScalarOrEnum());
+            assertFalse(fp.mapEntryPlan().cachesEntrySize());
+        }
+        for (WireFieldPlan fp : plans.get("demo.StringMapMsg").fieldPlans()) {
+            assertTrue(fp.cachesIntSize());
+            assertFalse(fp.cachesObject());
+            assertFalse(fp.mapEntryPlan().pureScalarOrEnum());
+            assertTrue(fp.mapEntryPlan().cachesEntrySize());
+        }
+        Map<Integer, WireFieldPlan> detByNum = byFieldNumber(plans.get("demo.DeterministicScalarMapMsg"));
+        assertTrue(detByNum.get(1).cachesIntSize());
+        assertTrue(detByNum.get(1).cachesObject());
+        assertTrue(detByNum.get(1).mapEntryPlan().cachesEntrySize());
+        assertFalse(detByNum.get(2).cachesIntSize());
+        assertTrue(detByNum.get(2).cachesObject());
+        assertFalse(detByNum.get(2).mapEntryPlan().cachesEntrySize());
+        WireFieldPlan msgMap = plans.get("demo.MessageMapMsg").fieldPlans().getFirst();
+        assertTrue(msgMap.cachesIntSize());
+        assertFalse(msgMap.cachesObject());
+        assertTrue(msgMap.mapEntryPlan().cachesEntrySize());
+        assertTrue(msgMap.mapEntryPlan().cachesValueSize());
+
+        WireFieldPlan adaptedStrMap = plans.get("demo.AdaptedStrMapMsg").fieldPlans().getFirst();
+        assertTrue(adaptedStrMap.cachesIntSize());
+        assertTrue(adaptedStrMap.cachesObject());
+        assertTrue(adaptedStrMap.mapEntryPlan().cachesEntrySize());
+        assertTrue(adaptedStrMap.mapEntryPlan().cachesKeyObject());
+
+        WireFieldPlan adaptedBytesMap = plans.get("demo.AdaptedBytesMapMsg").fieldPlans().getFirst();
+        assertTrue(adaptedBytesMap.cachesIntSize());
+        assertTrue(adaptedBytesMap.cachesObject());
+        assertTrue(adaptedBytesMap.mapEntryPlan().cachesEntrySize());
+        assertTrue(adaptedBytesMap.mapEntryPlan().cachesValueObject());
+
+        WireFieldPlan adaptedLongMap = plans.get("demo.AdaptedLongMapMsg").fieldPlans().getFirst();
+        assertFalse(adaptedLongMap.cachesIntSize());
+        assertFalse(adaptedLongMap.cachesObject());
+        assertFalse(adaptedLongMap.mapEntryPlan().cachesEntrySize());
+        assertTrue(adaptedLongMap.mapEntryPlan().pureScalarOrEnum());
     }
 
     @Test
@@ -766,9 +910,12 @@ class WireMessagePlanTest {
         assertEquals(WireType.tag(1, WireType.LEN), plain.keyTag());
         assertEquals(WireType.tag(2, WireType.VARINT), plain.valueTag());
         assertFalse(plain.preAdaptedKey());
+        assertTrue(plain.cachesEntrySize());
         assertFalse(plain.cachesKeyObject());
         assertFalse(plain.cachesValueSize());
         assertFalse(plain.cachesValueObject());
+        assertFalse(plain.pureScalarOrEnum());
+        assertTrue(plain.sizeHelperNeedsCache());
         assertFalse(plain.lazyValue());
         assertTrue(byNum.get(2).cachesIntSize());
         assertFalse(byNum.get(2).cachesObject());
@@ -777,30 +924,45 @@ class WireMessagePlanTest {
         assertEquals(WireType.tag(1, WireType.VARINT), bytesVal.keyTag());
         assertEquals(WireType.tag(2, WireType.LEN), bytesVal.valueTag());
         assertTrue(bytesVal.lazyValue());
+        assertFalse(bytesVal.cachesEntrySize());
         assertFalse(bytesVal.cachesValueSize());
+        assertFalse(bytesVal.pureScalarOrEnum());
+        assertFalse(byNum.get(3).cachesIntSize());
 
         MapEntryPlan msgVal = byNum.get(4).mapEntryPlan();
+        assertTrue(msgVal.cachesEntrySize());
         assertTrue(msgVal.cachesValueSize());
+        assertTrue(msgVal.sizeHelperNeedsCache());
         assertTrue(msgVal.lazyValue());
+        assertTrue(byNum.get(4).cachesIntSize());
 
         MapEntryPlan o1Wkt = byNum.get(5).mapEntryPlan();
+        assertTrue(o1Wkt.cachesEntrySize());
         assertFalse(o1Wkt.cachesValueSize());
+        assertFalse(o1Wkt.pureScalarOrEnum());
         assertTrue(o1Wkt.lazyValue());
+        assertTrue(byNum.get(5).cachesIntSize());
 
         MapEntryPlan cachedWkt = byNum.get(6).mapEntryPlan();
+        assertTrue(cachedWkt.cachesEntrySize());
         assertTrue(cachedWkt.cachesValueSize());
         assertTrue(cachedWkt.lazyValue());
+        assertTrue(byNum.get(6).cachesIntSize());
 
         MapEntryPlan adaptedUnsorted = byNum.get(7).mapEntryPlan();
         assertFalse(adaptedUnsorted.preAdaptedKey());
+        assertTrue(adaptedUnsorted.cachesEntrySize());
         assertTrue(adaptedUnsorted.cachesKeyObject());
         assertTrue(adaptedUnsorted.cachesValueObject());
+        assertTrue(byNum.get(7).cachesIntSize());
         assertTrue(byNum.get(7).cachesObject());
 
         MapEntryPlan adaptedDet = byNum.get(8).mapEntryPlan();
         assertTrue(adaptedDet.preAdaptedKey());
+        assertTrue(adaptedDet.cachesEntrySize());
         assertFalse(adaptedDet.cachesKeyObject());
         assertFalse(adaptedDet.cachesValueObject());
+        assertTrue(byNum.get(8).cachesIntSize());
         assertTrue(byNum.get(8).cachesObject());
     }
 

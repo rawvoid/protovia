@@ -340,6 +340,135 @@ class SizeCacheTest {
         assertNull(WireSpi.takeObjectOrNull(writer));
     }
 
+    @Test
+    void ensureAdditionalIgnoresNonPositiveAndNoopAndPreservesEmptySingleton() throws Exception {
+        Field slotsField = SizeCache.class.getDeclaredField("slots");
+        slotsField.setAccessible(true);
+
+        SizeCache fresh = new SizeCache();
+        Object emptyInts = slotsField.get(fresh);
+
+        fresh.ensureAdditional(0);
+        fresh.ensureAdditional(-1);
+        fresh.ensureAdditional(Integer.MIN_VALUE);
+        assertSame(emptyInts, slotsField.get(fresh));
+        assertEquals(0, ((int[]) slotsField.get(fresh)).length);
+
+        SizeCache.NOOP.ensureAdditional(1);
+        SizeCache.NOOP.ensureAdditional(64);
+        SizeCache.NOOP.ensureAdditional(Integer.MAX_VALUE);
+        assertSame(emptyInts, slotsField.get(SizeCache.NOOP));
+        assertEquals(-1, SizeCache.NOOP.takeOrNegative());
+    }
+
+    @Test
+    void ensureAdditionalGrowsToPowerOfTwoAndSkipsAllocationWhenCapacitySufficient() throws Exception {
+        Field slotsField = SizeCache.class.getDeclaredField("slots");
+        slotsField.setAccessible(true);
+
+        int[][] cases = {
+            {1, 8},
+            {7, 8},
+            {8, 8},
+            {9, 16},
+            {15, 16},
+            {16, 16},
+            {17, 32}
+        };
+        for (int[] c : cases) {
+            SizeCache cache = new SizeCache();
+            cache.ensureAdditional(c[0]);
+            int[] backing = (int[]) slotsField.get(cache);
+            assertEquals(c[1], backing.length, "needed=" + c[0]);
+
+            // Sufficient remaining capacity must not reallocate.
+            cache.ensureAdditional(c[0]);
+            cache.ensureAdditional(c[1]);
+            assertSame(backing, slotsField.get(cache), "unexpected reallocation for needed=" + c[0]);
+        }
+
+        // Growth from non-empty state preserves existing slots and skips redundant resize.
+        SizeCache cache = new SizeCache();
+        for (int i = 0; i < 6; i++) {
+            cache.push(100 + i);
+        }
+        int[] cap8 = (int[]) slotsField.get(cache);
+        assertEquals(8, cap8.length);
+        cache.ensureAdditional(2); // 6 + 2 = 8 <= 8 -> no growth
+        assertSame(cap8, slotsField.get(cache));
+
+        cache.ensureAdditional(3); // 6 + 3 = 9 -> grows to 16
+        int[] cap16 = (int[]) slotsField.get(cache);
+        assertEquals(16, cap16.length);
+        cache.ensureAdditional(10); // 6 + 10 = 16 <= 16 -> no growth
+        assertSame(cap16, slotsField.get(cache));
+
+        cache.ensureAdditional(11); // 6 + 11 = 17 -> grows to 32
+        int[] cap32 = (int[]) slotsField.get(cache);
+        assertEquals(32, cap32.length);
+        for (int i = 0; i < 11; i++) {
+            int slot = cache.reserve();
+            cache.set(slot, 200 + i);
+        }
+        assertSame(cap32, slotsField.get(cache));
+
+        for (int i = 0; i < 6; i++) {
+            assertEquals(100 + i, cache.takeOrNegative());
+        }
+        for (int i = 0; i < 11; i++) {
+            assertEquals(200 + i, cache.takeOrNegative());
+        }
+        assertEquals(-1, cache.takeOrNegative());
+    }
+
+    @Test
+    void nextCapacityCoversAllPowerOfTwoClampingAndOverflowBoundaries() throws Exception {
+        final int maxArraySize = Integer.MAX_VALUE - 8;
+
+        assertEquals(8, SizeCache.nextCapacity(0, 1));
+        assertEquals(8, SizeCache.nextCapacity(0, 7));
+        assertEquals(8, SizeCache.nextCapacity(0, 8));
+        assertEquals(16, SizeCache.nextCapacity(0, 9));
+        assertEquals(16, SizeCache.nextCapacity(0, 15));
+        assertEquals(16, SizeCache.nextCapacity(0, 16));
+        assertEquals(32, SizeCache.nextCapacity(0, 17));
+        assertEquals(8, SizeCache.nextCapacity(5, 3));
+        assertEquals(16, SizeCache.nextCapacity(5, 4));
+        assertEquals(16, SizeCache.nextCapacity(10, 6));
+        assertEquals(32, SizeCache.nextCapacity(10, 7));
+
+        assertEquals(1 << 30, SizeCache.nextCapacity(0, 1 << 30));
+        assertEquals(1 << 30, SizeCache.nextCapacity(1, (1 << 30) - 1));
+        assertEquals(maxArraySize, SizeCache.nextCapacity(0, (1 << 30) + 1));
+        assertEquals(maxArraySize, SizeCache.nextCapacity(1 << 30, 1));
+        assertEquals(maxArraySize, SizeCache.nextCapacity(0, maxArraySize));
+        assertEquals(maxArraySize, SizeCache.nextCapacity(100, maxArraySize - 100));
+
+        for (int[] overflow : new int[][]{
+            {0, maxArraySize + 1},
+            {1, maxArraySize},
+            {maxArraySize, 1},
+            {1, Integer.MAX_VALUE},
+            {100, maxArraySize - 99}
+        }) {
+            IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> SizeCache.nextCapacity(overflow[0], overflow[1]),
+                () -> "expected overflow for pos=" + overflow[0] + ", add=" + overflow[1]);
+            assertEquals("SizeCache capacity overflow", ex.getMessage());
+        }
+
+        // ensureAdditional rejects overflow before mutating EMPTY_INTS.
+        Field slotsField = SizeCache.class.getDeclaredField("slots");
+        slotsField.setAccessible(true);
+        SizeCache cache = new SizeCache();
+        Object emptyInts = slotsField.get(cache);
+        IllegalStateException ex = assertThrows(
+            IllegalStateException.class, () -> cache.ensureAdditional(Integer.MAX_VALUE));
+        assertEquals("SizeCache capacity overflow", ex.getMessage());
+        assertSame(emptyInts, slotsField.get(cache));
+    }
+
     static final class Nested {
         final int a;
         Nested child;

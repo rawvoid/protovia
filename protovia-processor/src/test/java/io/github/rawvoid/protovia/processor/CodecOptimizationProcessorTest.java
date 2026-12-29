@@ -32,6 +32,7 @@ import java.util.Map;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -168,6 +169,17 @@ class CodecOptimizationProcessorTest {
                       @ProtoField(number = 1) public FlatMsg nested;
                     }
                     """),
+                src("demo.HasScalarMap", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class HasScalarMap {
+                      @ProtoField(number = 1) public Map<Integer, Long> counters;
+                      @ProtoField(number = 2) public Map<Long, byte[]> blobs;
+                    }
+                    """),
                 src("demo.HasMap", """
                     package demo;
                     import io.github.rawvoid.protovia.annotation.ProtoField;
@@ -176,6 +188,16 @@ class CodecOptimizationProcessorTest {
                     @ProtoMessage
                     public class HasMap {
                       @ProtoField(number = 1) public Map<String, Integer> scores;
+                    }
+                    """),
+                src("demo.HasMessageMap", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class HasMessageMap {
+                      @ProtoField(number = 1) public Map<String, FlatMsg> children;
                     }
                     """),
                 src("demo.HasPacked", """
@@ -209,8 +231,13 @@ class CodecOptimizationProcessorTest {
         assertFalse(flat.contains("SizeCache"));
         assertFalse(flat.contains("cachesNestedSizes"));
 
+        String flatScalarMap = generated(compilation, "demo.HasScalarMapProtoCodec");
+        assertFalse(flatScalarMap.contains("needsSizeCache()"));
+        assertFalse(flatScalarMap.contains("SizeCache"));
+
         assertTrue(generated(compilation, "demo.HasNestedProtoCodec").contains("public boolean needsSizeCache()"));
         assertTrue(generated(compilation, "demo.HasMapProtoCodec").contains("public boolean needsSizeCache()"));
+        assertTrue(generated(compilation, "demo.HasMessageMapProtoCodec").contains("public boolean needsSizeCache()"));
         assertTrue(generated(compilation, "demo.HasPackedProtoCodec").contains("public boolean needsSizeCache()"));
         assertTrue(generated(compilation, "demo.HasMsgOneofProtoCodec").contains("public boolean needsSizeCache()"));
     }
@@ -298,9 +325,11 @@ class CodecOptimizationProcessorTest {
         assertTrue(code.contains("ProtoMaps.sortedAdaptedEntries(f_adapted, _k -> KeyAdapter.INSTANCE.toWire(_k), Comparator.naturalOrder())"));
         assertTrue(code.contains("cache.pushObject(_sorted_2)"));
         assertTrue(code.contains("_e.wireKey(), _e.value()"));
-        // _sizeMapEntry_2 and _writeMapEntry_2 accept pre-adapted String k directly.
+        // _sizeMapEntry_2 and _writeMapEntry_2 accept pre-adapted String k directly and keep SizeCache for String entry sizing.
         assertTrue(code.contains("private static int _sizeMapEntry_2(String k, Integer v, SizeCache cache)"));
         assertTrue(code.contains("private static void _writeMapEntry_2(ProtoWriter writer, String k, Integer v)"));
+        assertTrue(code.contains("cache.ensureAdditional(f_plain.size());"));
+        assertTrue(code.contains("cache.ensureAdditional(f_adapted.size());"));
     }
 
     @Test
@@ -1697,6 +1726,152 @@ class CodecOptimizationProcessorTest {
         }
         String splitSrc = generated(compilation, "demo.Split81RecordProtoCodec");
         assertTrue(splitSrc.contains("class _ReadState"), splitSrc);
+    }
+
+    @Test
+    void nonMessageMapsSkipSizeCacheAndRepeatedOrCachedMapsPreallocateSizeCache() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.Color", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                    @ProtoEnum
+                    public enum Color {
+                      @ProtoEnumValue(0) UNKNOWN,
+                      @ProtoEnumValue(1) RED
+                    }
+                    """),
+                src("demo.LongAdapter", """
+                    package demo;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    @ProtoScalar(ProtoType.INT64)
+                    public final class LongAdapter implements ProtoAdapter<LongVal, Long> {
+                      public static final LongAdapter INSTANCE = new LongAdapter();
+                      public Long toWire(LongVal value) { return value.v(); }
+                      public LongVal fromWire(Long wire) { return new LongVal(wire); }
+                    }
+                    """),
+                src("demo.LongVal", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoAdapted;
+                    @ProtoAdapted(LongAdapter.class)
+                    public record LongVal(long v) {}
+                    """),
+                src("demo.StrAdapter", """
+                    package demo;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    @ProtoScalar(ProtoType.STRING)
+                    public final class StrAdapter implements ProtoAdapter<StrVal, String> {
+                      public static final StrAdapter INSTANCE = new StrAdapter();
+                      public String toWire(StrVal value) { return value.v(); }
+                      public StrVal fromWire(String wire) { return new StrVal(wire); }
+                    }
+                    """),
+                src("demo.StrVal", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoAdapted;
+                    @ProtoAdapted(StrAdapter.class)
+                    public record StrVal(String v) {}
+                    """),
+                src("demo.NonStringMaps", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.nio.ByteBuffer;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class NonStringMaps {
+                      @ProtoField(number = 1) public Map<Integer, Long> scalarMap;
+                      @ProtoField(number = 2) public Map<Long, Color> enumMap;
+                      @ProtoField(number = 3) public Map<Long, byte[]> bytesMap;
+                      @ProtoField(number = 4) public Map<Integer, ByteBuffer> bufferMap;
+                      @ProtoField(number = 5) public Map<LongVal, Color> adaptedNumEnumMap;
+                    }
+                    """),
+                src("demo.DetPureScalarMap", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoDeterministic;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class DetPureScalarMap {
+                      @ProtoField(number = 1) @ProtoDeterministic public Map<Integer, Long> counters;
+                    }
+                    """),
+                src("demo.CachedMapsAndRepeated", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.List;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class CachedMapsAndRepeated {
+                      @ProtoField(number = 1) public List<NonStringMaps> itemList;
+                      @ProtoField(number = 2) public NonStringMaps[] itemArray;
+                      @ProtoField(number = 3) public Map<String, NonStringMaps> childMap;
+                      @ProtoField(number = 4) public Map<StrVal, Integer> adaptedStrMap;
+                      @ProtoField(number = 5) public List<String> plainStrings;
+                      @ProtoField(number = 6) public Map<String, String> stringMap;
+                      @ProtoField(number = 7) public Map<Integer, String> intStringMap;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+
+        String nonStr = generated(compilation, "demo.NonStringMapsProtoCodec");
+        assertFalse(nonStr.contains("needsSizeCache()"), nonStr);
+        assertFalse(nonStr.contains("SizeCache"), nonStr);
+        assertTrue(nonStr.contains("private static int _sizeMapEntry_1(Integer k, Long v)"), nonStr);
+        assertTrue(nonStr.contains("private static int _sizeMapEntry_2(Long k, Color v)"), nonStr);
+        assertTrue(nonStr.contains("private static int _sizeMapEntry_3(Long k, byte[] v)"), nonStr);
+        assertTrue(nonStr.contains("private static int _sizeMapEntry_4(Integer k, ByteBuffer v)"), nonStr);
+        assertTrue(nonStr.contains("private static int _sizeMapEntry_5(LongVal k, Color v)"), nonStr);
+
+        // Pure scalar/enum maps write 1-byte raw entry size; bytes/ByteBuffer maps write varint entry size.
+        String w1 = methodBody(nonStr, "_writeMapEntry_1(");
+        assertTrue(w1.contains("writer.writeRawByte(_entrySize);"), w1);
+        String w2 = methodBody(nonStr, "_writeMapEntry_2(");
+        assertTrue(w2.contains("writer.writeRawByte(_entrySize);"), w2);
+        String w3 = methodBody(nonStr, "_writeMapEntry_3(");
+        assertTrue(w3.contains("writer.writeUInt32NoTag(_entrySize);"), w3);
+        String w4 = methodBody(nonStr, "_writeMapEntry_4(");
+        assertTrue(w4.contains("writer.writeUInt32NoTag(_entrySize);"), w4);
+        String w5 = methodBody(nonStr, "_writeMapEntry_5(");
+        assertTrue(w5.contains("writer.writeRawByte(_entrySize);"), w5);
+        int firstToWire = w5.indexOf("LongAdapter.INSTANCE.toWire(k)");
+        assertTrue(firstToWire >= 0, w5);
+        assertEquals(-1, w5.indexOf("LongAdapter.INSTANCE.toWire(k)", firstToWire + 1), w5);
+
+        // Deterministic pure scalar map caches sorted snapshot in objects[] only (no int SizeCache slots).
+        String detScalar = generated(compilation, "demo.DetPureScalarMapProtoCodec");
+        assertTrue(detScalar.contains("public boolean needsSizeCache()"), detScalar);
+        assertTrue(detScalar.contains("cache.pushObject(_sorted_1);"), detScalar);
+        assertTrue(detScalar.contains("private static int _sizeMapEntry_1(Integer k, Long v)"), detScalar);
+        assertFalse(detScalar.contains("cache.reserve()"), detScalar);
+        assertFalse(detScalar.contains("cache.ensureAdditional("), detScalar);
+
+        // Cached maps (message, adapted-ref, and String maps) & repeated messages preallocate SizeCache slots before loops.
+        String cached = generated(compilation, "demo.CachedMapsAndRepeatedProtoCodec");
+        assertTrue(cached.contains("public boolean needsSizeCache()"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_itemList.size());"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_itemArray.length);"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_childMap.size());"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_adaptedStrMap.size());"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_stringMap.size());"), cached);
+        assertTrue(cached.contains("cache.ensureAdditional(f_intStringMap.size());"), cached);
+        assertFalse(cached.contains("cache.ensureAdditional(f_plainStrings.size());"), cached);
+        assertTrue(cached.contains("private static int _sizeMapEntry_3(String k, NonStringMaps v, SizeCache cache)"),
+            cached);
+        assertTrue(cached.contains("private static int _sizeMapEntry_4(StrVal k, Integer v, SizeCache cache)"), cached);
+        assertTrue(cached.contains("private static int _sizeMapEntry_6(String k, String v, SizeCache cache)"), cached);
+        assertTrue(cached.contains("private static int _sizeMapEntry_7(Integer k, String v, SizeCache cache)"), cached);
     }
 
     private static String methodBodyFromHeader(String source, String header) {

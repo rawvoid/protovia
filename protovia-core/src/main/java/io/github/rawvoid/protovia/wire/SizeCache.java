@@ -59,6 +59,36 @@ public final class SizeCache {
         this.noop = noop;
     }
 
+    /**
+     * Ensures the int-size backing array can accept at least {@code n} additional reservations
+     * without further resizing.
+     *
+     * @param n number of additional int-size slots to preallocate; non-positive values are ignored
+     * @throws IllegalStateException if the required capacity exceeds the maximum array size
+     */
+    public void ensureAdditional(int n) {
+        if (noop || n <= 0) {
+            return;
+        }
+        int p = writePos;
+        int[] s = slots;
+        if (n <= s.length - p) {
+            return;
+        }
+        int newCap = nextCapacity(p, n);
+        slots = s.length == 0 ? new int[newCap] : Arrays.copyOf(s, newCap);
+    }
+
+    static int nextCapacity(int currentPos, int additional) {
+        if (additional > MAX_ARRAY_SIZE - currentPos) {
+            throw new IllegalStateException("SizeCache capacity overflow");
+        }
+        int needed = currentPos + additional;
+        return needed > (1 << 30)
+            ? MAX_ARRAY_SIZE
+            : Math.max(INITIAL_CAPACITY, Integer.highestOneBit(needed - 1) << 1);
+    }
+
     public int reserve() {
         int[] s = slots;
         int p = writePos;
