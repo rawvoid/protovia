@@ -18,7 +18,9 @@ package io.github.rawvoid.protovia.processor.gen.json;
 
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.TypeName;
+import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
@@ -27,15 +29,24 @@ import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 import io.github.rawvoid.protovia.processor.model.ProtoIdent;
 
+import javax.lang.model.element.TypeElement;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.ARRAY_LIST;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.canBeRandomAccess;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.declaredTypeElement;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.implementsRandomAccess;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.messageType;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.CHUNK_SIZE;
 import static io.github.rawvoid.protovia.processor.gen.EmitSupport.SPLIT_THRESHOLD;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.LINKED_LIST;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.rawTypeName;
 
 /**
  * Immutable two-phase planning model for Proto3 JSON codec generation ({@code XxxJsonCodec}),
@@ -58,6 +69,22 @@ public final class JsonMessagePlan {
     private static final int FNV1A_OFFSET_BASIS = 0x811c9dc5;
     private static final int FNV1A_PRIME = 0x01000193;
     private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+
+    /**
+     * Exact supertype set of the {@code final} {@code protovia.collect.*ArrayList} classes.
+     * Under JLS §15.20.2 (and §5.5), {@code expr instanceof <Prim>ArrayList} and casts to
+     * {@code <Prim>ArrayList} are compile-time legal iff {@code expr}'s static type is one of
+     * these supertypes (or {@code <Prim>ArrayList} itself, handled by {@code concretePrimitive}).
+     */
+    private static final Set<String> PRIMITIVE_LIST_SUPERTYPES = Set.of(
+        "java.lang.Object",
+        "java.lang.Iterable",
+        "java.util.Collection",
+        "java.util.SequencedCollection",
+        "java.util.List",
+        "java.util.RandomAccess",
+        "java.util.AbstractCollection",
+        "java.util.AbstractList");
 
     /**
      * Precomputed JSON dispatch slot representing either a regular field or a single oneof case.
@@ -135,6 +162,140 @@ public final class JsonMessagePlan {
     record WriteChunk(List<FieldModel> fields, WriteFlags flags) {
     }
 
+    /**
+     * Unified traversal strategy for repeated fields during JSON serialization and size estimation,
+     * mirroring {@code WireMessagePlan.ListRandomAccessStrategy}.
+     */
+    enum ListTraversalStrategy {
+        /**
+         * Concrete {@code *ArrayList} or unadapted primitive array ({@code int[]}, {@code long[]},
+         * etc.) backed directly by a primitive array: uses {@code JsonSpi.write*Array} directly.
+         */
+        PRIMITIVE_LIST,
+        /**
+         * Known {@code RandomAccess} list ({@code ArrayList} or adapted concrete
+         * {@code *ArrayList}): direct indexed loop without a fallback helper.
+         */
+        DIRECT_RANDOM_ACCESS,
+        /**
+         * Polymorphic {@code List}: runtime {@code instanceof} dispatch ({@code *ArrayList} batch
+         * SPI when {@link RepeatedPlan#hasPrimitiveBatch()}, {@code RandomAccess} indexed loop)
+         * plus an outlined sequential fallback helper ({@code _writeList_<n>}).
+         */
+        RANDOM_ACCESS_DISPATCH,
+        /**
+         * Non-list collection ({@code Set}, {@code Collection}), object/boxed array, or known
+         * sequential list ({@code LinkedList}): direct enhanced-for loop (with optional
+         * {@code *ArrayList} batch SPI check for {@code Collection} when
+         * {@link RepeatedPlan#hasPrimitiveBatch()}).
+         */
+        ITERABLE,
+        /** Not a repeated field (or overridden by a field-level JSON adapter). */
+        NONE
+    }
+
+    /**
+     * Exact {@code JsonSpi} batch primitive list read/write operation for an unadapted repeated
+     * primitive scalar field.
+     */
+    enum PrimitiveBatchOp {
+        INT32(PrimitiveListSpec.INT, "writeInt32Array", "readInt32List"),
+        UINT32(PrimitiveListSpec.INT, "writeUInt32Array", "readUInt32List"),
+        INT64(PrimitiveListSpec.LONG, "writeInt64Array", "readInt64List"),
+        UINT64(PrimitiveListSpec.LONG, "writeUInt64Array", "readUInt64List"),
+        FLOAT(PrimitiveListSpec.FLOAT, "writeFloatArray", "readFloatList"),
+        DOUBLE(PrimitiveListSpec.DOUBLE, "writeDoubleArray", "readDoubleList"),
+        BOOL(PrimitiveListSpec.BOOLEAN, "writeBoolArray", "readBoolList");
+
+        private final PrimitiveListSpec listSpec;
+        private final String writeMethod;
+        private final String readMethod;
+
+        PrimitiveBatchOp(PrimitiveListSpec listSpec, String writeMethod, String readMethod) {
+            this.listSpec = listSpec;
+            this.writeMethod = writeMethod;
+            this.readMethod = readMethod;
+        }
+
+        PrimitiveListSpec listSpec() {
+            return listSpec;
+        }
+
+        String writeMethod() {
+            return writeMethod;
+        }
+
+        String readMethod() {
+            return readMethod;
+        }
+
+        static PrimitiveBatchOp forProtoType(ProtoType protoType) {
+            if (protoType == null) {
+                return null;
+            }
+            return switch (protoType) {
+                case INT32, SINT32, SFIXED32 -> INT32;
+                case UINT32, FIXED32 -> UINT32;
+                case INT64, SINT64, SFIXED64 -> INT64;
+                case UINT64, FIXED64 -> UINT64;
+                case FLOAT -> FLOAT;
+                case DOUBLE -> DOUBLE;
+                case BOOL -> BOOL;
+                default -> null;
+            };
+        }
+    }
+
+    /**
+     * Precomputed JSON repeated-field traversal and batch primitive-list policy.
+     *
+     * @param strategy                unified traversal strategy
+     * @param primitiveBatchOp        batch {@code JsonSpi} op when backing collection can be a
+     *                                {@code *ArrayList} or primitive array, or {@code null}
+     * @param concretePrimitiveList   {@code true} iff declared Java type is the concrete
+     *                                {@code *ArrayList} class (avoids illegal subtype pattern)
+     * @param needsListFallbackHelper {@code true} iff {@code strategy == RANDOM_ACCESS_DISPATCH}
+     */
+    record RepeatedPlan(
+        ListTraversalStrategy strategy,
+        PrimitiveBatchOp primitiveBatchOp,
+        boolean concretePrimitiveList,
+        boolean needsListFallbackHelper) {
+
+        static final RepeatedPlan NONE =
+            new RepeatedPlan(ListTraversalStrategy.NONE, null, false, false);
+
+        boolean hasPrimitiveBatch() {
+            return primitiveBatchOp != null;
+        }
+    }
+
+    /**
+     * One canonical ordered step in speculative JSON decoding, matching canonical field emission
+     * order while grouping mutually exclusive {@code @ProtoOneof} cases into a single step.
+     */
+    sealed interface SpecStep permits SpecStep.SingleField, SpecStep.OneofGroup {
+
+        /**
+         * Regular (non-oneof) field speculative matching step.
+         *
+         * @param slot precomputed dispatch slot
+         */
+        record SingleField(Slot slot) implements SpecStep {
+        }
+
+        /**
+         * Grouped {@code @ProtoOneof} speculative matching step whose cases are mutually exclusive
+         * alternatives tried in declaration order.
+         *
+         * @param field      owning oneof field model
+         * @param oneofIndex zero-based oneof bitset index in {@code _oneofs}
+         * @param cases      non-empty immutable list of case slots in declaration order
+         */
+        record OneofGroup(FieldModel field, int oneofIndex, List<Slot> cases) implements SpecStep {
+        }
+    }
+
     private final MessageModel model;
     private final TypeName msgType;
     private final ClassName codecType;
@@ -151,6 +312,9 @@ public final class JsonMessagePlan {
     private final List<List<Slot>> readChunks;
     private final WriteFlags writeFlags;
     private final boolean speculative;
+    private final List<SpecStep> specSteps;
+    private final Map<Integer, RepeatedPlan> repeatedPlans;
+    private final List<FieldModel> repeatedFallbackFields;
     private final Map<Integer, JsonAdapterRef> fieldAdapters;
     private final Map<Integer, JsonAdapterRef> elementAdapters;
     private final Map<Integer, JsonAdapterRef> mapKeyAdapters;
@@ -179,6 +343,9 @@ public final class JsonMessagePlan {
         Map<String, EnumModel> enums = new LinkedHashMap<>();
         List<FieldModel> maps = new ArrayList<>();
         List<FieldModel> collections = new ArrayList<>();
+        Map<Integer, RepeatedPlan> builtRepeatedPlans = new HashMap<>();
+        List<FieldModel> builtRepeatedFallbacks = new ArrayList<>();
+        List<SpecStep> builtSpecSteps = new ArrayList<>();
         int oneofs = 0;
         int totalUnits = 0;
 
@@ -190,6 +357,7 @@ public final class JsonMessagePlan {
 
             if (field.kind == FieldKind.ONEOF) {
                 int oneofIdx = oneofs++;
+                List<Slot> caseSlots = new ArrayList<>(field.oneofCases.size());
                 for (OneofCaseModel c : field.oneofCases) {
                     String protoName = c.exportName();
                     String jsonName = ProtoIdent.toJsonName(protoName);
@@ -205,12 +373,16 @@ public final class JsonMessagePlan {
                         fnv1a32(protoName));
                     builtSlots.add(slot);
                     byNumber.put(c.number, slot);
+                    caseSlots.add(slot);
                     if (!this.oneofCaseAdapters.containsKey(c.number)
                         && c.payload != null
                         && c.payload.kind == FieldKind.ENUM
                         && c.payload.enumModel != null) {
                         recordEnum(enums, c.payload.enumModel);
                     }
+                }
+                if (!caseSlots.isEmpty()) {
+                    builtSpecSteps.add(new SpecStep.OneofGroup(field, oneofIdx, List.copyOf(caseSlots)));
                 }
             } else {
                 String protoName = field.exportName();
@@ -230,6 +402,7 @@ public final class JsonMessagePlan {
                     fnv1a32(protoName));
                 builtSlots.add(slot);
                 byNumber.put(field.number, slot);
+                builtSpecSteps.add(new SpecStep.SingleField(slot));
                 switch (field.kind) {
                     case ENUM -> {
                         if (!this.fieldAdapters.containsKey(field.number) && field.enumModel != null) {
@@ -237,6 +410,11 @@ public final class JsonMessagePlan {
                         }
                     }
                     case REPEATED -> {
+                        RepeatedPlan rp = planRepeated(field);
+                        builtRepeatedPlans.put(field.number, rp);
+                        if (rp.needsListFallbackHelper()) {
+                            builtRepeatedFallbacks.add(field);
+                        }
                         if (!this.elementAdapters.containsKey(field.number)
                             && field.element != null
                             && field.element.kind == FieldKind.ENUM
@@ -266,6 +444,8 @@ public final class JsonMessagePlan {
         this.uniqueEnums = List.copyOf(enums.values());
         this.mapFields = List.copyOf(maps);
         this.collectionFields = List.copyOf(collections);
+        this.repeatedPlans = Map.copyOf(builtRepeatedPlans);
+        this.repeatedFallbackFields = List.copyOf(builtRepeatedFallbacks);
         this.splitWrite = totalUnits > SPLIT_THRESHOLD;
         this.splitRead = this.splitWrite
             || (model.record && model.recordComponents.size() > SPLIT_THRESHOLD)
@@ -274,6 +454,7 @@ public final class JsonMessagePlan {
         this.writeChunks = this.splitWrite ? buildWriteChunks(model.fields) : List.of();
         this.readChunks = this.splitRead ? chunkSlots(this.slots) : List.of();
         this.speculative = computeSpeculative(this.splitRead, this.slots);
+        this.specSteps = List.copyOf(builtSpecSteps);
     }
 
     static JsonMessagePlan of(MessageModel model) {
@@ -495,6 +676,50 @@ public final class JsonMessagePlan {
         };
     }
 
+    private RepeatedPlan planRepeated(FieldModel field) {
+        if (field.kind != FieldKind.REPEATED || fieldAdapters.containsKey(field.number)) {
+            return RepeatedPlan.NONE;
+        }
+        boolean hasElementAdapter = elementAdapters.containsKey(field.number)
+            || (field.element != null && field.element.adapterType != null);
+        PrimitiveBatchOp candidateBatchOp = null;
+        if (!hasElementAdapter) {
+            PrimitiveListSpec spec = PrimitiveListSpec.ofPacked(field);
+            if (spec != null && field.element != null) {
+                candidateBatchOp = PrimitiveBatchOp.forProtoType(field.element.protoType);
+            }
+        }
+        if (field.array) {
+            ListTraversalStrategy strategy = candidateBatchOp != null
+                ? ListTraversalStrategy.PRIMITIVE_LIST
+                : ListTraversalStrategy.ITERABLE;
+            return new RepeatedPlan(strategy, candidateBatchOp, false, false);
+        }
+        if (candidateBatchOp != null && PrimitiveListSpec.isConcreteList(field)) {
+            return new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, candidateBatchOp, true, false);
+        }
+        TypeElement te = declaredTypeElement(field);
+        PrimitiveBatchOp polymorphicBatchOp =
+            candidateBatchOp != null && isPrimitiveListSupertype(te) ? candidateBatchOp : null;
+        if (field.collectionKind == CollectionKind.LIST) {
+            TypeName rawType = rawTypeName(javaType(field));
+            if (ARRAY_LIST.equals(rawType)
+                || PrimitiveListSpec.isConcreteList(field)
+                || implementsRandomAccess(te)) {
+                return new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false);
+            }
+            if (LINKED_LIST.equals(rawType) || (te != null && !canBeRandomAccess(te))) {
+                return new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false);
+            }
+            return new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, polymorphicBatchOp, false, true);
+        }
+        return new RepeatedPlan(ListTraversalStrategy.ITERABLE, polymorphicBatchOp, false, false);
+    }
+
+    private static boolean isPrimitiveListSupertype(TypeElement te) {
+        return te != null && PRIMITIVE_LIST_SUPERTYPES.contains(te.getQualifiedName().toString());
+    }
+
     private static boolean computeSpeculative(boolean splitRead, List<Slot> slots) {
         if (splitRead || slots.isEmpty() || slots.size() > SPEC_MAX_SLOTS) {
             return false;
@@ -573,6 +798,18 @@ public final class JsonMessagePlan {
 
     boolean speculative() {
         return speculative;
+    }
+
+    List<SpecStep> specSteps() {
+        return specSteps;
+    }
+
+    RepeatedPlan repeatedPlan(FieldModel field) {
+        return repeatedPlans.getOrDefault(field.number, RepeatedPlan.NONE);
+    }
+
+    List<FieldModel> repeatedFallbackFields() {
+        return repeatedFallbackFields;
     }
 
     JsonAdapterRef fieldAdapter(FieldModel field) {

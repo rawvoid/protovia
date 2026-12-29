@@ -28,7 +28,12 @@ import io.github.rawvoid.protovia.processor.model.MessageModel;
 import io.github.rawvoid.protovia.processor.model.OneofCaseModel;
 import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Shared JavaPoet type constants and type/expression helpers used by both the binary wire
@@ -51,6 +56,7 @@ public final class CommonGenTypes {
     public static final ClassName BYTE_BUFFER = ClassName.get("java.nio", "ByteBuffer");
 
     private static final String COLLECT_PACKAGE = "io.github.rawvoid.protovia.collect";
+    private static final String RANDOM_ACCESS_FQN = "java.util.RandomAccess";
 
     private CommonGenTypes() {
     }
@@ -264,6 +270,92 @@ public final class CommonGenTypes {
             return ClassName.get("", fqcn);
         }
         return ClassName.get(fqcn.substring(0, dot), fqcn.substring(dot + 1));
+    }
+
+    /**
+     * Returns the declared {@link TypeElement} of {@code field.javaType}, or {@code null} when
+     * {@code field.javaType} is not a declared class/interface type (e.g. primitive or array).
+     *
+     * @param field field model
+     * @return declared {@link TypeElement}, or {@code null}
+     */
+    public static TypeElement declaredTypeElement(FieldModel field) {
+        return field != null
+            && field.javaType instanceof DeclaredType declared
+            && declared.asElement() instanceof TypeElement te
+            ? te
+            : null;
+    }
+
+    /**
+     * Returns {@code true} iff {@code type} is or transitively implements
+     * {@link java.util.RandomAccess}, using pure {@code javax.lang.model} hierarchy traversal.
+     *
+     * @param type declared class or interface element
+     * @return {@code true} if {@code type} implements {@code java.util.RandomAccess}
+     */
+    public static boolean implementsRandomAccess(TypeElement type) {
+        return type != null && implementsInterface(type, RANDOM_ACCESS_FQN, new HashSet<>());
+    }
+
+    /**
+     * Returns {@code true} iff an instance of {@code type} could legally implement
+     * {@link java.util.RandomAccess} at runtime under JLS §15.20.2 (i.e. {@code expr instanceof
+     * RandomAccess} is compile-time valid). Returns {@code false} for {@code final} classes that
+     * do not implement {@code RandomAccess}, and for {@code sealed} hierarchies where no permitted
+     * subtype can implement {@code RandomAccess}.
+     *
+     * @param type declared class or interface element
+     * @return {@code true} if {@code instanceof RandomAccess} is compile-time legal
+     */
+    public static boolean canBeRandomAccess(TypeElement type) {
+        return canBeRandomAccess(type, new HashSet<>());
+    }
+
+    private static boolean canBeRandomAccess(TypeElement type, Set<String> visited) {
+        if (type == null || !visited.add(type.getQualifiedName().toString())) {
+            return false;
+        }
+        if (implementsRandomAccess(type)) {
+            return true;
+        }
+        Set<Modifier> mods = type.getModifiers();
+        if (mods.contains(Modifier.FINAL)) {
+            return false;
+        }
+        if (mods.contains(Modifier.SEALED)) {
+            for (TypeMirror permitted : type.getPermittedSubclasses()) {
+                if (permitted instanceof DeclaredType dt
+                    && dt.asElement() instanceof TypeElement pte
+                    && canBeRandomAccess(pte, visited)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean implementsInterface(TypeElement type, String targetFqn, Set<String> visited) {
+        String fqn = type.getQualifiedName().toString();
+        if (targetFqn.equals(fqn)) {
+            return true;
+        }
+        if (!visited.add(fqn)) {
+            return false;
+        }
+        for (TypeMirror iface : type.getInterfaces()) {
+            if (iface instanceof DeclaredType dt
+                && dt.asElement() instanceof TypeElement ite
+                && implementsInterface(ite, targetFqn, visited)) {
+                return true;
+            }
+        }
+        TypeMirror superClass = type.getSuperclass();
+        if (superClass instanceof DeclaredType dt && dt.asElement() instanceof TypeElement ste) {
+            return implementsInterface(ste, targetFqn, visited);
+        }
+        return false;
     }
 
     private static boolean isOptional(TypeName name) {

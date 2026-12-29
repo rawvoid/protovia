@@ -18,8 +18,11 @@ package io.github.rawvoid.protovia.processor.gen.json;
 
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
+import com.palantir.javapoet.ParameterizedTypeName;
+import com.palantir.javapoet.TypeName;
 import io.github.rawvoid.protovia.processor.gen.CommonGenTypes;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
+import io.github.rawvoid.protovia.processor.model.PrimitiveListSpec;
 
 /**
  * JSON-only JavaPoet type names and codec reference helpers used by {@code gen.json}.
@@ -39,11 +42,41 @@ final class JsonGenTypes {
     static final ClassName JSON_SPI = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonSpi");
     static final ClassName JSON_TOKEN = ClassName.get("io.github.rawvoid.protovia.json.io", "JsonToken");
     static final ClassName JSON_OPTIONS = ClassName.get("io.github.rawvoid.protovia.json", "JsonOptions");
+    static final ClassName RANDOM_ACCESS = ClassName.get("java.util", "RandomAccess");
+    static final ClassName LINKED_LIST = ClassName.get("java.util", "LinkedList");
+    static final ClassName LINKED_HASH_MAP = ClassName.get("java.util", "LinkedHashMap");
+    static final ClassName LINKED_HASH_SET = ClassName.get("java.util", "LinkedHashSet");
 
     private JsonGenTypes() {
     }
 
     static CodeBlock jsonCodecInstance(FieldModel field) {
         return CodeBlock.of("$T.$L", CommonGenTypes.className(field.jsonCodec.ownerFqcn()), field.jsonCodec.member());
+    }
+
+    static TypeName rawTypeName(TypeName name) {
+        return name instanceof ParameterizedTypeName p ? p.rawType() : name;
+    }
+
+    static ClassName reusableExactClass(FieldModel field) {
+        if (field.implType == null || field.array) {
+            return null;
+        }
+        return switch (field.implType.getQualifiedName().toString()) {
+            case "java.util.ArrayList" -> CommonGenTypes.ARRAY_LIST;
+            case "java.util.LinkedHashSet" -> LINKED_HASH_SET;
+            case "java.util.LinkedHashMap" -> LINKED_HASH_MAP;
+            case "io.github.rawvoid.protovia.collect.IntArrayList" ->
+                CommonGenTypes.primitiveListType(PrimitiveListSpec.INT);
+            case "io.github.rawvoid.protovia.collect.LongArrayList" ->
+                CommonGenTypes.primitiveListType(PrimitiveListSpec.LONG);
+            case "io.github.rawvoid.protovia.collect.FloatArrayList" ->
+                CommonGenTypes.primitiveListType(PrimitiveListSpec.FLOAT);
+            case "io.github.rawvoid.protovia.collect.DoubleArrayList" ->
+                CommonGenTypes.primitiveListType(PrimitiveListSpec.DOUBLE);
+            case "io.github.rawvoid.protovia.collect.BooleanArrayList" ->
+                CommonGenTypes.primitiveListType(PrimitiveListSpec.BOOLEAN);
+            default -> null;
+        };
     }
 }

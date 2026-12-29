@@ -22,7 +22,11 @@ import com.palantir.javapoet.ClassName;
 import io.github.rawvoid.protovia.annotation.ProtoMessage;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.HashBucket;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.HashEntry;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.ListTraversalStrategy;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.PrimitiveBatchOp;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.RepeatedPlan;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.SpecStep;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.WriteChunk;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.WriteFlags;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
@@ -444,6 +448,392 @@ class JsonMessagePlanTest {
     }
 
     @Test
+    void modelsRepeatedListTraversalStrategiesAndPrimitiveBatchOps() {
+        Map<String, JsonMessagePlan> plans = compilePlans(
+            JavaFileObjects.forSourceString("demo.IntAdapter", """
+                package demo;
+                import io.github.rawvoid.protovia.json.JsonAdapter;
+                import io.github.rawvoid.protovia.json.io.JsonReader;
+                import io.github.rawvoid.protovia.json.io.JsonWriter;
+                public final class IntAdapter implements JsonAdapter<Integer> {
+                  public static final IntAdapter INSTANCE = new IntAdapter();
+                  public void writeTo(JsonWriter writer, Integer value) { writer.writeInt32(value); }
+                  public Integer readFrom(JsonReader reader) { return reader.readInt32(); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.ListsModel", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.BooleanArrayList;
+                import io.github.rawvoid.protovia.collect.DoubleArrayList;
+                import io.github.rawvoid.protovia.collect.FloatArrayList;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import io.github.rawvoid.protovia.collect.LongArrayList;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                import java.util.ArrayList;
+                import java.util.Collection;
+                import java.util.LinkedList;
+                import java.util.List;
+                import java.util.Set;
+                @ProtoMessage
+                public class ListsModel {
+                  @ProtoField(number = 1) public int[] intArr;
+                  @ProtoField(number = 2, type = ProtoType.UINT32) public IntArrayList uintList;
+                  @ProtoField(number = 3) public LongArrayList longList;
+                  @ProtoField(number = 4, type = ProtoType.FIXED64) public long[] fixed64Arr;
+                  @ProtoField(number = 5) public FloatArrayList floatList;
+                  @ProtoField(number = 6) public DoubleArrayList doubleList;
+                  @ProtoField(number = 7) public BooleanArrayList boolList;
+                  @ProtoField(number = 8) public List<Integer> polyIntList;
+                  @ProtoField(number = 9) public List<String> polyStringList;
+                  @ProtoField(number = 10) public ArrayList<String> arrayListStrings;
+                  @ProtoField(number = 11) public ArrayList<Integer> arrayListInts;
+                  @ProtoField(number = 12) public LinkedList<String> linkedStrings;
+                  @ProtoField(number = 13) public Set<String> tagSet;
+                  @ProtoField(number = 14) public Collection<Double> doubleCol;
+                  @ProtoField(number = 15) public String[] strArr;
+                  @ProtoField(number = 16) public Integer[] boxedIntArr;
+                  @ProtoField(number = 17) @JsonField(adapter = IntAdapter.class) public List<Integer> adaptedList;
+                  @ProtoField(number = 18) @JsonField(adapter = IntAdapter.class) public IntArrayList adaptedConcrete;
+                  @ProtoField(number = 19) public int scalar;
+                }
+                """));
+
+        JsonMessagePlan plan = plans.get("demo.ListsModel");
+        assertNotNull(plan);
+
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.INT32, false, false),
+            plan.repeatedPlan(plan.slotByNumber(1).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.UINT32, true, false),
+            plan.repeatedPlan(plan.slotByNumber(2).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.INT64, true, false),
+            plan.repeatedPlan(plan.slotByNumber(3).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.UINT64, false, false),
+            plan.repeatedPlan(plan.slotByNumber(4).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.FLOAT, true, false),
+            plan.repeatedPlan(plan.slotByNumber(5).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.DOUBLE, true, false),
+            plan.repeatedPlan(plan.slotByNumber(6).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.PRIMITIVE_LIST, PrimitiveBatchOp.BOOL, true, false),
+            plan.repeatedPlan(plan.slotByNumber(7).field()));
+
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, PrimitiveBatchOp.INT32, false, true),
+            plan.repeatedPlan(plan.slotByNumber(8).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, null, false, true),
+            plan.repeatedPlan(plan.slotByNumber(9).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(10).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(11).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(12).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(13).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, PrimitiveBatchOp.DOUBLE, false, false),
+            plan.repeatedPlan(plan.slotByNumber(14).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(15).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(16).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, null, false, true),
+            plan.repeatedPlan(plan.slotByNumber(17).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(18).field()));
+        assertEquals(RepeatedPlan.NONE, plan.repeatedPlan(plan.slotByNumber(19).field()));
+
+        assertEquals(List.of(8, 9, 17),
+            plan.repeatedFallbackFields().stream().map(f -> f.number).toList());
+    }
+
+    @Test
+    void enforcesJlsInstanceofSafetyAcrossFinalCustomAndStandardCollections() {
+        Map<String, JsonMessagePlan> plans = compilePlans(
+            JavaFileObjects.forSourceString("demo.MyFinalSeqList", """
+                package demo;
+                import java.util.AbstractSequentialList;
+                import java.util.LinkedList;
+                import java.util.ListIterator;
+                public final class MyFinalSeqList<E> extends AbstractSequentialList<E> {
+                  private final LinkedList<E> delegate = new LinkedList<>();
+                  public MyFinalSeqList() {}
+                  @Override public int size() { return delegate.size(); }
+                  @Override public ListIterator<E> listIterator(int index) { return delegate.listIterator(index); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.MyFinalRaList", """
+                package demo;
+                import java.util.ArrayList;
+                public final class MyFinalRaList<E> extends ArrayList<E> {
+                  public MyFinalRaList() {}
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.MyOpenSeqList", """
+                package demo;
+                import java.util.AbstractSequentialList;
+                import java.util.LinkedList;
+                import java.util.ListIterator;
+                public class MyOpenSeqList<E> extends AbstractSequentialList<E> {
+                  private final LinkedList<E> delegate = new LinkedList<>();
+                  public MyOpenSeqList() {}
+                  @Override public int size() { return delegate.size(); }
+                  @Override public ListIterator<E> listIterator(int index) { return delegate.listIterator(index); }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.JlsCollectionsModel", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.ArrayList;
+                import java.util.Collection;
+                import java.util.HashSet;
+                import java.util.LinkedHashSet;
+                import java.util.LinkedList;
+                import java.util.List;
+                import java.util.Set;
+                import java.util.Vector;
+                @ProtoMessage
+                public class JlsCollectionsModel {
+                  @ProtoField(number = 1) public MyFinalSeqList<Integer> finalSeqInts;
+                  @ProtoField(number = 2) public MyFinalSeqList<String> finalSeqStrings;
+                  @ProtoField(number = 3) public MyFinalRaList<Integer> finalRaInts;
+                  @ProtoField(number = 4) public MyFinalRaList<String> finalRaStrings;
+                  @ProtoField(number = 5) public MyOpenSeqList<Integer> openSeqInts;
+                  @ProtoField(number = 6) public Set<Integer> intSet;
+                  @ProtoField(number = 7) public HashSet<Integer> hashSetInts;
+                  @ProtoField(number = 8) public LinkedHashSet<Integer> linkedHashSetInts;
+                  @ProtoField(number = 9) public LinkedList<Integer> linkedListInts;
+                  @ProtoField(number = 10) public ArrayList<Integer> arrayListInts;
+                  @ProtoField(number = 11) public Vector<Integer> vectorInts;
+                  @ProtoField(number = 12) public Collection<Integer> collectionInts;
+                  @ProtoField(number = 13) public List<Integer> listInts;
+                }
+                """));
+
+        JsonMessagePlan plan = plans.get("demo.JlsCollectionsModel");
+        assertNotNull(plan);
+
+        // Final non-RandomAccess list -> ITERABLE, no batchOp, no fallback helper (avoids illegal instanceof).
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(1).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(2).field()));
+
+        // Final RandomAccess list -> DIRECT_RANDOM_ACCESS, no batchOp, no fallback helper.
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(3).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(4).field()));
+
+        // Non-final custom sequential list -> RANDOM_ACCESS_DISPATCH without primitive batchOp.
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, null, false, true),
+            plan.repeatedPlan(plan.slotByNumber(5).field()));
+
+        // Set / HashSet / LinkedHashSet / LinkedList -> ITERABLE without primitive batchOp.
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(6).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(7).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(8).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(9).field()));
+
+        // ArrayList / Vector -> DIRECT_RANDOM_ACCESS without primitive batchOp.
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(10).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.DIRECT_RANDOM_ACCESS, null, false, false),
+            plan.repeatedPlan(plan.slotByNumber(11).field()));
+
+        // Collection<Integer> / List<Integer> are legal supertypes of IntArrayList -> primitive batchOp kept.
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.ITERABLE, PrimitiveBatchOp.INT32, false, false),
+            plan.repeatedPlan(plan.slotByNumber(12).field()));
+        assertEquals(new RepeatedPlan(ListTraversalStrategy.RANDOM_ACCESS_DISPATCH, PrimitiveBatchOp.INT32, false, true),
+            plan.repeatedPlan(plan.slotByNumber(13).field()));
+
+        assertEquals(List.of(5, 13),
+            plan.repeatedFallbackFields().stream().map(f -> f.number).toList());
+    }
+
+    @Test
+    void modelsGroupedCanonicalSpecStepsForPojoRecordCreatorAndBuilderWithInterleavedOneofs() {
+        Map<String, JsonMessagePlan> plans = compilePlans(
+            JavaFileObjects.forSourceString("demo.ChoiceA", """
+                package demo;
+                public sealed interface ChoiceA permits CaseA1, CaseA2 {}
+                """),
+            JavaFileObjects.forSourceString("demo.CaseA1",
+                "package demo; public record CaseA1(int x) implements ChoiceA {}"),
+            JavaFileObjects.forSourceString("demo.CaseA2",
+                "package demo; public record CaseA2(String y) implements ChoiceA {}"),
+            JavaFileObjects.forSourceString("demo.ChoiceB", """
+                package demo;
+                public sealed interface ChoiceB permits CaseB1, CaseB2 {}
+                """),
+            JavaFileObjects.forSourceString("demo.CaseB1",
+                "package demo; public record CaseB1(long p) implements ChoiceB {}"),
+            JavaFileObjects.forSourceString("demo.CaseB2",
+                "package demo; public record CaseB2(boolean q) implements ChoiceB {}"),
+            JavaFileObjects.forSourceString("demo.InterleavedPojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public class InterleavedPojo {
+                  @ProtoField(number = 1) public int first;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, of = CaseA1.class),
+                    @ProtoOneof.Case(number = 4, of = CaseA2.class)
+                  })
+                  public ChoiceA choiceA;
+                  @ProtoField(number = 3) public String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, of = CaseB1.class),
+                    @ProtoOneof.Case(number = 7, of = CaseB2.class)
+                  })
+                  public ChoiceB choiceB;
+                  @ProtoField(number = 6) public boolean tail;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.InterleavedRecord", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public record InterleavedRecord(
+                  @ProtoField(number = 1) int first,
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, of = CaseA1.class),
+                    @ProtoOneof.Case(number = 4, of = CaseA2.class)
+                  }) ChoiceA choiceA,
+                  @ProtoField(number = 3) String middle,
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, of = CaseB1.class),
+                    @ProtoOneof.Case(number = 7, of = CaseB2.class)
+                  }) ChoiceB choiceB,
+                  @ProtoField(number = 6) boolean tail
+                ) {}
+                """),
+            JavaFileObjects.forSourceString("demo.InterleavedCreator", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoCreator;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public final class InterleavedCreator {
+                  @ProtoField(number = 1) private final int first;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, of = CaseA1.class),
+                    @ProtoOneof.Case(number = 4, of = CaseA2.class)
+                  })
+                  private final ChoiceA choiceA;
+                  @ProtoField(number = 3) private final String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, of = CaseB1.class),
+                    @ProtoOneof.Case(number = 7, of = CaseB2.class)
+                  })
+                  private final ChoiceB choiceB;
+                  @ProtoField(number = 6) private final boolean tail;
+                  @ProtoCreator
+                  public InterleavedCreator(int first, ChoiceA choiceA, String middle, ChoiceB choiceB, boolean tail) {
+                    this.first = first;
+                    this.choiceA = choiceA;
+                    this.middle = middle;
+                    this.choiceB = choiceB;
+                    this.tail = tail;
+                  }
+                  public int getFirst() { return first; }
+                  public ChoiceA getChoiceA() { return choiceA; }
+                  public String getMiddle() { return middle; }
+                  public ChoiceB getChoiceB() { return choiceB; }
+                  public boolean isTail() { return tail; }
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.InterleavedBuilder", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoBuilder;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                @ProtoBuilder
+                public final class InterleavedBuilder {
+                  @ProtoField(number = 1) private final int first;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, of = CaseA1.class),
+                    @ProtoOneof.Case(number = 4, of = CaseA2.class)
+                  })
+                  private final ChoiceA choiceA;
+                  @ProtoField(number = 3) private final String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, of = CaseB1.class),
+                    @ProtoOneof.Case(number = 7, of = CaseB2.class)
+                  })
+                  private final ChoiceB choiceB;
+                  @ProtoField(number = 6) private final boolean tail;
+                  private InterleavedBuilder(Builder b) {
+                    this.first = b.first;
+                    this.choiceA = b.choiceA;
+                    this.middle = b.middle;
+                    this.choiceB = b.choiceB;
+                    this.tail = b.tail;
+                  }
+                  public int getFirst() { return first; }
+                  public ChoiceA getChoiceA() { return choiceA; }
+                  public String getMiddle() { return middle; }
+                  public ChoiceB getChoiceB() { return choiceB; }
+                  public boolean isTail() { return tail; }
+                  public static Builder builder() { return new Builder(); }
+                  public static final class Builder {
+                    private int first;
+                    private ChoiceA choiceA;
+                    private String middle;
+                    private ChoiceB choiceB;
+                    private boolean tail;
+                    public Builder first(int v) { this.first = v; return this; }
+                    public Builder choiceA(ChoiceA v) { this.choiceA = v; return this; }
+                    public Builder middle(String v) { this.middle = v; return this; }
+                    public Builder choiceB(ChoiceB v) { this.choiceB = v; return this; }
+                    public Builder tail(boolean v) { this.tail = v; return this; }
+                    public InterleavedBuilder build() { return new InterleavedBuilder(this); }
+                  }
+                }
+                """));
+
+        for (String name : List.of(
+            "demo.InterleavedPojo",
+            "demo.InterleavedRecord",
+            "demo.InterleavedCreator",
+            "demo.InterleavedBuilder")) {
+            JsonMessagePlan plan = plans.get(name);
+            assertNotNull(plan, name);
+            assertTrue(plan.speculative(), name);
+            assertEquals(7, plan.slots().size(), name);
+            assertEquals(2, plan.oneofCount(), name);
+
+            // Canonical emission order: regular fields [1, 3, 6], then grouped oneofs [choiceA(2,4), choiceB(5,7)].
+            List<SpecStep> steps = plan.specSteps();
+            assertEquals(5, steps.size(), name);
+
+            assertEquals(1, ((SpecStep.SingleField) steps.get(0)).slot().fieldNumber(), name);
+            assertEquals(3, ((SpecStep.SingleField) steps.get(1)).slot().fieldNumber(), name);
+            assertEquals(6, ((SpecStep.SingleField) steps.get(2)).slot().fieldNumber(), name);
+
+            SpecStep.OneofGroup g0 = (SpecStep.OneofGroup) steps.get(3);
+            assertEquals(0, g0.oneofIndex(), name);
+            assertEquals(List.of(2, 4), g0.cases().stream().map(Slot::fieldNumber).toList(), name);
+
+            SpecStep.OneofGroup g1 = (SpecStep.OneofGroup) steps.get(4);
+            assertEquals(1, g1.oneofIndex(), name);
+            assertEquals(List.of(5, 7), g1.cases().stream().map(Slot::fieldNumber).toList(), name);
+        }
+    }
+
+    @Test
     void enforcesAcyclicDependencyGraphWithinGenJsonAndProcessorPackages() throws Exception {
         String jsonPkg = "io/github/rawvoid/protovia/processor/gen/json/";
 
@@ -454,7 +844,13 @@ class JsonMessagePlanTest {
             JsonMessagePlan.HashEntry.class,
             HashBucket.class,
             WriteFlags.class,
-            WriteChunk.class);
+            WriteChunk.class,
+            ListTraversalStrategy.class,
+            PrimitiveBatchOp.class,
+            RepeatedPlan.class,
+            SpecStep.class,
+            SpecStep.SingleField.class,
+            SpecStep.OneofGroup.class);
         for (Class<?> cls : planClasses) {
             Set<String> refs = referencedClassNames(cls);
             for (String ref : refs) {

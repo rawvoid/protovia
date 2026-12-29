@@ -16,6 +16,12 @@
 
 package io.github.rawvoid.protovia.json.io;
 
+import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.CollectSpi;
+import io.github.rawvoid.protovia.collect.DoubleArrayList;
+import io.github.rawvoid.protovia.collect.FloatArrayList;
+import io.github.rawvoid.protovia.collect.IntArrayList;
+import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.json.JsonOptions;
 
 import java.util.Objects;
@@ -158,13 +164,36 @@ public final class JsonSpi {
 
     // ---- Reader SPI ----
 
+    /** Return value of {@link #tryMatchField(JsonReader, byte[])}: matched a non-null value. */
+    public static final int MATCH_VALUE = 1;
+
+    /** Return value of {@link #tryMatchField(JsonReader, byte[])}: matched and consumed {@code null}. */
+    public static final int MATCH_NULL = 0;
+
+    /**
+     * Return value of {@link #tryMatchField(JsonReader, byte[])}: current JSON object key did not
+     * match {@code keyUtf8}, while {@code reader} remains safely positioned at a valid compact
+     * object field key so callers may skip this expected field and continue speculating.
+     */
+    public static final int MATCH_MISS = -1;
+
+    /**
+     * Return value of {@link #tryMatchField(JsonReader, byte[])}: {@code reader} encountered
+     * {@code '}'}, EOF, non-compact whitespace, an escaped key prefix, active {@code @type}
+     * handling, or non-speculatable state; callers must exit speculation and fall back to
+     * {@link JsonReader#nextField()}.
+     */
+    public static final int MATCH_EXIT = -2;
+
     /**
      * Speculatively matches the next compact JSON object field against a pre-encoded
      * {@code "\"name\":"} UTF-8 literal and checks for a JSON {@code null} value in one step.
      *
      * @param reader  source reader
      * @param keyUtf8 non-null pre-encoded UTF-8 bytes of {@code "\"name\":"}
-     * @return {@code 1} (matched, non-null), {@code 0} (matched, null consumed), or {@code -1} (miss)
+     * @return {@link #MATCH_VALUE} ({@code 1}), {@link #MATCH_NULL} ({@code 0}),
+     *         {@link #MATCH_MISS} ({@code -1}, safe to skip expected field), or
+     *         {@link #MATCH_EXIT} ({@code -2}, must exit speculative matching)
      */
     public static int tryMatchField(JsonReader reader, byte[] keyUtf8) {
         return reader.tryMatchField(keyUtf8);
@@ -441,5 +470,357 @@ public final class JsonSpi {
         boolean negative, long absSeconds,
         int fracValue, int fracDigits) {
         writer.writeDuration(negative, absSeconds, fracValue, fracDigits);
+    }
+
+    // ---- Batch Primitive List Write SPI ----
+
+    /**
+     * Writes a complete JSON array of signed 32-bit integers ({@code int32}/{@code sint32}/
+     * {@code sfixed32}) directly from {@code values}' backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeInt32Array(JsonWriter writer, IntArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeInt32Array(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of signed 32-bit integers ({@code int32}/{@code sint32}/
+     * {@code sfixed32}) directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeInt32Array(JsonWriter writer, int[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeInt32Array(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of unsigned 32-bit integers ({@code uint32}/{@code fixed32})
+     * directly from {@code values}' backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeUInt32Array(JsonWriter writer, IntArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeUInt32Array(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of unsigned 32-bit integers ({@code uint32}/{@code fixed32})
+     * directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeUInt32Array(JsonWriter writer, int[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeUInt32Array(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of quoted signed 64-bit integers ({@code int64}/{@code sint64}/
+     * {@code sfixed64}) directly from {@code values}' backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeInt64Array(JsonWriter writer, LongArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeInt64Array(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of quoted signed 64-bit integers ({@code int64}/{@code sint64}/
+     * {@code sfixed64}) directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeInt64Array(JsonWriter writer, long[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeInt64Array(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of quoted unsigned 64-bit integers ({@code uint64}/
+     * {@code fixed64}) directly from {@code values}' backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeUInt64Array(JsonWriter writer, LongArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeUInt64Array(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of quoted unsigned 64-bit integers ({@code uint64}/
+     * {@code fixed64}) directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeUInt64Array(JsonWriter writer, long[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeUInt64Array(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of 32-bit floating-point values (including {@code "NaN"},
+     * {@code "Infinity"}, {@code "-Infinity"}, and {@code -0.0f}) directly from {@code values}'
+     * backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeFloatArray(JsonWriter writer, FloatArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeFloatArray(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of 32-bit floating-point values directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeFloatArray(JsonWriter writer, float[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeFloatArray(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of 64-bit floating-point values (including {@code "NaN"},
+     * {@code "Infinity"}, {@code "-Infinity"}, and {@code -0.0d}) directly from {@code values}'
+     * backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeDoubleArray(JsonWriter writer, DoubleArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeDoubleArray(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of 64-bit floating-point values directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeDoubleArray(JsonWriter writer, double[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeDoubleArray(writer, values, values.length);
+    }
+
+    /**
+     * Writes a complete JSON array of booleans directly from {@code values}' backing array.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive list
+     */
+    public static void writeBoolArray(JsonWriter writer, BooleanArrayList values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeBoolArray(writer, CollectSpi.rawArray(values), values.size());
+    }
+
+    /**
+     * Writes a complete JSON array of booleans directly from {@code values}.
+     *
+     * @param writer destination writer
+     * @param values non-null primitive array
+     */
+    public static void writeBoolArray(JsonWriter writer, boolean[] values) {
+        Objects.requireNonNull(writer, "writer");
+        Objects.requireNonNull(values, "values");
+        JsonPrimitiveListWriterOps.writeBoolArray(writer, values, values.length);
+    }
+
+    // ---- Batch Primitive List Read SPI ----
+
+    /**
+     * Reads a JSON array of signed 32-bit integers into a newly allocated {@link IntArrayList}.
+     * Callers must handle JSON {@code null} before invoking this method (matching
+     * {@link JsonReader#beginArray()}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link IntArrayList}
+     */
+    public static IntArrayList readInt32List(JsonReader reader) {
+        return readInt32List(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of signed 32-bit integers directly into {@code target} (allocating a
+     * fresh {@link IntArrayList} when {@code target} is {@code null}) and returns the populated
+     * list. Callers must handle JSON {@code null} before invoking this method.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into (reused when non-null)
+     * @return {@code target} if non-null, otherwise a newly allocated {@link IntArrayList}
+     */
+    public static IntArrayList readInt32List(JsonReader reader, IntArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readInt32List(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of unsigned 32-bit integers into a newly allocated {@link IntArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link IntArrayList}
+     */
+    public static IntArrayList readUInt32List(JsonReader reader) {
+        return readUInt32List(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of unsigned 32-bit integers directly into {@code target} (allocating a
+     * fresh {@link IntArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link IntArrayList}
+     */
+    public static IntArrayList readUInt32List(JsonReader reader, IntArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readUInt32List(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of signed 64-bit integers (quoted or unquoted) into a newly allocated
+     * {@link LongArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link LongArrayList}
+     */
+    public static LongArrayList readInt64List(JsonReader reader) {
+        return readInt64List(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of signed 64-bit integers (quoted or unquoted) directly into
+     * {@code target} (allocating a fresh {@link LongArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link LongArrayList}
+     */
+    public static LongArrayList readInt64List(JsonReader reader, LongArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readInt64List(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of unsigned 64-bit integers (quoted or unquoted) into a newly allocated
+     * {@link LongArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link LongArrayList}
+     */
+    public static LongArrayList readUInt64List(JsonReader reader) {
+        return readUInt64List(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of unsigned 64-bit integers (quoted or unquoted) directly into
+     * {@code target} (allocating a fresh {@link LongArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link LongArrayList}
+     */
+    public static LongArrayList readUInt64List(JsonReader reader, LongArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readUInt64List(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of 32-bit floats (numbers or quoted strings including {@code "NaN"},
+     * {@code "Infinity"}, {@code "-Infinity"}) into a newly allocated {@link FloatArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link FloatArrayList}
+     */
+    public static FloatArrayList readFloatList(JsonReader reader) {
+        return readFloatList(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of 32-bit floats directly into {@code target} (allocating a fresh
+     * {@link FloatArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link FloatArrayList}
+     */
+    public static FloatArrayList readFloatList(JsonReader reader, FloatArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readFloatList(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of 64-bit doubles (numbers or quoted strings including {@code "NaN"},
+     * {@code "Infinity"}, {@code "-Infinity"}) into a newly allocated {@link DoubleArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link DoubleArrayList}
+     */
+    public static DoubleArrayList readDoubleList(JsonReader reader) {
+        return readDoubleList(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of 64-bit doubles directly into {@code target} (allocating a fresh
+     * {@link DoubleArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link DoubleArrayList}
+     */
+    public static DoubleArrayList readDoubleList(JsonReader reader, DoubleArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readDoubleList(reader, target);
+    }
+
+    /**
+     * Reads a JSON array of strict booleans into a newly allocated {@link BooleanArrayList}.
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @return newly populated {@link BooleanArrayList}
+     */
+    public static BooleanArrayList readBoolList(JsonReader reader) {
+        return readBoolList(reader, null);
+    }
+
+    /**
+     * Reads a JSON array of strict booleans directly into {@code target} (allocating a fresh
+     * {@link BooleanArrayList} when {@code target} is {@code null}).
+     *
+     * @param reader source reader positioned at {@code '['}
+     * @param target optional destination list to append into
+     * @return {@code target} if non-null, otherwise a newly allocated {@link BooleanArrayList}
+     */
+    public static BooleanArrayList readBoolList(JsonReader reader, BooleanArrayList target) {
+        Objects.requireNonNull(reader, "reader");
+        return JsonPrimitiveListReaderOps.readBoolList(reader, target);
     }
 }

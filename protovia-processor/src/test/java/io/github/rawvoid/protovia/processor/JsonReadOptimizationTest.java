@@ -1,0 +1,1277 @@
+/*
+ * Copyright 2026 Rawvoid(https://github.com/rawvoid)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.rawvoid.protovia.processor;
+
+import com.google.testing.compile.Compilation;
+import com.google.testing.compile.JavaFileObjects;
+import io.github.rawvoid.protovia.ProtoAny;
+import io.github.rawvoid.protovia.ProtoCodec;
+import io.github.rawvoid.protovia.ProtoException;
+import io.github.rawvoid.protovia.collect.BooleanArrayList;
+import io.github.rawvoid.protovia.collect.DoubleArrayList;
+import io.github.rawvoid.protovia.collect.FloatArrayList;
+import io.github.rawvoid.protovia.collect.IntArrayList;
+import io.github.rawvoid.protovia.collect.LongArrayList;
+import io.github.rawvoid.protovia.json.JsonCodec;
+import io.github.rawvoid.protovia.json.JsonOptions;
+import io.github.rawvoid.protovia.json.JsonTypeRegistry;
+import org.junit.jupiter.api.Test;
+
+import javax.tools.JavaFileObject;
+import javax.tools.StandardLocation;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+
+import static com.google.testing.compile.CompilationSubject.assertThat;
+import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Compile-time and runtime verification for JSON read-side codegen optimizations:
+ * grouped {@code @ProtoOneof} speculative matching, bounded skip-omitted speculation,
+ * POJO exact-class empty-collection reuse, primitive list batch read SPI, and
+ * {@code SPEC_MAX_SLOTS} bytecode safety in {@code LOCALS} immutable read mode.
+ *
+ * @author Rawvoid
+ */
+class JsonReadOptimizationTest {
+
+    private static final List<String> STRICT_UNCHECKED = List.of("--release", "21", "-Xlint:unchecked", "-Werror");
+    private static final int HOTSPOT_HUGE_METHOD_LIMIT = 8000;
+
+    @Test
+    void interleavedOneofSpeculativeReadAcrossPojoRecordCreatorAndBuilder() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.Color", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                @ProtoEnum
+                public enum Color {
+                  @ProtoEnumValue(0) UNKNOWN,
+                  @ProtoEnumValue(1) RED,
+                  @ProtoEnumValue(2) BLUE
+                }
+                """),
+            src("demo.Leaf", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.Objects;
+                @ProtoMessage
+                public class Leaf {
+                  @ProtoField(number = 1) public String key;
+                  public Leaf() {}
+                  public Leaf(String key) { this.key = key; }
+                  @Override public boolean equals(Object o) {
+                    return o instanceof Leaf other && Objects.equals(key, other.key);
+                  }
+                  @Override public int hashCode() { return Objects.hashCode(key); }
+                }
+                """),
+            src("demo.ChoiceA", """
+                package demo;
+                public sealed interface ChoiceA permits AFirst, AMiddle, ALast {}
+                """),
+            src("demo.AFirst", "package demo; public record AFirst(int firstVal) implements ChoiceA {}"),
+            src("demo.AMiddle", "package demo; public record AMiddle(String midVal) implements ChoiceA {}"),
+            src("demo.ALast", "package demo; public record ALast(Color colorVal) implements ChoiceA {}"),
+            src("demo.ChoiceB", """
+                package demo;
+                public sealed interface ChoiceB permits BLeaf, BEmpty {}
+                """),
+            src("demo.BLeaf", "package demo; public record BLeaf(Leaf leaf) implements ChoiceB {}"),
+            src("demo.BEmpty", "package demo; public record BEmpty() implements ChoiceB {}"),
+            src("demo.OneofPojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public class OneofPojo {
+                  @ProtoField(number = 1) public int head;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, name = "a_first", of = AFirst.class),
+                    @ProtoOneof.Case(number = 4, name = "a_middle", of = AMiddle.class),
+                    @ProtoOneof.Case(number = 6, name = "a_last", of = ALast.class)
+                  })
+                  public ChoiceA choiceA;
+                  @ProtoField(number = 3) public String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, name = "b_leaf", of = BLeaf.class),
+                    @ProtoOneof.Case(number = 7, name = "b_empty", of = BEmpty.class)
+                  })
+                  public ChoiceB choiceB;
+                  @ProtoField(number = 8) public boolean tail;
+                }
+                """),
+            src("demo.OneofRecord", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public record OneofRecord(
+                    @ProtoField(number = 1) int head,
+                    @ProtoOneof({
+                      @ProtoOneof.Case(number = 2, name = "a_first", of = AFirst.class),
+                      @ProtoOneof.Case(number = 4, name = "a_middle", of = AMiddle.class),
+                      @ProtoOneof.Case(number = 6, name = "a_last", of = ALast.class)
+                    }) ChoiceA choiceA,
+                    @ProtoField(number = 3) String middle,
+                    @ProtoOneof({
+                      @ProtoOneof.Case(number = 5, name = "b_leaf", of = BLeaf.class),
+                      @ProtoOneof.Case(number = 7, name = "b_empty", of = BEmpty.class)
+                    }) ChoiceB choiceB,
+                    @ProtoField(number = 8) boolean tail) {}
+                """),
+            src("demo.OneofCreator", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoCreator;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                public final class OneofCreator {
+                  @ProtoField(number = 1) private final int head;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, name = "a_first", of = AFirst.class),
+                    @ProtoOneof.Case(number = 4, name = "a_middle", of = AMiddle.class),
+                    @ProtoOneof.Case(number = 6, name = "a_last", of = ALast.class)
+                  })
+                  private final ChoiceA choiceA;
+                  @ProtoField(number = 3) private final String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, name = "b_leaf", of = BLeaf.class),
+                    @ProtoOneof.Case(number = 7, name = "b_empty", of = BEmpty.class)
+                  })
+                  private final ChoiceB choiceB;
+                  @ProtoField(number = 8) private final boolean tail;
+                  @ProtoCreator
+                  public OneofCreator(int head, ChoiceA choiceA, String middle, ChoiceB choiceB, boolean tail) {
+                    this.head = head;
+                    this.choiceA = choiceA;
+                    this.middle = middle;
+                    this.choiceB = choiceB;
+                    this.tail = tail;
+                  }
+                  public int getHead() { return head; }
+                  public ChoiceA getChoiceA() { return choiceA; }
+                  public String getMiddle() { return middle; }
+                  public ChoiceB getChoiceB() { return choiceB; }
+                  public boolean isTail() { return tail; }
+                }
+                """),
+            src("demo.OneofBuilder", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoBuilder;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                @ProtoMessage
+                @ProtoBuilder
+                public final class OneofBuilder {
+                  @ProtoField(number = 1) private final int head;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 2, name = "a_first", of = AFirst.class),
+                    @ProtoOneof.Case(number = 4, name = "a_middle", of = AMiddle.class),
+                    @ProtoOneof.Case(number = 6, name = "a_last", of = ALast.class)
+                  })
+                  private final ChoiceA choiceA;
+                  @ProtoField(number = 3) private final String middle;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 5, name = "b_leaf", of = BLeaf.class),
+                    @ProtoOneof.Case(number = 7, name = "b_empty", of = BEmpty.class)
+                  })
+                  private final ChoiceB choiceB;
+                  @ProtoField(number = 8) private final boolean tail;
+                  private OneofBuilder(Builder b) {
+                    this.head = b.head;
+                    this.choiceA = b.choiceA;
+                    this.middle = b.middle;
+                    this.choiceB = b.choiceB;
+                    this.tail = b.tail;
+                  }
+                  public int getHead() { return head; }
+                  public ChoiceA getChoiceA() { return choiceA; }
+                  public String getMiddle() { return middle; }
+                  public ChoiceB getChoiceB() { return choiceB; }
+                  public boolean isTail() { return tail; }
+                  public static Builder builder() { return new Builder(); }
+                  public static final class Builder {
+                    private int head;
+                    private ChoiceA choiceA;
+                    private String middle;
+                    private ChoiceB choiceB;
+                    private boolean tail;
+                    public Builder head(int v) { this.head = v; return this; }
+                    public Builder choiceA(ChoiceA v) { this.choiceA = v; return this; }
+                    public Builder middle(String v) { this.middle = v; return this; }
+                    public Builder choiceB(ChoiceB v) { this.choiceB = v; return this; }
+                    public Builder tail(boolean v) { this.tail = v; return this; }
+                    public OneofBuilder build() { return new OneofBuilder(this); }
+                  }
+                }
+                """));
+
+        Object aFirst = bundle.newRecord("demo.AFirst", new Class<?>[]{int.class}, 11);
+        Object aMiddle = bundle.newRecord("demo.AMiddle", new Class<?>[]{String.class}, "mid");
+        Object colorRed = bundle.enumConstant("demo.Color", "RED");
+        Object aLast = bundle.newRecord("demo.ALast", new Class<?>[]{bundle.loadClass("demo.Color")}, colorRed);
+        Object leaf = bundle.newRecord("demo.Leaf", new Class<?>[]{String.class}, "leaf-k");
+        Object bLeaf = bundle.newRecord("demo.BLeaf", new Class<?>[]{bundle.loadClass("demo.Leaf")}, leaf);
+        Object bEmpty = bundle.newRecord("demo.BEmpty", new Class<?>[0]);
+
+        for (String model : List.of("OneofPojo", "OneofRecord", "OneofCreator", "OneofBuilder")) {
+            String codecFqcn = "demo." + model + "JsonCodec";
+            String genSrc = bundle.generatedSource(codecFqcn);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_4_JSON)) >= 0)"),
+                model + " must chain grouped oneof alternatives:\n" + genSrc);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_6_JSON)) >= 0)"),
+                model + " must chain third oneof case:\n" + genSrc);
+            assertTrue(genSrc.contains("_oneofs |= 1L;"), model + " must mark oneof 0 bit in _spec");
+            assertTrue(genSrc.contains("_oneofs |= 1L << 1;"), model + " must mark oneof 1 bit in _spec");
+
+            JsonCodec<Object> codec = bundle.jsonCodec(codecFqcn);
+            JsonCodec<Object> lenient = codec.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
+
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Function<String, Object> dec = j -> utf8
+                    ? codec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                    : codec.fromJson(j);
+                Function<String, Object> decLenient = j -> utf8
+                    ? lenient.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                    : lenient.fromJson(j);
+
+                // First case + first case of second oneof
+                Object d1 = dec.apply("{\"head\":1,\"middle\":\"m\",\"tail\":true,\"aFirst\":11,\"bLeaf\":{\"key\":\"leaf-k\"}}");
+                assertOneofDecoded(model, d1, 1, "m", true, aFirst, bLeaf);
+
+                // Middle case + last (empty) case
+                Object d2 = dec.apply("{\"head\":2,\"middle\":\"m2\",\"tail\":true,\"aMiddle\":\"mid\",\"bEmpty\":{}}");
+                assertOneofDecoded(model, d2, 2, "m2", true, aMiddle, bEmpty);
+
+                // Last enum case + omitted second oneof + omitted middle field (skip-omitted)
+                Object d3 = dec.apply("{\"head\":3,\"tail\":true,\"aLast\":\"COLOR_RED\"}");
+                assertOneofDecoded(model, d3, 3, null, true, aLast, null);
+
+                // First oneof omitted, second oneof active
+                Object d4 = dec.apply("{\"head\":4,\"middle\":\"ok\",\"tail\":true,\"bEmpty\":{}}");
+                assertOneofDecoded(model, d4, 4, "ok", true, null, bEmpty);
+
+                // Both oneofs omitted
+                Object d5 = dec.apply("{\"head\":5,\"middle\":\"none\"}");
+                assertOneofDecoded(model, d5, 5, "none", false, null, null);
+
+                // Empty object {}
+                Object d6 = dec.apply("{}");
+                assertOneofDecoded(model, d6, 0, null, false, null, null);
+
+                // Null oneof case followed by active case in same oneof (legal in Proto3 JSON)
+                Object d7 = dec.apply("{\"head\":7,\"aFirst\":null,\"aMiddle\":\"mid\"}");
+                assertOneofDecoded(model, d7, 7, null, false, aMiddle, null);
+
+                // Unknown enum oneof case (lenient) followed by active case in same oneof
+                Object d8 = decLenient.apply("{\"head\":8,\"aLast\":\"NO_SUCH_COLOR\",\"aFirst\":11}");
+                assertOneofDecoded(model, d8, 8, null, false, aFirst, null);
+
+                // Duplicate oneof cases must fail: canonical order, reversed order, and across speculative->fallback
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"head\":1,\"middle\":\"m\",\"tail\":true,\"aFirst\":11,\"aMiddle\":\"mid\"}"));
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"aMiddle\":\"mid\",\"aFirst\":11}"));
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"head\":1,\"aLast\":\"COLOR_RED\",\"aFirst\":11}"));
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"bLeaf\":{\"key\":\"k\"},\"bEmpty\":{}}"));
+
+                // Duplicate exact oneof key (after value and after null) must fail
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"aFirst\":11,\"aFirst\":12}"));
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"aFirst\":null,\"aFirst\":12}"));
+                assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                    () -> dec.apply("{\"aFirst\":11,\"a_first\":12}"));
+            }
+        }
+    }
+
+    @Test
+    void skipOmittedSparseOutOfOrderEscapedPrettyPreserveNamesAndAny() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.SparseMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                @ProtoMessage
+                public class SparseMsg {
+                  @ProtoField(number = 1, name = "field_a") public String fieldA;
+                  @ProtoField(number = 2, name = "field_b") public int fieldB;
+                  @ProtoField(number = 3, name = "field_c") public String fieldC;
+                  @ProtoField(number = 4, name = "field_d") public int fieldD;
+                  @ProtoField(number = 5, name = "field_e") public String fieldE;
+                  @ProtoField(number = 6, name = "field_f") public boolean fieldF;
+                  @ProtoField(number = 7, name = "field_g") public String fieldG;
+                  @ProtoField(number = 8, name = "field_h") public int fieldH;
+                }
+                """),
+            src("demo.AnyEnvelope", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoAny;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                @ProtoMessage
+                public class AnyEnvelope {
+                  @ProtoField(number = 1) public String id;
+                  @ProtoField(number = 2) public ProtoAny payload;
+                }
+                """));
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.SparseMsgJsonCodec");
+        JsonCodec<Object> lenient = codec.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
+        JsonCodec<Object> pretty = codec.withOptions(JsonOptions.DEFAULT.withPrettyPrint(true));
+        JsonCodec<Object> protoNames = codec.withOptions(JsonOptions.DEFAULT.withPreserveProtoFieldNames(true));
+
+        Object sample = bundle.newInstance("demo.SparseMsg");
+        setField(sample, "fieldA", "alpha");
+        setField(sample, "fieldC", "gamma");
+        setField(sample, "fieldF", true);
+        setField(sample, "fieldH", 88);
+
+        List<String> validInputs = List.of(
+            // Single-field gaps and multi-field gaps (tests both skip-omitted hit and budget exit -> fallback)
+            codec.toJson(sample),
+            // Pretty-printed
+            pretty.toJson(sample),
+            // preserveProtoFieldNames (snake_case)
+            protoNames.toJson(sample),
+            // Out-of-order reversed
+            "{\"fieldH\":88,\"fieldF\":true,\"fieldC\":\"gamma\",\"fieldA\":\"alpha\"}",
+            // Leading unicode escape key (\u0066 = 'f') and mid-key unicode escape
+            "{\"\\u0066ieldA\":\"alpha\",\"fiel\\u0064C\":\"gamma\",\"fieldF\":true,\"fieldH\":88}",
+            // Explicit nulls interleaved with values
+            "{\"fieldA\":\"alpha\",\"fieldB\":null,\"fieldC\":\"gamma\",\"fieldD\":null,\"fieldE\":null,\"fieldF\":true,\"fieldG\":null,\"fieldH\":88}"
+        );
+
+        for (String json : validInputs) {
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Object d = utf8
+                    ? codec.fromBytes(json.getBytes(StandardCharsets.UTF_8))
+                    : codec.fromJson(json);
+                assertEquals("alpha", getField(d, "fieldA"), json);
+                assertEquals(0, getField(d, "fieldB"), json);
+                assertEquals("gamma", getField(d, "fieldC"), json);
+                assertEquals(0, getField(d, "fieldD"), json);
+                assertNull(getField(d, "fieldE"), json);
+                assertEquals(true, getField(d, "fieldF"), json);
+                assertNull(getField(d, "fieldG"), json);
+                assertEquals(88, getField(d, "fieldH"), json);
+            }
+        }
+
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? codec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : codec.fromJson(j);
+            Function<String, Object> decLenient = j -> utf8
+                ? lenient.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : lenient.fromJson(j);
+
+            // All fields omitted
+            Object empty = dec.apply("{}");
+            assertNull(getField(empty, "fieldA"));
+            assertEquals(0, getField(empty, "fieldH"));
+
+            // Trailing / middle unknown fields
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"fieldA\":\"a\",\"fieldC\":\"c\",\"unknownTail\":123}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"fieldA\":\"a\",\"unknownMid\":true,\"fieldC\":\"c\"}"));
+            Object ignored = decLenient.apply("{\"fieldA\":\"a\",\"unknownMid\":{\"k\":1},\"fieldC\":\"c\",\"unknownTail\":[1,2]}");
+            assertEquals("a", getField(ignored, "fieldA"));
+            assertEquals("c", getField(ignored, "fieldC"));
+
+            // Duplicate keys across omitted gaps, aliases, and after null
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"fieldA\":\"a\",\"fieldC\":\"c\",\"fieldA\":\"dup\"}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"fieldA\":\"a\",\"fieldC\":\"c\",\"field_c\":\"dup\"}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"fieldB\":null,\"fieldC\":\"c\",\"fieldB\":2}"));
+        }
+
+        // @type in google.protobuf.Any (both @type-first fast path and @type-last rewind path)
+        ProtoCodec<Object> protoCodec = bundle.protoCodec("demo.SparseMsgProtoCodec");
+        JsonTypeRegistry registry = JsonTypeRegistry.builder().add(protoCodec, codec).build();
+        JsonCodec<Object> envCodec = bundle.jsonCodec("demo.AnyEnvelopeJsonCodec")
+            .withOptions(JsonOptions.DEFAULT.withTypeRegistry(registry));
+        String anyFirst = "{\"id\":\"env1\",\"payload\":{\"@type\":\"type.googleapis.com/demo.SparseMsg\",\"fieldA\":\"alpha\",\"fieldC\":\"gamma\",\"fieldH\":88}}";
+        String anyLast = "{\"id\":\"env1\",\"payload\":{\"fieldA\":\"alpha\",\"fieldH\":88,\"@type\":\"type.googleapis.com/demo.SparseMsg\"}}";
+        for (String json : List.of(anyFirst, anyLast)) {
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Object env = utf8
+                    ? envCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))
+                    : envCodec.fromJson(json);
+                assertEquals("env1", getField(env, "id"));
+                ProtoAny any = (ProtoAny) getField(env, "payload");
+                assertEquals("type.googleapis.com/demo.SparseMsg", any.typeUrl());
+                Object unpacked = protoCodec.fromBytes(any.value());
+                assertEquals("alpha", getField(unpacked, "fieldA"));
+                assertEquals(88, getField(unpacked, "fieldH"));
+            }
+        }
+    }
+
+    @Test
+    void pojoEmptyCollectionReuseAndSafetyBoundaries() throws Exception {
+        StringBuilder splitSb = new StringBuilder();
+        splitSb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("import io.github.rawvoid.protovia.collect.IntArrayList;\n")
+            .append("import java.util.*;\n")
+            .append("@ProtoMessage\npublic class SplitReusePojo {\n")
+            .append("  @ProtoField(number = 1) public List<String> tags = new ArrayList<>();\n")
+            .append("  @ProtoField(number = 2) public Set<String> labels = new LinkedHashSet<>();\n")
+            .append("  @ProtoField(number = 3) public Map<String, Integer> scores = new LinkedHashMap<>();\n")
+            .append("  @ProtoField(number = 4) public List<Integer> nums = new IntArrayList();\n")
+            .append("  public final List<String> initTags = tags;\n")
+            .append("  public final Set<String> initLabels = labels;\n")
+            .append("  public final Map<String, Integer> initScores = scores;\n")
+            .append("  public final List<Integer> initNums = nums;\n");
+        for (int i = 5; i <= 85; i++) {
+            splitSb.append("  @ProtoField(number = ").append(i).append(") public int s").append(i).append(";\n");
+        }
+        splitSb.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.MyArrayList", """
+                package demo;
+                import java.util.ArrayList;
+                public class MyArrayList<E> extends ArrayList<E> {
+                  public boolean mutated;
+                  @Override public boolean add(E e) { mutated = true; return super.add(e); }
+                }
+                """),
+            src("demo.MyLinkedHashSet", """
+                package demo;
+                import java.util.LinkedHashSet;
+                public class MyLinkedHashSet<E> extends LinkedHashSet<E> {
+                  public boolean mutated;
+                  @Override public boolean add(E e) { mutated = true; return super.add(e); }
+                }
+                """),
+            src("demo.MyLinkedHashMap", """
+                package demo;
+                import java.util.LinkedHashMap;
+                public class MyLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
+                  public boolean mutated;
+                  @Override public V put(K k, V v) { mutated = true; return super.put(k, v); }
+                }
+                """),
+            src("demo.ReusePojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.BooleanArrayList;
+                import io.github.rawvoid.protovia.collect.DoubleArrayList;
+                import io.github.rawvoid.protovia.collect.FloatArrayList;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import io.github.rawvoid.protovia.collect.LongArrayList;
+                import java.util.*;
+                @ProtoMessage
+                public class ReusePojo {
+                  @ProtoField(number = 1) public List<String> tags = new ArrayList<>();
+                  @ProtoField(number = 2) public ArrayList<String> concreteList = new ArrayList<>();
+                  @ProtoField(number = 3) public Set<String> labels = new LinkedHashSet<>();
+                  @ProtoField(number = 4) public LinkedHashSet<String> concreteSet = new LinkedHashSet<>();
+                  @ProtoField(number = 5) public Map<String, Integer> scores = new LinkedHashMap<>();
+                  @ProtoField(number = 6) public LinkedHashMap<String, Integer> concreteMap = new LinkedHashMap<>();
+                  @ProtoField(number = 7) public List<Integer> polyInts = new IntArrayList();
+                  @ProtoField(number = 8) public IntArrayList concreteInts = new IntArrayList();
+                  @ProtoField(number = 9) public LongArrayList concreteLongs = new LongArrayList();
+                  @ProtoField(number = 10) public FloatArrayList concreteFloats = new FloatArrayList();
+                  @ProtoField(number = 11) public DoubleArrayList concreteDoubles = new DoubleArrayList();
+                  @ProtoField(number = 12) public BooleanArrayList concreteBools = new BooleanArrayList();
+
+                  public final List<String> initTags = tags;
+                  public final ArrayList<String> initConcreteList = concreteList;
+                  public final Set<String> initLabels = labels;
+                  public final LinkedHashSet<String> initConcreteSet = concreteSet;
+                  public final Map<String, Integer> initScores = scores;
+                  public final LinkedHashMap<String, Integer> initConcreteMap = concreteMap;
+                  public final List<Integer> initPolyInts = polyInts;
+                  public final IntArrayList initConcreteInts = concreteInts;
+                  public final LongArrayList initConcreteLongs = concreteLongs;
+                  public final FloatArrayList initConcreteFloats = concreteFloats;
+                  public final DoubleArrayList initConcreteDoubles = concreteDoubles;
+                  public final BooleanArrayList initConcreteBools = concreteBools;
+                }
+                """),
+            src("demo.SafetyPojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import java.util.*;
+                @ProtoMessage
+                public class SafetyPojo {
+                  @ProtoField(number = 1) public List<String> subList = new MyArrayList<>();
+                  @ProtoField(number = 2) public Set<String> subSet = new MyLinkedHashSet<>();
+                  @ProtoField(number = 3) public Map<String, Integer> subMap = new MyLinkedHashMap<>();
+                  @ProtoField(number = 4) public List<String> immList = List.of();
+                  @ProtoField(number = 5) public Set<String> immSet = Set.of();
+                  @ProtoField(number = 6) public Map<String, Integer> immMap = Map.of();
+                  @ProtoField(number = 7) public List<String> unmodList = Collections.emptyList();
+                  @ProtoField(number = 8) public List<String> preList = new ArrayList<>(List.of("seed"));
+                  @ProtoField(number = 9) public Set<String> preSet = new LinkedHashSet<>(Set.of("seed"));
+                  @ProtoField(number = 10) public Map<String, Integer> preMap = new LinkedHashMap<>(Map.of("seed", 99));
+                  @ProtoField(number = 11) public List<Integer> preInts = new IntArrayList(List.of(77));
+                  @ProtoField(number = 12) public List<Integer> defaultArrayListForInts = new ArrayList<>();
+
+                  public final List<String> initSubList = subList;
+                  public final Set<String> initSubSet = subSet;
+                  public final Map<String, Integer> initSubMap = subMap;
+                  public final List<String> initPreList = preList;
+                  public final Set<String> initPreSet = preSet;
+                  public final Map<String, Integer> initPreMap = preMap;
+                  public final List<Integer> initPreInts = preInts;
+                  public final List<Integer> initDefaultArrayListForInts = defaultArrayListForInts;
+                }
+                """),
+            src("demo.AccessorReusePojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import java.util.*;
+                @ProtoMessage
+                public class AccessorReusePojo {
+                  @ProtoField(number = 1) private List<String> tags = new ArrayList<>();
+                  @ProtoField(number = 2) private Map<String, Integer> scores = new LinkedHashMap<>();
+                  @ProtoField(number = 3) private List<Integer> nums = new IntArrayList();
+                  public final List<String> initTags = tags;
+                  public final Map<String, Integer> initScores = scores;
+                  public final List<Integer> initNums = nums;
+                  public int getTagsCalls;
+                  public int getScoresCalls;
+                  public int getNumsCalls;
+                  public int setNumsCalls;
+                  public List<String> getTags() { getTagsCalls++; return tags; }
+                  public void setTags(List<String> tags) { this.tags = tags; }
+                  public Map<String, Integer> getScores() { getScoresCalls++; return scores; }
+                  public void setScores(Map<String, Integer> scores) { this.scores = scores; }
+                  public List<Integer> getNums() { getNumsCalls++; return nums; }
+                  public void setNums(List<Integer> nums) { setNumsCalls++; this.nums = nums; }
+                }
+                """),
+            src("demo.SplitReusePojo", splitSb.toString()));
+
+        // Verify exact-class equality check in generated codec (never instanceof for collection reuse),
+        // and verify POJO map reuse emits ONLY the 2-arg _readMap_<n>(JsonReader, <MapType>) helper.
+        String reuseSrc = bundle.generatedSource("demo.ReusePojoJsonCodec");
+        String reuseNorm = reuseSrc.replaceAll("\\s+", " ");
+        assertTrue(reuseSrc.contains("_target.getClass() == ArrayList.class && _target.isEmpty()"), reuseSrc);
+        assertTrue(reuseSrc.contains("_target.getClass() == LinkedHashSet.class && _target.isEmpty()"), reuseSrc);
+        assertTrue(reuseSrc.contains("_target.getClass() == LinkedHashMap.class && _target.isEmpty()"), reuseSrc);
+        assertTrue(reuseSrc.contains("_cur.getClass() == IntArrayList.class && _cur.isEmpty()"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_5(JsonReader reader, Map<String, Integer> _target)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_5(JsonReader reader)"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_6(JsonReader reader, LinkedHashMap<String, Integer> _target)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_6(JsonReader reader)"), reuseSrc);
+        assertFalse(reuseSrc.contains("instanceof ArrayList"), reuseSrc);
+        assertFalse(reuseSrc.contains("instanceof LinkedHashSet"), reuseSrc);
+        assertFalse(reuseSrc.contains("instanceof LinkedHashMap"), reuseSrc);
+
+        String splitReuseSrc = bundle.generatedSource("demo.SplitReusePojoJsonCodec");
+        String splitReuseNorm = splitReuseSrc.replaceAll("\\s+", " ");
+        assertTrue(splitReuseNorm.contains("_readMap_3(JsonReader reader, Map<String, Integer> _target)"), splitReuseSrc);
+        assertFalse(splitReuseNorm.contains("_readMap_3(JsonReader reader)"), splitReuseSrc);
+
+        JsonCodec<Object> reuseCodec = bundle.jsonCodec("demo.ReusePojoJsonCodec");
+        String fullReuseJson = """
+            {"tags":["a","b"],"concreteList":["c"],"labels":["x","y"],"concreteSet":["z"],\
+            "scores":{"k1":1,"k2":2},"concreteMap":{"m1":9},\
+            "polyInts":[1,2,3],"concreteInts":[4,5],"concreteLongs":["10","20"],\
+            "concreteFloats":[1.5],"concreteDoubles":[2.5],"concreteBools":[true,false]}""";
+        String emptyReuseJson = """
+            {"tags":[],"concreteList":[],"labels":[],"concreteSet":[],\
+            "scores":{},"concreteMap":{},\
+            "polyInts":[],"concreteInts":[],"concreteLongs":[],\
+            "concreteFloats":[],"concreteDoubles":[],"concreteBools":[]}""";
+        // Out-of-order JSON exercises _readFallback reuse path as well!
+        String fallbackReuseJson = """
+            {"concreteBools":[true],"concreteDoubles":[3.5],"concreteFloats":[2.5],\
+            "concreteLongs":["30"],"concreteInts":[6],"polyInts":[7],\
+            "concreteMap":{"m2":8},"scores":{"k3":3},"concreteSet":["w"],\
+            "labels":["q"],"concreteList":["d"],"tags":["t"]}""";
+
+        for (String json : List.of(fullReuseJson, emptyReuseJson, fallbackReuseJson)) {
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Object d = utf8
+                    ? reuseCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))
+                    : reuseCodec.fromJson(json);
+                assertSame(getField(d, "initTags"), getField(d, "tags"), "ArrayList identity: " + json);
+                assertSame(getField(d, "initConcreteList"), getField(d, "concreteList"), "Concrete ArrayList: " + json);
+                assertSame(getField(d, "initLabels"), getField(d, "labels"), "LinkedHashSet identity: " + json);
+                assertSame(getField(d, "initConcreteSet"), getField(d, "concreteSet"), "Concrete LinkedHashSet: " + json);
+                assertSame(getField(d, "initScores"), getField(d, "scores"), "LinkedHashMap identity: " + json);
+                assertSame(getField(d, "initConcreteMap"), getField(d, "concreteMap"), "Concrete LinkedHashMap: " + json);
+                assertSame(getField(d, "initPolyInts"), getField(d, "polyInts"), "Poly IntArrayList: " + json);
+                assertSame(getField(d, "initConcreteInts"), getField(d, "concreteInts"), "Concrete IntArrayList: " + json);
+                assertSame(getField(d, "initConcreteLongs"), getField(d, "concreteLongs"), "Concrete LongArrayList: " + json);
+                assertSame(getField(d, "initConcreteFloats"), getField(d, "concreteFloats"), "Concrete FloatArrayList: " + json);
+                assertSame(getField(d, "initConcreteDoubles"), getField(d, "concreteDoubles"), "Concrete DoubleArrayList: " + json);
+                assertSame(getField(d, "initConcreteBools"), getField(d, "concreteBools"), "Concrete BooleanArrayList: " + json);
+            }
+        }
+
+        // Verify null JSON values keep defaults untouched and duplicate keys are still rejected.
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? reuseCodec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : reuseCodec.fromJson(j);
+            Object withNulls = dec.apply("{\"tags\":null,\"scores\":null,\"polyInts\":null}");
+            assertSame(getField(withNulls, "initTags"), getField(withNulls, "tags"));
+            assertSame(getField(withNulls, "initScores"), getField(withNulls, "scores"));
+            assertSame(getField(withNulls, "initPolyInts"), getField(withNulls, "polyInts"));
+
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"tags\":[\"a\"],\"tags\":[\"b\"]}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"scores\":{\"a\":1,\"a\":2}}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"scores\":{\"a\":1},\"scores\":{\"b\":2}}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"polyInts\":[1],\"polyInts\":[2]}"));
+        }
+
+        // Safety boundaries: custom subclasses, immutable/unmodifiable, pre-populated defaults, ArrayList-for-IntArrayList.
+        JsonCodec<Object> safetyCodec = bundle.jsonCodec("demo.SafetyPojoJsonCodec");
+        String safetyJson = """
+            {"subList":["s"],"subSet":["s"],"subMap":{"s":1},\
+            "immList":["i"],"immSet":["i"],"immMap":{"i":2},"unmodList":["u"],\
+            "preList":["fresh"],"preSet":["fresh"],"preMap":{"fresh":5},\
+            "preInts":[10],"defaultArrayListForInts":[11,12]}""";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8
+                ? safetyCodec.fromBytes(safetyJson.getBytes(StandardCharsets.UTF_8))
+                : safetyCodec.fromJson(safetyJson);
+
+            Object initSubList = getField(d, "initSubList");
+            assertNotSame(initSubList, getField(d, "subList"));
+            assertEquals(false, getField(initSubList, "mutated"));
+            assertEquals(List.of("s"), getField(d, "subList"));
+
+            Object initSubSet = getField(d, "initSubSet");
+            assertNotSame(initSubSet, getField(d, "subSet"));
+            assertEquals(false, getField(initSubSet, "mutated"));
+            assertEquals(Set.of("s"), getField(d, "subSet"));
+
+            Object initSubMap = getField(d, "initSubMap");
+            assertNotSame(initSubMap, getField(d, "subMap"));
+            assertEquals(false, getField(initSubMap, "mutated"));
+            assertEquals(Map.of("s", 1), getField(d, "subMap"));
+
+            assertEquals(List.of("i"), getField(d, "immList"));
+            assertEquals(Set.of("i"), getField(d, "immSet"));
+            assertEquals(Map.of("i", 2), getField(d, "immMap"));
+            assertEquals(List.of("u"), getField(d, "unmodList"));
+
+            // Pre-populated defaults must be replaced, NOT appended to
+            assertNotSame(getField(d, "initPreList"), getField(d, "preList"));
+            assertEquals(List.of("fresh"), getField(d, "preList"));
+            assertNotSame(getField(d, "initPreSet"), getField(d, "preSet"));
+            assertEquals(Set.of("fresh"), getField(d, "preSet"));
+            assertNotSame(getField(d, "initPreMap"), getField(d, "preMap"));
+            assertEquals(Map.of("fresh", 5), getField(d, "preMap"));
+            assertNotSame(getField(d, "initPreInts"), getField(d, "preInts"));
+            assertEquals(List.of(10), getField(d, "preInts"));
+
+            // Default ArrayList on List<Integer> must upgrade to fresh IntArrayList (exact class check)
+            assertNotSame(getField(d, "initDefaultArrayListForInts"), getField(d, "defaultArrayListForInts"));
+            assertEquals(IntArrayList.class, getField(d, "defaultArrayListForInts").getClass());
+            assertEquals(List.of(11, 12), getField(d, "defaultArrayListForInts"));
+
+            // Explicit empty []/{} replaces pre-populated defaults cleanly
+            String clearJson = "{\"preList\":[],\"preSet\":[],\"preMap\":{},\"preInts\":[]}";
+            Object cleared = utf8
+                ? safetyCodec.fromBytes(clearJson.getBytes(StandardCharsets.UTF_8))
+                : safetyCodec.fromJson(clearJson);
+            assertNotSame(getField(cleared, "initPreList"), getField(cleared, "preList"));
+            assertEquals(List.of(), getField(cleared, "preList"));
+            assertEquals(Set.of(), getField(cleared, "preSet"));
+            assertEquals(Map.of(), getField(cleared, "preMap"));
+            assertEquals(List.of(), getField(cleared, "preInts"));
+        }
+
+        // Getter/setter POJO evaluates getters cleanly once and preserves identity
+        JsonCodec<Object> accessorCodec = bundle.jsonCodec("demo.AccessorReusePojoJsonCodec");
+        String accJson = "{\"tags\":[\"x\"],\"scores\":{\"k\":7},\"nums\":[1,2]}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8
+                ? accessorCodec.fromBytes(accJson.getBytes(StandardCharsets.UTF_8))
+                : accessorCodec.fromJson(accJson);
+            assertSame(getField(d, "initTags"), getField(d, "tags"));
+            assertSame(getField(d, "initScores"), getField(d, "scores"));
+            assertSame(getField(d, "initNums"), getField(d, "nums"));
+            assertEquals(List.of("x"), getField(d, "tags"));
+            assertEquals(Map.of("k", 7), getField(d, "scores"));
+            assertEquals(List.of(1, 2), getField(d, "nums"));
+            // 1 call during decode + 1 call during final null-check loop = 2 max (never repeated per check)
+            assertEquals(2, getField(d, "getNumsCalls"));
+            assertEquals(1, getField(d, "setNumsCalls"));
+        }
+
+        // Split POJO (> 80 fields) also reuses empty collections cleanly
+        JsonCodec<Object> splitCodec = bundle.jsonCodec("demo.SplitReusePojoJsonCodec");
+        String splitJson = "{\"tags\":[\"a\"],\"labels\":[\"b\"],\"scores\":{\"k\":1},\"nums\":[42],\"s85\":85}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8
+                ? splitCodec.fromBytes(splitJson.getBytes(StandardCharsets.UTF_8))
+                : splitCodec.fromJson(splitJson);
+            assertSame(getField(d, "initTags"), getField(d, "tags"));
+            assertSame(getField(d, "initLabels"), getField(d, "labels"));
+            assertSame(getField(d, "initScores"), getField(d, "scores"));
+            assertSame(getField(d, "initNums"), getField(d, "nums"));
+            assertEquals(List.of("a"), getField(d, "tags"));
+            assertEquals(Set.of("b"), getField(d, "labels"));
+            assertEquals(Map.of("k", 1), getField(d, "scores"));
+            assertEquals(List.of(42), getField(d, "nums"));
+            assertEquals(85, getField(d, "s85"));
+        }
+    }
+
+    @Test
+    void primitiveListBatchReadAcrossAllSevenOpsPojoAndImmutable() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.PrimPojo", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.BooleanArrayList;
+                import io.github.rawvoid.protovia.collect.DoubleArrayList;
+                import io.github.rawvoid.protovia.collect.FloatArrayList;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import io.github.rawvoid.protovia.collect.LongArrayList;
+                import java.util.Collection;
+                import java.util.List;
+                @ProtoMessage
+                public class PrimPojo {
+                  @ProtoField(number = 1) public List<Integer> int32s;
+                  @ProtoField(number = 2, type = ProtoType.UINT32) public IntArrayList uint32s;
+                  @ProtoField(number = 3) public List<Long> int64s;
+                  @ProtoField(number = 4, type = ProtoType.UINT64) public LongArrayList uint64s;
+                  @ProtoField(number = 5) public FloatArrayList floats;
+                  @ProtoField(number = 6) public Collection<Double> doubles;
+                  @ProtoField(number = 7) public BooleanArrayList bools;
+                  @ProtoField(number = 8) public int[] intArr;
+                  @ProtoField(number = 9, type = ProtoType.FIXED64) public long[] uint64Arr;
+                  @ProtoField(number = 10) public float[] floatArr;
+                  @ProtoField(number = 11) public double[] doubleArr;
+                  @ProtoField(number = 12) public boolean[] boolArr;
+                }
+                """),
+            src("demo.PrimRecord", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.BooleanArrayList;
+                import io.github.rawvoid.protovia.collect.DoubleArrayList;
+                import io.github.rawvoid.protovia.collect.FloatArrayList;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import io.github.rawvoid.protovia.collect.LongArrayList;
+                import java.util.List;
+                @ProtoMessage
+                public record PrimRecord(
+                    @ProtoField(number = 1) List<Integer> int32s,
+                    @ProtoField(number = 2, type = ProtoType.UINT32) IntArrayList uint32s,
+                    @ProtoField(number = 3) List<Long> int64s,
+                    @ProtoField(number = 4, type = ProtoType.UINT64) LongArrayList uint64s,
+                    @ProtoField(number = 5) FloatArrayList floats,
+                    @ProtoField(number = 6) DoubleArrayList doubles,
+                    @ProtoField(number = 7) BooleanArrayList bools,
+                    @ProtoField(number = 8) int[] intArr) {}
+                """));
+
+        for (String fqcn : List.of("demo.PrimPojoJsonCodec", "demo.PrimRecordJsonCodec")) {
+            String src = bundle.generatedSource(fqcn);
+            assertTrue(src.contains("JsonSpi.readInt32List("), fqcn);
+            assertTrue(src.contains("JsonSpi.readUInt32List("), fqcn);
+            assertTrue(src.contains("JsonSpi.readInt64List("), fqcn);
+            assertTrue(src.contains("JsonSpi.readUInt64List("), fqcn);
+            assertTrue(src.contains("JsonSpi.readFloatList("), fqcn);
+            assertTrue(src.contains("JsonSpi.readDoubleList("), fqcn);
+            assertTrue(src.contains("JsonSpi.readBoolList("), fqcn);
+            assertFalse(src.contains("_readRepeated_"), fqcn + " should not emit wrapper helpers for batch primitive lists");
+        }
+
+        String pojoJson = """
+            {"int32s":[-2147483648,"0",42,"2147483647"],\
+            "uint32s":[0,"4294967295",2147483648],\
+            "int64s":["-9223372036854775808",0,"9223372036854775807",123456],\
+            "uint64s":["0","18446744073709551615",9223372036854775807],\
+            "floats":[-0.0,"1.5","NaN","Infinity","-Infinity",3.25e2],\
+            "doubles":[-0.0,"2.75","NaN","Infinity","-Infinity",1.25e-3],\
+            "bools":[true,false,true],\
+            "intArr":[-1,0,1],\
+            "uint64Arr":["18446744073709551615","42"],\
+            "floatArr":["NaN",1.25],\
+            "doubleArr":["-Infinity",4.5],\
+            "boolArr":[false,true]}""";
+
+        JsonCodec<Object> pojoCodec = bundle.jsonCodec("demo.PrimPojoJsonCodec");
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8
+                ? pojoCodec.fromBytes(pojoJson.getBytes(StandardCharsets.UTF_8))
+                : pojoCodec.fromJson(pojoJson);
+            assertEquals(List.of(Integer.MIN_VALUE, 0, 42, Integer.MAX_VALUE), getField(d, "int32s"));
+            assertEquals(List.of(0, -1, Integer.MIN_VALUE), getField(d, "uint32s"));
+            assertEquals(List.of(Long.MIN_VALUE, 0L, Long.MAX_VALUE, 123456L), getField(d, "int64s"));
+            assertEquals(List.of(0L, -1L, Long.MAX_VALUE), getField(d, "uint64s"));
+
+            FloatArrayList fl = (FloatArrayList) getField(d, "floats");
+            assertEquals(6, fl.size());
+            assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(fl.getFloat(0)));
+            assertEquals(1.5f, fl.getFloat(1));
+            assertTrue(Float.isNaN(fl.getFloat(2)));
+            assertEquals(Float.POSITIVE_INFINITY, fl.getFloat(3));
+            assertEquals(Float.NEGATIVE_INFINITY, fl.getFloat(4));
+            assertEquals(325.0f, fl.getFloat(5));
+
+            DoubleArrayList dl = (DoubleArrayList) getField(d, "doubles");
+            assertEquals(6, dl.size());
+            assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(dl.getDouble(0)));
+            assertEquals(2.75d, dl.getDouble(1));
+            assertTrue(Double.isNaN(dl.getDouble(2)));
+            assertEquals(Double.POSITIVE_INFINITY, dl.getDouble(3));
+            assertEquals(Double.NEGATIVE_INFINITY, dl.getDouble(4));
+            assertEquals(1.25e-3d, dl.getDouble(5));
+
+            assertEquals(List.of(true, false, true), getField(d, "bools"));
+            assertArrayEquals(new int[]{-1, 0, 1}, (int[]) getField(d, "intArr"));
+            assertArrayEquals(new long[]{-1L, 42L}, (long[]) getField(d, "uint64Arr"));
+            float[] farr = (float[]) getField(d, "floatArr");
+            assertTrue(Float.isNaN(farr[0]));
+            assertEquals(1.25f, farr[1]);
+            assertArrayEquals(new double[]{Double.NEGATIVE_INFINITY, 4.5d}, (double[]) getField(d, "doubleArr"));
+            assertArrayEquals(new boolean[]{false, true}, (boolean[]) getField(d, "boolArr"));
+
+            // Empty & null handling + rejecting null elements inside array
+            Object emptyNull = utf8
+                ? pojoCodec.fromBytes("{\"int32s\":[],\"uint32s\":null,\"bools\":[]}".getBytes(StandardCharsets.UTF_8))
+                : pojoCodec.fromJson("{\"int32s\":[],\"uint32s\":null,\"bools\":[]}");
+            assertEquals(List.of(), getField(emptyNull, "int32s"));
+            assertEquals(List.of(), getField(emptyNull, "uint32s"));
+            assertEquals(List.of(), getField(emptyNull, "bools"));
+
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
+                String bad = "{\"int32s\":[1,null,3]}";
+                if (utf8) {
+                    pojoCodec.fromBytes(bad.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    pojoCodec.fromJson(bad);
+                }
+            });
+        }
+
+        // Immutable record round-trip (speculative + out-of-order fallback + nulls)
+        JsonCodec<Object> recCodec = bundle.jsonCodec("demo.PrimRecordJsonCodec");
+        String recCanon = """
+            {"int32s":[-5,"10"],"uint32s":["4294967295"],"int64s":["-100",200],\
+            "uint64s":["18446744073709551615"],"floats":["NaN",2.5],\
+            "doubles":["Infinity",-3.5],"bools":[false,true],"intArr":[7,8]}""";
+        String recRev = """
+            {"intArr":[7,8],"bools":[false,true],"doubles":["Infinity",-3.5],\
+            "floats":["NaN",2.5],"uint64s":["18446744073709551615"],\
+            "int64s":["-100",200],"uint32s":["4294967295"],"int32s":[-5,"10"]}""";
+        for (String json : List.of(recCanon, recRev)) {
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Object r = utf8
+                    ? recCodec.fromBytes(json.getBytes(StandardCharsets.UTF_8))
+                    : recCodec.fromJson(json);
+                assertEquals(List.of(-5, 10), invoke(r, "int32s"));
+                assertEquals(List.of(-1), invoke(r, "uint32s"));
+                assertEquals(List.of(-100L, 200L), invoke(r, "int64s"));
+                assertEquals(List.of(-1L), invoke(r, "uint64s"));
+                FloatArrayList fl = (FloatArrayList) invoke(r, "floats");
+                assertTrue(Float.isNaN(fl.getFloat(0)));
+                assertEquals(2.5f, fl.getFloat(1));
+                DoubleArrayList dl = (DoubleArrayList) invoke(r, "doubles");
+                assertEquals(Double.POSITIVE_INFINITY, dl.getDouble(0));
+                assertEquals(-3.5d, dl.getDouble(1));
+                assertEquals(List.of(false, true), invoke(r, "bools"));
+                assertArrayEquals(new int[]{7, 8}, (int[]) invoke(r, "intArr"));
+            }
+        }
+    }
+
+    @Test
+    void localsSpecMaxSlots64AdversarialShapesStayBelowHugeMethodLimit() throws Exception {
+        StringBuilder optMsgBuilder = new StringBuilder();
+        optMsgBuilder.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("import java.util.Optional;\n")
+            .append("@ProtoMessage @ProtoBuilder public final class OptChild64Builder {\n");
+        for (int i = 1; i <= 64; i++) {
+            optMsgBuilder.append("  @ProtoField(number = ").append(i)
+                .append(") private final Optional<Child> f").append(i).append(";\n")
+                .append("  public Optional<Child> getF").append(i).append("() { return f").append(i).append("; }\n");
+        }
+        optMsgBuilder.append("  private OptChild64Builder(Builder b) {\n");
+        for (int i = 1; i <= 64; i++) {
+            optMsgBuilder.append("    this.f").append(i).append(" = b.f").append(i).append(";\n");
+        }
+        optMsgBuilder.append("  }\n  public static Builder builder() { return new Builder(); }\n")
+            .append("  public static final class Builder {\n");
+        for (int i = 1; i <= 64; i++) {
+            optMsgBuilder.append("    private Optional<Child> f").append(i).append(";\n")
+                .append("    public Builder f").append(i).append("(Optional<Child> v) { this.f").append(i).append(" = v; return this; }\n");
+        }
+        optMsgBuilder.append("    public OptChild64Builder build() { return new OptChild64Builder(this); }\n  }\n}\n");
+
+        StringBuilder scalarRec64 = new StringBuilder();
+        scalarRec64.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("@ProtoMessage public record ScalarRec64(\n");
+        for (int i = 1; i <= 64; i++) {
+            scalarRec64.append("  @ProtoField(number = ").append(i).append(") int f").append(i)
+                .append(i < 64 ? ",\n" : ") {}\n");
+        }
+
+        StringBuilder perm = new StringBuilder();
+        List<JavaFileObject> sources = new java.util.ArrayList<>();
+        sources.add(src("demo.Child", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.*;
+            @ProtoMessage public class Child { @ProtoField(number = 1) public int x; }
+            """));
+        for (int i = 1; i <= 32; i++) {
+            if (i > 1) {
+                perm.append(", ");
+            }
+            perm.append("E").append(i);
+            sources.add(src("demo.E" + i, "package demo; public record E" + i + "() implements EmptyChoice {}"));
+        }
+        sources.add(src("demo.EmptyChoice", "package demo; public sealed interface EmptyChoice permits " + perm + " {}"));
+        StringBuilder emptyOneofRec = new StringBuilder();
+        emptyOneofRec.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("@ProtoMessage public record EmptyOneof32Record(\n");
+        for (int i = 1; i <= 16; i++) {
+            emptyOneofRec.append("  @ProtoOneof({@ProtoOneof.Case(number = ").append(i * 2 - 1)
+                .append(", of = E").append(i * 2 - 1).append(".class), @ProtoOneof.Case(number = ").append(i * 2)
+                .append(", of = E").append(i * 2).append(".class)}) EmptyChoice c").append(i)
+                .append(i < 16 ? ",\n" : ") {}\n");
+        }
+        sources.add(src("demo.OptChild64Builder", optMsgBuilder.toString()));
+        sources.add(src("demo.ScalarRec64", scalarRec64.toString()));
+        sources.add(src("demo.EmptyOneof32Record", emptyOneofRec.toString()));
+
+        LoadedBundle bundle = compileAndLoad(STRICT_UNCHECKED, sources.toArray(JavaFileObject[]::new));
+
+        for (String name : List.of("OptChild64Builder", "ScalarRec64", "EmptyOneof32Record")) {
+            String src = bundle.generatedSource("demo." + name + "JsonCodec");
+            assertTrue(src.contains("JsonSpi.tryMatchField("), name + " should stay speculative at 64-unit cap");
+            assertAllMethodsUnderLimit(bundle.compilation(), "demo/" + name + "JsonCodec.class");
+        }
+
+        // Verify 64-slot record decodes bit 0 and bit 63 and rejects trailing duplicates on both
+        JsonCodec<Object> rec64 = bundle.jsonCodec("demo.ScalarRec64JsonCodec");
+        StringBuilder all64 = new StringBuilder("{");
+        for (int i = 1; i <= 64; i++) {
+            if (i > 1) {
+                all64.append(',');
+            }
+            all64.append("\"f").append(i).append("\":").append(i);
+        }
+        String ok = all64 + "}";
+        String dupLast = all64 + ",\"f64\":999}";
+        String dupFirst = all64 + ",\"f1\":999}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8 ? rec64.fromBytes(ok.getBytes(StandardCharsets.UTF_8)) : rec64.fromJson(ok);
+            assertEquals(1, invoke(d, "f1"));
+            assertEquals(64, invoke(d, "f64"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
+                if (utf8) {
+                    rec64.fromBytes(dupLast.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    rec64.fromJson(dupLast);
+                }
+            });
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
+                if (utf8) {
+                    rec64.fromBytes(dupFirst.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    rec64.fromJson(dupFirst);
+                }
+            });
+        }
+    }
+
+    // ---- Test helpers ----
+
+    private static void assertOneofDecoded(
+        String model, Object msg, int head, String middle, boolean tail, Object choiceA, Object choiceB)
+        throws Exception {
+        if ("OneofPojo".equals(model)) {
+            assertEquals(head, getField(msg, "head"), model);
+            assertEquals(middle, getField(msg, "middle"), model);
+            assertEquals(tail, getField(msg, "tail"), model);
+            assertEquals(choiceA, getField(msg, "choiceA"), model);
+            assertEquals(choiceB, getField(msg, "choiceB"), model);
+        } else if ("OneofRecord".equals(model)) {
+            assertEquals(head, invoke(msg, "head"), model);
+            assertEquals(middle, invoke(msg, "middle"), model);
+            assertEquals(tail, invoke(msg, "tail"), model);
+            assertEquals(choiceA, invoke(msg, "choiceA"), model);
+            assertEquals(choiceB, invoke(msg, "choiceB"), model);
+        } else {
+            assertEquals(head, invoke(msg, "getHead"), model);
+            assertEquals(middle, invoke(msg, "getMiddle"), model);
+            assertEquals(tail, invoke(msg, "isTail"), model);
+            assertEquals(choiceA, invoke(msg, "getChoiceA"), model);
+            assertEquals(choiceB, invoke(msg, "getChoiceB"), model);
+        }
+    }
+
+    private static JavaFileObject src(String fqcn, String source) {
+        return JavaFileObjects.forSourceString(fqcn, source);
+    }
+
+    private static LoadedBundle compileAndLoad(List<String> options, JavaFileObject... files) throws IOException {
+        Compilation compilation = javac()
+            .withOptions(options)
+            .withProcessors(new ProtoviaProcessor())
+            .compile(files);
+        assertThat(compilation).succeededWithoutWarnings();
+
+        Map<String, byte[]> classBytes = new LinkedHashMap<>();
+        for (JavaFileObject file : compilation.generatedFiles()) {
+            if (file.getKind() != JavaFileObject.Kind.CLASS) {
+                continue;
+            }
+            String path = file.toUri().getPath();
+            String marker = "/" + StandardLocation.CLASS_OUTPUT.getName() + "/";
+            int idx = path.indexOf(marker);
+            String rel = idx >= 0 ? path.substring(idx + marker.length()) : path;
+            if (rel.startsWith("/")) {
+                rel = rel.substring(1);
+            }
+            if (!rel.endsWith(".class")) {
+                continue;
+            }
+            String binaryName = rel.substring(0, rel.length() - ".class".length()).replace('/', '.');
+            try (InputStream in = file.openInputStream()) {
+                classBytes.put(binaryName, in.readAllBytes());
+            }
+        }
+        ClassLoader loader = new ByteArrayClassLoader(JsonReadOptimizationTest.class.getClassLoader(), classBytes);
+        return new LoadedBundle(loader, compilation);
+    }
+
+    private static final class ByteArrayClassLoader extends ClassLoader {
+        private final Map<String, byte[]> classBytes;
+
+        ByteArrayClassLoader(ClassLoader parent, Map<String, byte[]> classBytes) {
+            super(parent);
+            this.classBytes = classBytes;
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            byte[] bytes = classBytes.get(name);
+            if (bytes == null) {
+                throw new ClassNotFoundException(name);
+            }
+            return defineClass(name, bytes, 0, bytes.length);
+        }
+    }
+
+    private record LoadedBundle(ClassLoader loader, Compilation compilation) {
+
+        Class<?> loadClass(String fqcn) throws ClassNotFoundException {
+            return loader.loadClass(fqcn);
+        }
+
+        @SuppressWarnings("unchecked")
+        JsonCodec<Object> jsonCodec(String fqcn) throws Exception {
+            Field instance = loadClass(fqcn).getField("INSTANCE");
+            return (JsonCodec<Object>) instance.get(null);
+        }
+
+        @SuppressWarnings("unchecked")
+        ProtoCodec<Object> protoCodec(String fqcn) throws Exception {
+            Field instance = loadClass(fqcn).getField("INSTANCE");
+            return (ProtoCodec<Object>) instance.get(null);
+        }
+
+        Object newInstance(String fqcn) throws Exception {
+            Constructor<?> ctor = loadClass(fqcn).getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return ctor.newInstance();
+        }
+
+        Object newRecord(String fqcn, Class<?>[] paramTypes, Object... args) throws Exception {
+            Constructor<?> ctor = loadClass(fqcn).getDeclaredConstructor(paramTypes);
+            ctor.setAccessible(true);
+            return ctor.newInstance(args);
+        }
+
+        Object enumConstant(String fqcn, String name) throws Exception {
+            for (Object c : loadClass(fqcn).getEnumConstants()) {
+                if (((Enum<?>) c).name().equals(name)) {
+                    return c;
+                }
+            }
+            throw new IllegalArgumentException("no enum constant " + name + " in " + fqcn);
+        }
+
+        String generatedSource(String fqcn) throws IOException {
+            return compilation.generatedSourceFile(fqcn).orElseThrow().getCharContent(false).toString();
+        }
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(target, value);
+    }
+
+    private static Object invoke(Object target, String methodName) throws Exception {
+        Method m = target.getClass().getDeclaredMethod(methodName);
+        m.setAccessible(true);
+        return m.invoke(target);
+    }
+
+    private static void assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
+        JavaFileObject classFile = compilation.generatedFile(StandardLocation.CLASS_OUTPUT, classPath)
+            .orElseThrow(() -> new AssertionError("missing generated class file: " + classPath));
+        byte[] bytes;
+        try (InputStream in = classFile.openInputStream()) {
+            bytes = in.readAllBytes();
+        }
+        Map<String, Integer> codeLengths = parseMethodCodeLengths(bytes);
+        assertFalse(codeLengths.isEmpty(), "expected methods in " + classPath);
+        for (Map.Entry<String, Integer> entry : codeLengths.entrySet()) {
+            assertTrue(entry.getValue() < HOTSPOT_HUGE_METHOD_LIMIT,
+                () -> classPath + "#" + entry.getKey() + " bytecode length "
+                    + entry.getValue() + " >= " + HOTSPOT_HUGE_METHOD_LIMIT);
+        }
+    }
+
+    private static Map<String, Integer> parseMethodCodeLengths(byte[] classBytes) throws IOException {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(classBytes));
+        if (in.readInt() != 0xCAFEBABE) {
+            throw new IllegalArgumentException("not a class file");
+        }
+        in.readUnsignedShort();
+        in.readUnsignedShort();
+        int cpCount = in.readUnsignedShort();
+        String[] utf8 = new String[cpCount];
+        for (int i = 1; i < cpCount; i++) {
+            int tag = in.readUnsignedByte();
+            switch (tag) {
+                case 1 -> {
+                    int len = in.readUnsignedShort();
+                    utf8[i] = new String(in.readNBytes(len), StandardCharsets.UTF_8);
+                }
+                case 3, 4, 9, 10, 11, 12, 17, 18 -> in.skipNBytes(4);
+                case 5, 6 -> {
+                    in.skipNBytes(8);
+                    i++;
+                }
+                case 7, 8, 16, 19, 20 -> in.skipNBytes(2);
+                case 15 -> in.skipNBytes(3);
+                default -> throw new IllegalStateException("unknown constant pool tag: " + tag);
+            }
+        }
+        in.skipNBytes(6);
+        in.skipNBytes(in.readUnsignedShort() * 2L);
+        int fieldsCount = in.readUnsignedShort();
+        for (int i = 0; i < fieldsCount; i++) {
+            in.skipNBytes(6);
+            skipAttributes(in);
+        }
+        Map<String, Integer> lengths = new LinkedHashMap<>();
+        int methodsCount = in.readUnsignedShort();
+        for (int i = 0; i < methodsCount; i++) {
+            in.readUnsignedShort();
+            int nameIdx = in.readUnsignedShort();
+            int descIdx = in.readUnsignedShort();
+            int attrCount = in.readUnsignedShort();
+            for (int a = 0; a < attrCount; a++) {
+                int attrNameIdx = in.readUnsignedShort();
+                long attrLen = Integer.toUnsignedLong(in.readInt());
+                if ("Code".equals(utf8[attrNameIdx])) {
+                    in.readUnsignedShort();
+                    in.readUnsignedShort();
+                    int codeLen = in.readInt();
+                    lengths.put(utf8[nameIdx] + utf8[descIdx], codeLen);
+                    in.skipNBytes(attrLen - 8L);
+                } else {
+                    in.skipNBytes(attrLen);
+                }
+            }
+        }
+        return lengths;
+    }
+
+    private static void skipAttributes(DataInputStream in) throws IOException {
+        int attrCount = in.readUnsignedShort();
+        for (int a = 0; a < attrCount; a++) {
+            in.readUnsignedShort();
+            in.skipNBytes(Integer.toUnsignedLong(in.readInt()));
+        }
+    }
+
+    private static void assertProtoError(ProtoException.Kind expected, Runnable action) {
+        ProtoException ex = assertThrows(ProtoException.class, action::run);
+        assertEquals(expected, ex.kind(),
+            () -> "expected " + expected + " but got " + ex.kind() + ": " + ex.getMessage());
+    }
+}

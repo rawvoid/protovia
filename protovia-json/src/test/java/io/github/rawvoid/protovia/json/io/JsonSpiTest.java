@@ -304,6 +304,127 @@ class JsonSpiTest {
         }
     }
 
+    @Test
+    void tryMatchFieldReturnsExplicitSentinelsForSkipOmittedAndExitConditions() {
+        byte[] keyA = "\"a\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyB = "\"b\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyLong = "\"veryLongOmittedFieldName\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyField1 = "\"field1\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyField2 = "\"field2\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyEmpty = "\"\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyBad = "notAKey".getBytes(StandardCharsets.US_ASCII);
+
+        assertEquals(1, JsonSpi.MATCH_VALUE);
+        assertEquals(0, JsonSpi.MATCH_NULL);
+        assertEquals(-1, JsonSpi.MATCH_MISS);
+        assertEquals(-2, JsonSpi.MATCH_EXIT);
+
+        // 1. Skip-omitted mismatch (including longer expected key and shared-prefix same-length keys) + null + end '}'
+        String sparse = "{\"b\":2,\"field2\":null,\"\":7}";
+        for (JsonReader r : List.of(
+            JsonReader.of(sparse.getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of(sparse))) {
+            // Outside object -> MATCH_EXIT
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            r.beginObject();
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchField(r, keyA));
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchField(r, keyLong));
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyBad));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyB));
+            // While expecting value -> MATCH_EXIT
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            assertEquals(2, r.readInt32());
+
+            // Shared-prefix same-length mismatch ("field1": vs "field2":) -> MATCH_MISS
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchField(r, keyField1));
+            // Longer omitted key than remaining input -> still MATCH_MISS so shorter key can match
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchField(r, keyLong));
+            assertEquals(JsonSpi.MATCH_NULL, JsonSpi.tryMatchField(r, keyField2));
+
+            // Empty field name "":7 -> MATCH_VALUE
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchField(r, keyA));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyEmpty));
+            assertEquals(7, r.readInt32());
+
+            // At closing '}' -> MATCH_EXIT
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            assertTrue(JsonSpi.tryEndObject(r));
+            r.ensureEnd();
+        }
+
+        // 2. Empty object '{}' -> MATCH_EXIT
+        for (JsonReader r : List.of(JsonReader.of("{}".getBytes(StandardCharsets.UTF_8)), JsonReader.of("{}"))) {
+            r.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            assertTrue(JsonSpi.tryEndObject(r));
+        }
+
+        // 3. Pretty-print whitespace, space after comma, space before colon -> MATCH_EXIT
+        for (String pretty : List.of("{\n  \"a\": 1\n}", "{\"a\" :1}", "{\"b\":1, \"a\":2}")) {
+            for (JsonReader r : List.of(
+                JsonReader.of(pretty.getBytes(StandardCharsets.UTF_8)),
+                JsonReader.of(pretty))) {
+                r.beginObject();
+                if (pretty.startsWith("{\"b\"")) {
+                    assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyB));
+                    assertEquals(1, r.readInt32());
+                }
+                assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            }
+        }
+
+        // 4. Space after colon is accepted when key is compact -> MATCH_VALUE
+        for (JsonReader r : List.of(
+            JsonReader.of("{\"a\": 42}".getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of("{\"a\": 42}"))) {
+            r.beginObject();
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyA));
+            assertEquals(42, r.readInt32());
+            assertTrue(JsonSpi.tryEndObject(r));
+        }
+
+        // 5. Escaped key prefix -> MATCH_EXIT
+        for (JsonReader r : List.of(
+            JsonReader.of("{\"\\u0061\":1}".getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of("{\"\\u0061\":1}"))) {
+            r.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            assertTrue(r.nextField());
+            assertEquals("a", r.fieldName());
+            assertEquals(1, r.readInt32());
+            r.endObject();
+        }
+
+        // 6. Active @type ignore scope -> MATCH_EXIT
+        String anyJson = "{\"@type\":\"type.googleapis.com/demo.Msg\",\"a\":1}";
+        for (JsonReader r : List.of(
+            JsonReader.of(anyJson.getBytes(StandardCharsets.UTF_8)),
+            JsonReader.of(anyJson))) {
+            int tok = JsonSpi.pushIgnoreAtTypeForNextObject(r);
+            r.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            assertTrue(r.nextField());
+            assertEquals("a", r.fieldName());
+            assertEquals(1, r.readInt32());
+            r.endObject();
+            JsonSpi.popIgnoreAtType(r, tok);
+        }
+
+        // 7. Truncated EOF -> MATCH_EXIT
+        for (String truncated : List.of("{", "{\"a", "{\"b\":1,")) {
+            for (JsonReader r : List.of(
+                JsonReader.of(truncated.getBytes(StandardCharsets.UTF_8)),
+                JsonReader.of(truncated))) {
+                r.beginObject();
+                if (truncated.startsWith("{\"b\"")) {
+                    assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyB));
+                    assertEquals(1, r.readInt32());
+                }
+                assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
+            }
+        }
+    }
+
     private static void assertNoPublicMethods(Class<?> type, Set<String> forbiddenNames) {
         for (Method method : type.getMethods()) {
             assertFalse(forbiddenNames.contains(method.getName()),

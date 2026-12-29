@@ -22,6 +22,7 @@ import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.RepeatedPlan;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
 import io.github.rawvoid.protovia.processor.model.CollectionKind;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
@@ -33,7 +34,6 @@ import java.nio.charset.StandardCharsets;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.BYTE_BUFFER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.loadField;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.presentRepeated;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.GENERATED_JSON_CODEC;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
 
@@ -118,18 +118,7 @@ final class JsonSizeHintEmitter {
                         base += keyOverhead + 16L;
                     } else {
                         hasDynamic = true;
-                        boolean adapted = plan.elementAdapter(field) != null;
-                        if (!adapted
-                            && field.element.kind == FieldKind.MESSAGE
-                            && field.element.wellKnownType == null
-                            && (field.array || field.collectionKind == CollectionKind.LIST)) {
-                            emitEstimateRepeatedMessage(dynamic, field, keyOverhead + 2L);
-                        } else {
-                            long elemFactor = adapted
-                                ? 16L
-                                : repeatedElemFactor(field.element);
-                            emitEstimateRepeated(dynamic, field, keyOverhead + 2L, elemFactor);
-                        }
+                        emitEstimateRepeatedField(dynamic, field, plan, keyOverhead + 2L);
                     }
                 }
                 case MAP -> {
@@ -283,6 +272,35 @@ final class JsonSizeHintEmitter {
         }
     }
 
+    private static void emitEstimateRepeatedField(
+        CodeBlock.Builder b, FieldModel field, JsonMessagePlan plan, long fixed) {
+        RepeatedPlan rp = plan.repeatedPlan(field);
+        boolean adapted = plan.elementAdapter(field) != null;
+        boolean nestedMessage = !adapted
+            && field.element.kind == FieldKind.MESSAGE
+            && field.element.wellKnownType == null;
+        long elemFactor = adapted ? 16L : repeatedElemFactor(field.element);
+        switch (rp.strategy()) {
+            case PRIMITIVE_LIST -> emitEstimateRepeated(b, field, fixed, elemFactor);
+            case DIRECT_RANDOM_ACCESS, RANDOM_ACCESS_DISPATCH -> {
+                if (nestedMessage) {
+                    emitEstimateRepeatedMessage(b, field, fixed);
+                } else {
+                    emitEstimateRepeated(b, field, fixed, elemFactor);
+                }
+            }
+            case ITERABLE -> {
+                if (nestedMessage && (field.array || field.collectionKind == CollectionKind.LIST)) {
+                    emitEstimateRepeatedMessage(b, field, fixed);
+                } else {
+                    emitEstimateRepeated(b, field, fixed, elemFactor);
+                }
+            }
+            case NONE -> throw new IllegalStateException(
+                "unexpected repeated traversal strategy NONE for field " + field.name);
+        }
+    }
+
     private static void emitEstimateRepeatedMessage(CodeBlock.Builder b, FieldModel field, long fixed) {
         String f = field.localName;
         FieldModel element = field.element;
@@ -314,13 +332,18 @@ final class JsonSizeHintEmitter {
         CodeBlock.Builder b, FieldModel field, long fixed, long elemFactor) {
         String f = field.localName;
         loadField(b, field);
-        b.beginControlFlow("if ($L)", presentRepeated(field));
         if (field.array) {
+            b.beginControlFlow("if ($L != null && $L.length != 0)", f, f);
             b.addStatement("_est += $LL + (long) $L.length * $LL", fixed, f, elemFactor);
+            b.endControlFlow();
         } else {
-            b.addStatement("_est += $LL + (long) $L.size() * $LL", fixed, f, elemFactor);
+            b.beginControlFlow("if ($L != null)", f);
+            b.addStatement("int _n = $L.size()", f);
+            b.beginControlFlow("if (_n != 0)");
+            b.addStatement("_est += $LL + (long) _n * $LL", fixed, elemFactor);
+            b.endControlFlow();
+            b.endControlFlow();
         }
-        b.endControlFlow();
     }
 
     private static void emitEstimateMap(CodeBlock.Builder b, FieldModel field, long fixed) {

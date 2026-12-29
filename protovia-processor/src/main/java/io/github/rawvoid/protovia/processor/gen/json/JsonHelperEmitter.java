@@ -62,10 +62,11 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SP
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.reusableExactClass;
 
 /**
- * Emits private helper methods (enum conversion and map read/write) for a generated
- * {@code XxxJsonCodec}, mirroring
+ * Emits private helper methods (enum conversion, sequential list write fallbacks, and map
+ * read/write) for a generated {@code XxxJsonCodec}, mirroring
  * {@link io.github.rawvoid.protovia.processor.gen.wire.WireHelperEmitter}.
  *
  * @author Rawvoid
@@ -88,10 +89,31 @@ final class JsonHelperEmitter {
             type.addMethod(buildEnumJsonWrite(enumModel));
             type.addMethod(buildEnumJsonRead(enumModel));
         }
+        for (FieldModel field : plan.repeatedFallbackFields()) {
+            type.addMethod(buildListWrite(field, plan));
+        }
+        boolean pojo = !plan.model().instantiation.usesLocals();
         for (FieldModel field : plan.mapFields()) {
             type.addMethod(buildMapWrite(field, plan));
-            type.addMethod(buildMapRead(field, plan));
+            type.addMethod(buildMapRead(field, plan, pojo ? reusableExactClass(field) : null));
         }
+    }
+
+    private static MethodSpec buildListWrite(FieldModel field, JsonMessagePlan plan) {
+        JsonAdapterRef elemAdapter = plan.elementAdapter(field);
+        CodeBlock.Builder body = CodeBlock.builder();
+        body.addStatement("writer.beginArray()");
+        body.beginControlFlow("for ($T _item : values)", javaType(field.element));
+        JsonWriteEmitter.emitRepeatedElement(body, field, elemAdapter, "_item");
+        body.endControlFlow();
+        body.addStatement("writer.endArray()");
+        return MethodSpec.methodBuilder(JsonNames.listWrite(field))
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+            .returns(TypeName.VOID)
+            .addParameter(JSON_WRITER, "writer")
+            .addParameter(javaType(field), "values")
+            .addCode(body.build())
+            .build();
     }
 
     private static MethodSpec buildEnumJsonNameOf(EnumModel enumModel) {
@@ -349,7 +371,7 @@ final class JsonHelperEmitter {
         }
     }
 
-    private static MethodSpec buildMapRead(FieldModel field, JsonMessagePlan plan) {
+    private static MethodSpec buildMapRead(FieldModel field, JsonMessagePlan plan, ClassName reuseExactClass) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
         JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
@@ -357,11 +379,17 @@ final class JsonHelperEmitter {
         boolean unadaptedEnum = valAdapter == null && mapValue.kind == FieldKind.ENUM;
         TypeName boxedKey = boxedType(mapKey);
         CodeBlock.Builder body = CodeBlock.builder();
-        body.addStatement("$T _map = $L", javaType(field), newImpl(field));
+        body.addStatement("reader.beginObject()");
+        if (reuseExactClass != null) {
+            body.addStatement(
+                "$T _map = _target != null && _target.getClass() == $T.class && _target.isEmpty() ? _target : $L",
+                javaType(field), reuseExactClass, newImpl(field));
+        } else {
+            body.addStatement("$T _map = $L", javaType(field), newImpl(field));
+        }
         if (unadaptedEnum) {
             body.addStatement("$T<$T> _skipped = null", SET, boxedKey);
         }
-        body.addStatement("reader.beginObject()");
         body.beginControlFlow("while (reader.nextField())");
         if (keyAdapter != null) {
             emitJsonStringAdapterFrom(body, keyAdapter, boxedKey, "_k", "reader.fieldName()", "field " + field.name);
@@ -403,12 +431,14 @@ final class JsonHelperEmitter {
         body.endControlFlow();
         body.addStatement("reader.endObject()");
         body.addStatement("return _map");
-        return MethodSpec.methodBuilder(JsonNames.mapRead(field))
+        MethodSpec.Builder method = MethodSpec.methodBuilder(JsonNames.mapRead(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(javaType(field))
-            .addParameter(JSON_READER, "reader")
-            .addCode(body.build())
-            .build();
+            .addParameter(JSON_READER, "reader");
+        if (reuseExactClass != null) {
+            method.addParameter(javaType(field), "_target");
+        }
+        return method.addCode(body.build()).build();
     }
 
     private static CodeBlock readMapKeyExpr(ProtoType keyType) {

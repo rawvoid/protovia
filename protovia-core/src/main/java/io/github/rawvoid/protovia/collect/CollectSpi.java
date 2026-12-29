@@ -18,7 +18,7 @@ package io.github.rawvoid.protovia.collect;
 
 /**
  * Pure static SPI gateway exposing bulk backing-array operations on primitive lists to internal
- * runtime wire kernels without introducing a dependency from {@code collect} to {@code wire}.
+ * runtime kernels (binary wire and JSON) without introducing dependencies from {@code collect}.
  *
  * @implNote Internal runtime SPI; not a stable user API.
  * @author Rawvoid
@@ -36,6 +36,10 @@ public final class CollectSpi {
         return list.rawArray();
     }
 
+    public static int[] ensureRawArray(IntArrayList list, int minCapacity) {
+        return list.ensureRawArray(minCapacity);
+    }
+
     public static void setSizeAfterAppend(IntArrayList list, int newSize) {
         list.setSizeAfterAppend(newSize);
     }
@@ -46,6 +50,10 @@ public final class CollectSpi {
 
     public static long[] rawArray(LongArrayList list) {
         return list.rawArray();
+    }
+
+    public static long[] ensureRawArray(LongArrayList list, int minCapacity) {
+        return list.ensureRawArray(minCapacity);
     }
 
     public static void setSizeAfterAppend(LongArrayList list, int newSize) {
@@ -60,6 +68,10 @@ public final class CollectSpi {
         return list.rawArray();
     }
 
+    public static float[] ensureRawArray(FloatArrayList list, int minCapacity) {
+        return list.ensureRawArray(minCapacity);
+    }
+
     public static void setSizeAfterAppend(FloatArrayList list, int newSize) {
         list.setSizeAfterAppend(newSize);
     }
@@ -72,6 +84,10 @@ public final class CollectSpi {
         return list.rawArray();
     }
 
+    public static double[] ensureRawArray(DoubleArrayList list, int minCapacity) {
+        return list.ensureRawArray(minCapacity);
+    }
+
     public static void setSizeAfterAppend(DoubleArrayList list, int newSize) {
         list.setSizeAfterAppend(newSize);
     }
@@ -82,6 +98,10 @@ public final class CollectSpi {
 
     public static boolean[] rawArray(BooleanArrayList list) {
         return list.rawArray();
+    }
+
+    public static boolean[] ensureRawArray(BooleanArrayList list, int minCapacity) {
+        return list.ensureRawArray(minCapacity);
     }
 
     public static void setSizeAfterAppend(BooleanArrayList list, int newSize) {
