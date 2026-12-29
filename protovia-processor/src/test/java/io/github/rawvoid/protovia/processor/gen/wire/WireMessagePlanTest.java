@@ -438,6 +438,7 @@ class WireMessagePlanTest {
 
         WireMessagePlan eligible = plans.get("demo.EligiblePojo");
         assertTrue(eligible.speculativePojo());
+        assertFalse(eligible.speculativeImmutable());
         assertEquals(List.of(1, 2, 5, 6, 7, 10, 16, 17, 2047),
             eligible.specSteps().stream().map(SpecStep::number).toList());
 
@@ -451,9 +452,149 @@ class WireMessagePlanTest {
         assertFalse(plans.get("demo.ArrayPojo").speculativePojo());
         assertFalse(plans.get("demo.WideTagPojo").speculativePojo());
         assertFalse(emptyPlan.speculativePojo());
+        assertFalse(emptyPlan.speculativeImmutable());
         assertFalse(plans.get("demo.SimpleRecord").speculativePojo());
+        assertTrue(plans.get("demo.SimpleRecord").speculativeImmutable());
         assertTrue(plans.get("demo.SplitPojo").splitRead());
         assertFalse(plans.get("demo.SplitPojo").speculativePojo());
+    }
+
+    @Test
+    void speculativeImmutableEligibilityAndUnitBudgetBoundary() {
+        List<JavaFileObject> sources = new ArrayList<>();
+        sources.add(JavaFileObjects.forSourceString("demo.SmallRecord", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public record SmallRecord(@ProtoField(number = 1) int id, @ProtoField(number = 2047) String tag) {}
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.CreatorCtor", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoCreator;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public final class CreatorCtor {
+              @ProtoField(number = 1) private final int id;
+              @ProtoCreator
+              public CreatorCtor(int id) { this.id = id; }
+              public int getId() { return id; }
+            }
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.CreatorFactory", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoCreator;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public final class CreatorFactory {
+              @ProtoField(number = 1) private final int id;
+              private CreatorFactory(int id) { this.id = id; }
+              @ProtoCreator
+              public static CreatorFactory of(int id) { return new CreatorFactory(id); }
+              public int getId() { return id; }
+            }
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.BuilderImmutable", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoBuilder;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            @ProtoBuilder(builderMethod = "builder", buildMethod = "build")
+            public final class BuilderImmutable {
+              @ProtoField(number = 1) private final int id;
+              private BuilderImmutable(int id) { this.id = id; }
+              public int getId() { return id; }
+              public static Builder builder() { return new Builder(); }
+              public static final class Builder {
+                private int id;
+                public Builder id(int id) { this.id = id; return this; }
+                public BuilderImmutable build() { return new BuilderImmutable(id); }
+              }
+            }
+            """));
+        sources.add(wideRecordSource("demo.Boundary36Record", WireMessagePlan.IMMUTABLE_SPEC_MAX_UNITS, false));
+        sources.add(wideRecordSource("demo.Over37Record", WireMessagePlan.IMMUTABLE_SPEC_MAX_UNITS + 1, false));
+        sources.add(JavaFileObjects.forSourceString("demo.Packed36Record", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            import java.util.List;
+            @ProtoMessage
+            public record Packed36Record(
+              @ProtoField(number = 1) List<Integer> p1,
+              @ProtoField(number = 2) List<Integer> p2,
+              @ProtoField(number = 3) List<Integer> p3,
+              @ProtoField(number = 4) List<Integer> p4,
+              @ProtoField(number = 5) List<Integer> p5,
+              @ProtoField(number = 6) List<Integer> p6,
+              @ProtoField(number = 7) List<Integer> p7,
+              @ProtoField(number = 8) List<Integer> p8,
+              @ProtoField(number = 9) List<Integer> p9,
+              @ProtoField(number = 10) List<Integer> p10,
+              @ProtoField(number = 11) List<Integer> p11,
+              @ProtoField(number = 12) List<Integer> p12
+            ) {}
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.Packed37Record", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            import java.util.List;
+            @ProtoMessage
+            public record Packed37Record(
+              @ProtoField(number = 1) List<Integer> p1,
+              @ProtoField(number = 2) List<Integer> p2,
+              @ProtoField(number = 3) List<Integer> p3,
+              @ProtoField(number = 4) List<Integer> p4,
+              @ProtoField(number = 5) List<Integer> p5,
+              @ProtoField(number = 6) List<Integer> p6,
+              @ProtoField(number = 7) List<Integer> p7,
+              @ProtoField(number = 8) List<Integer> p8,
+              @ProtoField(number = 9) List<Integer> p9,
+              @ProtoField(number = 10) List<Integer> p10,
+              @ProtoField(number = 11) List<Integer> p11,
+              @ProtoField(number = 12) List<Integer> p12,
+              @ProtoField(number = 13) int extra
+            ) {}
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.ArrayRecord", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public record ArrayRecord(@ProtoField(number = 1) int[] nums) {}
+            """));
+        sources.add(JavaFileObjects.forSourceString("demo.WideTagRecord", """
+            package demo;
+            import io.github.rawvoid.protovia.annotation.ProtoField;
+            import io.github.rawvoid.protovia.annotation.ProtoMessage;
+            @ProtoMessage
+            public record WideTagRecord(@ProtoField(number = 1) int id, @ProtoField(number = 2048) int wide) {}
+            """));
+        sources.add(wideRecordSource("demo.SplitRecord", 81, false));
+
+        Map<String, WireMessagePlan> plans = compilePlans(sources.toArray(JavaFileObject[]::new));
+
+        assertTrue(plans.get("demo.SmallRecord").speculativeImmutable());
+        assertFalse(plans.get("demo.SmallRecord").speculativePojo());
+        assertTrue(plans.get("demo.CreatorCtor").speculativeImmutable());
+        assertTrue(plans.get("demo.CreatorFactory").speculativeImmutable());
+        assertTrue(plans.get("demo.BuilderImmutable").speculativeImmutable());
+
+        assertTrue(plans.get("demo.Boundary36Record").speculativeImmutable());
+        assertFalse(plans.get("demo.Over37Record").speculativeImmutable());
+        assertFalse(plans.get("demo.Over37Record").splitRead());
+
+        assertTrue(plans.get("demo.Packed36Record").speculativeImmutable());
+        assertFalse(plans.get("demo.Packed37Record").speculativeImmutable());
+
+        assertFalse(plans.get("demo.ArrayRecord").speculativeImmutable());
+        assertFalse(plans.get("demo.WideTagRecord").speculativeImmutable());
+        assertTrue(plans.get("demo.SplitRecord").splitRead());
+        assertFalse(plans.get("demo.SplitRecord").speculativeImmutable());
     }
 
     @Test

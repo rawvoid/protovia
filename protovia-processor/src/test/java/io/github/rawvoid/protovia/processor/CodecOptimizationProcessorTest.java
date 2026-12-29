@@ -1415,6 +1415,290 @@ class CodecOptimizationProcessorTest {
         }
     }
 
+    @Test
+    void speculativeImmutableCodegenFreshPrefixMergeFallbackAndEligibility() throws Exception {
+        StringBuilder boundary36 = new StringBuilder();
+        boundary36.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\npublic record Boundary36Record(\n");
+        for (int i = 1; i <= 36; i++) {
+            boundary36.append("  @ProtoField(number = ").append(i).append(") int f").append(i);
+            if (i < 36) {
+                boundary36.append(',');
+            }
+            boundary36.append('\n');
+        }
+        boundary36.append(") {}\n");
+
+        StringBuilder wide37 = new StringBuilder();
+        wide37.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\npublic record Wide37Record(\n");
+        for (int i = 1; i <= 37; i++) {
+            wide37.append("  @ProtoField(number = ").append(i).append(") int f").append(i);
+            if (i < 37) {
+                wide37.append(',');
+            }
+            wide37.append('\n');
+        }
+        wide37.append(") {}\n");
+
+        StringBuilder split81 = new StringBuilder();
+        split81.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoField;\n")
+            .append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n")
+            .append("@ProtoMessage\npublic record Split81Record(\n");
+        for (int i = 1; i <= 81; i++) {
+            split81.append("  @ProtoField(number = ").append(i).append(") int f").append(i);
+            if (i < 81) {
+                split81.append(',');
+            }
+            split81.append('\n');
+        }
+        split81.append(") {}\n");
+
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.Color", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                    @ProtoEnum
+                    public enum Color {
+                      @ProtoEnumValue(0) UNKNOWN,
+                      @ProtoEnumValue(1) RED
+                    }
+                    """),
+                src("demo.Item", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public record Item(@ProtoField(number = 1) String a, @ProtoField(number = 2) String b) {}
+                    """),
+                src("demo.Choice", """
+                    package demo;
+                    public sealed interface Choice permits EnumCase, SelfMsgCase, WrappedMsgCase {}
+                    """),
+                src("demo.EnumCase", "package demo; public record EnumCase(Color c) implements Choice {}"),
+                src("demo.SelfMsgCase", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public record SelfMsgCase(
+                        @ProtoField(number = 1) String x,
+                        @ProtoField(number = 2) String y) implements Choice {}
+                    """),
+                src("demo.WrappedMsgCase", "package demo; public record WrappedMsgCase(Item item) implements Choice {}"),
+                src("demo.SpecRecord", """
+                    package demo;
+                    import io.github.rawvoid.protovia.UnknownFields;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                    import io.github.rawvoid.protovia.annotation.ProtoUnknown;
+                    import java.util.List;
+                    import java.util.Map;
+                    import java.util.Optional;
+                    @ProtoMessage
+                    public record SpecRecord(
+                        @ProtoField(number = 1) String title,
+                        @ProtoOneof({
+                          @ProtoOneof.Case(number = 2, of = EnumCase.class),
+                          @ProtoOneof.Case(number = 6, of = SelfMsgCase.class),
+                          @ProtoOneof.Case(number = 10, of = WrappedMsgCase.class)
+                        }) Choice choice,
+                        @ProtoField(number = 5) Item primary,
+                        @ProtoField(number = 8) Optional<Item> optionalItem,
+                        @ProtoField(number = 16) String wideStr,
+                        @ProtoField(number = 17) List<Integer> packedNums,
+                        @ProtoField(number = 18) List<String> tags,
+                        @ProtoField(number = 19) Map<String, Color> colors,
+                        @ProtoField(number = 2047) int maxTwoByte,
+                        @ProtoUnknown UnknownFields unknown,
+                        String transientNote) {}
+                    """),
+                src("demo.SpecCreatorCtor", """
+                    package demo;
+                    import io.github.rawvoid.protovia.UnknownFields;
+                    import io.github.rawvoid.protovia.annotation.ProtoCreator;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoUnknown;
+                    @ProtoMessage
+                    public final class SpecCreatorCtor {
+                      @ProtoField(number = 1) private final String name;
+                      @ProtoField(number = 2) private final Item item;
+                      @ProtoUnknown private final UnknownFields unknown;
+                      @ProtoCreator
+                      public SpecCreatorCtor(String name, Item item, UnknownFields unknown) {
+                        this.name = name;
+                        this.item = item;
+                        this.unknown = unknown;
+                      }
+                      public String getName() { return name; }
+                      public Item getItem() { return item; }
+                      public UnknownFields getUnknown() { return unknown; }
+                    }
+                    """),
+                src("demo.SpecCreatorFactory", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoCreator;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public final class SpecCreatorFactory {
+                      @ProtoField(number = 1) private final String name;
+                      @ProtoField(number = 2) private final int count;
+                      private SpecCreatorFactory(String name, int count) {
+                        this.name = name;
+                        this.count = count;
+                      }
+                      @ProtoCreator
+                      public static SpecCreatorFactory of(String name, int count) {
+                        return new SpecCreatorFactory(name, count);
+                      }
+                      public String getName() { return name; }
+                      public int getCount() { return count; }
+                    }
+                    """),
+                src("demo.SpecBuilderMsg", """
+                    package demo;
+                    import io.github.rawvoid.protovia.UnknownFields;
+                    import io.github.rawvoid.protovia.annotation.ProtoBuilder;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoUnknown;
+                    @ProtoMessage
+                    @ProtoBuilder(builderMethod = "builder", buildMethod = "build")
+                    public final class SpecBuilderMsg {
+                      @ProtoField(number = 1) private final String name;
+                      @ProtoField(number = 2) private final Item item;
+                      @ProtoUnknown private final UnknownFields unknown;
+                      private SpecBuilderMsg(String name, Item item, UnknownFields unknown) {
+                        this.name = name;
+                        this.item = item;
+                        this.unknown = unknown;
+                      }
+                      public String getName() { return name; }
+                      public Item getItem() { return item; }
+                      public UnknownFields getUnknown() { return unknown; }
+                      public static Builder builder() { return new Builder(); }
+                      public static final class Builder {
+                        private String name;
+                        private Item item;
+                        private UnknownFields unknown;
+                        public Builder name(String name) { this.name = name; return this; }
+                        public Builder item(Item item) { this.item = item; return this; }
+                        public Builder unknown(UnknownFields unknown) { this.unknown = unknown; return this; }
+                        public SpecBuilderMsg build() { return new SpecBuilderMsg(name, item, unknown); }
+                      }
+                    }
+                    """),
+                src("demo.Boundary36Record", boundary36.toString()),
+                src("demo.Wide37Record", wide37.toString()),
+                src("demo.ArrayRecord", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public record ArrayRecord(@ProtoField(number = 1) int[] nums) {}
+                    """),
+                src("demo.Field2048Record", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public record Field2048Record(@ProtoField(number = 1) int id, @ProtoField(number = 2048) int wide) {}
+                    """),
+                src("demo.Split81Record", split81.toString()));
+        assertThat(compilation).succeededWithoutWarnings();
+
+        // 1. Eligible record: independent readFrom with fresh speculative prefix + merge fallback loop.
+        String specRec = generated(compilation, "demo.SpecRecordProtoCodec");
+        assertTrue(specRec.contains("TAG_16_LE"), specRec);
+        assertTrue(specRec.contains("TAG_17_PACKED_LE"), specRec);
+        assertTrue(specRec.contains("TAG_18_LE"), specRec);
+        assertTrue(specRec.contains("TAG_19_LE"), specRec);
+        assertTrue(specRec.contains("TAG_2047_LE"), specRec);
+
+        String readFrom = methodBodyFromHeader(specRec, "public SpecRecord readFrom(");
+        assertFalse(readFrom.contains("existing != null"), readFrom);
+        assertFalse(readFrom.contains("_existingUnknown"), readFrom);
+        assertTrue(readFrom.contains("UnknownFields.Builder _ub = null;"), readFrom);
+        assertTrue(readFrom.contains("String f_transientNote = null;"), readFrom);
+        assertTrue(readFrom.contains("_ub == null ? UnknownFields.EMPTY : _ub.build()"), readFrom);
+
+        int fallbackIdx = readFrom.indexOf("if (reader.remaining() > 0)");
+        assertTrue(fallbackIdx > 0, readFrom);
+        String prefix = readFrom.substring(0, fallbackIdx);
+        String fallback = readFrom.substring(fallbackIdx);
+
+        // Ascending order in speculative prefix including interleaved oneof cases (1, 2, 5, 6, 8, 10, 16, 17, 18, 19, 2047).
+        int p1 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_1)");
+        int p2 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_2)");
+        int p5 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_5)");
+        int p6 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_6)");
+        int p8 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_8)");
+        int p10 = prefix.indexOf("WireSpi.matchTag1(reader, TAG_10)");
+        int p16 = prefix.indexOf("WireSpi.matchTag2(reader, TAG_16_LE)");
+        int p17 = prefix.indexOf("WireSpi.matchTag2(reader, TAG_17_PACKED_LE)");
+        int p18 = prefix.indexOf("WireSpi.matchTag2(reader, TAG_18_LE)");
+        int p19 = prefix.indexOf("WireSpi.matchTag2(reader, TAG_19_LE)");
+        int p2047 = prefix.indexOf("WireSpi.matchTag2(reader, TAG_2047_LE)");
+        assertTrue(p1 >= 0 && p1 < p2 && p2 < p5 && p5 < p6 && p6 < p8 && p8 < p10
+            && p10 < p16 && p16 < p17 && p17 < p18 && p18 < p19 && p19 < p2047, prefix);
+
+        // Fresh reads in prefix (no mergeFrom), AND removeUnknownField retained for oneof message cases.
+        assertFalse(prefix.contains(".mergeFrom("), prefix);
+        assertTrue(prefix.contains("f_primary = ItemProtoCodec.INSTANCE.readFrom(reader);"), prefix);
+        assertTrue(prefix.contains("f_choice = SelfMsgCaseProtoCodec.INSTANCE.readFrom(reader);"), prefix);
+        assertTrue(prefix.substring(p6, p8).contains("_removeUnknownField(_ub, null, 2)"), prefix);
+        assertTrue(prefix.substring(p10, p16).contains("_removeUnknownField(_ub, null, 2)"), prefix);
+        assertTrue(prefix.contains("PackedWire.readInt32(reader, f_packedNums)"), prefix);
+        assertFalse(prefix.contains("ensureArrayList"), prefix);
+
+        // Fallback loop keeps mergeFrom for all message fields and oneof message cases.
+        assertTrue(fallback.contains("ItemProtoCodec.INSTANCE.mergeFrom(reader, _cur)"), fallback);
+        assertTrue(fallback.contains("SelfMsgCaseProtoCodec.INSTANCE.mergeFrom(reader, _cur)"), fallback);
+
+        // mergeFrom delegates null existing to readFrom(reader) and keeps existing logic.
+        String mergeFrom = methodBodyFromHeader(specRec, "public SpecRecord mergeFrom(");
+        assertTrue(mergeFrom.contains("if (existing == null) {\n            return readFrom(reader);"), mergeFrom);
+        assertTrue(mergeFrom.contains("existing != null"), mergeFrom);
+
+        // 2. @ProtoCreator constructor, @ProtoCreator factory, and @ProtoBuilder all speculate cleanly.
+        for (String name : new String[]{"SpecCreatorCtor", "SpecCreatorFactory", "SpecBuilderMsg"}) {
+            String src = generated(compilation, "demo." + name + "ProtoCodec");
+            String rf = methodBodyFromHeader(src, "public " + name + " readFrom(");
+            assertTrue(rf.contains("WireSpi.matchTag1(reader, TAG_1)"), name + " must speculate");
+            String mf = methodBodyFromHeader(src, "public " + name + " mergeFrom(");
+            assertTrue(mf.contains("return readFrom(reader);"), name + " mergeFrom must delegate null");
+        }
+
+        // 3. Exact 36-unit boundary speculates and stays well below HotSpot HugeMethodLimit (8000 bytes).
+        String boundary36Src = generated(compilation, "demo.Boundary36RecordProtoCodec");
+        assertTrue(boundary36Src.contains("WireSpi.matchTag1(reader, TAG_1)"), boundary36Src);
+        assertTrue(boundary36Src.contains("WireSpi.matchTag2(reader, TAG_36_LE)"), boundary36Src);
+        assertAllMethodsUnderLimit(compilation, "demo/Boundary36RecordProtoCodec.class");
+        assertAllMethodsUnderLimit(compilation, "demo/SpecRecordProtoCodec.class");
+
+        // 4. Over-36-unit record, array record, field-2048 record, and split record must NOT speculate.
+        for (String name : new String[]{"Wide37Record", "ArrayRecord", "Field2048Record", "Split81Record"}) {
+            String nonSpec = generated(compilation, "demo." + name + "ProtoCodec");
+            assertFalse(nonSpec.contains("matchTag1("), name + " must not speculate");
+            assertFalse(nonSpec.contains("matchTag2("), name + " must not speculate");
+            assertTrue(nonSpec.contains("return mergeFrom(reader, null);"), name + " readFrom must delegate");
+        }
+        String splitSrc = generated(compilation, "demo.Split81RecordProtoCodec");
+        assertTrue(splitSrc.contains("class _ReadState"), splitSrc);
+    }
+
     private static String methodBodyFromHeader(String source, String header) {
         int start = source.indexOf(header);
         assertTrue(start >= 0, () -> "missing method " + header + " in:\n" + source);
