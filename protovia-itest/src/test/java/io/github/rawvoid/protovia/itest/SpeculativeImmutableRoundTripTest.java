@@ -133,13 +133,13 @@ class SpeculativeImmutableRoundTripTest {
     void singularAndOptionalNestedMessagesMergeAcrossPrefixAndFallback() {
         ProtoCodec<Address> addrCodec = Protovia.codec(Address.class);
 
-        // 1. Field 5 (primary) first matched in speculative prefix (fresh readFrom), then repeated in fallback (mergeFrom).
+        // 1. Both field 5 (primary) and field 8 (Optional<Address>) first match in the speculative
+        //    prefix (fresh readFrom), then repeat in the fallback loop (mergeFrom): [1, 5#1, 8#1, 5#2, 8#2].
         ProtoWriter w1 = ProtoWriter.of(256);
         w1.writeString(1, "prefix-then-fallback");
         w1.writeMessage(5, addrCodec, new Address("Paris", null));
-        w1.writeMessage(5, addrCodec, new Address(null, "Champs-Elysees"));
-        // Field 8 (Optional<Address>) also matched in prefix then merged in fallback.
         w1.writeMessage(8, addrCodec, new Address("Tokyo", null));
+        w1.writeMessage(5, addrCodec, new Address(null, "Champs-Elysees"));
         w1.writeMessage(8, addrCodec, new Address(null, "Shibuya"));
 
         SpeculativeRecord r1 = Protovia.fromBytes(w1.toByteArray(), SpeculativeRecord.class);
@@ -212,20 +212,43 @@ class SpeculativeImmutableRoundTripTest {
         SpeculativeRecord rClearWrapped = Protovia.fromBytes(clearWrapped.toByteArray(), SpeculativeRecord.class);
         assertEquals(new SpeculativeRecord.WrappedAddress(new Address("Vienna", "Ring")), rClearWrapped.choice());
         assertTrue(rClearWrapped.unknown().isEmpty());
+
+        // 7. Same clearing check for scalar oneof case (NotePick, field 11) in speculative prefix,
+        //    clearing preceding unknown enum case (field 2 = 777) while preserving unrelated unknown 666.
+        ProtoWriter clearScalar = ProtoWriter.of(256);
+        clearScalar.writeEnum(2, 777);
+        clearScalar.writeString(11, "scalar-override");
+        clearScalar.writeInt32(666, 99);
+        SpeculativeRecord rClearScalar = Protovia.fromBytes(clearScalar.toByteArray(), SpeculativeRecord.class);
+        assertEquals(new SpeculativeRecord.NotePick("scalar-override"), rClearScalar.choice());
+        assertEquals(List.of(666), readAllFieldNumbers(rClearScalar.unknown().toByteArray()));
     }
 
     @Test
     void repeatedAdjacentMixedPackedUnpackedAndConsecutivePackedBlocks() {
-        // 1. Consecutive packed blocks + unpacked element + adjacent 2-byte tags + packed into unpacked field.
+        // 1. Canonical speculative prefix: single packed block (12) + adjacent unpacked 1-byte tags (13)
+        //    + adjacent 2-byte tags (16) all consumed inside the speculative prefix do/while loops.
+        ProtoWriter wPrefix = ProtoWriter.of(256);
+        writePackedInt32(wPrefix, 12, 10, 20);
+        wPrefix.writeInt32(13, 7);
+        wPrefix.writeInt32(13, 8);
+        wPrefix.writeString(16, "a");
+        wPrefix.writeString(16, "b");
+        wPrefix.writeString(16, "c");
+
+        SpeculativeRecord recPrefix = Protovia.fromBytes(wPrefix.toByteArray(), SpeculativeRecord.class);
+        assertEquals(List.of(10, 20), recPrefix.packedNums());
+        assertEquals(List.of(7, 8), recPrefix.unpackedNums());
+        assertEquals(List.of("a", "b", "c"), recPrefix.tags());
+
+        // 2. Consecutive packed blocks (first hits prefix, second + trailing elements hit fallback)
+        //    and packed chunk delivered to a field declared unpacked (field 13).
         ProtoWriter w = ProtoWriter.of(512);
-        // Two consecutive packed blocks for field 12 (first hits prefix, second hits fallback) + unpacked element.
         writePackedInt32(w, 12, 10, 20);
         writePackedInt32(w, 12, 30, 40);
         w.writeInt32(12, 50);
-        // Field 13 (declared unpacked) receiving packed wire chunk + unpacked element.
         writePackedInt32(w, 13, 7, 8);
         w.writeInt32(13, 9);
-        // Field 16 (2-byte tag) adjacent tags.
         w.writeString(16, "a");
         w.writeString(16, "b");
         w.writeString(16, "c");
@@ -235,7 +258,7 @@ class SpeculativeImmutableRoundTripTest {
         assertEquals(List.of(7, 8, 9), rec.unpackedNums());
         assertEquals(List.of("a", "b", "c"), rec.tags());
 
-        // 2. Unpacked before packed for packed field 12 (misses prefix packed tag, both handled in fallback).
+        // 3. Unpacked before packed for packed field 12 (misses prefix packed tag, both handled in fallback).
         ProtoWriter w2 = ProtoWriter.of(256);
         w2.writeInt32(12, 1);
         writePackedInt32(w2, 12, 2, 3);
