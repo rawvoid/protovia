@@ -260,15 +260,27 @@ class WireMessagePlanTest {
                   @ProtoField(number = 2) public Map<Long, Color> colors;
                 }
                 """),
-            JavaFileObjects.forSourceString("demo.StringAndBytesMapMsg", """
+            JavaFileObjects.forSourceString("demo.BytesMapMsg", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.nio.ByteBuffer;
+                import java.util.Map;
+                @ProtoMessage
+                public class BytesMapMsg {
+                  @ProtoField(number = 1) public Map<Long, byte[]> blobs;
+                  @ProtoField(number = 2) public Map<Integer, ByteBuffer> buffers;
+                }
+                """),
+            JavaFileObjects.forSourceString("demo.StringMapMsg", """
                 package demo;
                 import io.github.rawvoid.protovia.annotation.ProtoField;
                 import io.github.rawvoid.protovia.annotation.ProtoMessage;
                 import java.util.Map;
                 @ProtoMessage
-                public class StringAndBytesMapMsg {
+                public class StringMapMsg {
                   @ProtoField(number = 1) public Map<String, String> labels;
-                  @ProtoField(number = 2) public Map<Long, byte[]> blobs;
+                  @ProtoField(number = 2) public Map<Integer, String> names;
                 }
                 """),
             JavaFileObjects.forSourceString("demo.DeterministicScalarMapMsg", """
@@ -329,9 +341,8 @@ class WireMessagePlanTest {
         assertFalse(plans.get("demo.O1WktMsg").needsSizeCache());
         assertFalse(plans.get("demo.DirectO1WktOneof").needsSizeCache());
         assertFalse(plans.get("demo.AdaptedLongMsg").needsSizeCache());
-        assertFalse(plans.get("demo.MapMsg").needsSizeCache());
         assertFalse(plans.get("demo.PureScalarMapMsg").needsSizeCache());
-        assertFalse(plans.get("demo.StringAndBytesMapMsg").needsSizeCache());
+        assertFalse(plans.get("demo.BytesMapMsg").needsSizeCache());
         assertFalse(plans.get("demo.AdaptedLongMapMsg").needsSizeCache());
 
         assertTrue(plans.get("demo.StringValueMsg").needsSizeCache());
@@ -339,6 +350,8 @@ class WireMessagePlanTest {
         assertTrue(plans.get("demo.AdaptedStrMsg").needsSizeCache());
         assertTrue(plans.get("demo.AdaptedBytesMsg").needsSizeCache());
         assertTrue(plans.get("demo.VarintPackedMsg").needsSizeCache());
+        assertTrue(plans.get("demo.MapMsg").needsSizeCache());
+        assertTrue(plans.get("demo.StringMapMsg").needsSizeCache());
         assertTrue(plans.get("demo.DeterministicScalarMapMsg").needsSizeCache());
         assertTrue(plans.get("demo.MessageMapMsg").needsSizeCache());
         assertTrue(plans.get("demo.AdaptedStrMapMsg").needsSizeCache());
@@ -349,25 +362,34 @@ class WireMessagePlanTest {
         assertFalse(plans.get("demo.AdaptedLongMsg").fieldPlans().getFirst().cachesObject());
         assertTrue(plans.get("demo.VarintPackedMsg").fieldPlans().getFirst().cachesPackedSize());
 
-        assertFalse(plans.get("demo.MapMsg").fieldPlans().getFirst().cachesIntSize());
+        assertTrue(plans.get("demo.MapMsg").fieldPlans().getFirst().cachesIntSize());
         assertFalse(plans.get("demo.MapMsg").fieldPlans().getFirst().cachesObject());
+        assertTrue(plans.get("demo.MapMsg").fieldPlans().getFirst().mapEntryPlan().cachesEntrySize());
         for (WireFieldPlan fp : plans.get("demo.PureScalarMapMsg").fieldPlans()) {
             assertFalse(fp.cachesIntSize());
             assertFalse(fp.cachesObject());
             assertTrue(fp.mapEntryPlan().pureScalarOrEnum());
             assertFalse(fp.mapEntryPlan().cachesEntrySize());
         }
-        for (WireFieldPlan fp : plans.get("demo.StringAndBytesMapMsg").fieldPlans()) {
+        for (WireFieldPlan fp : plans.get("demo.BytesMapMsg").fieldPlans()) {
             assertFalse(fp.cachesIntSize());
             assertFalse(fp.cachesObject());
             assertFalse(fp.mapEntryPlan().pureScalarOrEnum());
             assertFalse(fp.mapEntryPlan().cachesEntrySize());
         }
-        for (WireFieldPlan fp : plans.get("demo.DeterministicScalarMapMsg").fieldPlans()) {
-            assertFalse(fp.cachesIntSize());
-            assertTrue(fp.cachesObject());
-            assertFalse(fp.mapEntryPlan().cachesEntrySize());
+        for (WireFieldPlan fp : plans.get("demo.StringMapMsg").fieldPlans()) {
+            assertTrue(fp.cachesIntSize());
+            assertFalse(fp.cachesObject());
+            assertFalse(fp.mapEntryPlan().pureScalarOrEnum());
+            assertTrue(fp.mapEntryPlan().cachesEntrySize());
         }
+        Map<Integer, WireFieldPlan> detByNum = byFieldNumber(plans.get("demo.DeterministicScalarMapMsg"));
+        assertTrue(detByNum.get(1).cachesIntSize());
+        assertTrue(detByNum.get(1).cachesObject());
+        assertTrue(detByNum.get(1).mapEntryPlan().cachesEntrySize());
+        assertFalse(detByNum.get(2).cachesIntSize());
+        assertTrue(detByNum.get(2).cachesObject());
+        assertFalse(detByNum.get(2).mapEntryPlan().cachesEntrySize());
         WireFieldPlan msgMap = plans.get("demo.MessageMapMsg").fieldPlans().getFirst();
         assertTrue(msgMap.cachesIntSize());
         assertFalse(msgMap.cachesObject());
@@ -888,14 +910,14 @@ class WireMessagePlanTest {
         assertEquals(WireType.tag(1, WireType.LEN), plain.keyTag());
         assertEquals(WireType.tag(2, WireType.VARINT), plain.valueTag());
         assertFalse(plain.preAdaptedKey());
-        assertFalse(plain.cachesEntrySize());
+        assertTrue(plain.cachesEntrySize());
         assertFalse(plain.cachesKeyObject());
         assertFalse(plain.cachesValueSize());
         assertFalse(plain.cachesValueObject());
         assertFalse(plain.pureScalarOrEnum());
-        assertFalse(plain.sizeHelperNeedsCache());
+        assertTrue(plain.sizeHelperNeedsCache());
         assertFalse(plain.lazyValue());
-        assertFalse(byNum.get(2).cachesIntSize());
+        assertTrue(byNum.get(2).cachesIntSize());
         assertFalse(byNum.get(2).cachesObject());
 
         MapEntryPlan bytesVal = byNum.get(3).mapEntryPlan();
@@ -915,11 +937,11 @@ class WireMessagePlanTest {
         assertTrue(byNum.get(4).cachesIntSize());
 
         MapEntryPlan o1Wkt = byNum.get(5).mapEntryPlan();
-        assertFalse(o1Wkt.cachesEntrySize());
+        assertTrue(o1Wkt.cachesEntrySize());
         assertFalse(o1Wkt.cachesValueSize());
         assertFalse(o1Wkt.pureScalarOrEnum());
         assertTrue(o1Wkt.lazyValue());
-        assertFalse(byNum.get(5).cachesIntSize());
+        assertTrue(byNum.get(5).cachesIntSize());
 
         MapEntryPlan cachedWkt = byNum.get(6).mapEntryPlan();
         assertTrue(cachedWkt.cachesEntrySize());
@@ -937,10 +959,10 @@ class WireMessagePlanTest {
 
         MapEntryPlan adaptedDet = byNum.get(8).mapEntryPlan();
         assertTrue(adaptedDet.preAdaptedKey());
-        assertFalse(adaptedDet.cachesEntrySize());
+        assertTrue(adaptedDet.cachesEntrySize());
         assertFalse(adaptedDet.cachesKeyObject());
         assertFalse(adaptedDet.cachesValueObject());
-        assertFalse(byNum.get(8).cachesIntSize());
+        assertTrue(byNum.get(8).cachesIntSize());
         assertTrue(byNum.get(8).cachesObject());
     }
 

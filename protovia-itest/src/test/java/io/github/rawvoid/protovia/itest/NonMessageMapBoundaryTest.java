@@ -32,6 +32,7 @@ import io.github.rawvoid.protovia.itest.model.CountingU64Key;
 import io.github.rawvoid.protovia.itest.model.CountingU64KeyAdapter;
 import io.github.rawvoid.protovia.itest.model.DeterministicAndAdaptedMaps;
 import io.github.rawvoid.protovia.itest.model.FlatNonMessageMaps;
+import io.github.rawvoid.protovia.itest.model.FlatNonStringMaps;
 import io.github.rawvoid.protovia.itest.model.NegativeEnum;
 import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import io.github.rawvoid.protovia.wire.ProtoReader;
@@ -60,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NonMessageMapBoundaryTest {
 
     private static Descriptors.Descriptor flatMapsDescriptor;
+    private static Descriptors.Descriptor flatNonStringDescriptor;
 
     @BeforeAll
     static void buildDescriptor() throws Exception {
@@ -105,22 +107,68 @@ class NonMessageMapBoundaryTest {
             .setLabel(DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL)
             .setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING));
 
+        DescriptorProtos.DescriptorProto.Builder nonStringMsg = DescriptorProtos.DescriptorProto.newBuilder()
+            .setName("FlatNonStringMaps");
+        addMapField(nonStringMsg, "int_long", "IntLongEntry", 1,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT32, null,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT64, null);
+        addMapField(nonStringMsg, "int_enum", "IntEnumEntry", 2,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT32, null,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_ENUM, ".NegativeEnum");
+        addMapField(nonStringMsg, "long_bytes", "LongBytesEntry", 3,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT64, null,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_BYTES, null);
+        addMapField(nonStringMsg, "int_buffers", "IntBuffersEntry", 4,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_INT32, null,
+            DescriptorProtos.FieldDescriptorProto.Type.TYPE_BYTES, null);
+        nonStringMsg.addField(DescriptorProtos.FieldDescriptorProto.newBuilder()
+            .setName("trailer")
+            .setNumber(5)
+            .setLabel(DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL)
+            .setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING));
+
         DescriptorProtos.FileDescriptorProto fileProto = DescriptorProtos.FileDescriptorProto.newBuilder()
             .setName("flat_maps.proto")
             .setSyntax("proto3")
             .addEnumType(negEnum)
             .addMessageType(msg)
+            .addMessageType(nonStringMsg)
             .build();
         Descriptors.FileDescriptor fileDesc = Descriptors.FileDescriptor.buildFrom(
             fileProto, new Descriptors.FileDescriptor[0]);
         flatMapsDescriptor = fileDesc.findMessageTypeByName("FlatNonMessageMaps");
+        flatNonStringDescriptor = fileDesc.findMessageTypeByName("FlatNonStringMaps");
     }
 
     @Test
-    void pureScalarEnumBytesAndDoubleMapsSkipSizeCacheAndMatchProtobufJava() throws Exception {
+    void pureScalarEnumBytesAndDoubleMapsMatchProtobufJavaWithCorrectSizeCachePolicy() throws Exception {
+        GeneratedProtoCodec<FlatNonStringMaps> nonStringCodec =
+            (GeneratedProtoCodec<FlatNonStringMaps>) Protovia.codec(FlatNonStringMaps.class);
+        assertFalse(nonStringCodec.needsSizeCache(), "FlatNonStringMaps must skip SizeCache");
+
         GeneratedProtoCodec<FlatNonMessageMaps> codec =
             (GeneratedProtoCodec<FlatNonMessageMaps>) Protovia.codec(FlatNonMessageMaps.class);
-        assertFalse(codec.needsSizeCache(), "FlatNonMessageMaps must skip SizeCache");
+        assertTrue(codec.needsSizeCache(), "FlatNonMessageMaps with String maps must use SizeCache");
+
+        // Exercise SizeCache-bypassed non-String maps directly on FlatNonStringMaps.
+        FlatNonStringMaps nonString = new FlatNonStringMaps();
+        nonString.intLong.put(-1, Long.MAX_VALUE);
+        nonString.intLong.put(Integer.MIN_VALUE, Long.MIN_VALUE);
+        nonString.intEnum.put(-1, NegativeEnum.NEGATIVE_ONE);
+        nonString.intEnum.put(Integer.MIN_VALUE, NegativeEnum.MIN_VALUE);
+        nonString.longBytes.put(42L, new byte[]{1, 2, 3, 4});
+        nonString.longBytes.put(-1L, filledBytes(128));
+        nonString.intBuffers.put(7, ByteBuffer.wrap(new byte[]{9, 8, 7}));
+        nonString.trailer = "ns-end";
+        byte[] nonStringBytes = nonStringCodec.toBytes(nonString);
+        assertArrayEquals(buildOfficialNonString(nonString).toByteArray(), nonStringBytes);
+        FlatNonStringMaps nonStringBack = nonStringCodec.fromBytes(nonStringBytes);
+        assertEquals(nonString.intLong, nonStringBack.intLong);
+        assertEquals(nonString.intEnum, nonStringBack.intEnum);
+        assertArrayEquals(nonString.longBytes.get(42L), nonStringBack.longBytes.get(42L));
+        assertArrayEquals(nonString.longBytes.get(-1L), nonStringBack.longBytes.get(-1L));
+        assertArrayEquals(new byte[]{9, 8, 7}, remaining(nonStringBack.intBuffers.get(7)));
+        assertEquals("ns-end", nonStringBack.trailer);
 
         FlatNonMessageMaps msg = new FlatNonMessageMaps();
         // Pure scalar map: negative int32 (10B varint), MIN/MAX int64 (up to 22B max entry).
@@ -171,10 +219,22 @@ class NonMessageMapBoundaryTest {
 
     @Test
     void exactMapEntryLengthBoundariesZeroOne127_128_16383_16384AsciiAndCjk() throws Exception {
-        // 1. Entry payload == 0 bytes (default empty key & value omitted on wire).
+        // 1. SizeCache-bypassed non-String Map<Long, byte[]> & Map<Integer, ByteBuffer> exact length boundaries:
+        //    0B, 1B payload (3B entry), 2B min scalar, 22B max scalar, 127B, 128B, 16383B, 16384B, 16390B.
+        assertNonStringBytesBoundary(0L, new byte[0], 0, false);
+        assertNonStringBytesBoundary(0L, new byte[]{0x7f}, 3, false); // 1B bytes payload
+        assertNonStringBytesBoundary(1L, filledBytes(123), 127, true); // 2 + (1+1+123) == 127B
+        assertNonStringBytesBoundary(1L, filledBytes(124), 128, true); // 2 + (1+1+124) == 128B
+        assertNonStringBytesBoundary(1L, filledBytes(16378), 16383, true); // 2 + (1+2+16378) == 16383B
+        assertNonStringBytesBoundary(1L, filledBytes(16379), 16384, true); // 2 + (1+2+16379) == 16384B
+        assertNonStringBytesBoundary(1L, filledBytes(16384), 16390, true); // 2 + (1+3+16384) == 16390B
+        assertNonStringBufferBoundary(1, filledBytes(123), 127);
+        assertNonStringBufferBoundary(1, filledBytes(124), 128);
+
+        // 2. Entry payload == 0 bytes on String map (default empty key & value omitted on wire).
         assertEntryPayloadSizeAndInterop("", "", 0, false);
 
-        // 2. Smallest non-empty scalar entry (2B: key=1, val=0) & 1-byte string/bytes payload.
+        // 3. Smallest non-empty scalar entry (2B: key=1, val=0) & 1-byte string/bytes payload.
         assertScalarEntryPayloadSize(1, 0L, 2);
         assertScalarEntryPayloadSize(-1, -1L, 22);
         assertBytesEntryPayloadSize(0L, new byte[]{0x7f}, 3); // 1B bytes payload
@@ -356,6 +416,59 @@ class NonMessageMapBoundaryTest {
         }
     }
 
+    private static void assertNonStringBytesBoundary(
+        long key, byte[] value, int expectedPayloadBytes, boolean exactOfficialBytes) throws Exception {
+        for (String trailer : new String[]{null, "t"}) {
+            FlatNonStringMaps msg = new FlatNonStringMaps();
+            msg.longBytes.put(key, value);
+            msg.trailer = trailer;
+            byte[] wire = Protovia.toBytes(msg);
+            assertEquals(expectedPayloadBytes, readFirstMapEntryLength(wire, 3));
+            FlatNonStringMaps back = Protovia.fromBytes(wire, FlatNonStringMaps.class);
+            assertArrayEquals(value, back.longBytes.get(key));
+            assertEquals(trailer, back.trailer);
+            DynamicMessage expected = buildOfficialNonString(msg);
+            assertEquals(expected, DynamicMessage.parseFrom(flatNonStringDescriptor, wire));
+            if (exactOfficialBytes) {
+                assertArrayEquals(expected.toByteArray(), wire);
+            }
+        }
+    }
+
+    private static void assertNonStringBufferBoundary(int key, byte[] value, int expectedPayloadBytes)
+        throws Exception {
+        for (String trailer : new String[]{null, "t"}) {
+            FlatNonStringMaps msg = new FlatNonStringMaps();
+            msg.intBuffers.put(key, ByteBuffer.wrap(value));
+            msg.trailer = trailer;
+            byte[] wire = Protovia.toBytes(msg);
+            assertEquals(expectedPayloadBytes, readFirstMapEntryLength(wire, 4));
+            assertArrayEquals(buildOfficialNonString(msg).toByteArray(), wire);
+            FlatNonStringMaps back = Protovia.fromBytes(wire, FlatNonStringMaps.class);
+            assertArrayEquals(value, remaining(back.intBuffers.get(key)));
+            assertEquals(trailer, back.trailer);
+        }
+    }
+
+    private static DynamicMessage buildOfficialNonString(FlatNonStringMaps msg) {
+        DynamicMessage.Builder b = DynamicMessage.newBuilder(flatNonStringDescriptor);
+        addEntries(b, flatNonStringDescriptor, "int_long", "IntLongEntry", msg.intLong, v -> v);
+        Descriptors.EnumDescriptor enumDesc = flatNonStringDescriptor.getFile().findEnumTypeByName("NegativeEnum");
+        addEntries(b, flatNonStringDescriptor, "int_enum", "IntEnumEntry", msg.intEnum, e -> switch (e) {
+            case ZERO -> enumDesc.findValueByNumber(0);
+            case POSITIVE -> enumDesc.findValueByNumber(1);
+            case NEGATIVE_ONE -> enumDesc.findValueByNumber(-1);
+            case MIN_VALUE -> enumDesc.findValueByNumber(Integer.MIN_VALUE);
+        });
+        addEntries(b, flatNonStringDescriptor, "long_bytes", "LongBytesEntry", msg.longBytes, ByteString::copyFrom);
+        addEntries(b, flatNonStringDescriptor, "int_buffers", "IntBuffersEntry", msg.intBuffers,
+            buf -> ByteString.copyFrom(remaining(buf)));
+        if (msg.trailer != null && !msg.trailer.isEmpty()) {
+            b.setField(flatNonStringDescriptor.findFieldByName("trailer"), msg.trailer);
+        }
+        return b.build();
+    }
+
     private static int readFirstMapEntryLength(byte[] wire, int expectedFieldNumber) {
         ProtoReader reader = ProtoReader.of(wire);
         int tag = reader.readTag();
@@ -391,11 +504,21 @@ class NonMessageMapBoundaryTest {
         String entryName,
         Map<K, V> map,
         java.util.function.Function<V, Object> valueMapper) {
+        addEntries(parent, flatMapsDescriptor, fieldName, entryName, map, valueMapper);
+    }
+
+    private static <K, V> void addEntries(
+        DynamicMessage.Builder parent,
+        Descriptors.Descriptor owner,
+        String fieldName,
+        String entryName,
+        Map<K, V> map,
+        java.util.function.Function<V, Object> valueMapper) {
         if (map == null || map.isEmpty()) {
             return;
         }
-        Descriptors.FieldDescriptor field = flatMapsDescriptor.findFieldByName(fieldName);
-        Descriptors.Descriptor entryDesc = flatMapsDescriptor.findNestedTypeByName(entryName);
+        Descriptors.FieldDescriptor field = owner.findFieldByName(fieldName);
+        Descriptors.Descriptor entryDesc = owner.findNestedTypeByName(entryName);
         Descriptors.FieldDescriptor keyField = entryDesc.findFieldByName("key");
         Descriptors.FieldDescriptor valField = entryDesc.findFieldByName("value");
         for (Map.Entry<K, V> e : map.entrySet()) {

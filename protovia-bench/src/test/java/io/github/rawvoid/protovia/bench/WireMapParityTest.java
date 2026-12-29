@@ -19,6 +19,7 @@ package io.github.rawvoid.protovia.bench;
 import io.github.rawvoid.protovia.ProtoCodec;
 import io.github.rawvoid.protovia.Protovia;
 import io.github.rawvoid.protovia.bench.model.CjkMapPayload;
+import io.github.rawvoid.protovia.runtime.GeneratedProtoCodec;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -46,6 +47,7 @@ class WireMapParityTest {
         }
 
         ProtoCodec<CjkMapPayload> codec = Protovia.codec(CjkMapPayload.class);
+        assertTrue(((GeneratedProtoCodec<?>) codec).needsSizeCache());
         byte[] wire = codec.toBytes(payload);
         CjkMapPayload decoded = codec.fromBytes(wire);
         assertEquals(payload.entries, decoded.entries);
@@ -64,6 +66,7 @@ class WireMapParityTest {
         }
 
         ProtoCodec<CjkMapPayload> codec = Protovia.codec(CjkMapPayload.class);
+        assertTrue(((GeneratedProtoCodec<?>) codec).needsSizeCache());
         byte[] wire = codec.toBytes(payload);
         CjkMapPayload decoded = codec.fromBytes(wire);
         assertEquals(payload.entries, decoded.entries);

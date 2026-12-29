@@ -190,9 +190,9 @@ class RealisticWireParityTest {
     }
 
     @Test
-    void documentPayloadAndMetricRecordSkipSizeCacheWhileContainersKeepIt() {
-        assertFalse(((GeneratedProtoCodec<?>) Protovia.codec(DocumentPayload.class)).needsSizeCache());
-        assertFalse(((GeneratedProtoCodec<?>) Protovia.codec(MetricRecord.class)).needsSizeCache());
+    void stringMapMessagesAndContainersUseSizeCache() {
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(DocumentPayload.class)).needsSizeCache());
+        assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(MetricRecord.class)).needsSizeCache());
         assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(MetricBatch.class)).needsSizeCache());
         assertTrue(((GeneratedProtoCodec<?>) Protovia.codec(CatalogEnvelope.class)).needsSizeCache());
     }

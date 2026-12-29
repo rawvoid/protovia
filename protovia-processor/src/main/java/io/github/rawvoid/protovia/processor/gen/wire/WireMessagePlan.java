@@ -513,7 +513,9 @@ public final class WireMessagePlan {
         boolean cachesKeyObject = !preAdaptedKey && cachesAdaptedWire(field.mapKey);
         boolean cachesValueSize = field.mapValue.kind == FieldKind.MESSAGE && cachesMessageSize(field.mapValue);
         boolean cachesValueObject = field.mapValue.kind == FieldKind.SCALAR && cachesAdaptedWire(field.mapValue);
-        boolean cachesEntrySize = cachesValueSize || cachesKeyObject || cachesValueObject;
+        boolean hasStringPart = field.mapKey.protoType == ProtoType.STRING
+            || field.mapValue.protoType == ProtoType.STRING;
+        boolean cachesEntrySize = cachesValueSize || cachesKeyObject || cachesValueObject || hasStringPart;
         boolean pureScalarOrEnum = field.mapKey.protoType != ProtoType.STRING
             && field.mapValue.kind != FieldKind.MESSAGE
             && field.mapValue.protoType != ProtoType.STRING
