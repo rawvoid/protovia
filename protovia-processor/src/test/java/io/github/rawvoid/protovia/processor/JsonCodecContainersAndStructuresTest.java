@@ -2760,9 +2760,9 @@ class JsonCodecContainersAndStructuresTest {
         int smallEst = (int) estChar.invoke(containerCodec, smallIntsMsg, 0);
         int extremeEst = (int) estChar.invoke(containerCodec, extremeIntsMsg, 0);
         assertTrue(smallEst > 0 && extremeEst > 0);
-        // 400 ints * (6 - 4) = 800 char difference (+6.25% top-level margin).
-        assertTrue(extremeEst >= smallEst + 800,
-            "extreme/MIN_VALUE int32 lists must use 6L vs small 4L: small=" + smallEst + ", extreme=" + extremeEst);
+        // 400 ints * (5 - 4) = 400 char difference (+6.25% top-level margin).
+        assertTrue(extremeEst >= smallEst + 400,
+            "extreme/MIN_VALUE int32 lists must use 5L vs small 4L: small=" + smallEst + ", extreme=" + extremeEst);
         // UTF-8 estimateJsonSize retains +12.5% (>>> 3) top-level headroom while estimateJsonCharSize uses +6.25% (>>> 4).
         int smallUtf8Est = (int) estUtf8.invoke(containerCodec, smallIntsMsg, 0);
         assertTrue(smallUtf8Est > smallEst,

@@ -821,6 +821,30 @@ public class JsonCodecTest {
             assertEquals(tc[1], observedBuf.get().length);
             assertEquals(tc[1], observedSizeHint.get());
         }
+
+        // prettyPrint=true scales clamped hint by 2x (capped at 262_144) and enlarges UTF-16 staging up to 2048.
+        JsonCodec<SampleItem> prettyCharHinted = charHinted.withOptions(JsonOptions.DEFAULT.withPrettyPrint(true));
+        int[][] prettyNegativeCases = {
+            {~100, 200, 200},       // directCharMode (< 512)
+            {~300, 600, 600},       // staging capped to clamped (512 <= 600 < 2048)
+            {~1024, 2048, 2048},    // full pretty staging (2048)
+            {~200_000, 262_144, 2048},
+            {Integer.MIN_VALUE, 262_144, 2048}
+        };
+        String expectedPretty = "{\n  \"itemName\": \"中文\",\n  \"count\": 7\n}";
+        for (int[] tc : prettyNegativeCases) {
+            configuredCharHint.set(tc[0]);
+            assertEquals(expectedPretty, prettyCharHinted.toJson(item));
+            assertNull(observedBuf.get());
+            assertNotNull(observedCbuf.get());
+            assertEquals(tc[1], observedSizeHint.get(), "pretty sizeHint for raw=" + tc[0]);
+            assertEquals(tc[2], observedCbuf.get().length, "pretty cbuf staging length for raw=" + tc[0]);
+        }
+        // Compact large UTF-16 keeps staging cbuf at 256 chars.
+        configuredCharHint.set(~4096);
+        assertEquals(expectedJson, charHinted.toJson(item));
+        assertEquals(4096, observedSizeHint.get());
+        assertEquals(256, observedCbuf.get().length);
     }
 
     // ---- Test fixtures ----

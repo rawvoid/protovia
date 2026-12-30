@@ -127,6 +127,49 @@ class JsonNumbersTest {
         }
     }
 
+    @Test
+    void writeInt32MergedSignAndUnalignedShortLeBoundaryValues() {
+        String[][] cases = {
+            {String.valueOf(Integer.MIN_VALUE), "-2147483648"},
+            {String.valueOf(Integer.MIN_VALUE + 1), "-2147483647"},
+            {"-1000", "-1000"},
+            {"-100", "-100"},
+            {"-99", "-99"},
+            {"-10", "-10"},
+            {"-9", "-9"},
+            {"-1", "-1"},
+            {"0", "0"},
+            {"1", "1"},
+            {"9", "9"},
+            {"10", "10"},
+            {"99", "99"},
+            {"100", "100"},
+            {"1000", "1000"},
+            {String.valueOf(Integer.MAX_VALUE - 1), "2147483646"},
+            {String.valueOf(Integer.MAX_VALUE), "2147483647"}
+        };
+        byte[] bbuf = new byte[32];
+        char[] cbuf = new char[32];
+        for (int off = 1; off <= 8; off++) {
+            for (String[] tc : cases) {
+                int v = Integer.parseInt(tc[0]);
+                String expected = tc[1];
+                java.util.Arrays.fill(bbuf, (byte) 0x5A);
+                java.util.Arrays.fill(cbuf, '\u5A5A');
+                int bend = JsonNumbers.writeInt32(v, bbuf, off);
+                int cend = JsonNumbers.writeInt32(v, cbuf, off);
+                assertEquals(expected, new String(bbuf, off, bend - off, StandardCharsets.US_ASCII),
+                    "byte[] off=" + off + " v=" + v);
+                assertEquals(expected, new String(cbuf, off, cend - off),
+                    "char[] off=" + off + " v=" + v);
+                assertEquals((byte) 0x5A, bbuf[off - 1]);
+                assertEquals((byte) 0x5A, bbuf[bend]);
+                assertEquals('\u5A5A', cbuf[off - 1]);
+                assertEquals('\u5A5A', cbuf[cend]);
+            }
+        }
+    }
+
     private static void assertInt32AndUInt32FormatParity(int v, byte[] bbuf, char[] cbuf, int off) {
         String expectedSigned = Integer.toString(v);
         java.util.Arrays.fill(bbuf, (byte) 0x5A);

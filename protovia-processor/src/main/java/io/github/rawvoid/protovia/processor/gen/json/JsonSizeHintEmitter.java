@@ -455,12 +455,14 @@ final class JsonSizeHintEmitter {
             b.addStatement("int _v0 = _ial.getInt(0)");
             b.addStatement("int _v1 = _ial.getInt(_n - 1)");
             if (unsigned) {
-                b.addStatement(
-                    "_factor = $T.compareUnsigned(_v0, 1000) < 0 && $T.compareUnsigned(_v1, 1000) < 0 ? 4L : 6L",
+                b.beginControlFlow(
+                    "if ($T.compareUnsigned(_v0, 1000) < 0 && $T.compareUnsigned(_v1, 1000) < 0)",
                     Integer.class, Integer.class);
             } else {
-                b.addStatement("_factor = _v0 > -1000 && _v0 < 1000 && _v1 > -1000 && _v1 < 1000 ? 4L : 6L");
+                b.beginControlFlow("if (_v0 > -1000 && _v0 < 1000 && _v1 > -1000 && _v1 < 1000)");
             }
+            b.addStatement("_factor = 4L");
+            b.endControlFlow();
             b.endControlFlow();
             b.addStatement("_est += $LL + (long) _n * _factor", fixed);
             b.endControlFlow();
@@ -471,11 +473,11 @@ final class JsonSizeHintEmitter {
     private static void emitAddInt32Estimate(CodeBlock.Builder b, long fixed, boolean unsigned) {
         if (unsigned) {
             b.addStatement(
-                "_est += $LL + (long) _n * ($T.compareUnsigned(_v0, 1000) < 0 && $T.compareUnsigned(_v1, 1000) < 0 ? 4L : 6L)",
+                "_est += $LL + (long) _n * ($T.compareUnsigned(_v0, 1000) < 0 && $T.compareUnsigned(_v1, 1000) < 0 ? 4L : 5L)",
                 fixed, Integer.class, Integer.class);
         } else {
             b.addStatement(
-                "_est += $LL + (long) _n * (_v0 > -1000 && _v0 < 1000 && _v1 > -1000 && _v1 < 1000 ? 4L : 6L)",
+                "_est += $LL + (long) _n * (_v0 > -1000 && _v0 < 1000 && _v1 > -1000 && _v1 < 1000 ? 4L : 5L)",
                 fixed);
         }
     }

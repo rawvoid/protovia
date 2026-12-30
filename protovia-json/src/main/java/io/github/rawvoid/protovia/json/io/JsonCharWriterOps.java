@@ -39,7 +39,7 @@ final class JsonCharWriterOps {
     private static final char[] QUOTED_NAN_CHARS = {'"', 'N', 'a', 'N', '"'};
     private static final char[] QUOTED_INFINITY_CHARS = {'"', 'I', 'n', 'f', 'i', 'n', 'i', 't', 'y', '"'};
     private static final char[] QUOTED_NEG_INFINITY_CHARS = {'"', '-', 'I', 'n', 'f', 'i', 'n', 'i', 't', 'y', '"'};
-    private static final char[] INDENT_SPACES = new char[64];
+    static final char[] INDENT_SPACES = new char[64];
 
     static {
         Arrays.fill(INDENT_SPACES, ' ');
@@ -281,7 +281,7 @@ final class JsonCharWriterOps {
             return;
         }
         int total = w.totalChars();
-        if (!w.prettyPrint
+        if ((w.topState() == JsonWriter.STATE_OBJECT_VALUE || !w.prettyPrint)
             && total <= w.safeCharLimit
             && JsonDoubles.MAX_FLOAT_BYTES + 1 <= w.safeCharLimit - total) {
             w.beforeScalarValueWithCharAsciiCapacity(JsonDoubles.MAX_FLOAT_BYTES);
@@ -315,7 +315,7 @@ final class JsonCharWriterOps {
             return;
         }
         int total = w.totalChars();
-        if (!w.prettyPrint
+        if ((w.topState() == JsonWriter.STATE_OBJECT_VALUE || !w.prettyPrint)
             && total <= w.safeCharLimit
             && JsonDoubles.MAX_DOUBLE_BYTES + 1 <= w.safeCharLimit - total) {
             w.beforeScalarValueWithCharAsciiCapacity(JsonDoubles.MAX_DOUBLE_BYTES);
