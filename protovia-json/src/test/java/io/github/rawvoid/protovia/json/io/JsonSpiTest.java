@@ -33,6 +33,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -209,7 +210,8 @@ class JsonSpiTest {
                 "JsonCodecLookup must not declare public method " + method.getName());
         }
 
-        Set<String> removedJsonCodecMethods = Set.of("estimateJsonSize", "estimateNestedJsonSize");
+        Set<String> removedJsonCodecMethods =
+            Set.of("estimateJsonSize", "estimateJsonCharSize", "estimateNestedJsonSize");
         for (Method method : JsonCodec.class.getDeclaredMethods()) {
             assertFalse(removedJsonCodecMethods.contains(method.getName()),
                 "JsonCodec must not declare " + method.getName());
@@ -423,6 +425,29 @@ class JsonSpiTest {
                 assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyA));
             }
         }
+    }
+
+    @Test
+    void newStringWriterExpectUtf16AndHasNonLatin1Sample() {
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonSpi.newStringWriter(JsonOptions.DEFAULT, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonSpi.newStringWriter(JsonOptions.DEFAULT, -1, false));
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonSpi.newStringWriter(JsonOptions.DEFAULT, -1, true));
+
+        JsonWriter w = JsonSpi.newStringWriter(JsonOptions.DEFAULT, 128, true);
+        w.beginObject();
+        w.writeFieldName("text");
+        w.writeString("中文🚀");
+        w.endObject();
+        assertEquals("{\"text\":\"中文🚀\"}", w.toJsonString());
+
+        assertFalse(JsonRuntime.hasNonLatin1Sample(""));
+        assertFalse(JsonRuntime.hasNonLatin1Sample("pure-ascii-".repeat(30)));
+        assertFalse(JsonRuntime.hasNonLatin1Sample("café-résumé-".repeat(30)));
+        assertTrue(JsonRuntime.hasNonLatin1Sample("a".repeat(20) + "中文测试" + "b".repeat(20)));
+        assertTrue(JsonRuntime.hasNonLatin1Sample("a".repeat(300) + "中"));
     }
 
     private static void assertNoPublicMethods(Class<?> type, Set<String> forbiddenNames) {

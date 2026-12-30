@@ -106,6 +106,54 @@ class JsonNumbersTest {
     }
 
     @Test
+    void writeInt32AndUInt32ByteAndCharParityAcrossSmallAndBoundaryValues() {
+        byte[] bbuf = new byte[24];
+        char[] cbuf = new char[24];
+        int off = 4;
+
+        int[] extras = {
+            -1000, -999, -101, -100, 100, 101, 999, 1000,
+            999_999, 1_000_000, 999_999_999, 1_000_000_000,
+            Integer.MAX_VALUE - 1, Integer.MAX_VALUE,
+            Integer.MIN_VALUE, Integer.MIN_VALUE + 1,
+            0x8000_0000, 0x8000_0001, 0xFFFF_FFFE, 0xFFFF_FFFF
+        };
+
+        for (int v = -105; v <= 105; v++) {
+            assertInt32AndUInt32FormatParity(v, bbuf, cbuf, off);
+        }
+        for (int v : extras) {
+            assertInt32AndUInt32FormatParity(v, bbuf, cbuf, off);
+        }
+    }
+
+    private static void assertInt32AndUInt32FormatParity(int v, byte[] bbuf, char[] cbuf, int off) {
+        String expectedSigned = Integer.toString(v);
+        java.util.Arrays.fill(bbuf, (byte) 0x5A);
+        java.util.Arrays.fill(cbuf, '\u5A5A');
+        int bend = JsonNumbers.writeInt32(v, bbuf, off);
+        int cend = JsonNumbers.writeInt32(v, cbuf, off);
+        assertEquals(expectedSigned, new String(bbuf, off, bend - off, StandardCharsets.US_ASCII));
+        assertEquals(expectedSigned, new String(cbuf, off, cend - off));
+        assertEquals((byte) 0x5A, bbuf[off - 1]);
+        assertEquals((byte) 0x5A, bbuf[bend]);
+        assertEquals('\u5A5A', cbuf[off - 1]);
+        assertEquals('\u5A5A', cbuf[cend]);
+
+        String expectedUnsigned = Integer.toUnsignedString(v);
+        java.util.Arrays.fill(bbuf, (byte) 0x5A);
+        java.util.Arrays.fill(cbuf, '\u5A5A');
+        int ubend = JsonNumbers.writeUInt32(v, bbuf, off);
+        int ucend = JsonNumbers.writeUInt32(v, cbuf, off);
+        assertEquals(expectedUnsigned, new String(bbuf, off, ubend - off, StandardCharsets.US_ASCII));
+        assertEquals(expectedUnsigned, new String(cbuf, off, ucend - off));
+        assertEquals((byte) 0x5A, bbuf[off - 1]);
+        assertEquals((byte) 0x5A, bbuf[ubend]);
+        assertEquals('\u5A5A', cbuf[off - 1]);
+        assertEquals('\u5A5A', cbuf[ucend]);
+    }
+
+    @Test
     void uint32ValidAndRejected() {
         assertEquals(0, JsonReader.of("0").readUInt32());
         assertEquals(0, JsonReader.of("-0").readUInt32());

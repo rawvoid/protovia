@@ -38,6 +38,14 @@ final class JsonDoubles {
         return JsonDoubleWriter.writeFloat(v, buf, pos);
     }
 
+    static int writeDouble(double v, char[] buf, int pos) {
+        return JsonDoubleWriter.writeDouble(v, buf, pos);
+    }
+
+    static int writeFloat(float v, char[] buf, int pos) {
+        return JsonDoubleWriter.writeFloat(v, buf, pos);
+    }
+
     static double tryParseDouble(boolean negative, long sig, int exp10) {
         return JsonDoubleParser.tryParseDouble(negative, sig, exp10);
     }

@@ -61,6 +61,58 @@ final class JsonCharStrings {
     }
 
     /**
+     * Branchless single-pass validator directly over {@link String} {@code s} verifying that every
+     * character is safe unescaped JSON text ({@code >= 0x20}, not {@code '"'}, not {@code '\\'})
+     * and that all UTF-16 surrogates are validly paired, while detecting whether any character
+     * exceeds {@code 0xFF}.
+     *
+     * @return {@code -1} if any character requires escaping or any surrogate is unpaired;
+     *     {@code 0} if completely valid plain Latin-1 ({@code <= 0xFF}); or {@code 1} if
+     *     completely valid and contains at least one non-Latin-1 ({@code > 0xFF}) character
+     */
+    static int validatePlainJsonChars(String s) {
+        int len = s.length();
+        if (len == 0) {
+            return 0;
+        }
+        int first = s.charAt(0);
+        int last = s.charAt(len - 1);
+        int orAll = first | last;
+        int bad = (first - 0x20)
+            | ((first ^ '"') - 1)
+            | ((first ^ '\\') - 1)
+            | (((first & 0xFC00) ^ 0xDC00) - 1)
+            | (((last & 0xFC00) ^ 0xD800) - 1);
+        int prev = first;
+        for (int i = 1; i < len; i++) {
+            int c = s.charAt(i);
+            orAll |= c;
+            int surMismatch = (((prev & 0xFC00) ^ 0xD800) - 1)
+                ^ (((c & 0xFC00) ^ 0xDC00) - 1);
+            bad |= (c - 0x20) | ((c ^ '"') - 1) | ((c ^ '\\') - 1) | surMismatch;
+            prev = c;
+        }
+        if (bad < 0) {
+            return -1;
+        }
+        return orAll > 0xFF ? 1 : 0;
+    }
+
+    /**
+     * Returns the index of the first character {@code > 0xFF} in {@code s}, or {@code -1} if all
+     * characters are Latin-1.
+     */
+    static int indexOfNonLatin1(String s) {
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            if (s.charAt(i) > 0xFF) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Branchless single-pass validator over {@code a[start..end)} assuming {@code '"'} is absent
      * (e.g. after {@link String#indexOf(int, int)}), verifying that every character is
      * {@code >= 0x20}, not {@code '\\'}, and that all UTF-16 surrogates are validly paired.
@@ -151,6 +203,21 @@ final class JsonCharStrings {
     }
 
     /**
+     * Returns the exact number of UTF-8 bytes exceeding {@code end - start} for validated UTF-16
+     * characters in {@code cs[start..end)}.
+     */
+    static long countUtf8ExtraBytes(CharSequence cs, int start, int end) {
+        long extra = 0L;
+        for (int i = start; i < end; i++) {
+            char c = cs.charAt(i);
+            if (c >= 0x80) {
+                extra += (c < 0x800 || (c >= 0xD800 && c <= 0xDFFF)) ? 1L : 2L;
+            }
+        }
+        return extra;
+    }
+
+    /**
      * Cold-path helper computing the UTF-8 byte offset corresponding to {@code charPos} in
      * {@code s}, used solely when constructing {@link ProtoException} error messages.
      */
@@ -227,7 +294,47 @@ final class JsonCharStrings {
      */
     static byte[] encodeCharsToUtf8(char[] chars, int len, int utf8TotalBytes) {
         byte[] out = new byte[utf8TotalBytes];
+        encodeCharArrayIntoUtf8(chars, len, out, 0);
+        return out;
+    }
+
+    /**
+     * Encodes validated UTF-16 chars from {@code sb} followed by {@code cbuf[0..cpos)} to exact
+     * RFC 3629 UTF-8 bytes. Note that surrogate pairs are never split across {@code sb} and
+     * {@code cbuf} because every surrogate pair is written atomically.
+     */
+    static byte[] encodeCharsToUtf8(StringBuilder sb, char[] cbuf, int cpos, int utf8TotalBytes) {
+        byte[] out = new byte[utf8TotalBytes];
         int p = 0;
+        int sbLen = sb.length();
+        for (int i = 0; i < sbLen; i++) {
+            char c = sb.charAt(i);
+            if (c < 0x80) {
+                out[p++] = (byte) c;
+            } else if (c < 0x800) {
+                out[p++] = (byte) (0xC0 | (c >>> 6));
+                out[p++] = (byte) (0x80 | (c & 0x3F));
+            } else if (Character.isHighSurrogate(c)
+                && i + 1 < sbLen
+                && Character.isLowSurrogate(sb.charAt(i + 1))) {
+                int cp = Character.toCodePoint(c, sb.charAt(++i));
+                out[p++] = (byte) (0xF0 | (cp >>> 18));
+                out[p++] = (byte) (0x80 | ((cp >>> 12) & 0x3F));
+                out[p++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
+                out[p++] = (byte) (0x80 | (cp & 0x3F));
+            } else {
+                out[p++] = (byte) (0xE0 | (c >>> 12));
+                out[p++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
+                out[p++] = (byte) (0x80 | (c & 0x3F));
+            }
+        }
+        if (cpos > 0) {
+            encodeCharArrayIntoUtf8(cbuf, cpos, out, p);
+        }
+        return out;
+    }
+
+    private static int encodeCharArrayIntoUtf8(char[] chars, int len, byte[] out, int p) {
         for (int i = 0; i < len; i++) {
             char c = chars[i];
             if (c < 0x80) {
@@ -249,6 +356,6 @@ final class JsonCharStrings {
                 out[p++] = (byte) (0x80 | (c & 0x3F));
             }
         }
-        return out;
+        return p;
     }
 }

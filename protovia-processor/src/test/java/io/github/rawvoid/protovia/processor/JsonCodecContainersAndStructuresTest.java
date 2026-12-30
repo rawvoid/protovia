@@ -1695,7 +1695,7 @@ class JsonCodecContainersAndStructuresTest {
         // Implicit-only enum codec uses reference comparison instead of calling _enumNumber_ per field.
         String enumGenSrc = bundle.generatedSource("demo.AllImplicitEnumsPojoJsonCodec");
         assertEquals(0, countOccurrences(enumGenSrc, "_enumNumber_demo_Status(f_"), enumGenSrc);
-        assertEquals(160, countOccurrences(enumGenSrc, "_writeEnum_demo_Status(writer, "), enumGenSrc);
+        assertEquals(80, countOccurrences(enumGenSrc, "_writeEnum_demo_Status(writer, "), enumGenSrc);
 
         JsonCodec<Object> packedCodec = bundle.jsonCodec("demo.AllPackedListsPojoJsonCodec");
         Object packedMsg = bundle.newInstance("demo.AllPackedListsPojo");
@@ -2606,6 +2606,175 @@ class JsonCodecContainersAndStructuresTest {
         assertEquals("first", getField(r1.get(0), "name"));
         assertEquals(List.of(), getField(fortyDecoded, "r2"));
         assertEquals("last", getField(r40.get(0), "name"));
+    }
+
+    @Test
+    void estimateJsonCharSizeNestedUnwrappingInt32SamplingAndOverflowGuard() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.Leaf", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+
+                @ProtoMessage
+                public class Leaf {
+                  @ProtoField(number = 1) public String text;
+                  @ProtoField(number = 2) public List<String> tags;
+                }
+                """),
+            src("demo.Container", """
+                package demo;
+                import io.github.rawvoid.protovia.ProtoType;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.collect.IntArrayList;
+                import java.util.List;
+                import java.util.Optional;
+
+                @ProtoMessage
+                public class Container {
+                  @ProtoField(number = 1) public Leaf primary;
+                  @ProtoField(number = 2) public Optional<Leaf> secondary = Optional.empty();
+                  @ProtoField(number = 3) public List<Leaf> children;
+                  @ProtoField(number = 4) public Leaf[] childArray;
+                  @ProtoField(number = 5) public IntArrayList ints;
+                  @ProtoField(number = 6, type = ProtoType.UINT32) public IntArrayList uints;
+                  @ProtoField(number = 7) public List<Integer> polyInts;
+                  @ProtoField(number = 8) public int[] intArr;
+                }
+                """));
+
+        JsonCodec<Object> leafCodec = bundle.jsonCodec("demo.LeafJsonCodec");
+        JsonCodec<Object> containerCodec = bundle.jsonCodec("demo.ContainerJsonCodec");
+        Method estUtf8 = GeneratedJsonCodec.class.getDeclaredMethod("estimateJsonSize", Object.class, int.class);
+        Method estChar = GeneratedJsonCodec.class.getDeclaredMethod("estimateJsonCharSize", Object.class, int.class);
+        estUtf8.setAccessible(true);
+        estChar.setAccessible(true);
+
+        // 1. CJK Leaf: estimateJsonCharSize returns negative ~est without x3 UTF-8 blowup.
+        Object cjkLeaf = bundle.newInstance("demo.Leaf");
+        setField(cjkLeaf, "text", "你好世界".repeat(50)); // 200 chars -> 600 UTF-8 bytes
+        int leafUtf8 = (int) estUtf8.invoke(leafCodec, cjkLeaf, 0);
+        int leafCharRaw = (int) estChar.invoke(leafCodec, cjkLeaf, 0);
+        assertTrue(leafCharRaw < 0, "CJK leaf must signal non-Latin-1 via negative ~est, got " + leafCharRaw);
+        int leafChar = ~leafCharRaw;
+        assertTrue(leafChar >= 200 && leafChar < 300, "char estimate must not x3 CJK: " + leafChar);
+        assertTrue(leafUtf8 > leafChar + 300, "UTF-8 estimate must still account for 3B/char: utf8=" + leafUtf8 + ", char=" + leafChar);
+
+        // 2. Mid-string non-Latin-1 (>= 32 chars) detected via hasNonLatin1Sample, and repeated String sampling.
+        Object midLeaf = bundle.newInstance("demo.Leaf");
+        setField(midLeaf, "text", "prefix-ascii-0123456789-".repeat(2) + "中文🚀" + "-tail");
+        assertTrue((int) estChar.invoke(leafCodec, midLeaf, 0) < 0, "mid-string non-Latin-1 must return negative");
+
+        Object tagCjkLeaf = bundle.newInstance("demo.Leaf");
+        setField(tagCjkLeaf, "tags", List.of("标签", "普通"));
+        assertTrue((int) estChar.invoke(leafCodec, tagCjkLeaf, 0) < 0, "repeated String CJK must return negative");
+
+        Object asciiLeaf = bundle.newInstance("demo.Leaf");
+        setField(asciiLeaf, "text", "café-ascii");
+        setField(asciiLeaf, "tags", List.of("t1", "t2"));
+        assertTrue((int) estChar.invoke(leafCodec, asciiLeaf, 0) > 0, "Latin-1 leaf must return positive");
+
+        // 3. Nested message, Optional<Leaf>, List<Leaf>, and Leaf[] unwrap negative child hints before arithmetic.
+        Object nestedOnly = bundle.newInstance("demo.Container");
+        setField(nestedOnly, "primary", cjkLeaf);
+        int nestedRaw = (int) estChar.invoke(containerCodec, nestedOnly, 0);
+        assertTrue(nestedRaw < 0, "nested CJK child must propagate non-Latin-1");
+        assertTrue(~nestedRaw > leafChar, "parent must unwrap ~child before adding: parent=" + ~nestedRaw + ", child=" + leafChar);
+
+        Object optNested = bundle.newInstance("demo.Container");
+        setField(optNested, "secondary", Optional.of(cjkLeaf));
+        int optRaw = (int) estChar.invoke(containerCodec, optNested, 0);
+        assertTrue(optRaw < 0, "Optional<Leaf> CJK child must propagate non-Latin-1");
+        assertTrue(~optRaw > leafChar, "Optional<Leaf> must unwrap ~child before adding");
+
+        Object repeatedNested = bundle.newInstance("demo.Container");
+        List<Object> tenLeaves = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            tenLeaves.add(cjkLeaf);
+        }
+        setField(repeatedNested, "children", tenLeaves);
+        int repRaw = (int) estChar.invoke(containerCodec, repeatedNested, 0);
+        assertTrue(repRaw < 0, "List<Leaf> CJK child must propagate non-Latin-1");
+        assertTrue(~repRaw >= 2000, "List<Leaf> must multiply unwrapped positive child estimate by 10, got " + ~repRaw);
+
+        Object arrayNested = bundle.newInstance("demo.Container");
+        Object leafArr = java.lang.reflect.Array.newInstance(cjkLeaf.getClass(), 5);
+        for (int i = 0; i < 5; i++) {
+            java.lang.reflect.Array.set(leafArr, i, cjkLeaf);
+        }
+        setField(arrayNested, "childArray", leafArr);
+        int arrRaw = (int) estChar.invoke(containerCodec, arrayNested, 0);
+        assertTrue(arrRaw < 0, "Leaf[] CJK child must propagate non-Latin-1");
+        assertTrue(~arrRaw >= 1000, "Leaf[] must multiply unwrapped positive child estimate by 5, got " + ~arrRaw);
+
+        // 4. Huge UTF-16 estimate clamps cleanly to 262_144 before bitwise inversion (~262_144 == -262_145).
+        Object hugeLeaf = bundle.newInstance("demo.Leaf");
+        setField(hugeLeaf, "text", "中".repeat(400_000));
+        int hugeRaw = (int) estChar.invoke(leafCodec, hugeLeaf, 0);
+        assertEquals(~262_144, hugeRaw, "huge UTF-16 hint must clamp before inverting without overflow");
+
+        Object hugeRepContainer = bundle.newInstance("demo.Container");
+        List<Object> manyHuge = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            manyHuge.add(hugeLeaf);
+        }
+        setField(hugeRepContainer, "children", manyHuge);
+        assertEquals(~262_144, (int) estChar.invoke(containerCodec, hugeRepContainer, 0));
+
+        // 5. IntArrayList / int[] / List<Integer> signed & unsigned sampling with Integer.MIN_VALUE boundary.
+        Object smallIntsMsg = bundle.newInstance("demo.Container");
+        IntArrayList smallInts = new IntArrayList(100);
+        IntArrayList smallUints = new IntArrayList(100);
+        IntArrayList smallPoly = new IntArrayList(100);
+        int[] smallArr = new int[100];
+        for (int i = 0; i < 100; i++) {
+            smallInts.addInt(i == 0 ? -999 : 999);
+            smallUints.addInt(i == 0 ? 0 : 999);
+            smallPoly.addInt(i);
+            smallArr[i] = i - 50;
+        }
+        setField(smallIntsMsg, "ints", smallInts);
+        setField(smallIntsMsg, "uints", smallUints);
+        setField(smallIntsMsg, "polyInts", smallPoly);
+        setField(smallIntsMsg, "intArr", smallArr);
+
+        Object extremeIntsMsg = bundle.newInstance("demo.Container");
+        IntArrayList minValInts = new IntArrayList(100);
+        IntArrayList maxUints = new IntArrayList(100);
+        IntArrayList extremePoly = new IntArrayList(100);
+        int[] extremeArr = new int[100];
+        for (int i = 0; i < 100; i++) {
+            minValInts.addInt(i == 0 ? Integer.MIN_VALUE : (i == 99 ? -1000 : 0));
+            maxUints.addInt(i == 0 ? -1 : 1000); // unsigned -1 == 4294967295
+            extremePoly.addInt(i == 99 ? Integer.MAX_VALUE : 0);
+            extremeArr[i] = i == 0 ? Integer.MIN_VALUE : 1000;
+        }
+        setField(extremeIntsMsg, "ints", minValInts);
+        setField(extremeIntsMsg, "uints", maxUints);
+        setField(extremeIntsMsg, "polyInts", extremePoly);
+        setField(extremeIntsMsg, "intArr", extremeArr);
+
+        int smallEst = (int) estChar.invoke(containerCodec, smallIntsMsg, 0);
+        int extremeEst = (int) estChar.invoke(containerCodec, extremeIntsMsg, 0);
+        assertTrue(smallEst > 0 && extremeEst > 0);
+        // 400 ints * (6 - 4) = 800 char difference (+6.25% top-level margin).
+        assertTrue(extremeEst >= smallEst + 800,
+            "extreme/MIN_VALUE int32 lists must use 6L vs small 4L: small=" + smallEst + ", extreme=" + extremeEst);
+        // UTF-8 estimateJsonSize retains +12.5% (>>> 3) top-level headroom while estimateJsonCharSize uses +6.25% (>>> 4).
+        int smallUtf8Est = (int) estUtf8.invoke(containerCodec, smallIntsMsg, 0);
+        assertTrue(smallUtf8Est > smallEst,
+            "UTF-8 top-level headroom (>>> 3) must exceed char headroom (>>> 4): utf8=" + smallUtf8Est + ", char=" + smallEst);
+
+        // End-to-end JSON round-trip & UTF-8 parity on all constructed containers.
+        for (Object msg : List.of(nestedOnly, optNested, repeatedNested, arrayNested, smallIntsMsg, extremeIntsMsg)) {
+            String json = containerCodec.toJson(msg);
+            byte[] utf8 = containerCodec.toBytes(msg);
+            assertEquals(json, new String(utf8, StandardCharsets.UTF_8));
+            assertEquals(json, containerCodec.toJson(containerCodec.fromJson(json)));
+        }
     }
 
     @Test

@@ -40,7 +40,10 @@ class JsonDoublesTest {
     private static final int CANARY_PREFIX = 5;
     private static final int CANARY_SUFFIX = 5;
     private static final byte CANARY = 0x5A;
+    private static final char CHAR_CANARY = 0x5A5A;
     private static final int FUZZ_COUNT = 500_000;
+    private static final char[] DOUBLE_CHAR_BUF = newCharCanaryBuffer(JsonDoubles.MAX_DOUBLE_BYTES);
+    private static final char[] FLOAT_CHAR_BUF = newCharCanaryBuffer(JsonDoubles.MAX_FLOAT_BYTES);
 
     private static final BigInteger FIVE = BigInteger.valueOf(5);
     private static final BigInteger MASK_64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
@@ -562,17 +565,23 @@ class JsonDoublesTest {
             Float.floatToRawIntBits(Float.parseFloat("-16777217e-11")),
             Float.floatToRawIntBits(JsonDoubles.tryParseFloat(true, (1L << 24) + 1L, -11)));
 
-        // Non-finite quoted literals via JsonNumbers + JsonWriter parity.
+        // Non-finite quoted literals via JsonNumbers + JsonWriter (UTF-8, small UTF-16, large UTF-16) parity.
         for (String lit : new String[]{"NaN", "Infinity", "-Infinity"}) {
             byte[] b = ascii(lit);
             double d = JsonNumbers.parseDouble(b, 0, b.length, true, 0);
             float f = JsonNumbers.parseFloat(b, 0, b.length, true, 0);
-            JsonWriter wd = JsonWriter.of();
-            wd.writeDouble(d);
-            assertEquals("\"" + lit + "\"", wd.toJsonString());
-            JsonWriter wf = JsonWriter.of();
-            wf.writeFloat(f);
-            assertEquals("\"" + lit + "\"", wf.toJsonString());
+            for (int mode = 0; mode < 3; mode++) {
+                JsonWriter wd = mode == 0
+                    ? JsonWriter.of()
+                    : JsonWriter.forString(io.github.rawvoid.protovia.json.JsonOptions.DEFAULT, mode == 1 ? 64 : 1024, true);
+                wd.writeDouble(d);
+                assertEquals("\"" + lit + "\"", wd.toJsonString());
+                JsonWriter wf = mode == 0
+                    ? JsonWriter.of()
+                    : JsonWriter.forString(io.github.rawvoid.protovia.json.JsonOptions.DEFAULT, mode == 1 ? 64 : 1024, true);
+                wf.writeFloat(f);
+                assertEquals("\"" + lit + "\"", wf.toJsonString());
+            }
         }
 
         // Trailing-zero trimming & scientific notation boundaries (1-digit & multi-digit mantissa,
@@ -622,6 +631,20 @@ class JsonDoublesTest {
             assertEquals(expected, actual, "double bits=" + Long.toHexString(Double.doubleToRawLongBits(v)));
         }
 
+        int cend = JsonDoubles.writeDouble(v, DOUBLE_CHAR_BUF, CANARY_PREFIX);
+        int clen = cend - CANARY_PREFIX;
+        assertEquals(len, clen, "char[] vs byte[] length mismatch for double " + expected);
+        assertCharCanariesIntact(DOUBLE_CHAR_BUF, cend);
+        for (int i = 0; i < len; i++) {
+            if (DOUBLE_CHAR_BUF[CANARY_PREFIX + i] != (char) buf[CANARY_PREFIX + i]) {
+                assertEquals(
+                    new String(buf, CANARY_PREFIX, len, StandardCharsets.US_ASCII),
+                    new String(DOUBLE_CHAR_BUF, CANARY_PREFIX, clen),
+                    "char[] vs byte[] mismatch for double bits=" + Long.toHexString(Double.doubleToRawLongBits(v)));
+            }
+        }
+        Arrays.fill(DOUBLE_CHAR_BUF, CANARY_PREFIX, cend, CHAR_CANARY);
+
         long expectedBits = Double.doubleToRawLongBits(v);
         double fast = JsonDoubles.tryParseDouble(buf, CANARY_PREFIX, end);
         assertFalse(Double.isInfinite(fast), "tryParseDouble returned Infinity for " + expected);
@@ -645,6 +668,20 @@ class JsonDoublesTest {
             String actual = new String(buf, CANARY_PREFIX, len, StandardCharsets.US_ASCII);
             assertEquals(expected, actual, "float bits=" + Integer.toHexString(Float.floatToRawIntBits(v)));
         }
+
+        int cend = JsonDoubles.writeFloat(v, FLOAT_CHAR_BUF, CANARY_PREFIX);
+        int clen = cend - CANARY_PREFIX;
+        assertEquals(len, clen, "char[] vs byte[] length mismatch for float " + expected);
+        assertCharCanariesIntact(FLOAT_CHAR_BUF, cend);
+        for (int i = 0; i < len; i++) {
+            if (FLOAT_CHAR_BUF[CANARY_PREFIX + i] != (char) buf[CANARY_PREFIX + i]) {
+                assertEquals(
+                    new String(buf, CANARY_PREFIX, len, StandardCharsets.US_ASCII),
+                    new String(FLOAT_CHAR_BUF, CANARY_PREFIX, clen),
+                    "char[] vs byte[] mismatch for float bits=" + Integer.toHexString(Float.floatToRawIntBits(v)));
+            }
+        }
+        Arrays.fill(FLOAT_CHAR_BUF, CANARY_PREFIX, cend, CHAR_CANARY);
 
         int expectedBits = Float.floatToRawIntBits(v);
         float fast = JsonDoubles.tryParseFloat(buf, CANARY_PREFIX, end);
@@ -711,12 +748,27 @@ class JsonDoublesTest {
         return buf;
     }
 
+    private static char[] newCharCanaryBuffer(int maxPayload) {
+        char[] buf = new char[CANARY_PREFIX + maxPayload + CANARY_SUFFIX];
+        Arrays.fill(buf, CHAR_CANARY);
+        return buf;
+    }
+
     private static void assertCanariesIntact(byte[] buf, int end) {
         for (int i = 0; i < CANARY_PREFIX; i++) {
             assertEquals(CANARY, buf[i], "prefix canary overwritten at " + i);
         }
         for (int i = end; i < buf.length; i++) {
             assertEquals(CANARY, buf[i], "suffix canary overwritten at " + i);
+        }
+    }
+
+    private static void assertCharCanariesIntact(char[] buf, int end) {
+        for (int i = 0; i < CANARY_PREFIX; i++) {
+            assertEquals(CHAR_CANARY, buf[i], "char prefix canary overwritten at " + i);
+        }
+        for (int i = end; i < buf.length; i++) {
+            assertEquals(CHAR_CANARY, buf[i], "char suffix canary overwritten at " + i);
         }
     }
 

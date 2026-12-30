@@ -52,4 +52,28 @@ public abstract class GeneratedJsonCodec<T> extends JsonCodec<T> {
     public int estimateJsonSize(T value, int depth) {
         return 256;
     }
+
+    /**
+     * Returns an initial character-buffer capacity hint for encoding {@code value} as a
+     * {@link String} at nesting {@code depth}.
+     *
+     * <p>A non-negative return value represents an estimated pure-Latin-1 character length. A
+     * negative return value {@code ~est} indicates that at least one non-Latin-1 ({@code > 0xFF})
+     * character was observed and {@code est} ({@code >= 0}) is the estimated UTF-16 character
+     * length.
+     *
+     * <p>The default implementation delegates to {@link #estimateJsonSize(Object, int)} clamped to
+     * non-negative values so subclasses overriding only {@code estimateJsonSize} remain compatible.
+     * Compile-time generated codecs override this method to compute character-based estimates and
+     * propagate non-Latin-1 signals across nested messages.
+     *
+     * @implNote Generated-code SPI; not a stable user API.
+     * @param value message to encode; must not be {@code null}
+     * @param depth current nesting depth ({@code 0} at top level)
+     * @return non-negative Latin-1 character hint, or bitwise-inverted {@code ~est} ({@code < 0})
+     *     when non-Latin-1 characters are expected
+     */
+    public int estimateJsonCharSize(T value, int depth) {
+        return Math.max(0, estimateJsonSize(value, depth));
+    }
 }

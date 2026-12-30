@@ -100,30 +100,38 @@ class JsonWriteOptimizationTest {
         assertFalse(src.contains("_writeList_1("), src);
         assertFalse(src.contains("_writeList_2("), src);
 
-        // RANDOM_ACCESS_DISPATCH + PrimitiveBatchOp (List<Integer>): batch SPI -> RandomAccess -> _writeList_13.
-        assertTrue(src.contains("if (f_polyIntList instanceof IntArrayList _prim)"), src);
-        assertTrue(src.contains("JsonSpi.writeInt32Array(writer, _prim);"), src);
-        assertTrue(src.contains("else if (f_polyIntList instanceof RandomAccess)"), src);
-        assertTrue(src.contains("for (int _i = 0, _n = f_polyIntList.size(); _i < _n; _i++)"), src);
-        assertTrue(src.contains("_writeList_13(writer, f_polyIntList);"), src);
-        assertTrue(src.contains("private static void _writeList_13(JsonWriter writer, List<Integer> values)"), src);
+        // RANDOM_ACCESS_DISPATCH + PrimitiveBatchOp (List<Integer>): writeTo calls _writeList_13;
+        // _writeList_13 dispatches batch SPI -> RandomAccess indexed loop -> sequential foreach.
+        String writeTo = extractOverrideMethod(src, "public void writeTo(JsonWriter writer, AllRepeated value)");
+        assertFalse(writeTo.contains("f_polyIntList instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_13(writer, f_polyIntList);"), writeTo);
+        String writeList13 = extractMethod(src, "private static void _writeList_13(JsonWriter writer, List<Integer> values)");
+        assertTrue(writeList13.contains("if (values instanceof IntArrayList _prim)"), writeList13);
+        assertTrue(writeList13.contains("JsonSpi.writeInt32Array(writer, _prim);"), writeList13);
+        assertTrue(writeList13.contains("else if (values instanceof RandomAccess)"), writeList13);
+        assertTrue(writeList13.contains("for (int _i = 0, _n = values.size(); _i < _n; _i++)"), writeList13);
+        assertTrue(writeList13.contains("for (Integer _item : values)"), writeList13);
 
         // RANDOM_ACCESS_DISPATCH without primitive batch: List<String>, List<Child>, List<Color>, adapted List<Integer>.
-        assertTrue(src.contains("if (f_polyStringList instanceof RandomAccess)"), src);
-        assertTrue(src.contains("_writeList_14(writer, f_polyStringList);"), src);
-        assertTrue(src.contains("private static void _writeList_14(JsonWriter writer, List<String> values)"), src);
+        assertFalse(writeTo.contains("f_polyStringList instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_14(writer, f_polyStringList);"), writeTo);
+        String writeList14 = extractMethod(src, "private static void _writeList_14(JsonWriter writer, List<String> values)");
+        assertTrue(writeList14.contains("if (values instanceof RandomAccess)"), writeList14);
 
-        assertTrue(src.contains("if (f_polyChildList instanceof RandomAccess)"), src);
-        assertTrue(src.contains("_writeList_15(writer, f_polyChildList);"), src);
-        assertTrue(src.contains("private static void _writeList_15(JsonWriter writer, List<Child> values)"), src);
+        assertFalse(writeTo.contains("f_polyChildList instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_15(writer, f_polyChildList);"), writeTo);
+        String writeList15 = extractMethod(src, "private static void _writeList_15(JsonWriter writer, List<Child> values)");
+        assertTrue(writeList15.contains("if (values instanceof RandomAccess)"), writeList15);
 
-        assertTrue(src.contains("if (f_polyColorList instanceof RandomAccess)"), src);
-        assertTrue(src.contains("_writeList_16(writer, f_polyColorList);"), src);
-        assertTrue(src.contains("private static void _writeList_16(JsonWriter writer, List<Color> values)"), src);
+        assertFalse(writeTo.contains("f_polyColorList instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_16(writer, f_polyColorList);"), writeTo);
+        String writeList16 = extractMethod(src, "private static void _writeList_16(JsonWriter writer, List<Color> values)");
+        assertTrue(writeList16.contains("if (values instanceof RandomAccess)"), writeList16);
 
-        assertTrue(src.contains("if (f_adaptedPolyList instanceof RandomAccess)"), src);
-        assertTrue(src.contains("_writeList_17(writer, f_adaptedPolyList);"), src);
-        assertTrue(src.contains("private static void _writeList_17(JsonWriter writer, List<Integer> values)"), src);
+        assertFalse(writeTo.contains("f_adaptedPolyList instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_17(writer, f_adaptedPolyList);"), writeTo);
+        String writeList17 = extractMethod(src, "private static void _writeList_17(JsonWriter writer, List<Integer> values)");
+        assertTrue(writeList17.contains("if (values instanceof RandomAccess)"), writeList17);
 
         // DIRECT_RANDOM_ACCESS: ArrayList<String>, ArrayList<Integer>, adapted IntArrayList (no instanceof / no fallback).
         assertTrue(src.contains("for (int _i = 0, _n = f_arrayListStrings.size(); _i < _n; _i++)"), src);
@@ -501,12 +509,16 @@ class JsonWriteOptimizationTest {
             assertFalse(src.contains(name + " instanceof"), src);
         }
 
-        // Collection<Integer> and List<Integer>: legal IntArrayList supertypes keep batch SPI dispatch.
-        assertTrue(src.contains("if (f_collectionInts instanceof IntArrayList _prim)"), src);
-        assertFalse(src.contains("f_collectionInts instanceof RandomAccess"), src);
-        assertTrue(src.contains("if (f_listInts instanceof IntArrayList _prim)"), src);
-        assertTrue(src.contains("else if (f_listInts instanceof RandomAccess)"), src);
-        assertTrue(src.contains("_writeList_12(writer, f_listInts);"), src);
+        // Collection<Integer> and List<Integer>: legal IntArrayList supertypes keep batch SPI dispatch
+        // (with List<Integer> outlined into _writeList_12).
+        String writeTo = extractOverrideMethod(src, "public void writeTo(JsonWriter writer, JlsEdgeCollections value)");
+        assertTrue(writeTo.contains("if (f_collectionInts instanceof IntArrayList _prim)"), writeTo);
+        assertFalse(writeTo.contains("f_collectionInts instanceof RandomAccess"), writeTo);
+        assertFalse(writeTo.contains("f_listInts instanceof"), writeTo);
+        assertTrue(writeTo.contains("_writeList_12(writer, f_listInts);"), writeTo);
+        String writeList12 = extractMethod(src, "private static void _writeList_12(JsonWriter writer, List<Integer> values)");
+        assertTrue(writeList12.contains("if (values instanceof IntArrayList _prim)"), writeList12);
+        assertTrue(writeList12.contains("else if (values instanceof RandomAccess)"), writeList12);
 
         // Populate every field and verify compact JSON, UTF-8 bytes, and round-trip fidelity.
         @SuppressWarnings("unchecked")
@@ -749,6 +761,20 @@ class JsonWriteOptimizationTest {
         public ListIterator<E> listIterator(int index) {
             return Collections.unmodifiableList(delegate).listIterator(index);
         }
+    }
+
+    private static String extractMethod(String src, String signature) {
+        int start = src.indexOf(signature);
+        assertTrue(start >= 0, "missing method signature: " + signature + "\n" + src);
+        int end = src.indexOf("\n    private static ", start + signature.length());
+        return end > start ? src.substring(start, end) : src.substring(start);
+    }
+
+    private static String extractOverrideMethod(String src, String signature) {
+        int start = src.indexOf(signature);
+        assertTrue(start >= 0, "missing method signature: " + signature + "\n" + src);
+        int end = src.indexOf("\n    @Override", start + signature.length());
+        return end > start ? src.substring(start, end) : src.substring(start);
     }
 
     private static JavaFileObject src(String fqcn, String content) {

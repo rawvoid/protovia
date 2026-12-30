@@ -632,8 +632,8 @@ public class JsonCodecTest {
                 assertEquals(expectedJson, target.toJson(item));
                 assertEquals(1, callCount.get());
                 assertSame(item, seenValue.get());
-                // newStringWriter uses Small-Start (capped at 512) for initial Latin-1 byte[] while keeping sizeHint.
-                assertEquals(Math.min(expectedHint, 512), observedInitialBufLen.get());
+                // Positive Latin-1 hints allocate buf directly at expectedHint (no 512 Small-Start cap).
+                assertEquals(expectedHint, observedInitialBufLen.get());
                 assertEquals(expectedHint, observedSizeHint.get());
 
                 callCount.set(0);
@@ -665,7 +665,7 @@ public class JsonCodecTest {
             observedInitialBufLen.set(-1);
             observedSizeHint.set(-1);
             assertEquals(expectedJson, tight.toJson(item));
-            assertEquals(Math.min(Math.min(expectedHint, tightFittingLimit), 512), observedInitialBufLen.get());
+            assertEquals(Math.min(expectedHint, tightFittingLimit), observedInitialBufLen.get());
             assertEquals(Math.min(expectedHint, tightFittingLimit), observedSizeHint.get());
             assertArrayEquals(expectedUtf8, tight.toBytes(item));
             ByteArrayOutputStream tightOut = new ByteArrayOutputStream();
@@ -740,6 +740,86 @@ public class JsonCodecTest {
             assertArrayEquals(expectedUtf8, out.toByteArray());
             assertEquals(1, callCount.get());
             assertEquals(0, seenDepth.get());
+        }
+    }
+
+    @Test
+    void estimateJsonCharSizeNegativeUnwrappingAndUtf16WriterSelection() throws Exception {
+        SampleItem item = new SampleItem("中文", 7);
+        String expectedJson = "{\"itemName\":\"中文\",\"count\":7}";
+
+        Field bufField = JsonWriter.class.getDeclaredField("buf");
+        bufField.setAccessible(true);
+        Field cbufField = JsonWriter.class.getDeclaredField("cbuf");
+        cbufField.setAccessible(true);
+        Field sizeHintField = JsonWriter.class.getDeclaredField("sizeHint");
+        sizeHintField.setAccessible(true);
+
+        AtomicInteger configuredCharHint = new AtomicInteger();
+        AtomicReference<byte[]> observedBuf = new AtomicReference<>();
+        AtomicReference<char[]> observedCbuf = new AtomicReference<>();
+        AtomicInteger observedSizeHint = new AtomicInteger(-1);
+
+        GeneratedJsonCodec<SampleItem> charHinted = new GeneratedJsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public int estimateJsonCharSize(SampleItem value, int depth) {
+                return configuredCharHint.get();
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                try {
+                    observedBuf.set((byte[]) bufField.get(writer));
+                    observedCbuf.set((char[]) cbufField.get(writer));
+                    observedSizeHint.set(sizeHintField.getInt(writer));
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+
+        // Negative hints (~est) must unwrap before Math.clamp(est, 64, 262_144) and skip byte[] buf.
+        int[][] negativeCases = {
+            {~0, 64},
+            {~30, 64},
+            {~300, 300},
+            {~1024, 1024},
+            {~300_000, 262_144},
+            {Integer.MIN_VALUE, 262_144} // ~Integer.MIN_VALUE == Integer.MAX_VALUE -> 262_144
+        };
+        for (int[] tc : negativeCases) {
+            configuredCharHint.set(tc[0]);
+            assertEquals(expectedJson, charHinted.toJson(item));
+            assertNull(observedBuf.get(), "expectUtf16 must skip initial byte[] buf for raw=" + tc[0]);
+            assertNotNull(observedCbuf.get(), "expectUtf16 must allocate staging cbuf for raw=" + tc[0]);
+            assertEquals(tc[1], observedSizeHint.get(), "clamped char hint mismatch for raw=" + tc[0]);
+        }
+
+        // Positive hints allocate byte[] buf directly at clamped hint without 512 Small-Start cap.
+        int[][] positiveCases = {
+            {0, 64},
+            {200, 200},
+            {1024, 1024},
+            {300_000, 262_144}
+        };
+        for (int[] tc : positiveCases) {
+            configuredCharHint.set(tc[0]);
+            assertEquals(expectedJson, charHinted.toJson(item));
+            assertNotNull(observedBuf.get());
+            assertNull(observedCbuf.get());
+            assertEquals(tc[1], observedBuf.get().length);
+            assertEquals(tc[1], observedSizeHint.get());
         }
     }
 

@@ -25,6 +25,8 @@ import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
 import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.gen.EmitSupport;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.PrimitiveBatchOp;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.RepeatedPlan;
 import io.github.rawvoid.protovia.processor.model.EnumModel;
 import io.github.rawvoid.protovia.processor.model.FieldKind;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
@@ -48,6 +50,7 @@ import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumConsta
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.enumType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.javaType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.newImpl;
+import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.primitiveListType;
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.wireBoxedType;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonAdapterRead;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.emitJsonAdapterWrite;
@@ -61,6 +64,7 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_RU
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_TOKEN;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
+import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.RANDOM_ACCESS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.reusableExactClass;
 
@@ -100,13 +104,30 @@ final class JsonHelperEmitter {
     }
 
     private static MethodSpec buildListWrite(FieldModel field, JsonMessagePlan plan) {
+        RepeatedPlan rp = plan.repeatedPlan(field);
         JsonAdapterRef elemAdapter = plan.elementAdapter(field);
         CodeBlock.Builder body = CodeBlock.builder();
+        body.beginControlFlow("if (values == null || values.isEmpty())");
         body.addStatement("writer.beginArray()");
-        body.beginControlFlow("for ($T _item : values)", javaType(field.element));
-        JsonWriteEmitter.emitRepeatedElement(body, field, elemAdapter, "_item");
-        body.endControlFlow();
         body.addStatement("writer.endArray()");
+        body.addStatement("return");
+        body.endControlFlow();
+        if (rp.hasPrimitiveBatch()) {
+            PrimitiveBatchOp batchOp = rp.primitiveBatchOp();
+            body.beginControlFlow("if (values instanceof $T _prim)", primitiveListType(batchOp.listSpec()));
+            body.addStatement("$T.$L(writer, _prim)", JSON_SPI, batchOp.writeMethod());
+            body.nextControlFlow("else if (values instanceof $T)", RANDOM_ACCESS);
+            JsonWriteEmitter.emitIndexedRepeatedArray(body, field, elemAdapter, "values");
+            body.nextControlFlow("else");
+            JsonWriteEmitter.emitForEachRepeatedArray(body, field, elemAdapter, "values");
+            body.endControlFlow();
+        } else {
+            body.beginControlFlow("if (values instanceof $T)", RANDOM_ACCESS);
+            JsonWriteEmitter.emitIndexedRepeatedArray(body, field, elemAdapter, "values");
+            body.nextControlFlow("else");
+            JsonWriteEmitter.emitForEachRepeatedArray(body, field, elemAdapter, "values");
+            body.endControlFlow();
+        }
         return MethodSpec.methodBuilder(JsonNames.listWrite(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
@@ -229,6 +250,7 @@ final class JsonHelperEmitter {
     private static MethodSpec buildMapWrite(FieldModel field, JsonMessagePlan plan) {
         CodeBlock.Builder body = CodeBlock.builder();
         body.addStatement("writer.beginObject()");
+        body.beginControlFlow("if (map != null && !map.isEmpty())");
         if (field.deterministic) {
             emitSortedMapWrite(body, field, plan);
         } else {
@@ -238,6 +260,7 @@ final class JsonHelperEmitter {
             emitUnsortedMapWrite(body, field, plan);
             body.endControlFlow();
         }
+        body.endControlFlow();
         body.addStatement("writer.endObject()");
         return MethodSpec.methodBuilder(JsonNames.mapWrite(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)

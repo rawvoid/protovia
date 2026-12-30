@@ -397,9 +397,28 @@ public final class JsonSpi {
      * @param options         non-null JSON options
      * @param initialCapacity non-negative output size hint
      * @return new String-targeted writer
+     * @throws IllegalArgumentException if {@code initialCapacity < 0}
      */
     public static JsonWriter newStringWriter(JsonOptions options, int initialCapacity) {
-        return JsonWriter.forString(options, initialCapacity);
+        return JsonWriter.forString(options, initialCapacity, false);
+    }
+
+    /**
+     * Creates a String-optimized {@link JsonWriter} with explicit {@code options}, initial
+     * character capacity hint, and an optional UTF-16 mode hint.
+     *
+     * <p>When {@code expectUtf16} is {@code true}, the writer skips allocating an initial Latin-1
+     * {@code byte[]} buffer and starts directly in staged UTF-16 mode with delayed expansion.
+     *
+     * @param options         non-null JSON options
+     * @param initialCapacity non-negative output size hint
+     * @param expectUtf16     {@code true} if non-Latin-1 ({@code > 0xFF}) characters are expected
+     * @return new String-targeted writer
+     * @throws IllegalArgumentException if {@code initialCapacity < 0}
+     */
+    public static JsonWriter newStringWriter(
+        JsonOptions options, int initialCapacity, boolean expectUtf16) {
+        return JsonWriter.forString(options, initialCapacity, expectUtf16);
     }
 
     /**

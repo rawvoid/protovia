@@ -45,6 +45,8 @@ final class JsonNumbers {
         MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
 
     static final short[] DIGIT_PAIRS = new short[100];
+    static final byte[] DIGIT_TENS_B = new byte[100];
+    static final byte[] DIGIT_ONES_B = new byte[100];
     static final char[] DIGIT_TENS = new char[100];
     static final char[] DIGIT_ONES = new char[100];
 
@@ -104,8 +106,12 @@ final class JsonNumbers {
 
     static {
         for (int i = 0; i < 100; i++) {
-            char tens = (char) ('0' + (i / 10));
-            char ones = (char) ('0' + (i % 10));
+            byte tensB = (byte) ('0' + (i / 10));
+            byte onesB = (byte) ('0' + (i % 10));
+            DIGIT_TENS_B[i] = tensB;
+            DIGIT_ONES_B[i] = onesB;
+            char tens = (char) tensB;
+            char ones = (char) onesB;
             DIGIT_TENS[i] = tens;
             DIGIT_ONES[i] = ones;
             DIGIT_PAIRS[i] = (short) ((ones << 8) | tens);
@@ -155,13 +161,34 @@ final class JsonNumbers {
     }
 
     static int writeInt32(int v, byte[] buf, int pos) {
+        if (v >= 0) {
+            if (v < 10) {
+                buf[pos] = (byte) ('0' + v);
+                return pos + 1;
+            }
+            if (v < 100) {
+                buf[pos] = DIGIT_TENS_B[v];
+                buf[pos + 1] = DIGIT_ONES_B[v];
+                return pos + 2;
+            }
+            int end = pos + positiveIntLength(v);
+            writePositiveInt(v, buf, end);
+            return end;
+        }
         if (v == Integer.MIN_VALUE) {
             System.arraycopy(MIN_INT_BYTES, 0, buf, pos, 11);
             return pos + 11;
         }
-        if (v < 0) {
-            buf[pos++] = '-';
-            v = -v;
+        buf[pos++] = '-';
+        v = -v;
+        if (v < 10) {
+            buf[pos] = (byte) ('0' + v);
+            return pos + 1;
+        }
+        if (v < 100) {
+            buf[pos] = DIGIT_TENS_B[v];
+            buf[pos + 1] = DIGIT_ONES_B[v];
+            return pos + 2;
         }
         int end = pos + positiveIntLength(v);
         writePositiveInt(v, buf, end);
@@ -184,6 +211,15 @@ final class JsonNumbers {
 
     static int writeUInt32(int v, byte[] buf, int pos) {
         if (v >= 0) {
+            if (v < 10) {
+                buf[pos] = (byte) ('0' + v);
+                return pos + 1;
+            }
+            if (v < 100) {
+                buf[pos] = DIGIT_TENS_B[v];
+                buf[pos + 1] = DIGIT_ONES_B[v];
+                return pos + 2;
+            }
             int end = pos + positiveIntLength(v);
             writePositiveInt(v, buf, end);
             return end;
@@ -278,11 +314,13 @@ final class JsonNumbers {
             int r = v - q * 100;
             v = q;
             p -= 2;
-            SHORT_LE.set(buf, p, DIGIT_PAIRS[r]);
+            buf[p] = DIGIT_TENS_B[r];
+            buf[p + 1] = DIGIT_ONES_B[r];
         }
         if (v >= 10) {
             p -= 2;
-            SHORT_LE.set(buf, p, DIGIT_PAIRS[v]);
+            buf[p] = DIGIT_TENS_B[v];
+            buf[p + 1] = DIGIT_ONES_B[v];
         } else {
             buf[--p] = (byte) ('0' + v);
         }
@@ -303,13 +341,34 @@ final class JsonNumbers {
     // ---- Fast ASCII integer formatting into char[] ----
 
     static int writeInt32(int v, char[] buf, int pos) {
+        if (v >= 0) {
+            if (v < 10) {
+                buf[pos] = (char) ('0' + v);
+                return pos + 1;
+            }
+            if (v < 100) {
+                buf[pos] = DIGIT_TENS[v];
+                buf[pos + 1] = DIGIT_ONES[v];
+                return pos + 2;
+            }
+            int end = pos + positiveIntLength(v);
+            writePositiveInt(v, buf, end);
+            return end;
+        }
         if (v == Integer.MIN_VALUE) {
             System.arraycopy(MIN_INT_CHARS, 0, buf, pos, 11);
             return pos + 11;
         }
-        if (v < 0) {
-            buf[pos++] = '-';
-            v = -v;
+        buf[pos++] = '-';
+        v = -v;
+        if (v < 10) {
+            buf[pos] = (char) ('0' + v);
+            return pos + 1;
+        }
+        if (v < 100) {
+            buf[pos] = DIGIT_TENS[v];
+            buf[pos + 1] = DIGIT_ONES[v];
+            return pos + 2;
         }
         int end = pos + positiveIntLength(v);
         writePositiveInt(v, buf, end);
@@ -332,6 +391,15 @@ final class JsonNumbers {
 
     static int writeUInt32(int v, char[] buf, int pos) {
         if (v >= 0) {
+            if (v < 10) {
+                buf[pos] = (char) ('0' + v);
+                return pos + 1;
+            }
+            if (v < 100) {
+                buf[pos] = DIGIT_TENS[v];
+                buf[pos + 1] = DIGIT_ONES[v];
+                return pos + 2;
+            }
             int end = pos + positiveIntLength(v);
             writePositiveInt(v, buf, end);
             return end;
