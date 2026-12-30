@@ -191,7 +191,7 @@ public final class ProtoWriter {
         }
         int oldPos = pos;
         byte[] buf = buffer;
-        if (utf16Len <= 127) {
+        if (utf16Len <= 31) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
             }
@@ -228,6 +228,17 @@ public final class ProtoWriter {
 
     private static int writeLongStringNoTag(byte[] buf, int oldPos, String value) {
         int utf16Len = value.length();
+        if (utf16Len <= 127) {
+            if (buf.length - oldPos <= utf16Len) {
+                throw overflow(buf, oldPos, 1 + utf16Len);
+            }
+            int copied = Utf8.encodeAsciiPrefix(value, utf16Len, buf, oldPos + 1);
+            if (copied == utf16Len) {
+                buf[oldPos] = (byte) utf16Len;
+                return oldPos + 1 + utf16Len;
+            }
+            return writeShortNonAsciiString(buf, oldPos, value, copied);
+        }
         if (utf16Len <= Integer.MAX_VALUE / Utf8.MAX_BYTES_PER_CHAR) {
             int minVarInt = CodedSize.uint32NoTag(utf16Len);
             if (minVarInt == CodedSize.uint32NoTag(utf16Len * Utf8.MAX_BYTES_PER_CHAR)) {
