@@ -50,6 +50,7 @@ final class Utf8 {
      */
     static int encodedLength(String value) {
         int n = value.length();
+        // Keep <= 31 scalar (matches decode threshold; unrolling regresses short ASCII); >= 32 uses 8-char OR SWAR.
         if (n <= 31) {
             for (int i = 0; i < n; i++) {
                 if (value.charAt(i) > 0x7F) {

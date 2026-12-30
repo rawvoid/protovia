@@ -573,4 +573,16 @@ class Utf8Test {
             label + " padded exact-1");
         assertEquals(ProtoException.Kind.ENCODE_ERROR, padEx.kind(), label + " padded exact-1 kind");
     }
+
+    @Test
+    void encodedLengthLongScansEverySwarLaneIn40CharString() {
+        final int len = 40;
+        char[] nonAsciiSamples = {'\u0080', '\u00E9', '\u4E2D', '\uD800', '\uDFFF'};
+        for (int idx = 0; idx < len; idx++) {
+            for (char c : nonAsciiSamples) {
+                String sample = withCharAt(len, idx, c);
+                verifyStringBoundaryCase("len40/idx=" + idx + "/u+" + Integer.toHexString(c), sample);
+            }
+        }
+    }
 }

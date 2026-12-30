@@ -294,6 +294,7 @@ final class WireWriteEmitter {
         String value = c.accessor == null ? "_c" : "_c." + c.accessor;
         if (c.empty()) {
             if ((cp.tag() & ~0x7F) == 0) {
+                // High byte of a 1B tag constant is 0x00, writing [tag, 0] in one little-endian short store.
                 b.addStatement("$T.writeRawShort(writer, $L)", WIRE_SPI, cp.tagConst());
             } else {
                 writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());

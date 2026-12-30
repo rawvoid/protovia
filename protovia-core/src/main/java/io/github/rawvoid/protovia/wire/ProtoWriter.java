@@ -191,6 +191,9 @@ public final class ProtoWriter {
         }
         int oldPos = pos;
         byte[] buf = buffer;
+        // Keep <= 31 inline on the hot path; route >= 32 off the virtual ProtoWriter into
+        // private static writeLongStringNoTag so GraalVM PEA does not block SIMD vectorization
+        // of the UTF-8 copy loop. Do not merge back to <= 127.
         if (utf16Len <= 31) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
@@ -228,6 +231,8 @@ public final class ProtoWriter {
 
     private static int writeLongStringNoTag(byte[] buf, int oldPos, String value) {
         int utf16Len = value.length();
+        // Single-pass 1B length-placeholder path for 32..127-char strings kept here (static,
+        // no `this` escape) so GraalVM can vectorize the ASCII loop without materializing ProtoWriter.
         if (utf16Len <= 127) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
@@ -597,6 +602,10 @@ public final class ProtoWriter {
         pos = writeTag1UInt32Slow(buf, p, tag, value);
     }
 
+    // Precondition: (value & ~0x7F) != 0 || buf.length - p < 2.
+    // Callers (including future streaming flush paths) must re-enter writeTag1UInt32 after
+    // refilling the buffer rather than calling *Slow directly, or 0..127 would be written as
+    // a non-canonical 2-byte overlong varint.
     private static int writeTag1UInt32Slow(byte[] buf, int p, int tag, int value) {
         int rem = buf.length - p;
         if ((value & ~0x3FFF) == 0 && rem >= 3) {
@@ -728,6 +737,10 @@ public final class ProtoWriter {
         pos = writeTag2Int32Slow(buf, p, tagLe, value);
     }
 
+    // Precondition: (value & ~0x7F) != 0 || buf.length - p < 3.
+    // Callers (including future streaming flush paths) must re-enter writeTag2Int32 after
+    // refilling the buffer rather than calling *Slow directly, or 0..127 would be written as
+    // a non-canonical 2-byte overlong varint.
     private static int writeTag2Int32Slow(byte[] buf, int p, int tagLe, int value) {
         int rem = buf.length - p;
         if (value < 0) {
