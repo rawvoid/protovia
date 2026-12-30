@@ -86,10 +86,7 @@ final class WireExprs {
         if ((tagValue & ~0x7F) == 0) {
             b.addStatement("writer.writeRawByte($L)", tagConst);
         } else if ((tagValue & ~0x3FFF) == 0) {
-            if (leConst == null) {
-                throw new IllegalStateException("missing 2-byte LE constant for " + tagConst);
-            }
-            b.addStatement("$T.writeRawShort(writer, $L)", WIRE_SPI, leConst);
+            b.addStatement("$T.writeRawShort(writer, $L)", WIRE_SPI, requireLeConst(tagConst, leConst));
         } else {
             b.addStatement("writer.writeUInt32NoTag($L)", tagConst);
         }
@@ -103,6 +100,144 @@ final class WireExprs {
         } else {
             b.addStatement("writer.writeUInt32NoTag($L)", tagValue);
         }
+    }
+
+    static void writeTaggedScalar(
+        CodeBlock.Builder b,
+        FieldModel field,
+        int tagValue,
+        String tagConst,
+        String leConst,
+        String valueExpr,
+        boolean knownTrue) {
+        if ((tagValue & ~0x7F) == 0) {
+            Object tagArg = tagConst != null ? tagConst : tagValue;
+            switch (field.protoType) {
+                case INT32 -> {
+                    b.addStatement("$T.writeTag1Int32(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case UINT32 -> {
+                    b.addStatement("$T.writeTag1UInt32(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case SINT32 -> {
+                    b.addStatement("$T.writeTag1SInt32(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case INT64, UINT64 -> {
+                    b.addStatement("$T.writeTag1Int64(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case SINT64 -> {
+                    b.addStatement("$T.writeTag1SInt64(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case BOOL -> {
+                    if (knownTrue) {
+                        b.addStatement("$T.writeRawShort(writer, $L | 0x0100)", WIRE_SPI, tagArg);
+                        return;
+                    }
+                }
+                case FIXED32, SFIXED32 -> {
+                    b.addStatement("$T.writeTag1Fixed32(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case FLOAT -> {
+                    b.addStatement("$T.writeTag1Float(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case FIXED64, SFIXED64 -> {
+                    b.addStatement("$T.writeTag1Fixed64(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                case DOUBLE -> {
+                    b.addStatement("$T.writeTag1Double(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+                    return;
+                }
+                default -> {
+                    // Fall through to two-step write for STRING / BYTES.
+                }
+            }
+        } else if ((tagValue & ~0x3FFF) == 0) {
+            Object leArg = tagConst != null ? requireLeConst(tagConst, leConst) : encodeTwoByteVarintLe(tagValue);
+            switch (field.protoType) {
+                case INT32 -> {
+                    b.addStatement("$T.writeTag2Int32(writer, $L, $L)", WIRE_SPI, leArg, valueExpr);
+                    return;
+                }
+                case BOOL -> {
+                    if (knownTrue) {
+                        b.addStatement("$T.writeTag2BoolTrue(writer, $L)", WIRE_SPI, leArg);
+                        return;
+                    }
+                }
+                case FIXED64, SFIXED64 -> {
+                    b.addStatement("$T.writeTag2Fixed64(writer, $L, $L)", WIRE_SPI, leArg, valueExpr);
+                    return;
+                }
+                case DOUBLE -> {
+                    b.addStatement("$T.writeTag2Double(writer, $L, $L)", WIRE_SPI, leArg, valueExpr);
+                    return;
+                }
+                default -> {
+                    // Fall through to two-step write for non-fused 2-byte scalar types.
+                }
+            }
+        }
+        writeTagOrLiteral(b, tagValue, tagConst, leConst);
+        b.addStatement("$L", writeNoTag("writer", field, valueExpr));
+    }
+
+    static void writeTaggedInt32(
+        CodeBlock.Builder b, int tagValue, String tagConst, String leConst, CodeBlock valueExpr) {
+        if ((tagValue & ~0x7F) == 0) {
+            Object tagArg = tagConst != null ? tagConst : tagValue;
+            b.addStatement("$T.writeTag1Int32(writer, $L, $L)", WIRE_SPI, tagArg, valueExpr);
+        } else if ((tagValue & ~0x3FFF) == 0) {
+            Object leArg = tagConst != null ? requireLeConst(tagConst, leConst) : encodeTwoByteVarintLe(tagValue);
+            b.addStatement("$T.writeTag2Int32(writer, $L, $L)", WIRE_SPI, leArg, valueExpr);
+        } else {
+            writeTagOrLiteral(b, tagValue, tagConst, leConst);
+            b.addStatement("writer.writeInt32NoTag($L)", valueExpr);
+        }
+    }
+
+    static void writeTaggedLength(
+        CodeBlock.Builder b, int tagValue, String tagConst, String leConst, CodeBlock lenExpr) {
+        if ((tagValue & ~0x7F) == 0) {
+            Object tagArg = tagConst != null ? tagConst : tagValue;
+            b.addStatement("$T.writeTag1UInt32(writer, $L, $L)", WIRE_SPI, tagArg, lenExpr);
+        } else {
+            writeTagOrLiteral(b, tagValue, tagConst, leConst);
+            b.addStatement("writer.writeUInt32NoTag($L)", lenExpr);
+        }
+    }
+
+    static void writeTaggedSmallLength(
+        CodeBlock.Builder b, int tagValue, String tagConst, String leConst, String lenVar) {
+        if ((tagValue & ~0x7F) == 0) {
+            Object tagArg = tagConst != null ? tagConst : tagValue;
+            b.addStatement("$T.writeRawShort(writer, $L | ($L << 8))", WIRE_SPI, tagArg, lenVar);
+        } else {
+            writeTagOrLiteral(b, tagValue, tagConst, leConst);
+            b.addStatement("writer.writeRawByte($L)", lenVar);
+        }
+    }
+
+    private static void writeTagOrLiteral(CodeBlock.Builder b, int tagValue, String tagConst, String leConst) {
+        if (tagConst != null) {
+            writeTag(b, tagValue, tagConst, leConst);
+        } else {
+            writeLiteralTag(b, tagValue);
+        }
+    }
+
+    private static String requireLeConst(String tagConst, String leConst) {
+        if (leConst == null) {
+            throw new IllegalStateException("missing 2-byte LE constant for " + tagConst);
+        }
+        return leConst;
     }
 
     static CodeBlock matchTagExpr(int tagValue, String tagConst, String leConst) {
@@ -370,11 +505,19 @@ final class WireExprs {
         return "_p";
     }
 
-    static void writeMessagePayload(
-        CodeBlock.Builder b, FieldModel field, String value, String sizeLocal, boolean cacheSize) {
+    static void writeTaggedMessage(
+        CodeBlock.Builder b,
+        FieldModel field,
+        int tagValue,
+        String tagConst,
+        String leConst,
+        String value,
+        String sizeLocal,
+        boolean cacheSize) {
         CodeBlock codec = protoCodecInstance(field);
         if (!cacheSize) {
-            b.addStatement("writer.writeUInt32NoTag($L.computeSize($L))", codec, value);
+            writeTaggedLength(b, tagValue, tagConst, leConst,
+                CodeBlock.of("$L.computeSize($L)", codec, value));
             b.addStatement("$L.writeTo(writer, $L)", codec, value);
             return;
         }
@@ -382,7 +525,7 @@ final class WireExprs {
         b.beginControlFlow("if ($L < 0)", sizeLocal);
         b.addStatement("$L = $L.computeSize($L)", sizeLocal, codec, value);
         b.endControlFlow();
-        b.addStatement("writer.writeUInt32NoTag($L)", sizeLocal);
+        writeTaggedLength(b, tagValue, tagConst, leConst, CodeBlock.of("$L", sizeLocal));
         b.addStatement("$L.writeTo(writer, $L)", codec, value);
     }
 
@@ -454,15 +597,15 @@ final class WireExprs {
         FieldModel field = fp.field();
         nullElementCheck(b, field.element, "_item", field.name);
         if (field.element.kind == FieldKind.ENUM) {
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            b.addStatement("writer.writeInt32NoTag($L(_item))", enumNumberOf(field.element.enumModel));
+            writeTaggedInt32(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                CodeBlock.of("$L(_item)", enumNumberOf(field.element.enumModel)));
         } else if (field.element.kind == FieldKind.MESSAGE) {
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field.element, "_item", "_itemSize", fp.cachesIntSize());
+            writeTaggedMessage(b, field.element, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                "_item", "_itemSize", fp.cachesIntSize());
         } else {
             String value = adaptedValueForWrite(b, field.element, "_item", "_itemWire", fp.cachesObject());
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            b.addStatement("$L", writeNoTag("writer", field.element, value));
+            writeTaggedScalar(b, field.element, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                value, false);
         }
     }
 

@@ -89,21 +89,21 @@ class CodecOptimizationProcessorTest {
                     """));
         assertThat(compilation).succeededWithoutWarnings();
         String code = generated(compilation, "demo.TaggedProtoCodec");
-        assertTrue(code.contains("writer.writeRawByte(TAG_1);"));
+        assertTrue(code.contains("WireSpi.writeTag1Int32(writer, TAG_1, f_f1);"));
         assertTrue(code.contains("writer.writeRawByte(TAG_13);"));
-        assertTrue(code.contains("writer.writeRawByte(TAG_14_PACKED);"));
-        assertTrue(code.contains("writer.writeRawByte(TAG_15);"));
-        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_16_LE);"));
+        assertTrue(code.contains("WireSpi.writeTag1UInt32(writer, TAG_14_PACKED, _packed_14);"));
+        assertTrue(code.contains("WireSpi.writeTag1UInt32(writer, TAG_15, _entrySize);"));
+        assertTrue(code.contains("WireSpi.writeTag2Int32(writer, TAG_16_LE, f_f16);"));
         assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_17_PACKED_LE);"));
         assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_18_LE);"));
-        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_20_LE);"));
+        assertTrue(code.contains("WireSpi.writeTag2Int32(writer, TAG_20_LE, _c.v());"));
         assertTrue(code.contains("TAG_2047_LE"));
-        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_2047_LE);"));
+        assertTrue(code.contains("WireSpi.writeTag2Int32(writer, TAG_2047_LE, f_f2047);"));
         assertFalse(code.contains("TAG_2048_LE"));
         assertTrue(code.contains("writer.writeUInt32NoTag(TAG_2048);"));
-        // Map inner tags 1 (string -> 10) and 2 (int32 -> 16) must use writeRawByte.
+        // Map inner tags 1 (string -> 10) and 2 (int32 -> 16): string stays writeRawByte(10), int32 fuses into writeTag1Int32.
         assertTrue(code.contains("writer.writeRawByte(10);"));
-        assertTrue(code.contains("writer.writeRawByte(16);"));
+        assertTrue(code.contains("WireSpi.writeTag1Int32(writer, 16, v);"));
         assertFalse(code.contains("writer.writeUInt32NoTag(10)"));
         assertFalse(code.contains("writer.writeUInt32NoTag(16)"));
     }
@@ -1834,17 +1834,17 @@ class CodecOptimizationProcessorTest {
         assertTrue(nonStr.contains("private static int _sizeMapEntry_4(Integer k, ByteBuffer v)"), nonStr);
         assertTrue(nonStr.contains("private static int _sizeMapEntry_5(LongVal k, Color v)"), nonStr);
 
-        // Pure scalar/enum maps write 1-byte raw entry size; bytes/ByteBuffer maps write varint entry size.
+        // Pure scalar/enum 1B-tag maps fuse tag + 1-byte entry size via writeRawShort; bytes/ByteBuffer 1B-tag maps fuse via writeTag1UInt32.
         String w1 = methodBody(nonStr, "_writeMapEntry_1(");
-        assertTrue(w1.contains("writer.writeRawByte(_entrySize);"), w1);
+        assertTrue(w1.contains("WireSpi.writeRawShort(writer, TAG_1 | (_entrySize << 8));"), w1);
         String w2 = methodBody(nonStr, "_writeMapEntry_2(");
-        assertTrue(w2.contains("writer.writeRawByte(_entrySize);"), w2);
+        assertTrue(w2.contains("WireSpi.writeRawShort(writer, TAG_2 | (_entrySize << 8));"), w2);
         String w3 = methodBody(nonStr, "_writeMapEntry_3(");
-        assertTrue(w3.contains("writer.writeUInt32NoTag(_entrySize);"), w3);
+        assertTrue(w3.contains("WireSpi.writeTag1UInt32(writer, TAG_3, _entrySize);"), w3);
         String w4 = methodBody(nonStr, "_writeMapEntry_4(");
-        assertTrue(w4.contains("writer.writeUInt32NoTag(_entrySize);"), w4);
+        assertTrue(w4.contains("WireSpi.writeTag1UInt32(writer, TAG_4, _entrySize);"), w4);
         String w5 = methodBody(nonStr, "_writeMapEntry_5(");
-        assertTrue(w5.contains("writer.writeRawByte(_entrySize);"), w5);
+        assertTrue(w5.contains("WireSpi.writeRawShort(writer, TAG_5 | (_entrySize << 8));"), w5);
         int firstToWire = w5.indexOf("LongAdapter.INSTANCE.toWire(k)");
         assertTrue(firstToWire >= 0, w5);
         assertEquals(-1, w5.indexOf("LongAdapter.INSTANCE.toWire(k)", firstToWire + 1), w5);
@@ -1977,6 +1977,145 @@ class CodecOptimizationProcessorTest {
             long attrLen = Integer.toUnsignedLong(in.readInt());
             in.skipNBytes(attrLen);
         }
+    }
+
+    @Test
+    void fusedTagWritesAndFiveFalseWritableBoolPathsAreGuarded() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.FlagBox", """
+                    package demo;
+                    public record FlagBox(boolean on) {}
+                    """),
+                src("demo.FlagBoxAdapter", """
+                    package demo;
+                    import io.github.rawvoid.protovia.ProtoAdapter;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import io.github.rawvoid.protovia.annotation.ProtoScalar;
+                    @ProtoScalar(ProtoType.BOOL)
+                    public final class FlagBoxAdapter implements ProtoAdapter<FlagBox, Boolean> {
+                      public static final FlagBoxAdapter INSTANCE = new FlagBoxAdapter();
+                      public Boolean toWire(FlagBox value) { return value.on(); }
+                      public FlagBox fromWire(Boolean wire) { return new FlagBox(wire); }
+                    }
+                    """),
+                src("demo.BoolChoice", """
+                    package demo;
+                    public sealed interface BoolChoice permits BoolCase1, BoolCase2 {}
+                    """),
+                src("demo.BoolCase1", """
+                    package demo;
+                    public record BoolCase1(boolean b) implements BoolChoice {}
+                    """),
+                src("demo.BoolCase2", """
+                    package demo;
+                    public record BoolCase2(boolean b) implements BoolChoice {}
+                    """),
+                src("demo.Kind", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                    import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                    @ProtoEnum
+                    public enum Kind {
+                      @ProtoEnumValue(0) ZERO,
+                      @ProtoEnumValue(1) ONE
+                    }
+                    """),
+                src("demo.FusedAll", """
+                    package demo;
+                    import io.github.rawvoid.protovia.ProtoType;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                    import java.util.List;
+                    import java.util.Map;
+                    import java.util.Optional;
+                    @ProtoMessage
+                    public class FusedAll {
+                      // 1B tag knownTrue bools (primitive + boxed)
+                      @ProtoField(number = 1) public boolean primBool1;
+                      @ProtoField(number = 2) public Boolean boxBool1;
+                      // 1B tag scalars + enum
+                      @ProtoField(number = 3, type = ProtoType.UINT32) public int u32;
+                      @ProtoField(number = 4, type = ProtoType.SINT32) public int s32;
+                      @ProtoField(number = 5) public long i64;
+                      @ProtoField(number = 6, type = ProtoType.SINT64) public long s64;
+                      @ProtoField(number = 7, type = ProtoType.FIXED32) public int f32;
+                      @ProtoField(number = 8) public float flt;
+                      @ProtoField(number = 9, type = ProtoType.FIXED64) public long f64;
+                      @ProtoField(number = 10) public double dbl;
+                      @ProtoField(number = 11) public Kind kind1;
+                      @ProtoField(number = 12) public Map<Boolean, Boolean> boolMap;
+                      // 1B tag false-writable bool paths (1..3 + 4 in oneof + 5 unpacked)
+                      @ProtoField(number = 13, optional = true) public Boolean optBool1;
+                      @ProtoField(number = 14) public Optional<Boolean> joptBool1;
+                      @ProtoField(number = 15, adapter = FlagBoxAdapter.class) public FlagBox adaptedBool1;
+                      // 2B tag knownTrue bools + fused scalars + enum
+                      @ProtoField(number = 16) public boolean primBool2;
+                      @ProtoField(number = 17) public Boolean boxBool2;
+                      @ProtoField(number = 18) public int int2;
+                      @ProtoField(number = 19) public Kind kind2;
+                      @ProtoField(number = 20, type = ProtoType.FIXED64) public long f64_2;
+                      @ProtoField(number = 21) public double dbl2;
+                      // 2B tag false-writable bool paths
+                      @ProtoField(number = 22, optional = true) public Boolean optBool2;
+                      @ProtoField(number = 23) public Optional<Boolean> joptBool2;
+                      @ProtoField(number = 24, adapter = FlagBoxAdapter.class) public FlagBox adaptedBool2;
+                      @ProtoField(number = 25, packed = false) public List<Boolean> unpackedBool2;
+                      @ProtoOneof({
+                        @ProtoOneof.Case(number = 26, of = BoolCase1.class),
+                        @ProtoOneof.Case(number = 27, of = BoolCase2.class)
+                      })
+                      public BoolChoice oneofBool;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+        String code = generated(compilation, "demo.FusedAllProtoCodec");
+
+        // 1B tag fused writes
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_1 | 0x0100);"), code);
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, TAG_2 | 0x0100);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1UInt32(writer, TAG_3, f_u32);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1SInt32(writer, TAG_4, f_s32);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Int64(writer, TAG_5, f_i64);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1SInt64(writer, TAG_6, f_s64);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Fixed32(writer, TAG_7, f_f32);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Float(writer, TAG_8, f_flt);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Fixed64(writer, TAG_9, f_f64);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Double(writer, TAG_10, f_dbl);"), code);
+        assertTrue(code.contains("WireSpi.writeTag1Int32(writer, TAG_11, _num_11);"), code);
+        // Map BOOL key (tag 8) & value (tag 16) are knownTrue inside mapDefaultSkip
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, 8 | 0x0100);"), code);
+        assertTrue(code.contains("WireSpi.writeRawShort(writer, 16 | 0x0100);"), code);
+
+        // 2B tag fused writes
+        assertTrue(code.contains("WireSpi.writeTag2BoolTrue(writer, TAG_16_LE);"), code);
+        assertTrue(code.contains("WireSpi.writeTag2BoolTrue(writer, TAG_17_LE);"), code);
+        assertTrue(code.contains("WireSpi.writeTag2Int32(writer, TAG_18_LE, f_int2);"), code);
+        assertTrue(code.contains("WireSpi.writeTag2Int32(writer, TAG_19_LE, _num_19);"), code);
+        assertTrue(code.contains("WireSpi.writeTag2Fixed64(writer, TAG_20_LE, f_f64_2);"), code);
+        assertTrue(code.contains("WireSpi.writeTag2Double(writer, TAG_21_LE, f_dbl2);"), code);
+
+        // All 5 false-writable BOOL paths MUST NEVER use BoolTrue fusion!
+        assertFalse(code.contains("TAG_13 | 0x0100"), code);
+        assertFalse(code.contains("TAG_14 | 0x0100"), code);
+        assertFalse(code.contains("TAG_15 | 0x0100"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_22_LE)"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_23_LE)"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_24_LE)"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_25_LE)"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_26_LE)"), code);
+        assertFalse(code.contains("writeTag2BoolTrue(writer, TAG_27_LE)"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(f_optBool1);"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(f_joptBool1.get());"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(_wire_15);"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(f_optBool2);"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(f_joptBool2.get());"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(_wire_24);"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(_item);"), code);
+        assertTrue(code.contains("writer.writeBoolNoTag(_c.b());"), code);
     }
 
     private static JavaFileObject src(String fqcn, String source) {

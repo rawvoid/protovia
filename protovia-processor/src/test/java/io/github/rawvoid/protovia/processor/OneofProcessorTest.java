@@ -711,7 +711,7 @@ class OneofProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeSInt32NoTag");
+            .contains("WireSpi.writeTag1SInt32");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
@@ -752,7 +752,7 @@ class OneofProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()
-            .contains("writeSInt32NoTag");
+            .contains("WireSpi.writeTag1SInt32");
         assertThat(compilation)
             .generatedSourceFile("demo.HolderProtoCodec")
             .contentsAsUtf8String()

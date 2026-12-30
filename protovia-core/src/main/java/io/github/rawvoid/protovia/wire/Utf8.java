@@ -49,11 +49,31 @@ final class Utf8 {
      * and official {@code protobuf-java} (not {@code U+FFFD}).
      */
     static int encodedLength(String value) {
-        return encodedLength(value, value.length());
+        int n = value.length();
+        // Keep <= 31 scalar (matches decode threshold; unrolling regresses short ASCII); >= 32 uses 8-char OR SWAR.
+        if (n <= 31) {
+            for (int i = 0; i < n; i++) {
+                if (value.charAt(i) > 0x7F) {
+                    return encodedLengthNonAscii(value, i, n);
+                }
+            }
+            return n;
+        }
+        return encodedLengthLong(value, n);
     }
 
-    private static int encodedLength(String value, int n) {
-        for (int i = 0; i < n; i++) {
+    private static int encodedLengthLong(String value, int n) {
+        int i = 0;
+        int limit8 = n - 7;
+        while (i < limit8) {
+            int or = value.charAt(i) | value.charAt(i + 1) | value.charAt(i + 2) | value.charAt(i + 3)
+                | value.charAt(i + 4) | value.charAt(i + 5) | value.charAt(i + 6) | value.charAt(i + 7);
+            if ((or & ~0x7F) != 0) {
+                break;
+            }
+            i += 8;
+        }
+        for (; i < n; i++) {
             if (value.charAt(i) > 0x7F) {
                 return encodedLengthNonAscii(value, i, n);
             }

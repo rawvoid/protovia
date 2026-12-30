@@ -448,4 +448,141 @@ class Utf8Test {
             }
         }
     }
+
+    @Test
+    void encodedLengthAndWriteStringNoTagSwarAndSplitThresholdsMatrix() {
+        int[] lengths = {0, 1, 30, 31, 32, 33, 39, 40, 64, 127, 128, 129};
+        for (int len : lengths) {
+            verifyStringBoundaryCase("len=" + len + "/pureAscii", asciiOfLength(len));
+            if (len >= 1) {
+                verifyStringBoundaryCase("len=" + len + "/idx0-2B", withCharAt(len, 0, '\u00E9'));
+                verifyStringBoundaryCase("len=" + len + "/idx0-3B", withCharAt(len, 0, '\u4E2D'));
+                verifyStringBoundaryCase("len=" + len + "/tail-2B", withCharAt(len, len - 1, '\u00E9'));
+                verifyStringBoundaryCase("len=" + len + "/tail-3B", withCharAt(len, len - 1, '\u4E2D'));
+                verifyStringBoundaryCase("len=" + len + "/all-3B", "\u4E2D".repeat(len));
+                verifyStringBoundaryCase("len=" + len + "/unpairedHigh-idx0", withCharAt(len, 0, '\uD800'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedLow-idx0", withCharAt(len, 0, '\uDFFF'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedHigh-tail", withCharAt(len, len - 1, '\uD800'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedLow-tail", withCharAt(len, len - 1, '\uDFFF'));
+            }
+            if (len >= 2) {
+                verifyStringBoundaryCase("len=" + len + "/surrogatePair-tail",
+                    withCharsAt(len, len - 2, '\uD83D', '\uDE00'));
+            }
+            if (len >= 32) {
+                verifyStringBoundaryCase("len=" + len + "/idx31-2B", withCharAt(len, 31, '\u00E9'));
+                verifyStringBoundaryCase("len=" + len + "/idx31-3B", withCharAt(len, 31, '\u4E2D'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedHigh-idx31", withCharAt(len, 31, '\uD800'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedLow-idx31", withCharAt(len, 31, '\uDFFF'));
+                verifyStringBoundaryCase("len=" + len + "/surrogatePair-30-31",
+                    withCharsAt(len, 30, '\uD83D', '\uDE00'));
+            }
+            if (len >= 33) {
+                verifyStringBoundaryCase("len=" + len + "/idx32-2B", withCharAt(len, 32, '\u00E9'));
+                verifyStringBoundaryCase("len=" + len + "/idx32-3B", withCharAt(len, 32, '\u4E2D'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedHigh-idx32", withCharAt(len, 32, '\uD800'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedLow-idx32", withCharAt(len, 32, '\uDFFF'));
+                verifyStringBoundaryCase("len=" + len + "/surrogatePair-cross-31-32",
+                    withCharsAt(len, 31, '\uD83D', '\uDE00'));
+                verifyStringBoundaryCase("len=" + len + "/reversedSurrogates-cross-31-32",
+                    withCharsAt(len, 31, '\uDE00', '\uD83D'));
+                verifyStringBoundaryCase("len=" + len + "/unpairedHighBeforePair-30-31-32",
+                    withThreeCharsAt(len, 30, '\uD800', '\uD83D', '\uDE00'));
+            }
+        }
+    }
+
+    private static String asciiOfLength(int len) {
+        char[] chars = new char[len];
+        for (int i = 0; i < len; i++) {
+            chars[i] = (char) ('a' + (i % 26));
+        }
+        return new String(chars);
+    }
+
+    private static String withCharAt(int len, int index, char c) {
+        char[] chars = asciiOfLength(len).toCharArray();
+        chars[index] = c;
+        return new String(chars);
+    }
+
+    private static String withCharsAt(int len, int index, char c0, char c1) {
+        char[] chars = asciiOfLength(len).toCharArray();
+        chars[index] = c0;
+        chars[index + 1] = c1;
+        return new String(chars);
+    }
+
+    private static String withThreeCharsAt(int len, int index, char c0, char c1, char c2) {
+        char[] chars = asciiOfLength(len).toCharArray();
+        chars[index] = c0;
+        chars[index + 1] = c1;
+        chars[index + 2] = c2;
+        return new String(chars);
+    }
+
+    private static void verifyStringBoundaryCase(String label, String sample) {
+        byte[] expectedUtf8 = sample.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedUtf8.length, Utf8.encodedLength(sample), label + " encodedLength");
+
+        int prefixLen = CodedSize.uint32NoTag(expectedUtf8.length);
+        int exactSize = prefixLen + expectedUtf8.length;
+        assertEquals(exactSize, CodedSize.stringNoTag(sample), label + " codedSize");
+
+        byte[] expectedWire = new byte[exactSize];
+        ProtoWriter prefixWriter = ProtoWriter.of(prefixLen);
+        prefixWriter.writeUInt32NoTag(expectedUtf8.length);
+        System.arraycopy(prefixWriter.finish(), 0, expectedWire, 0, prefixLen);
+        System.arraycopy(expectedUtf8, 0, expectedWire, prefixLen, expectedUtf8.length);
+
+        // Exact capacity
+        ProtoWriter exact = ProtoWriter.of(exactSize);
+        exact.writeStringNoTag(sample);
+        byte[] actual = exact.finish();
+        assertArrayEquals(expectedWire, actual, label + " exact");
+
+        ProtoReader reader = ProtoReader.of(actual);
+        assertEquals(new String(expectedUtf8, StandardCharsets.UTF_8), reader.readString(), label + " roundTrip");
+        assertEquals(0, reader.remaining(), label + " remaining");
+
+        // Exact - 1 capacity must fail with ENCODE_ERROR
+        ProtoWriter oneShort = ProtoWriter.of(exactSize - 1);
+        ProtoException ex = assertThrows(ProtoException.class, () -> oneShort.writeStringNoTag(sample),
+            label + " exact-1");
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind(), label + " exact-1 kind");
+
+        // Non-zero start position: exact succeeds with intact prefix, exact - 1 fails with ENCODE_ERROR
+        int pad = 5;
+        ProtoWriter paddedExact = ProtoWriter.of(pad + exactSize);
+        for (int i = 0; i < pad; i++) {
+            paddedExact.writeRawByte(0x5A);
+        }
+        paddedExact.writeStringNoTag(sample);
+        byte[] paddedOut = paddedExact.finish();
+        for (int i = 0; i < pad; i++) {
+            assertEquals((byte) 0x5A, paddedOut[i], label + " pad intact");
+        }
+        assertArrayEquals(expectedWire, java.util.Arrays.copyOfRange(paddedOut, pad, paddedOut.length),
+            label + " padded exact");
+
+        ProtoWriter paddedShort = ProtoWriter.of(pad + exactSize - 1);
+        for (int i = 0; i < pad; i++) {
+            paddedShort.writeRawByte(0x5A);
+        }
+        ProtoException padEx = assertThrows(ProtoException.class, () -> paddedShort.writeStringNoTag(sample),
+            label + " padded exact-1");
+        assertEquals(ProtoException.Kind.ENCODE_ERROR, padEx.kind(), label + " padded exact-1 kind");
+    }
+
+    @Test
+    void encodedLengthLongScansEverySwarLaneIn40CharString() {
+        final int len = 40;
+        char[] nonAsciiSamples = {'\u0080', '\u00E9', '\u4E2D', '\uD800', '\uDFFF'};
+        for (int idx = 0; idx < len; idx++) {
+            for (char c : nonAsciiSamples) {
+                String sample = withCharAt(len, idx, c);
+                verifyStringBoundaryCase("len40/idx=" + idx + "/u+" + Integer.toHexString(c), sample);
+            }
+        }
+    }
 }

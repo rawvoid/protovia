@@ -160,11 +160,12 @@ final class WireWriteEmitter {
                     presentCondition(field, field.localName, field.optional, field.javaOptional));
                 if (field.adapterType != null) {
                     assignToWireForWrite(b, field, valueExpr, wireLocal(field), fp.cachesObject());
-                    writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-                    b.addStatement("$L", writeNoTag("writer", field, wireLocal(field)));
+                    writeTaggedScalar(b, field, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        wireLocal(field), false);
                 } else {
-                    writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-                    b.addStatement("$L", writeNoTag("writer", field, valueExpr));
+                    boolean knownTrue = !field.optional && !field.javaOptional;
+                    writeTaggedScalar(b, field, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                        valueExpr, knownTrue);
                 }
                 b.endControlFlow();
             }
@@ -183,13 +184,13 @@ final class WireWriteEmitter {
             String msgVar = "_msg_" + field.number;
             b.beginControlFlow("if ($L != null && $L.isPresent())", field.localName, field.localName);
             b.addStatement("$T $L = $L.get()", optionalValueType(field), msgVar, field.localName);
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field, msgVar, sz, fp.cachesIntSize());
+            writeTaggedMessage(b, field, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                msgVar, sz, fp.cachesIntSize());
             b.endControlFlow();
         } else {
             b.beginControlFlow("if ($L != null)", field.localName);
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            writeMessagePayload(b, field, field.localName, sz, fp.cachesIntSize());
+            writeTaggedMessage(b, field, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                field.localName, sz, fp.cachesIntSize());
             b.endControlFlow();
         }
     }
@@ -203,28 +204,28 @@ final class WireWriteEmitter {
             b.addStatement("$T $L = $L.get()", enumType(field.enumModel), ev, field.localName);
             if (field.enumModel.unrecognized != null) {
                 b.beginControlFlow("if ($L != $L)", ev, enumConstant(field.enumModel, field.enumModel.unrecognized));
-                writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-                b.addStatement("writer.writeInt32NoTag($L($L))", helper, ev);
+                writeTaggedInt32(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                    CodeBlock.of("$L($L)", helper, ev));
                 b.endControlFlow();
             } else {
-                writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-                b.addStatement("writer.writeInt32NoTag($L($L))", helper, ev);
+                writeTaggedInt32(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                    CodeBlock.of("$L($L)", helper, ev));
             }
             b.endControlFlow();
             return;
         }
         if (field.optional) {
             b.beginControlFlow("if ($L)", enumPresent(field, field.localName));
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            b.addStatement("writer.writeInt32NoTag($L($L))", helper, field.localName);
+            writeTaggedInt32(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                CodeBlock.of("$L($L)", helper, field.localName));
             b.endControlFlow();
         } else {
             String numVar = "_num_" + field.number;
             b.beginControlFlow("if ($L)", enumPresent(field, field.localName));
             b.addStatement("int $L = $L($L)", numVar, helper, field.localName);
             b.beginControlFlow("if ($L != 0)", numVar);
-            writeTag(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst());
-            b.addStatement("writer.writeInt32NoTag($L)", numVar);
+            writeTaggedInt32(b, fp.unpackedTag(), fp.unpackedTagConst(), fp.unpackedLeConst(),
+                CodeBlock.of("$L", numVar));
             b.endControlFlow();
             b.endControlFlow();
         }
@@ -244,11 +245,11 @@ final class WireWriteEmitter {
                 b.beginControlFlow("if ($L < 0)", packed);
                 b.addStatement("$L = $L", packed, fallback);
                 b.endControlFlow();
-                writeTag(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst());
-                b.addStatement("writer.writeUInt32NoTag($L)", packed);
+                writeTaggedLength(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst(),
+                    CodeBlock.of("$L", packed));
             } else {
-                writeTag(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst());
-                b.addStatement("writer.writeUInt32NoTag($L)", packedFixedLengthExpr(field, field.localName));
+                writeTaggedLength(b, fp.packedTag(), fp.packedTagConst(), fp.packedLeConst(),
+                    packedFixedLengthExpr(field, field.localName));
             }
             if (bulk) {
                 b.addStatement("$L", packedWireWriteCall(field, field.localName));
@@ -292,32 +293,35 @@ final class WireWriteEmitter {
         OneofCaseModel c = cp.oneofCase();
         String value = c.accessor == null ? "_c" : "_c." + c.accessor;
         if (c.empty()) {
-            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            b.addStatement("writer.writeRawByte(0)");
+            if ((cp.tag() & ~0x7F) == 0) {
+                // High byte of a 1B tag constant is 0x00, writing [tag, 0] in one little-endian short store.
+                b.addStatement("$T.writeRawShort(writer, $L)", WIRE_SPI, cp.tagConst());
+            } else {
+                writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
+                b.addStatement("writer.writeRawByte(0)");
+            }
         } else if (c.selfMessage) {
-            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            writeMessagePayload(b, c.payload, "_c", "_sz_" + c.number, cp.cachesIntSize());
+            writeTaggedMessage(b, c.payload, cp.tag(), cp.tagConst(), cp.tagLeConst(),
+                "_c", "_sz_" + c.number, cp.cachesIntSize());
         } else if (c.payload.kind == FieldKind.MESSAGE) {
             b.addStatement("$T _p = $L", javaType(c.payload), value);
             b.beginControlFlow("if (_p != null)");
-            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            writeMessagePayload(b, c.payload, "_p", "_sz_" + c.number, cp.cachesIntSize());
+            writeTaggedMessage(b, c.payload, cp.tag(), cp.tagConst(), cp.tagLeConst(),
+                "_p", "_sz_" + c.number, cp.cachesIntSize());
             b.endControlFlow();
         } else if (c.payload.kind == FieldKind.ENUM) {
             b.beginControlFlow("if ($L)", enumPresent(c.payload, value));
-            writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-            b.addStatement("writer.writeInt32NoTag($L($L))", enumNumberOf(c.payload.enumModel), value);
+            writeTaggedInt32(b, cp.tag(), cp.tagConst(), cp.tagLeConst(),
+                CodeBlock.of("$L($L)", enumNumberOf(c.payload.enumModel), value));
             b.endControlFlow();
         } else {
             String scalarValue = oneofScalarPayload(b, c, value);
             if (c.payload.adapterType != null) {
                 String w = oneofWireLocal(c);
                 assignToWireForWrite(b, c.payload, scalarValue, w, cp.cachesObject());
-                writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-                b.addStatement("$L", writeNoTag("writer", c.payload, w));
+                writeTaggedScalar(b, c.payload, cp.tag(), cp.tagConst(), cp.tagLeConst(), w, false);
             } else {
-                writeTag(b, cp.tag(), cp.tagConst(), cp.tagLeConst());
-                b.addStatement("$L", writeNoTag("writer", c.payload, scalarValue));
+                writeTaggedScalar(b, c.payload, cp.tag(), cp.tagConst(), cp.tagLeConst(), scalarValue, false);
             }
         }
     }

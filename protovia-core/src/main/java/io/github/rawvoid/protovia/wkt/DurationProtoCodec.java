@@ -75,12 +75,10 @@ public final class DurationProtoCodec extends ProtoCodec<Duration> {
             nanos -= 1_000_000_000;
         }
         if (seconds != 0L) {
-            writer.writeRawByte(8);
-            writer.writeUInt64NoTag(seconds);
+            WireSpi.writeTag1Int64(writer, 8, seconds);
         }
         if (nanos != 0) {
-            writer.writeRawByte(16);
-            writer.writeInt32NoTag(nanos);
+            WireSpi.writeTag1Int32(writer, 16, nanos);
         }
     }
 
