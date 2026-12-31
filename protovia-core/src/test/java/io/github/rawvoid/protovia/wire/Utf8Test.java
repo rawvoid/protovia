@@ -585,4 +585,278 @@ class Utf8Test {
             }
         }
     }
+
+    @Test
+    void longAsciiSwar8AndNonAsciiPrefixMatrix() {
+        int[] lengths = {0, 1, 15, 31, 32, 33, 64, 127, 128, 4096, 5461, 5462};
+        int[] probeIndices = {0, 6, 7, 8, 9, 31, 32};
+        for (int len : lengths) {
+            verifyEncodeAndWire("len=" + len + "/pureAscii", asciiOfLength(len));
+            if (len >= 2) {
+                // ASCII boundary code points U+0000 (NUL) and U+007F (DEL) must stay on pure-ASCII path
+                String asciiEdges = withCharsAt(len, 0, '\u0000', '\u007F');
+                if (len >= 4) {
+                    char[] arr = asciiEdges.toCharArray();
+                    arr[len - 2] = '\u0000';
+                    arr[len - 1] = '\u007F';
+                    asciiEdges = new String(arr);
+                }
+                verifyEncodeAndWire("len=" + len + "/asciiEdges", asciiEdges);
+            }
+            if (len >= 1) {
+                verifyEncodeAndWire("len=" + len + "/allCjk", "\u4E2D".repeat(len));
+                verifyEncodeAndWire("len=" + len + "/tail-2B", withCharAt(len, len - 1, '\u00E9'));
+                verifyEncodeAndWire("len=" + len + "/tail-3B", withCharAt(len, len - 1, '\u4E2D'));
+                verifyEncodeAndWire("len=" + len + "/tail-lowByteZero-U0100", withCharAt(len, len - 1, '\u0100'));
+            }
+            if (len >= 2) {
+                verifyEncodeAndWire("len=" + len + "/idx0-4B", withCharsAt(len, 0, '\uD83D', '\uDE00'));
+                verifyEncodeAndWire("len=" + len + "/tail-4B", withCharsAt(len, len - 2, '\uD83D', '\uDE00'));
+            }
+            for (int idx : probeIndices) {
+                if (idx < len) {
+                    verifyEncodeAndWire("len=" + len + "/idx" + idx + "-2B", withCharAt(len, idx, '\u0080'));
+                    verifyEncodeAndWire("len=" + len + "/idx" + idx + "-3B", withCharAt(len, idx, '\u4E2D'));
+                    verifyEncodeAndWire("len=" + len + "/idx" + idx + "-U0100", withCharAt(len, idx, '\u0100'));
+                    verifyEncodeAndWire("len=" + len + "/idx" + idx + "-UFF41", withCharAt(len, idx, '\uFF41'));
+                }
+                if (idx + 1 < len) {
+                    verifyEncodeAndWire("len=" + len + "/idx" + idx + "-4B",
+                        withCharsAt(len, idx, '\uD83D', '\uDE00'));
+                }
+            }
+            if (len >= 32) {
+                // Multi-byte 1B/2B/3B/4B mix with ASCII prefixes of 0, 7, 8, 9, and 32 chars
+                String unit = "a\u00E9\u4E2D\uD83D\uDE00"; // 5 UTF-16 chars -> 1+2+3+4 = 10 UTF-8 bytes
+                int[] prefixLens = {0, 7, 8, 9, 32};
+                for (int prefixLen : prefixLens) {
+                    if (prefixLen <= len) {
+                        StringBuilder sb = new StringBuilder(len);
+                        sb.append(asciiOfLength(prefixLen));
+                        while (sb.length() + unit.length() <= len) {
+                            sb.append(unit);
+                        }
+                        while (sb.length() < len) {
+                            sb.append('\u4E2D');
+                        }
+                        verifyEncodeAndWire("len=" + len + "/mixedPrefix" + prefixLen, sb.toString());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void unpairedSurrogatesWithUtf8LenEqualUtf16LenTrap() {
+        // Trap: strings >= 32 chars containing unpaired surrogates have utf8Len == utf16Len.
+        // Calling String.getBytes without explicit SWAR8 proof would emit (byte) surrogate (e.g.
+        // 0x00, 0x61='a', 0x62='b', 0xFF) instead of ASCII '?' (0x3F).
+        int[] lengths = {32, 33, 64, 127, 128, 4096, 5462};
+        char[] traps = {'\uD800', '\uD861', '\uDC62', '\uDFFF'};
+        int[] positions = {0, 6, 7, 8, 9, 31, 32};
+
+        for (int len : lengths) {
+            for (char trap : traps) {
+                for (int pos : positions) {
+                    if (pos < len) {
+                        String s = withCharAt(len, pos, trap);
+                        verifyUnpairedTrapCase("len=" + len + "/pos=" + pos + "/u+" + Integer.toHexString(trap), s);
+                    }
+                }
+                verifyUnpairedTrapCase("len=" + len + "/tail/u+" + Integer.toHexString(trap),
+                    withCharAt(len, len - 1, trap));
+            }
+            // Reversed surrogate pair (low followed by high) -> both become '?' (utf8Len == utf16Len)
+            verifyUnpairedTrapCase("len=" + len + "/reversed-7-8", withCharsAt(len, 7, '\uDC00', '\uD800'));
+            verifyUnpairedTrapCase("len=" + len + "/reversed-31-32",
+                withCharsAt(len, len >= 33 ? 31 : 30, '\uDC62', '\uD861'));
+
+            // Multiple unpaired surrogates spread across start, middle, and end
+            char[] multi = asciiOfLength(len).toCharArray();
+            multi[8] = '\uD861';
+            multi[len / 2] = '\uDC62';
+            multi[len - 1] = '\uD800';
+            verifyUnpairedTrapCase("len=" + len + "/multi", new String(multi));
+        }
+    }
+
+    private static void verifyUnpairedTrapCase(String label, String sample) {
+        byte[] expectedUtf8 = sample.getBytes(StandardCharsets.UTF_8);
+        assertTrue(sample.length() >= 32, label + " must hit >= 32 path");
+        assertEquals(sample.length(), expectedUtf8.length, label + " trap precondition utf8Len == utf16Len");
+        verifyEncodeAndWire(label, sample);
+    }
+
+    private static void verifyEncodeAndWire(String label, String sample) {
+        byte[] expectedUtf8 = sample.getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedUtf8.length, Utf8.encodedLength(sample), label + " encodedLength");
+
+        // Direct Utf8.encode at offset 0 and non-zero offset with guard sentinels
+        byte[] direct = new byte[expectedUtf8.length];
+        assertEquals(expectedUtf8.length, Utf8.encode(sample, direct, 0, direct.length), label + " encode end");
+        assertArrayEquals(expectedUtf8, direct, label + " encode bytes");
+
+        int guardBefore = 7;
+        int guardAfter = 9;
+        byte sentinel = (byte) 0xA5;
+        byte[] guarded = new byte[guardBefore + expectedUtf8.length + guardAfter];
+        java.util.Arrays.fill(guarded, sentinel);
+        int end = Utf8.encodeUnchecked(sample, guarded, guardBefore, expectedUtf8.length);
+        assertEquals(guardBefore + expectedUtf8.length, end, label + " encodeUnchecked end");
+        for (int i = 0; i < guardBefore; i++) {
+            assertEquals(sentinel, guarded[i], label + " guardBefore intact at " + i);
+        }
+        assertArrayEquals(expectedUtf8,
+            java.util.Arrays.copyOfRange(guarded, guardBefore, guardBefore + expectedUtf8.length),
+            label + " encodeUnchecked bytes");
+        for (int i = guardBefore + expectedUtf8.length; i < guarded.length; i++) {
+            assertEquals(sentinel, guarded[i], label + " guardAfter intact at " + i);
+        }
+
+        // ProtoWriter.writeStringNoTag exact / exact-1 / padded
+        verifyStringBoundaryCase(label, sample);
+    }
+
+    @Test
+    void encodeAndEncodeUncheckedTruncatedBufferBoundaries() {
+        String[] samples = {
+            asciiOfLength(32),
+            asciiOfLength(33),
+            asciiOfLength(40),
+            asciiOfLength(64),
+            asciiOfLength(128),
+            asciiOfLength(4096),
+            withCharAt(40, 0, '\u4E2D'),
+            withCharAt(40, 7, '\u4E2D'),
+            withCharAt(40, 8, '\u4E2D'),
+            withCharAt(40, 9, '\u4E2D'),
+            withCharAt(32, 31, '\u00E9'),       // utf16=32, utf8=33
+            withCharAt(32, 31, '\uD800'),       // utf16=32, utf8=32 (unpaired surrogate at 31)
+            withCharAt(33, 32, '\u4E2D'),       // utf16=33, utf8=35
+            withCharsAt(33, 31, '\uD83D', '\uDE00'), // utf16=33, utf8=35 (surrogate pair crossing 31..32)
+            withCharAt(64, 31, '\uD861')        // utf16=64, utf8=64 (unpaired trap)
+        };
+        int[] candidateTruncLengths = {0, 1, 7, 8, 30, 31, 32, 33, 34, 63};
+        byte sentinel = (byte) 0xCC;
+
+        for (String sample : samples) {
+            byte[] expected = sample.getBytes(StandardCharsets.UTF_8);
+            int utf8Len = expected.length;
+
+            // Collect all distinct truncated lengths < utf8Len (including utf8Len - 1)
+            java.util.LinkedHashSet<Integer> truncLengths = new java.util.LinkedHashSet<>();
+            for (int len : candidateTruncLengths) {
+                if (len < utf8Len) {
+                    truncLengths.add(len);
+                }
+            }
+            if (utf8Len > 0) {
+                truncLengths.add(utf8Len - 1);
+            }
+
+            for (int truncLen : truncLengths) {
+                // offset == 0 via Utf8.encode
+                byte[] exactTrunc = new byte[truncLen];
+                ProtoException ex0 = assertThrows(ProtoException.class,
+                    () -> Utf8.encode(sample, exactTrunc, 0, truncLen),
+                    "encode offset=0 utf16=" + sample.length() + " utf8=" + utf8Len + " trunc=" + truncLen);
+                assertEquals(ProtoException.Kind.ENCODE_ERROR, ex0.kind());
+
+                // Non-zero offset with guard bytes via Utf8.encodeUnchecked
+                int offset = 7;
+                int tailGuard = 9;
+                byte[] guarded = new byte[offset + truncLen + tailGuard];
+                java.util.Arrays.fill(guarded, sentinel);
+                ProtoException ex1 = assertThrows(ProtoException.class,
+                    () -> Utf8.encodeUnchecked(sample, guarded, offset, truncLen),
+                    "encodeUnchecked offset=7 utf16=" + sample.length() + " utf8=" + utf8Len + " trunc=" + truncLen);
+                assertEquals(ProtoException.Kind.ENCODE_ERROR, ex1.kind());
+                for (int i = 0; i < offset; i++) {
+                    assertEquals(sentinel, guarded[i], "leading guard overwritten");
+                }
+                for (int i = offset + truncLen; i < guarded.length; i++) {
+                    assertEquals(sentinel, guarded[i], "trailing guard overwritten");
+                }
+            }
+
+            // Exact utf8Len succeeds cleanly
+            byte[] exact = new byte[utf8Len];
+            assertEquals(utf8Len, Utf8.encode(sample, exact, 0, utf8Len));
+            assertArrayEquals(expected, exact);
+        }
+    }
+
+    @Test
+    void scanAsciiPrefixSwar8AndEncodeAsciiPrefixLongSlices() {
+        // Non-ASCII bookends (UTF-16 coder) and pure-ASCII bookends (Compact Strings Latin-1 coder)
+        // before srcBegin and at srcEnd ensure slice bounds are strictly obeyed.
+        String prefixNoise = "\u4E2D\uD83D\uDE00\u00E9";
+        String suffixNoise = "\u4E2D\uD800\u0080";
+        String asciiPad = "zzzz";
+        int[] sliceLengths = {0, 1, 6, 7, 8, 9, 15, 16, 31, 32, 33, 64, 128};
+        char[] nonAsciiChars = {'\u0080', '\u0100', '\u00E9', '\u4E2D', '\uD800', '\uD861', '\uDC62', '\uDFFF', '\uFF41'};
+        byte sentinel = (byte) 0x5A;
+
+        for (int sliceLen : sliceLengths) {
+            String pureSlice = asciiOfLength(sliceLen);
+            verifySlice(prefixNoise + pureSlice + suffixNoise, prefixNoise.length(),
+                prefixNoise.length() + sliceLen, sentinel);
+            verifySlice(asciiPad + pureSlice + asciiPad, asciiPad.length(),
+                asciiPad.length() + sliceLen, sentinel);
+
+            if (sliceLen >= 2) {
+                // Include U+0000 and U+007F inside slice
+                String edgeSlice = withCharsAt(sliceLen, 0, '\u0000', '\u007F');
+                verifySlice(prefixNoise + edgeSlice + suffixNoise, prefixNoise.length(),
+                    prefixNoise.length() + sliceLen, sentinel);
+                verifySlice(asciiPad + edgeSlice + asciiPad, asciiPad.length(),
+                    asciiPad.length() + sliceLen, sentinel);
+            }
+
+            int[] offsets = {0, 1, 6, 7, 8, 9, 15, 31, 32, sliceLen - 1};
+            for (int rel : offsets) {
+                if (rel >= 0 && rel < sliceLen) {
+                    for (char c : nonAsciiChars) {
+                        String slice = withCharAt(sliceLen, rel, c);
+                        verifySlice(prefixNoise + slice + suffixNoise, prefixNoise.length(),
+                            prefixNoise.length() + sliceLen, sentinel);
+                    }
+                }
+            }
+        }
+
+        // Defensive from > limit guard: returns from without reading or throwing
+        assertEquals(5, Utf8.scanAsciiPrefixSwar8("abcdefgh", 5, 2));
+        assertEquals(8, Utf8.scanAsciiPrefixSwar8("abcdefgh", 8, 0));
+        assertEquals(3, Utf8.scanAsciiPrefixSwar8("\u4E2D\u4E2D\u4E2D", 3, 1));
+        assertEquals(1, Utf8.scanAsciiPrefixSwar8("", 1, 0));
+    }
+
+    private static void verifySlice(String full, int srcBegin, int srcEnd, byte sentinel) {
+        // Independent scalar reference for maximal ASCII prefix end index
+        int expectedAsciiEnd = srcBegin;
+        while (expectedAsciiEnd < srcEnd && full.charAt(expectedAsciiEnd) <= 0x7F) {
+            expectedAsciiEnd++;
+        }
+
+        assertEquals(expectedAsciiEnd, Utf8.scanAsciiPrefixSwar8(full, srcBegin, srcEnd));
+
+        int dstBegin = 5;
+        int sliceCapacity = srcEnd - srcBegin;
+        byte[] out = new byte[dstBegin + sliceCapacity + 6];
+        java.util.Arrays.fill(out, sentinel);
+        int actualAsciiEnd = Utf8.encodeAsciiPrefixLong(full, srcBegin, srcEnd, out, dstBegin);
+        assertEquals(expectedAsciiEnd, actualAsciiEnd);
+
+        byte[] expectedBytes = full.substring(srcBegin, expectedAsciiEnd).getBytes(StandardCharsets.UTF_8);
+        assertEquals(expectedAsciiEnd - srcBegin, expectedBytes.length);
+        for (int i = 0; i < dstBegin; i++) {
+            assertEquals(sentinel, out[i]);
+        }
+        assertArrayEquals(expectedBytes,
+            java.util.Arrays.copyOfRange(out, dstBegin, dstBegin + expectedBytes.length));
+        for (int i = dstBegin + expectedBytes.length; i < out.length; i++) {
+            assertEquals(sentinel, out[i]);
+        }
+    }
 }

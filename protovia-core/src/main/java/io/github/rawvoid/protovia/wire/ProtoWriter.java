@@ -191,9 +191,9 @@ public final class ProtoWriter {
         }
         int oldPos = pos;
         byte[] buf = buffer;
-        // Keep <= 31 inline on the hot path; route >= 32 off the virtual ProtoWriter into
-        // private static writeLongStringNoTag so GraalVM PEA does not block SIMD vectorization
-        // of the UTF-8 copy loop. Do not merge back to <= 127.
+        // Keep <= 31 scalar inline on the hot path (matching Utf8.encodedLength / decode); route
+        // >= 32 into private static writeLongStringNoTag so the SWAR8 + bulk ASCII copy path
+        // stays off the hot call site and preserves C2 inlining. Do not merge back to <= 127.
         if (utf16Len <= 31) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
@@ -231,13 +231,13 @@ public final class ProtoWriter {
 
     private static int writeLongStringNoTag(byte[] buf, int oldPos, String value) {
         int utf16Len = value.length();
-        // Single-pass 1B length-placeholder path for 32..127-char strings kept here (static,
-        // no `this` escape) so GraalVM can vectorize the ASCII loop without materializing ProtoWriter.
+        // Single-pass 1B length-placeholder path for 32..127-char strings using SWAR8 verification
+        // + bulk ASCII copy (kept in this static helper so writeStringNoTag stays compact).
         if (utf16Len <= 127) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
             }
-            int copied = Utf8.encodeAsciiPrefix(value, utf16Len, buf, oldPos + 1);
+            int copied = Utf8.encodeAsciiPrefixLong(value, 0, utf16Len, buf, oldPos + 1);
             if (copied == utf16Len) {
                 buf[oldPos] = (byte) utf16Len;
                 return oldPos + 1 + utf16Len;
