@@ -50,18 +50,18 @@ public final class JsonReader {
     private static final VarHandle LONG_LE =
         MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
-    private static final byte ROOT_BEFORE = 0;
-    private static final byte ROOT_AFTER = 1;
-
-    static final byte STATE_OBJECT_START = 1;
-    static final byte STATE_OBJECT_VALUE = 2;
-    static final byte STATE_OBJECT_AFTER_VALUE = 3;
-    static final byte STATE_OBJECT_END = 4;
-    static final byte STATE_ARRAY_START = 5;
-    static final byte STATE_ARRAY_VALUE = 6;
-    static final byte STATE_ARRAY_AFTER_VALUE = 7;
-    static final byte STATE_ARRAY_END = 8;
-    static final byte STATE_OBJECT_PENDING_ANY = 9;
+    static final byte STATE_ROOT_BEFORE = 0;
+    static final byte STATE_ROOT_AFTER = 1;
+    static final byte STATE_OBJECT_START = 2;
+    static final byte STATE_OBJECT_VALUE = 3;
+    static final byte STATE_OBJECT_AFTER_VALUE = 4;
+    static final byte STATE_OBJECT_END = 5;
+    static final byte STATE_ARRAY_START = 6;
+    static final byte STATE_ARRAY_VALUE = 7;
+    static final byte STATE_ARRAY_AFTER_VALUE = 8;
+    static final byte STATE_ARRAY_END = 9;
+    static final byte STATE_OBJECT_PENDING_ANY = 10;
+    private static final byte SLOW_FLAG = (byte) 0x80;
 
     static final byte SKIP_OBJ_START = 1;
     static final byte SKIP_OBJ_NEXT = 2;
@@ -81,7 +81,9 @@ public final class JsonReader {
     final int maxDepth;
 
     int pos;
-    private byte rootState;
+    // Cached top container/root state in bits 0..6, folded with SLOW_FLAG (0x80) in bit 7.
+    byte state;
+    byte slowMask;
     private long stateBits;
     private byte[] overflowStack;
     int depth;
@@ -118,6 +120,7 @@ public final class JsonReader {
         this.limit = offset + length;
         this.options = options;
         this.maxDepth = options.limits().maxDepth();
+        this.state = STATE_ROOT_BEFORE;
     }
 
     private JsonReader(String json, JsonOptions options) {
@@ -128,6 +131,7 @@ public final class JsonReader {
         this.limit = json.length();
         this.options = options;
         this.maxDepth = options.limits().maxDepth();
+        this.state = STATE_ROOT_BEFORE;
     }
 
     // ---- Factories ----
@@ -255,7 +259,7 @@ public final class JsonReader {
      * @return next token kind, or {@link JsonToken#EOF} at end of input
      */
     public JsonToken peek() {
-        if (ignoreAtTypeSize != 0 && depth > 0 && topState() == STATE_OBJECT_PENDING_ANY) {
+        if (this.state < 0 && (this.state & 0x7F) == STATE_OBJECT_PENDING_ANY) {
             return JsonToken.BEGIN_OBJECT;
         }
         return buf != null ? peekUtf8() : JsonStringReaderOps.peekStr(this);
@@ -321,24 +325,21 @@ public final class JsonReader {
         if (buf == null) {
             return nextFieldStr();
         }
-        if (depth == 0 || ignoreAtTypeSize != 0) {
-            return nextFieldSlow();
-        }
-        byte state = topState();
+        byte st = this.state;
         int p = this.pos;
         int lim = this.limit;
-        if ((state != STATE_OBJECT_AFTER_VALUE && state != STATE_OBJECT_START) || p >= lim) {
+        if ((st != STATE_OBJECT_AFTER_VALUE && st != STATE_OBJECT_START) || p >= lim) {
             return nextFieldSlow();
         }
         byte[] b = this.buf;
         byte c = b[p];
         if (c == '}') {
-            setTopState(STATE_OBJECT_END);
+            this.state = STATE_OBJECT_END;
             hasActiveField = false;
             hasActiveSlice = false;
             return false;
         }
-        if (state == STATE_OBJECT_AFTER_VALUE) {
+        if (st == STATE_OBJECT_AFTER_VALUE) {
             if (c != ',' || ++p >= lim) {
                 return nextFieldSlow();
             }
@@ -357,30 +358,27 @@ public final class JsonReader {
         } else {
             nextFieldColonSlow();
         }
-        setTopState(STATE_OBJECT_VALUE);
+        this.state = STATE_OBJECT_VALUE;
         hasActiveField = true;
         return true;
     }
 
     private boolean nextFieldStr() {
-        if (depth == 0 || ignoreAtTypeSize != 0) {
-            return JsonStringReaderOps.nextFieldStrSlow(this);
-        }
-        byte state = topState();
+        byte st = this.state;
         int p = this.pos;
         int lim = this.limit;
-        if ((state != STATE_OBJECT_AFTER_VALUE && state != STATE_OBJECT_START) || p >= lim) {
+        if ((st != STATE_OBJECT_AFTER_VALUE && st != STATE_OBJECT_START) || p >= lim) {
             return JsonStringReaderOps.nextFieldStrSlow(this);
         }
         String s = this.str;
         char c = s.charAt(p);
         if (c == '}') {
-            setTopState(STATE_OBJECT_END);
+            this.state = STATE_OBJECT_END;
             hasActiveField = false;
             hasActiveSlice = false;
             return false;
         }
-        if (state == STATE_OBJECT_AFTER_VALUE) {
+        if (st == STATE_OBJECT_AFTER_VALUE) {
             if (c != ',' || ++p >= lim) {
                 return JsonStringReaderOps.nextFieldStrSlow(this);
             }
@@ -399,7 +397,7 @@ public final class JsonReader {
         } else {
             JsonStringReaderOps.nextFieldColonStrSlow(this);
         }
-        setTopState(STATE_OBJECT_VALUE);
+        this.state = STATE_OBJECT_VALUE;
         hasActiveField = true;
         return true;
     }
@@ -517,7 +515,7 @@ public final class JsonReader {
         pos++;
         hasActiveField = false;
         hasActiveSlice = false;
-        depth--;
+        popContainer();
     }
 
     /**
@@ -621,7 +619,7 @@ public final class JsonReader {
         }
         pos++;
         hasActiveSlice = false;
-        depth--;
+        popContainer();
     }
 
     /**
@@ -706,19 +704,16 @@ public final class JsonReader {
     }
 
     private int tryMatchFieldUtf8(byte[] key) {
-        if (depth == 0 || ignoreAtTypeSize != 0) {
-            return JsonSpi.MATCH_EXIT;
-        }
-        byte state = topState();
+        byte st = this.state;
         int p = this.pos;
         int lim = this.limit;
         byte[] b = this.buf;
-        if (state == STATE_OBJECT_AFTER_VALUE) {
+        if (st == STATE_OBJECT_AFTER_VALUE) {
             if (p >= lim || b[p] != ',') {
                 return JsonSpi.MATCH_EXIT;
             }
             p++;
-        } else if (state != STATE_OBJECT_START) {
+        } else if (st != STATE_OBJECT_START) {
             return JsonSpi.MATCH_EXIT;
         }
         int rem = lim - p;
@@ -744,7 +739,7 @@ public final class JsonReader {
         this.pos = p;
         this.hasActiveField = false;
         this.hasActiveSlice = false;
-        setTopState(STATE_OBJECT_VALUE);
+        this.state = STATE_OBJECT_VALUE;
         return JsonSpi.MATCH_VALUE;
     }
 
@@ -763,19 +758,16 @@ public final class JsonReader {
     }
 
     private int tryMatchFieldStr(byte[] key) {
-        if (depth == 0 || ignoreAtTypeSize != 0) {
-            return JsonSpi.MATCH_EXIT;
-        }
-        byte state = topState();
+        byte st = this.state;
         int p = this.pos;
         int lim = this.limit;
         String s = this.str;
-        if (state == STATE_OBJECT_AFTER_VALUE) {
+        if (st == STATE_OBJECT_AFTER_VALUE) {
             if (p >= lim || s.charAt(p) != ',') {
                 return JsonSpi.MATCH_EXIT;
             }
             p++;
-        } else if (state != STATE_OBJECT_START) {
+        } else if (st != STATE_OBJECT_START) {
             return JsonSpi.MATCH_EXIT;
         }
         int rem = lim - p;
@@ -801,7 +793,7 @@ public final class JsonReader {
         this.pos = p;
         this.hasActiveField = false;
         this.hasActiveSlice = false;
-        setTopState(STATE_OBJECT_VALUE);
+        this.state = STATE_OBJECT_VALUE;
         return JsonSpi.MATCH_VALUE;
     }
 
@@ -858,9 +850,6 @@ public final class JsonReader {
     }
 
     boolean tryEndObject() {
-        if (depth == 0) {
-            return false;
-        }
         int p = this.pos;
         if (p >= this.limit) {
             return false;
@@ -868,16 +857,16 @@ public final class JsonReader {
         if (buf != null ? buf[p] != '}' : str.charAt(p) != '}') {
             return false;
         }
-        byte state = topState();
-        if (state != STATE_OBJECT_START
-            && state != STATE_OBJECT_AFTER_VALUE
-            && state != STATE_OBJECT_END) {
+        byte st = (byte) (this.state & 0x7F);
+        if (st != STATE_OBJECT_START
+            && st != STATE_OBJECT_AFTER_VALUE
+            && st != STATE_OBJECT_END) {
             return false;
         }
         this.pos = p + 1;
         this.hasActiveField = false;
         this.hasActiveSlice = false;
-        this.depth--;
+        popContainer();
         return true;
     }
 
@@ -1959,58 +1948,42 @@ public final class JsonReader {
             boolean neg = false;
             if (s.charAt(p) == '-') {
                 neg = true;
-                if (++p >= lim) {
-                    break fast;
-                }
+                p++;
             }
-            int d = (char) (s.charAt(p) - '0');
-            if (d > 9) {
-                break fast;
-            }
-            p++;
-            long sig = d;
-            int dotPos = -1;
-            if (d == 0 && p < lim && s.charAt(p) == '.') {
-                dotPos = p++;
-            }
-            if (d != 0 || dotPos >= 0) {
-                while (p < lim) {
-                    char ch = s.charAt(p);
-                    int dig = (char) (ch - '0');
+            int d;
+            if (p < lim && (d = (char) (s.charAt(p) - '0')) <= 9) {
+                p++;
+                long sig = d;
+                int dotPos = d == 0 ? -1 : 0;
+                char c = 0;
+                for (; p < lim; p++) {
+                    int dig = (char) ((c = s.charAt(p)) - '0');
                     if (dig <= 9) {
-                        if (sig >= MAX_FAST_SIG) {
+                        if (sig >= MAX_FAST_SIG || dotPos < 0) {
                             break fast;
                         }
                         sig = sig * 10L + dig;
-                        p++;
-                    } else if (ch == '.' && dotPos < 0) {
-                        dotPos = p++;
+                    } else if (c == '.' && dotPos <= 0) {
+                        dotPos = p + 1;
                     } else {
                         break;
                     }
                 }
-            }
-            int fracDigits = 0;
-            if (dotPos >= 0) {
-                fracDigits = p - dotPos - 1;
-                if (fracDigits == 0 || fracDigits > 350) {
-                    break fast;
-                }
-            }
-            if (p < lim) {
-                char next = s.charAt(p);
-                if (!JsonNumbers.isTokenDelimiter(next)) {
-                    if ((next | 0x20) == 'e') {
-                        return JsonStringReaderOps.readFloatWithExpStr(this, p, neg, sig, fracDigits);
+                int fracDigits = 0;
+                if (dotPos <= 0 || (fracDigits = p - dotPos) != 0) {
+                    if (p < lim && !JsonNumbers.isTokenDelimiter(c)) {
+                        if ((c | 0x20) == 'e') {
+                            return JsonStringReaderOps.readFloatWithExpStr(this, p, neg, sig, fracDigits);
+                        }
+                        break fast;
                     }
-                    break fast;
+                    float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
+                    if (Float.isFinite(v)) {
+                        this.pos = p;
+                        finishValue();
+                        return v;
+                    }
                 }
-            }
-            float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
-            if (Float.isFinite(v)) {
-                this.pos = p;
-                finishValue();
-                return v;
             }
         }
         return JsonStringReaderOps.readFloatStrSlow(this);
@@ -2166,58 +2139,42 @@ public final class JsonReader {
             boolean neg = false;
             if (s.charAt(p) == '-') {
                 neg = true;
-                if (++p >= lim) {
-                    break fast;
-                }
+                p++;
             }
-            int d = (char) (s.charAt(p) - '0');
-            if (d > 9) {
-                break fast;
-            }
-            p++;
-            long sig = d;
-            int dotPos = -1;
-            if (d == 0 && p < lim && s.charAt(p) == '.') {
-                dotPos = p++;
-            }
-            if (d != 0 || dotPos >= 0) {
-                while (p < lim) {
-                    char ch = s.charAt(p);
-                    int dig = (char) (ch - '0');
+            int d;
+            if (p < lim && (d = (char) (s.charAt(p) - '0')) <= 9) {
+                p++;
+                long sig = d;
+                int dotPos = d == 0 ? -1 : 0;
+                char c = 0;
+                for (; p < lim; p++) {
+                    int dig = (char) ((c = s.charAt(p)) - '0');
                     if (dig <= 9) {
-                        if (sig >= MAX_FAST_SIG) {
+                        if (sig >= MAX_FAST_SIG || dotPos < 0) {
                             break fast;
                         }
                         sig = sig * 10L + dig;
-                        p++;
-                    } else if (ch == '.' && dotPos < 0) {
-                        dotPos = p++;
+                    } else if (c == '.' && dotPos <= 0) {
+                        dotPos = p + 1;
                     } else {
                         break;
                     }
                 }
-            }
-            int fracDigits = 0;
-            if (dotPos >= 0) {
-                fracDigits = p - dotPos - 1;
-                if (fracDigits == 0 || fracDigits > 350) {
-                    break fast;
-                }
-            }
-            if (p < lim) {
-                char next = s.charAt(p);
-                if (!JsonNumbers.isTokenDelimiter(next)) {
-                    if ((next | 0x20) == 'e') {
-                        return JsonStringReaderOps.readDoubleWithExpStr(this, p, neg, sig, fracDigits);
+                int fracDigits = 0;
+                if (dotPos <= 0 || (fracDigits = p - dotPos) != 0) {
+                    if (p < lim && !JsonNumbers.isTokenDelimiter(c)) {
+                        if ((c | 0x20) == 'e') {
+                            return JsonStringReaderOps.readDoubleWithExpStr(this, p, neg, sig, fracDigits);
+                        }
+                        break fast;
                     }
-                    break fast;
+                    double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
+                    if (Double.isFinite(v)) {
+                        this.pos = p;
+                        finishValue();
+                        return v;
+                    }
                 }
-            }
-            double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
-            if (Double.isFinite(v)) {
-                this.pos = p;
-                finishValue();
-                return v;
             }
         }
         return JsonStringReaderOps.readDoubleStrSlow(this);
@@ -2621,6 +2578,7 @@ public final class JsonReader {
         ignoreAtTypeDepths[token] = depth;
         ignoreAtTypeSeen[token] = true;
         ignoreAtTypeSize = token + 1;
+        syncSlowMask();
         setTopState(STATE_OBJECT_PENDING_ANY);
         return token;
     }
@@ -2641,8 +2599,8 @@ public final class JsonReader {
     }
 
     JsonSpi.Mark mark() {
-        byte[] overflowSnapshot = depth > 16
-            ? Arrays.copyOf(overflowStack, depth - 16)
+        byte[] overflowSnapshot = depth > 17
+            ? Arrays.copyOf(overflowStack, depth - 17)
             : null;
         int[] ignoreDepthsSnapshot = null;
         boolean[] ignoreSeenSnapshot = null;
@@ -2651,7 +2609,7 @@ public final class JsonReader {
             ignoreSeenSnapshot = Arrays.copyOf(ignoreAtTypeSeen, ignoreAtTypeSize);
         }
         return new JsonSpi.Mark(
-            this, pos, depth, rootState, stateBits,
+            this, pos, depth, topState(), stateBits,
             overflowSnapshot, ignoreDepthsSnapshot, ignoreSeenSnapshot);
     }
 
@@ -2663,10 +2621,10 @@ public final class JsonReader {
         if (mark.depth < 0 || mark.depth > maxDepth) {
             throw new IllegalStateException("invalid mark depth: " + mark.depth);
         }
-        if (mark.depth > 16) {
+        if (mark.depth > 17) {
             if (this.overflowStack == null
                 || mark.overflowSnapshot == null
-                || mark.overflowSnapshot.length != mark.depth - 16
+                || mark.overflowSnapshot.length != mark.depth - 17
                 || this.overflowStack.length < mark.overflowSnapshot.length) {
                 throw new IllegalStateException("invalid mark depth: " + mark.depth);
             }
@@ -2675,7 +2633,7 @@ public final class JsonReader {
         }
         this.pos = mark.pos;
         this.depth = mark.depth;
-        this.rootState = mark.rootState;
+        this.state = (byte) (mark.topState | this.slowMask);
         this.stateBits = mark.stateBits;
         if (this.ignoreAtTypeSize > 0) {
             int snapLen = mark.ignoreAtTypeSeenSnapshot != null
@@ -2700,6 +2658,7 @@ public final class JsonReader {
         ignoreAtTypeDepths[token] = depth + 1;
         ignoreAtTypeSeen[token] = false;
         ignoreAtTypeSize = token + 1;
+        syncSlowMask();
         return token;
     }
 
@@ -2728,9 +2687,16 @@ public final class JsonReader {
             throw new IllegalStateException("mismatched popIgnoreAtType token: " + token);
         }
         ignoreAtTypeSize = token;
+        syncSlowMask();
     }
 
     // ---- Internal state & scanning helpers ----
+
+    private void syncSlowMask() {
+        byte mask = this.ignoreAtTypeSize != 0 ? SLOW_FLAG : 0;
+        this.slowMask = mask;
+        this.state = (byte) ((this.state & 0x7F) | mask);
+    }
 
     private int byteOffset() {
         return pos - baseOffset;
@@ -2749,90 +2715,103 @@ public final class JsonReader {
     }
 
     byte topState() {
-        if (depth <= 16) {
-            return (byte) ((stateBits >>> ((depth - 1) << 2)) & 0xFL);
-        }
-        return overflowStack[depth - 17];
+        return (byte) (this.state & 0x7F);
     }
 
-    void setTopState(byte state) {
-        if (depth <= 16) {
-            int shift = (depth - 1) << 2;
-            stateBits = (stateBits & ~(0xFL << shift)) | ((long) state << shift);
-        } else {
-            overflowStack[depth - 17] = state;
-        }
+    void setTopState(byte s) {
+        this.state = (byte) (s | this.slowMask);
     }
 
     void ensureValuePosition() {
-        if (depth == 0) {
-            if (rootState != ROOT_BEFORE) {
-                throw new IllegalStateException("root JSON value already consumed");
-            }
-            return;
-        }
-        byte state = topState();
-        if (state != STATE_OBJECT_VALUE && state != STATE_ARRAY_VALUE) {
-            throw new IllegalStateException("not positioned at a JSON value");
+        byte s = this.state;
+        if (s != STATE_OBJECT_VALUE && s != STATE_ARRAY_VALUE) {
+            ensureValuePositionSlow();
         }
     }
 
+    private void ensureValuePositionSlow() {
+        byte s = (byte) (this.state & 0x7F);
+        if (s == STATE_OBJECT_VALUE || s == STATE_ARRAY_VALUE || s == STATE_ROOT_BEFORE) {
+            return;
+        }
+        if (s == STATE_ROOT_AFTER) {
+            throw new IllegalStateException("root JSON value already consumed");
+        }
+        throw new IllegalStateException("not positioned at a JSON value");
+    }
+
     boolean ensureValuePositionOrPendingAny() {
-        if (depth == 0) {
-            if (rootState != ROOT_BEFORE) {
-                throw new IllegalStateException("root JSON value already consumed");
-            }
+        byte s = this.state;
+        if (s == STATE_OBJECT_VALUE || s == STATE_ARRAY_VALUE || s == STATE_ROOT_BEFORE) {
             return false;
         }
-        byte state = topState();
-        if (state == STATE_OBJECT_VALUE || state == STATE_ARRAY_VALUE) {
+        return ensureValuePositionOrPendingAnySlow();
+    }
+
+    private boolean ensureValuePositionOrPendingAnySlow() {
+        byte s = (byte) (this.state & 0x7F);
+        if (s == STATE_OBJECT_VALUE || s == STATE_ARRAY_VALUE || s == STATE_ROOT_BEFORE) {
             return false;
         }
-        if (state == STATE_OBJECT_PENDING_ANY) {
+        if (s == STATE_OBJECT_PENDING_ANY) {
             return true;
+        }
+        if (s == STATE_ROOT_AFTER) {
+            throw new IllegalStateException("root JSON value already consumed");
         }
         throw new IllegalStateException("not positioned at a JSON value");
     }
 
     void finishValue() {
-        if (depth == 0) {
-            rootState = ROOT_AFTER;
-            return;
-        }
-        byte state = topState();
-        if (state == STATE_OBJECT_VALUE) {
-            setTopState(STATE_OBJECT_AFTER_VALUE);
-        } else if (state == STATE_ARRAY_VALUE) {
-            setTopState(STATE_ARRAY_AFTER_VALUE);
-        }
+        this.state = (byte) (this.state + 1);
     }
 
-    void pushContainer(byte state) {
-        if (depth < 16) {
-            int shift = depth << 2;
-            stateBits = (stateBits & ~(0xFL << shift)) | ((long) state << shift);
-            depth++;
-            return;
-        }
-        int idx = depth - 16;
-        if (overflowStack == null) {
-            overflowStack = new byte[Math.min(INITIAL_STACK_CAPACITY, maxDepth - 16)];
-        } else if (idx == overflowStack.length) {
-            int cap = Math.min(maxDepth, MAX_ARRAY_SIZE) - 16;
-            if (idx >= cap) {
-                throw ProtoException.limitExceeded(
-                    "JSON nesting depth exceeds max stack capacity " + (cap + 16)
-                        + " at byte "
-                        + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
+    void pushContainer(byte childState) {
+        int d = this.depth;
+        if (d > 0) {
+            byte parentState = (byte) (this.state & 0x7F);
+            if (d <= 16) {
+                int shift = (d - 1) << 2;
+                stateBits = (stateBits & ~(0xFL << shift)) | ((long) parentState << shift);
+            } else {
+                int cap = Math.min(maxDepth, MAX_ARRAY_SIZE);
+                if (d >= cap) {
+                    throw ProtoException.limitExceeded(
+                        "JSON nesting depth exceeds max stack capacity " + cap
+                            + " at byte "
+                            + (buf != null ? byteOffset() : JsonStringReaderOps.errByte(this, pos)));
+                }
+                int overflowCap = cap - 17;
+                int idx = d - 17;
+                byte[] ov = this.overflowStack;
+                if (ov == null) {
+                    ov = new byte[Math.min(INITIAL_STACK_CAPACITY, overflowCap)];
+                    this.overflowStack = ov;
+                } else if (idx == ov.length) {
+                    int newLen = ov.length << 1;
+                    if (newLen < 0 || newLen > overflowCap) {
+                        newLen = overflowCap;
+                    }
+                    ov = Arrays.copyOf(ov, newLen);
+                    this.overflowStack = ov;
+                }
+                ov[idx] = parentState;
             }
-            int newLen = overflowStack.length << 1;
-            if (newLen < 0 || newLen > cap) {
-                newLen = cap;
-            }
-            overflowStack = Arrays.copyOf(overflowStack, newLen);
         }
-        overflowStack[idx] = state;
-        depth++;
+        this.depth = d + 1;
+        this.state = (byte) (childState | this.slowMask);
+    }
+
+    void popContainer() {
+        int nd = this.depth - 1;
+        this.depth = nd;
+        if (nd == 0) {
+            this.state = (byte) (STATE_ROOT_AFTER | this.slowMask);
+        } else if (nd <= 16) {
+            this.state = (byte) (((this.stateBits >>> ((nd - 1) << 2)) & 0xFL) | this.slowMask);
+        } else {
+            this.state = (byte) (this.overflowStack[nd - 17] | this.slowMask);
+        }
     }
 
     void pushSkipOverflow(int idx, byte state) {

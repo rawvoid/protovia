@@ -136,7 +136,7 @@ public final class JsonSpi {
         final JsonReader owner;
         final int pos;
         final int depth;
-        final byte rootState;
+        final byte topState;
         final long stateBits;
         final byte[] overflowSnapshot;
         final int[] ignoreAtTypeDepthsSnapshot;
@@ -146,7 +146,7 @@ public final class JsonSpi {
             JsonReader owner,
             int pos,
             int depth,
-            byte rootState,
+            byte topState,
             long stateBits,
             byte[] overflowSnapshot,
             int[] ignoreAtTypeDepthsSnapshot,
@@ -154,7 +154,7 @@ public final class JsonSpi {
             this.owner = owner;
             this.pos = pos;
             this.depth = depth;
-            this.rootState = rootState;
+            this.topState = topState;
             this.stateBits = stateBits;
             this.overflowSnapshot = overflowSnapshot;
             this.ignoreAtTypeDepthsSnapshot = ignoreAtTypeDepthsSnapshot;
