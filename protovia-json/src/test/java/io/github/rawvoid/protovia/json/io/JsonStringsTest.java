@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -400,6 +401,291 @@ class JsonStringsTest {
         assertEquals(6L, JsonCharStrings.utf8ByteOffset(mixed, 3));
         assertEquals(10L, JsonCharStrings.utf8ByteOffset(mixed, 5));
         assertEquals(11L, JsonCharStrings.utf8ByteOffset(mixed, 6));
+    }
+
+    @Test
+    void validatePlainJsonCharsExhaustiveSingleCharOracle() {
+        char[] single = new char[1];
+        for (int code = 0; code <= 0xFFFF; code++) {
+            char c = (char) code;
+            String s = String.valueOf(c);
+            single[0] = c;
+
+            int expectedString;
+            if (code < 0x20 || code == '"' || code == '\\'
+                || (code >= 0xD800 && code <= 0xDFFF)) {
+                expectedString = -1;
+            } else if (code <= 0xFF) {
+                expectedString = 0;
+            } else {
+                expectedString = 1;
+            }
+            int expectedChars = expectedString < 0 ? -1 : 0;
+
+            assertEquals(
+                expectedString,
+                JsonCharStrings.validatePlainJsonChars(s),
+                () -> String.format("String overload U+%04X", (int) c));
+            assertEquals(
+                expectedChars,
+                JsonCharStrings.validatePlainJsonChars(single, 0, 1),
+                () -> String.format("char[] overload U+%04X", (int) c));
+        }
+    }
+
+    @Test
+    void validatePlainJsonCharsAlignmentAndBoundaryOracle() {
+        // Empty string
+        assertValidatePlainMatchesOracle("");
+
+        // Uniform backgrounds across lengths 0..16 (all mod-4 main loop & 0..3 tail offsets)
+        char[] bases = {'a', '\u0080', '\u00E9', '\u00FF', '\u0100', '中', '\uD7FF', '\uE000', '\uFFFF'};
+        for (char base : bases) {
+            for (int len = 0; len <= 16; len++) {
+                assertValidatePlainMatchesOracle(String.valueOf(base).repeat(len));
+            }
+        }
+
+        // Single probe character injected at every position for lengths 1..12 on each background class
+        char[] bgClasses = {'a', '\u00E9', '中', '\uE000'};
+        char[] probes = {
+            '\u0000', '\u0008', '\u001F', '\u0020', '"', '\\', '\u007F',
+            '\u0080', '\u00FF', '\u0100', '\uD7FF',
+            '\uD800', '\uDBFF', '\uDC00', '\uDFFF',
+            '\uE000', '\uFFFD', '\uFFFF'
+        };
+        for (char bg : bgClasses) {
+            for (int len = 1; len <= 12; len++) {
+                char[] buf = new char[len];
+                for (char probe : probes) {
+                    for (int pos = 0; pos < len; pos++) {
+                        Arrays.fill(buf, bg);
+                        buf[pos] = probe;
+                        assertValidatePlainMatchesOracle(new String(buf));
+                    }
+                }
+            }
+        }
+
+        // Valid and invalid surrogate pairs at every alignment offset (including i+3/i+4 main-loop straddle)
+        String[] pairUnits = {
+            "\uD800\uDC00", // min supplementary U+10000
+            "\uD83D\uDE00", // emoji U+1F600
+            "\uDBFF\uDFFF", // max supplementary U+10FFFF
+            "\uDC00\uD800", // reversed (invalid)
+            "\uD800\uD800", // high + high (invalid)
+            "\uDC00\uDC00", // low + low (invalid)
+            "\uD800a",      // high + ASCII (invalid)
+            "a\uDC00"       // ASCII + low (invalid)
+        };
+        for (char bg : bgClasses) {
+            for (int len = 2; len <= 12; len++) {
+                char[] buf = new char[len];
+                for (String unit : pairUnits) {
+                    for (int pos = 0; pos <= len - 2; pos++) {
+                        Arrays.fill(buf, bg);
+                        buf[pos] = unit.charAt(0);
+                        buf[pos + 1] = unit.charAt(1);
+                        assertValidatePlainMatchesOracle(new String(buf));
+                    }
+                }
+            }
+        }
+
+        // Repeated surrogate pairs and mixed ASCII + Latin-1 + CJK + surrogates + E000..FFFF
+        for (int pairs = 1; pairs <= 6; pairs++) {
+            String rep = "\uD83D\uDE00".repeat(pairs);
+            assertValidatePlainMatchesOracle(rep);
+            assertValidatePlainMatchesOracle(rep + "\uD800");
+            assertValidatePlainMatchesOracle("\uDC00" + rep);
+            assertValidatePlainMatchesOracle("a" + rep + "b");
+            assertValidatePlainMatchesOracle("中" + rep + "\uE000");
+        }
+
+        String[] mixedPrefixes = {"", "a", "ab", "abc", "abcd", "中", "中中", "中中中", "éé"};
+        String mixedCore = "abc\u0080\u00E9\u00FF\u0100中文\uD7FF\uD800\uDC00😀\uDBFF\uDFFF\uE000\uFFFFxyz";
+        for (String prefix : mixedPrefixes) {
+            String valid = prefix + mixedCore;
+            assertValidatePlainMatchesOracle(valid);
+            assertValidatePlainMatchesOracle(valid + "\"");
+            assertValidatePlainMatchesOracle(valid + "\\");
+            assertValidatePlainMatchesOracle(valid + "\u001F");
+            assertValidatePlainMatchesOracle(valid + "\uD83D");
+            assertValidatePlainMatchesOracle(valid + "\uDE00");
+        }
+    }
+
+    @Test
+    void validatePlainJsonCharsLongCjkEmojiAndAsciiReturnOracle() {
+        String cjkBlock16 = "中文基准测试数据，索引、吞吐。"; // 15 chars -> pad to 16
+        String cjkUnit16 = cjkBlock16 + "快"; // exact 16 CJK/fullwidth chars including U+FF0C (> 0xD7FF)
+        assertEquals(16, cjkUnit16.length());
+
+        // 1. Long pure CJK (64 / 256 / 512 chars): valid and invalid probes at head / mid / tail
+        int[] cjkLengths = {64, 256, 512};
+        String[] badProbes = {"\"", "\\", "\u0000", "\n", "\u001F", "\uD83D", "\uDE00", "\uDC00\uD800"};
+        for (int len : cjkLengths) {
+            String pureCjk = cjkUnit16.repeat(len / 16);
+            assertEquals(len, pureCjk.length());
+            assertValidatePlainMatchesOracle(pureCjk);
+            int mid = len / 2;
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(probe + pureCjk);
+                assertValidatePlainMatchesOracle(pureCjk.substring(0, mid) + probe + pureCjk.substring(mid));
+                assertValidatePlainMatchesOracle(pureCjk + probe);
+            }
+        }
+
+        // 2. Long pure CJK + Emoji surrogate pairs (valid pairs + malformed surrogate injections)
+        String cjkEmojiUnit = "中文段落缓冲复用🚀✨😀吞吐测量，全角标点。";
+        for (int repeats : new int[]{3, 11, 22}) {
+            String cjkEmoji = cjkEmojiUnit.repeat(repeats);
+            assertValidatePlainMatchesOracle(cjkEmoji);
+            int mid = cjkEmoji.length() / 2;
+            // Ensure mid does not split an existing surrogate pair when constructing valid/invalid variants
+            if (Character.isLowSurrogate(cjkEmoji.charAt(mid))) {
+                mid++;
+            }
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(cjkEmoji.substring(0, mid) + probe + cjkEmoji.substring(mid));
+                assertValidatePlainMatchesOracle(cjkEmoji + probe);
+            }
+        }
+
+        // 3. ASCII prefix -> long CJK -> returning ASCII (exercises break from 4-way ASCII loop into Tail)
+        String longCjk64 = cjkUnit16.repeat(4);
+        String longCjk128 = cjkUnit16.repeat(8);
+        String[] asciiPrefixes = {"", "a", "ab", "abc", "abcd", "abcde", "prefix-012345678", "prefix-0123456789abc"};
+        String asciiTailSafe = "returning-ascii-segment-0123456789-ok";
+        for (String prefix : asciiPrefixes) {
+            for (String middle : new String[]{longCjk64, longCjk128, longCjk64 + "🚀✨😀" + longCjk64}) {
+                String valid = prefix + middle + asciiTailSafe;
+                assertValidatePlainMatchesOracle(valid);
+
+                // Verify Tail accurately rejects escapes, control chars, and lone surrogates in returning ASCII
+                for (String probe : badProbes) {
+                    assertValidatePlainMatchesOracle(prefix + middle + probe + asciiTailSafe);
+                    assertValidatePlainMatchesOracle(prefix + middle + "ascii-mid-" + probe + "-end");
+                    assertValidatePlainMatchesOracle(prefix + middle + asciiTailSafe + probe);
+                }
+            }
+
+            // ASCII prefix -> Latin-1 (0x80..0xFF) -> returning ASCII must still return 0 unless invalid
+            String latin1Valid = prefix + "café résumé \u0080\u00FF" + asciiTailSafe;
+            assertValidatePlainMatchesOracle(latin1Valid);
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(prefix + "café résumé" + asciiTailSafe + probe);
+            }
+        }
+    }
+
+    @Test
+    void validatePlainJsonCharsSliceBoundariesDoNotReadOutsideRange() {
+        // Poison characters placed immediately before start and at end must never leak into slice validation.
+        char[] poisons = {'\u0000', '"', '\\', '\uD800', '\uDC00'};
+        String[] slices = {
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abcde",
+            "abcdefg",
+            "abcdefgh",
+            "ééééé",
+            "中文测试字",
+            "\uE000\uFFFD\uFFFF\uE001\uE002",
+            "a😀b",
+            "abc😀def",
+            "中中中😀中",
+            "abc\"def",
+            "中中中\\中",
+            "中中中\u0001中",
+            "\uD800",        // lone high at slice end even when a[end] is low surrogate
+            "\uDC00",        // lone low at slice start even when a[start-1] is high surrogate
+            "abc\uD800",     // lone high at slice end after ASCII
+            "\uDC00abc",     // lone low at slice start before ASCII
+            "中中中\uD800",  // lone high at slice end after BMP
+            "\uDC00中中中"   // lone low at slice start before BMP
+        };
+
+        int[] starts = {1, 2, 3, 4, 5, 7};
+        int[] trailing = {1, 2, 3, 4};
+
+        for (String slice : slices) {
+            int expected = referenceValidatePlainJsonString(slice) < 0 ? -1 : 0;
+            for (int start : starts) {
+                for (int tail : trailing) {
+                    int total = start + slice.length() + tail;
+                    char[] buf = new char[total];
+                    for (char leftPoison : poisons) {
+                        for (char rightPoison : poisons) {
+                            Arrays.fill(buf, 0, start, leftPoison);
+                            slice.getChars(0, slice.length(), buf, start);
+                            Arrays.fill(buf, start + slice.length(), total, rightPoison);
+                            int actual = JsonCharStrings.validatePlainJsonChars(buf, start, start + slice.length());
+                            assertEquals(
+                                expected,
+                                actual,
+                                () -> String.format(
+                                    "slice len=%d start=%d tail=%d left=U+%04X right=U+%04X",
+                                    slice.length(), start, tail, (int) leftPoison, (int) rightPoison));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty and inverted slices with non-zero offsets surrounded by poison chars
+        char[] poisoned = {'"', '\\', '\u0000', '\uD800', '\uDC00'};
+        assertEquals(0, JsonCharStrings.validatePlainJsonChars(poisoned, 2, 2));
+        assertEquals(0, JsonCharStrings.validatePlainJsonChars(poisoned, 4, 2));
+    }
+
+    private static void assertValidatePlainMatchesOracle(String s) {
+        int expectedString = referenceValidatePlainJsonString(s);
+        int expectedChars = expectedString < 0 ? -1 : 0;
+        assertEquals(expectedString, JsonCharStrings.validatePlainJsonChars(s), () -> "String: " + describe(s));
+        char[] chars = s.toCharArray();
+        assertEquals(
+            expectedChars,
+            JsonCharStrings.validatePlainJsonChars(chars, 0, chars.length),
+            () -> "char[]: " + describe(s));
+    }
+
+    private static int referenceValidatePlainJsonString(String s) {
+        boolean nonLatin1 = false;
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == '"' || c == '\\') {
+                return -1;
+            }
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= len || !Character.isLowSurrogate(s.charAt(i + 1))) {
+                    return -1;
+                }
+                nonLatin1 = true;
+                i++;
+            } else if (Character.isLowSurrogate(c)) {
+                return -1;
+            } else if (c > 0xFF) {
+                nonLatin1 = true;
+            }
+        }
+        return nonLatin1 ? 1 : 0;
+    }
+
+    private static String describe(String s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("len=").append(s.length()).append(" [");
+        for (int i = 0; i < s.length(); i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format("%04X", (int) s.charAt(i)));
+        }
+        return sb.append(']').toString();
     }
 
     @Test

@@ -85,4 +85,23 @@ public final class JsonRuntime {
         }
         return lenA - lenB;
     }
+
+    /**
+     * Samples a string (bounded to the first 256 characters at stride 4 plus the final character)
+     * to detect mid-string non-Latin-1 ({@code > 0xFF}) characters during
+     * {@link GeneratedJsonCodec#estimateJsonCharSize(Object, int)} in bounded {@code O(1)} time.
+     *
+     * @param s non-null string
+     * @return {@code true} if any sampled character exceeds {@code 0xFF}
+     */
+    public static boolean hasNonLatin1Sample(String s) {
+        int len = s.length();
+        int limit = Math.min(len, 256);
+        for (int i = 4; i < limit; i += 4) {
+            if (s.charAt(i) > 0xFF) {
+                return true;
+            }
+        }
+        return len > 0 && s.charAt(len - 1) > 0xFF;
+    }
 }

@@ -68,9 +68,11 @@ final class JsonDoubleWriter {
 
         int bq = (int) (bits >>> 52);
         long t = bits & DOUBLE_MANT_MASK;
+        long c;
+        int q;
         if (bq > 0) {
-            int q = bq - 1075;
-            long c = DOUBLE_C_MIN | t;
+            q = bq - 1075;
+            c = DOUBLE_C_MIN | t;
             int shift = -q;
             if (shift > 0 && shift < 53) {
                 long f = c >>> shift;
@@ -87,12 +89,11 @@ final class JsonDoubleWriter {
                     return toCharsDouble(f, 0, buf, pos);
                 }
             }
-            return writeDoubleSchubfach(c, q, buf, pos);
+        } else {
+            c = t;
+            q = DOUBLE_Q_MIN;
         }
-        return writeDoubleSchubfach(t, DOUBLE_Q_MIN, buf, pos);
-    }
 
-    private static int writeDoubleSchubfach(long c, int q, byte[] buf, int pos) {
         int out = (int) c & 1;
         long cb = c << 2;
         long cbr = cb + 2L;
@@ -182,9 +183,11 @@ final class JsonDoubleWriter {
 
         int bq = bits >>> 23;
         int t = bits & FLOAT_MANT_MASK;
+        int c;
+        int q;
         if (bq > 0) {
-            int q = bq - 150;
-            int c = FLOAT_C_MIN | t;
+            q = bq - 150;
+            c = FLOAT_C_MIN | t;
             int shift = -q;
             if (shift > 0 && shift < 24) {
                 int f = c >>> shift;
@@ -198,12 +201,11 @@ final class JsonDoubleWriter {
                     return end + 2;
                 }
             }
-            return writeFloatSchubfach(c, q, buf, pos);
+        } else {
+            c = t;
+            q = FLOAT_Q_MIN;
         }
-        return writeFloatSchubfach(t, FLOAT_Q_MIN, buf, pos);
-    }
 
-    private static int writeFloatSchubfach(int c, int q, byte[] buf, int pos) {
         int out = c & 1;
         long cb = (long) c << 2;
         long cbr = cb + 2L;
@@ -502,5 +504,372 @@ final class JsonDoubleWriter {
     /** Exact {@code floor(e * log2(10))} for {@code -1233 <= e <= 1233}. */
     private static int flog2pow10(int e) {
         return (e * 1_741_647) >> 19;
+    }
+
+    /**
+     * Formats a finite {@code double} directly into {@code buf} starting at {@code pos} with exact
+     * character-for-character parity with {@link Double#toString(double)}.
+     *
+     * <p>Preconditions: {@code Double.isFinite(v)} and
+     * {@code buf.length - pos >= JsonDoubles.MAX_DOUBLE_BYTES}.
+     *
+     * @param v finite double value
+     * @param buf destination char buffer
+     * @param pos start write position in {@code buf}
+     * @return updated position immediately after the written ASCII characters
+     */
+    static int writeDouble(double v, char[] buf, int pos) {
+        long bits = Double.doubleToRawLongBits(v);
+        if (bits < 0L) {
+            buf[pos++] = '-';
+            bits &= 0x7FFF_FFFF_FFFF_FFFFL;
+        }
+        if (bits == 0L) {
+            buf[pos] = '0';
+            buf[pos + 1] = '.';
+            buf[pos + 2] = '0';
+            return pos + 3;
+        }
+
+        int bq = (int) (bits >>> 52);
+        long t = bits & DOUBLE_MANT_MASK;
+        long c;
+        int q;
+        if (bq > 0) {
+            q = bq - 1075;
+            c = DOUBLE_C_MIN | t;
+            int shift = -q;
+            if (shift > 0 && shift < 53) {
+                long f = c >>> shift;
+                if ((f << shift) == c) {
+                    if (f < 10_000_000L) {
+                        int iv = (int) f;
+                        int len = JsonNumbers.positiveIntLength(iv);
+                        int end = pos + len;
+                        JsonNumbers.writePositiveInt(iv, buf, end);
+                        buf[end] = '.';
+                        buf[end + 1] = '0';
+                        return end + 2;
+                    }
+                    return toCharsDouble(f, 0, buf, pos);
+                }
+            }
+        } else {
+            c = t;
+            q = DOUBLE_Q_MIN;
+        }
+
+        int out = (int) c & 1;
+        long cb = c << 2;
+        long cbr = cb + 2L;
+        long cbl;
+        int k;
+        if (c != DOUBLE_C_MIN || q == DOUBLE_Q_MIN) {
+            cbl = cb - 2L;
+            k = flog10pow2(q);
+        } else {
+            cbl = cb - 1L;
+            k = flog10threeQuartersPow2(q);
+        }
+
+        int e = -k;
+        int h = q + flog2pow10(e) + 1;
+        if (c < DOUBLE_C_TINY) {
+            cb *= 10L;
+            cbl *= 10L;
+            cbr *= 10L;
+            k--;
+        }
+
+        long g1 = JsonDoubleTables.pow5CeilHi(e);
+        long g0 = JsonDoubleTables.pow5CeilLo(e);
+
+        long vb = rop(g1, g0, cb << h);
+        long vbl = rop(g1, g0, cbl << h);
+        long vbr = rop(g1, g0, cbr << h);
+        return selectAndFormatDouble(vb, vbl + out, vbr - out, k, buf, pos);
+    }
+
+    private static int selectAndFormatDouble(
+        long vb, long lower, long upper, int k, char[] buf, int pos) {
+        long s = vb >>> 2;
+        long chosen = 0L;
+        int e = k;
+        if (s >= 100L) {
+            long sp = s / 10L;
+            long sp10 = sp * 10L;
+            boolean upin = lower <= (sp10 << 2);
+            boolean wpin = ((sp10 + 10L) << 2) <= upper;
+            if (upin != wpin) {
+                chosen = upin ? sp : sp + 1L;
+                e = k + 1;
+            }
+        }
+        if (chosen == 0L) {
+            long tp = s + 1L;
+            boolean uin = lower <= (s << 2);
+            boolean win = (tp << 2) <= upper;
+            if (uin != win) {
+                chosen = uin ? s : tp;
+            } else {
+                long cmp = vb - ((s + tp) << 1);
+                chosen = (cmp < 0L || (cmp == 0L && (s & 1L) == 0L)) ? s : tp;
+            }
+        }
+        return toCharsDouble(chosen, e, buf, pos);
+    }
+
+    private static int toCharsDouble(long f, int e, char[] buf, int pos) {
+        long q = f / 10L;
+        if (f == q * 10L) {
+            long packed = trimTrailingZerosLong(q);
+            f = packed & 0x00FF_FFFF_FFFF_FFFFL;
+            e += (int) (packed >>> 56);
+        }
+        int len = JsonNumbers.positiveLongLength(f);
+        int exp = e + len - 1;
+
+        if (exp >= 0 && exp <= 6) {
+            int intDigits = exp + 1;
+            if (len <= intDigits) {
+                JsonNumbers.writePositiveInt((int) f, buf, pos + len);
+                int p = pos + len;
+                int zerosEnd = pos + intDigits;
+                while (p < zerosEnd) {
+                    buf[p++] = '0';
+                }
+                buf[p] = '.';
+                buf[p + 1] = '0';
+                return p + 2;
+            }
+            int end = pos + len + 1;
+            JsonNumbers.writePositiveLong(f, buf, end);
+            for (int i = 0; i < intDigits; i++) {
+                buf[pos + i] = buf[pos + i + 1];
+            }
+            buf[pos + intDigits] = '.';
+            return end;
+        }
+        if (exp >= -3 && exp < 0) {
+            buf[pos++] = '0';
+            buf[pos++] = '.';
+            for (int i = -1; i > exp; i--) {
+                buf[pos++] = '0';
+            }
+            int end = pos + len;
+            JsonNumbers.writePositiveLong(f, buf, end);
+            return end;
+        }
+
+        return toCharsDoubleScientific(f, len, exp, buf, pos);
+    }
+
+    private static int toCharsDoubleScientific(long f, int len, int exp, char[] buf, int pos) {
+        if (len == 1) {
+            buf[pos] = (char) ('0' + f);
+            buf[pos + 1] = '.';
+            buf[pos + 2] = '0';
+            pos += 3;
+        } else {
+            int end = pos + len + 1;
+            JsonNumbers.writePositiveLong(f, buf, end);
+            buf[pos] = buf[pos + 1];
+            buf[pos + 1] = '.';
+            pos = end;
+        }
+        return writeExponent(exp, buf, pos);
+    }
+
+    /**
+     * Formats a finite {@code float} directly into {@code buf} starting at {@code pos} with exact
+     * character-for-character parity with {@link Float#toString(float)}.
+     *
+     * <p>Preconditions: {@code Float.isFinite(v)} and
+     * {@code buf.length - pos >= JsonDoubles.MAX_FLOAT_BYTES}.
+     *
+     * @param v finite float value
+     * @param buf destination char buffer
+     * @param pos start write position in {@code buf}
+     * @return updated position immediately after the written ASCII characters
+     */
+    static int writeFloat(float v, char[] buf, int pos) {
+        int bits = Float.floatToRawIntBits(v);
+        if (bits < 0) {
+            buf[pos++] = '-';
+            bits &= 0x7FFF_FFFF;
+        }
+        if (bits == 0) {
+            buf[pos] = '0';
+            buf[pos + 1] = '.';
+            buf[pos + 2] = '0';
+            return pos + 3;
+        }
+
+        int bq = bits >>> 23;
+        int t = bits & FLOAT_MANT_MASK;
+        int c;
+        int q;
+        if (bq > 0) {
+            q = bq - 150;
+            c = FLOAT_C_MIN | t;
+            int shift = -q;
+            if (shift > 0 && shift < 24) {
+                int f = c >>> shift;
+                if ((f << shift) == c) {
+                    int len = JsonNumbers.positiveIntLength(f);
+                    int end = pos + len;
+                    JsonNumbers.writePositiveInt(f, buf, end);
+                    buf[end] = '.';
+                    buf[end + 1] = '0';
+                    return end + 2;
+                }
+            }
+        } else {
+            c = t;
+            q = FLOAT_Q_MIN;
+        }
+
+        int out = c & 1;
+        long cb = (long) c << 2;
+        long cbr = cb + 2L;
+        long cbl;
+        int k;
+        if (c != FLOAT_C_MIN || q == FLOAT_Q_MIN) {
+            cbl = cb - 2L;
+            k = flog10pow2(q);
+        } else {
+            cbl = cb - 1L;
+            k = flog10threeQuartersPow2(q);
+        }
+
+        int e = -k;
+        int h = q + flog2pow10(e) + 1;
+        if (c < FLOAT_C_TINY) {
+            cb *= 10L;
+            cbl *= 10L;
+            cbr *= 10L;
+            k--;
+        }
+
+        long g1 = JsonDoubleTables.pow5CeilHi(e);
+        long g0 = JsonDoubleTables.pow5CeilLo(e);
+
+        long vb = rop(g1, g0, cb << h);
+        long vbl = rop(g1, g0, cbl << h);
+        long vbr = rop(g1, g0, cbr << h);
+        return selectAndFormatFloat(vb, vbl + out, vbr - out, k, buf, pos);
+    }
+
+    private static int selectAndFormatFloat(
+        long vb, long lower, long upper, int k, char[] buf, int pos) {
+        int s = (int) (vb >>> 2);
+        int chosen = 0;
+        int e = k;
+        if (s >= 100) {
+            int sp = s / 10;
+            int sp10 = sp * 10;
+            boolean upin = lower <= ((long) sp10 << 2);
+            boolean wpin = ((long) (sp10 + 10) << 2) <= upper;
+            if (upin != wpin) {
+                chosen = upin ? sp : sp + 1;
+                e = k + 1;
+            }
+        }
+        if (chosen == 0) {
+            int tp = s + 1;
+            boolean uin = lower <= ((long) s << 2);
+            boolean win = ((long) tp << 2) <= upper;
+            if (uin != win) {
+                chosen = uin ? s : tp;
+            } else {
+                long cmp = vb - ((long) (s + tp) << 1);
+                chosen = (cmp < 0L || (cmp == 0L && (s & 1) == 0)) ? s : tp;
+            }
+        }
+        return toCharsFloat(chosen, e, buf, pos);
+    }
+
+    private static int toCharsFloat(int f, int e, char[] buf, int pos) {
+        int q = f / 10;
+        if (f == q * 10) {
+            int packed = trimTrailingZerosInt(q);
+            f = packed & 0x0FFF_FFFF;
+            e += packed >>> 28;
+        }
+        int len = JsonNumbers.positiveIntLength(f);
+        int exp = e + len - 1;
+
+        if (exp >= 0 && exp <= 6) {
+            int intDigits = exp + 1;
+            if (len <= intDigits) {
+                JsonNumbers.writePositiveInt(f, buf, pos + len);
+                int p = pos + len;
+                int zerosEnd = pos + intDigits;
+                while (p < zerosEnd) {
+                    buf[p++] = '0';
+                }
+                buf[p] = '.';
+                buf[p + 1] = '0';
+                return p + 2;
+            }
+            int end = pos + len + 1;
+            JsonNumbers.writePositiveInt(f, buf, end);
+            for (int i = 0; i < intDigits; i++) {
+                buf[pos + i] = buf[pos + i + 1];
+            }
+            buf[pos + intDigits] = '.';
+            return end;
+        }
+        if (exp >= -3 && exp < 0) {
+            buf[pos++] = '0';
+            buf[pos++] = '.';
+            for (int i = -1; i > exp; i--) {
+                buf[pos++] = '0';
+            }
+            int end = pos + len;
+            JsonNumbers.writePositiveInt(f, buf, end);
+            return end;
+        }
+
+        return toCharsFloatScientific(f, len, exp, buf, pos);
+    }
+
+    private static int toCharsFloatScientific(int f, int len, int exp, char[] buf, int pos) {
+        if (len == 1) {
+            buf[pos] = (char) ('0' + f);
+            buf[pos + 1] = '.';
+            buf[pos + 2] = '0';
+            pos += 3;
+        } else {
+            int end = pos + len + 1;
+            JsonNumbers.writePositiveInt(f, buf, end);
+            buf[pos] = buf[pos + 1];
+            buf[pos + 1] = '.';
+            pos = end;
+        }
+        return writeExponent(exp, buf, pos);
+    }
+
+    private static int writeExponent(int exp, char[] buf, int pos) {
+        buf[pos++] = 'E';
+        if (exp < 0) {
+            buf[pos++] = '-';
+            exp = -exp;
+        }
+        if (exp >= 100) {
+            int h = exp / 100;
+            buf[pos++] = (char) ('0' + h);
+            exp -= h * 100;
+            buf[pos++] = JsonNumbers.DIGIT_TENS[exp];
+            buf[pos++] = JsonNumbers.DIGIT_ONES[exp];
+            return pos;
+        }
+        if (exp >= 10) {
+            buf[pos++] = JsonNumbers.DIGIT_TENS[exp];
+            buf[pos++] = JsonNumbers.DIGIT_ONES[exp];
+            return pos;
+        }
+        buf[pos++] = (char) ('0' + exp);
+        return pos;
     }
 }

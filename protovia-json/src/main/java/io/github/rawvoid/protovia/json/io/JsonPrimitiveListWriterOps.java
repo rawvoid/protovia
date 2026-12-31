@@ -47,17 +47,13 @@ final class JsonPrimitiveListWriterOps {
     // ---- Shared compact-bytes framing & growth helpers ----
 
     private static byte tryBeginCompactBytes(JsonWriter w) {
-        if (w.cbuf != null || w.prettyPrint || w.hasPendingAny()
-            || w.depth <= 0 || w.depth >= w.maxDepth) {
+        byte s = w.state;
+        if (s < JsonWriter.STATE_OBJECT_VALUE
+            || s > JsonWriter.STATE_ARRAY_NONEMPTY
+            || w.depth >= w.maxDepth) {
             return 0;
         }
-        byte state = w.currentTopState();
-        if (state != JsonWriter.STATE_OBJECT_VALUE
-            && state != JsonWriter.STATE_ARRAY_EMPTY
-            && state != JsonWriter.STATE_ARRAY_NONEMPTY) {
-            return 0;
-        }
-        return state;
+        return s;
     }
 
     private static int openCompactArray(JsonWriter w, byte state) {

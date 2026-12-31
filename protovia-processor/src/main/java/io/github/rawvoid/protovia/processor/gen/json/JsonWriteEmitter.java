@@ -20,6 +20,8 @@ import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.TypeName;
 import com.palantir.javapoet.TypeSpec;
+import io.github.rawvoid.protovia.ProtoType;
+import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.ListTraversalStrategy;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.PrimitiveBatchOp;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.RepeatedPlan;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
@@ -51,7 +53,6 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonExprs.writeScala
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_OPTIONS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_SPI;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.JSON_WRITER;
-import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.RANDOM_ACCESS;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonGenTypes.jsonCodecInstance;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.enumJsonWrite;
 import static io.github.rawvoid.protovia.processor.gen.json.JsonNames.listWrite;
@@ -73,14 +74,14 @@ final class JsonWriteEmitter {
         WriteFlags allFlags = plan.writeFlags();
 
         CodeBlock.Builder body = CodeBlock.builder();
-        if (allFlags.needOpts()) {
+        if (allFlags.needIncDef() && allFlags.needPresNames()) {
             body.addStatement("$T _opts = writer.options()", JSON_OPTIONS);
-        }
-        if (allFlags.needIncDef()) {
             body.addStatement("boolean _incDef = _opts.includeDefaultValues()");
-        }
-        if (allFlags.needPresNames()) {
             body.addStatement("boolean _presNames = _opts.preserveProtoFieldNames()");
+        } else if (allFlags.needIncDef()) {
+            body.addStatement("boolean _incDef = writer.options().includeDefaultValues()");
+        } else if (allFlags.needPresNames()) {
+            body.addStatement("boolean _presNames = writer.options().preserveProtoFieldNames()");
         }
         body.addStatement("writer.beginObject()");
 
@@ -195,17 +196,33 @@ final class JsonWriteEmitter {
             writeKey(b, slot);
             b.addStatement("$L", writeScalar(field.protoType, f));
             b.endControlFlow();
-        } else {
-            b.beginControlFlow("if ($L != null)", f);
-            b.beginControlFlow("if (_incDef || $L)", nonDefaultCondition(field, f));
+        } else if (field.byteArray || field.byteBuffer) {
+            b.beginControlFlow("if ($L != null && $L)", f, nonDefaultCondition(field, f));
             writeKey(b, slot);
             b.addStatement("$L", writeScalar(field.protoType, f));
-            b.endControlFlow();
             b.nextControlFlow("else if (_incDef)");
             writeKey(b, slot);
             b.addStatement("$L", writeScalarDefault(field.protoType));
             b.endControlFlow();
+        } else {
+            b.beginControlFlow("if (($L != null && $L) || _incDef)", f, nonDefaultCondition(field, f));
+            writeKey(b, slot);
+            b.addStatement("$L", writeScalar(field.protoType, nonNullOrDefaultExpr(field.protoType, f)));
+            b.endControlFlow();
         }
+    }
+
+    private static String nonNullOrDefaultExpr(ProtoType protoType, String f) {
+        String defaultLiteral = switch (protoType) {
+            case INT32, SINT32, SFIXED32, UINT32, FIXED32 -> "0";
+            case INT64, SINT64, SFIXED64, UINT64, FIXED64 -> "0L";
+            case FLOAT -> "0F";
+            case DOUBLE -> "0D";
+            case BOOL -> "false";
+            case STRING -> "\"\"";
+            default -> throw new IllegalStateException("unexpected scalar protoType: " + protoType);
+        };
+        return f + " != null ? " + f + " : " + defaultLiteral;
     }
 
     private static void emitAdaptedScalar(CodeBlock.Builder b, FieldModel field, Slot slot) {
@@ -245,14 +262,9 @@ final class JsonWriteEmitter {
         } else {
             CodeBlock zeroConst = enumConstant(field.enumModel, field.enumModel.zeroConstant().name());
             String writeEnum = enumJsonWrite(field.enumModel);
-            b.beginControlFlow("if ($L != null)", f);
-            b.beginControlFlow("if (_incDef || $L != $L)", f, zeroConst);
+            b.beginControlFlow("if (($L != null && $L != $L) || _incDef)", f, f, zeroConst);
             writeKey(b, slot);
-            b.addStatement("$L(writer, $L)", writeEnum, f);
-            b.endControlFlow();
-            b.nextControlFlow("else if (_incDef)");
-            writeKey(b, slot);
-            b.addStatement("$L(writer, $L)", writeEnum, zeroConst);
+            b.addStatement("$L(writer, $L != null ? $L : $L)", writeEnum, f, f, zeroConst);
             b.endControlFlow();
         }
     }
@@ -269,30 +281,19 @@ final class JsonWriteEmitter {
         String f = field.localName;
         RepeatedPlan rp = plan.repeatedPlan(field);
         JsonAdapterRef elemAdapter = plan.elementAdapter(field);
+        if (rp.strategy() == ListTraversalStrategy.RANDOM_ACCESS_DISPATCH) {
+            b.beginControlFlow("if (($L) || _incDef)", presentRepeated(field));
+            writeKey(b, slot);
+            b.addStatement("$L(writer, $L)", listWrite(field), f);
+            b.endControlFlow();
+            return;
+        }
         b.beginControlFlow("if ($L)", presentRepeated(field));
         writeKey(b, slot);
         switch (rp.strategy()) {
             case PRIMITIVE_LIST -> b.addStatement(
                 "$T.$L(writer, $L)", JSON_SPI, rp.primitiveBatchOp().writeMethod(), f);
             case DIRECT_RANDOM_ACCESS -> emitIndexedRepeatedArray(b, field, elemAdapter, f);
-            case RANDOM_ACCESS_DISPATCH -> {
-                if (rp.hasPrimitiveBatch()) {
-                    PrimitiveBatchOp batchOp = rp.primitiveBatchOp();
-                    b.beginControlFlow("if ($L instanceof $T _prim)", f, primitiveListType(batchOp.listSpec()));
-                    b.addStatement("$T.$L(writer, _prim)", JSON_SPI, batchOp.writeMethod());
-                    b.nextControlFlow("else if ($L instanceof $T)", f, RANDOM_ACCESS);
-                    emitIndexedRepeatedArray(b, field, elemAdapter, f);
-                    b.nextControlFlow("else");
-                    b.addStatement("$L(writer, $L)", listWrite(field), f);
-                    b.endControlFlow();
-                } else {
-                    b.beginControlFlow("if ($L instanceof $T)", f, RANDOM_ACCESS);
-                    emitIndexedRepeatedArray(b, field, elemAdapter, f);
-                    b.nextControlFlow("else");
-                    b.addStatement("$L(writer, $L)", listWrite(field), f);
-                    b.endControlFlow();
-                }
-            }
             case ITERABLE -> {
                 if (rp.hasPrimitiveBatch()) {
                     PrimitiveBatchOp batchOp = rp.primitiveBatchOp();
@@ -305,8 +306,8 @@ final class JsonWriteEmitter {
                     emitForEachRepeatedArray(b, field, elemAdapter, f);
                 }
             }
-            case NONE -> throw new IllegalStateException(
-                "unexpected repeated traversal strategy NONE for field " + field.name);
+            case RANDOM_ACCESS_DISPATCH, NONE -> throw new IllegalStateException(
+                "unexpected repeated traversal strategy " + rp.strategy() + " for field " + field.name);
         }
         b.nextControlFlow("else if (_incDef)");
         writeKey(b, slot);
@@ -315,7 +316,7 @@ final class JsonWriteEmitter {
         b.endControlFlow();
     }
 
-    private static void emitIndexedRepeatedArray(
+    static void emitIndexedRepeatedArray(
         CodeBlock.Builder b, FieldModel field, JsonAdapterRef elemAdapter, String listVar) {
         b.addStatement("writer.beginArray()");
         b.beginControlFlow("for (int _i = 0, _n = $L.size(); _i < _n; _i++)", listVar);
@@ -325,7 +326,7 @@ final class JsonWriteEmitter {
         b.addStatement("writer.endArray()");
     }
 
-    private static void emitForEachRepeatedArray(
+    static void emitForEachRepeatedArray(
         CodeBlock.Builder b, FieldModel field, JsonAdapterRef elemAdapter, String iterableVar) {
         b.addStatement("writer.beginArray()");
         b.beginControlFlow("for ($T _item : $L)", javaType(field.element), iterableVar);
@@ -354,13 +355,9 @@ final class JsonWriteEmitter {
 
     private static void emitMap(CodeBlock.Builder b, FieldModel field, Slot slot) {
         String f = field.localName;
-        b.beginControlFlow("if ($L != null && !$L.isEmpty())", f, f);
+        b.beginControlFlow("if (($L != null && !$L.isEmpty()) || _incDef)", f, f);
         writeKey(b, slot);
         b.addStatement("$L(writer, $L)", mapWrite(field), f);
-        b.nextControlFlow("else if (_incDef)");
-        writeKey(b, slot);
-        b.addStatement("writer.beginObject()");
-        b.addStatement("writer.endObject()");
         b.endControlFlow();
     }
 

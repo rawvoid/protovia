@@ -39,7 +39,7 @@ final class JsonCharWriterOps {
     private static final char[] QUOTED_NAN_CHARS = {'"', 'N', 'a', 'N', '"'};
     private static final char[] QUOTED_INFINITY_CHARS = {'"', 'I', 'n', 'f', 'i', 'n', 'i', 't', 'y', '"'};
     private static final char[] QUOTED_NEG_INFINITY_CHARS = {'"', '-', 'I', 'n', 'f', 'i', 'n', 'i', 't', 'y', '"'};
-    private static final char[] INDENT_SPACES = new char[64];
+    static final char[] INDENT_SPACES = new char[64];
 
     static {
         Arrays.fill(INDENT_SPACES, ' ');
@@ -50,22 +50,26 @@ final class JsonCharWriterOps {
 
     static void writeNewlineAndIndentChar(JsonWriter w, int level) {
         long spaces = (long) level * 2L;
-        w.ensureCharAsciiCapacityLong(1L + spaces);
+        w.checkCharAsciiLimitLong(1L + spaces);
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '\n';
         writeIndentSpacesChar(w, (int) spaces);
     }
 
     static void writeCommaNewlineAndIndentChar(JsonWriter w, int level) {
         long spaces = (long) level * 2L;
-        w.ensureCharAsciiCapacityLong(2L + spaces);
+        w.checkCharAsciiLimitLong(2L + spaces);
+        w.ensureCharStagingRoom(2);
         w.cbuf[w.pos++] = ',';
         w.cbuf[w.pos++] = '\n';
         writeIndentSpacesChar(w, (int) spaces);
     }
 
     private static void writeIndentSpacesChar(JsonWriter w, int remaining) {
+        int maxChunk = Math.min(INDENT_SPACES.length, w.cbuf.length);
         while (remaining > 0) {
-            int chunk = Math.min(remaining, INDENT_SPACES.length);
+            int chunk = Math.min(remaining, maxChunk);
+            w.ensureCharStagingRoom(chunk);
             System.arraycopy(INDENT_SPACES, 0, w.cbuf, w.pos, chunk);
             w.pos += chunk;
             remaining -= chunk;
@@ -75,24 +79,40 @@ final class JsonCharWriterOps {
     static void writeRawAsciiFieldNameCharSlow(JsonWriter w, byte[] encodedKeyColon) {
         w.beforeFieldName();
         long needed = (long) encodedKeyColon.length + (w.prettyPrint ? 1L : 0L);
-        w.ensureCharAsciiCapacityLong(needed);
-        char[] dst = w.cbuf;
-        int p = w.pos;
-        for (int i = 0; i < encodedKeyColon.length; i++) {
-            dst[p + i] = (char) encodedKeyColon[i];
-        }
-        p += encodedKeyColon.length;
+        w.checkCharAsciiLimitLong(needed);
+        writeAsciiBytesToCharStaging(w, encodedKeyColon);
         if (w.prettyPrint) {
-            dst[p++] = ' ';
+            w.ensureCharStagingRoom(1);
+            w.cbuf[w.pos++] = ' ';
         }
-        w.pos = p;
         w.setTopState(JsonWriter.STATE_OBJECT_VALUE);
+    }
+
+    private static void writeAsciiBytesToCharStaging(JsonWriter w, byte[] ascii) {
+        int len = ascii.length;
+        char[] dst = w.cbuf;
+        int cap = dst.length;
+        int off = 0;
+        while (off < len) {
+            int room = cap - w.pos;
+            if (room == 0) {
+                w.flushCharBuffer();
+                room = cap;
+            }
+            int chunk = Math.min(len - off, room);
+            int p = w.pos;
+            for (int i = 0; i < chunk; i++) {
+                dst[p + i] = (char) ascii[off + i];
+            }
+            w.pos = p + chunk;
+            off += chunk;
+        }
     }
 
     /**
      * Handles {@link JsonWriter#writeRawFieldName(byte[])} when {@code stringTarget == true}.
-     * Pure-ASCII keys stay in the active buffer mode; any non-ASCII UTF-8 key promotes to
-     * {@code char[]} and decodes the UTF-8 bytes faithfully while enforcing UTF-8
+     * Pure-ASCII keys stay in the active buffer mode; any non-ASCII UTF-8 key promotes to staged
+     * UTF-16 mode and decodes the UTF-8 bytes faithfully while enforcing UTF-8
      * {@code maxMessageSize}.
      */
     static void writeRawFieldNameString(JsonWriter w, byte[] encodedKeyColon) {
@@ -105,7 +125,7 @@ final class JsonCharWriterOps {
         }
         if (ascii) {
             if (w.cbuf != null) {
-                w.writeRawAsciiFieldNameChar(encodedKeyColon);
+                w.writeRawAsciiFieldNameSlow(encodedKeyColon);
             } else {
                 w.writeRawFieldNameCore(encodedKeyColon);
             }
@@ -119,38 +139,25 @@ final class JsonCharWriterOps {
                 throw ProtoException.limitExceeded(
                     "JSON output exceeds max size " + w.maxMessageSize + " at byte " + w.utf8Size());
             }
-            String decoded = new String(encodedKeyColon, StandardCharsets.UTF_8);
-            int charLen = decoded.length();
-            int totalChars = charLen + (w.prettyPrint ? 1 : 0);
-            w.promoteToCharBuffer(totalChars);
-            decoded.getChars(0, charLen, w.cbuf, w.pos);
-            w.pos += charLen;
-            if (w.prettyPrint) {
-                w.cbuf[w.pos++] = ' ';
+            w.promoteToUtf16();
+        } else {
+            w.syncUtf8Count();
+            long currentUtf8 = (long) w.totalChars() + w.utf8ExtraBytes;
+            if (utf8Needed > (long) w.maxMessageSize - currentUtf8) {
+                throw ProtoException.limitExceeded(
+                    "JSON output exceeds max size " + w.maxMessageSize + " at byte " + currentUtf8);
             }
-            w.utf8ExtraBytes += encodedKeyColon.length - charLen;
-            w.utf8CountedUpTo = w.pos;
-            w.setTopState(JsonWriter.STATE_OBJECT_VALUE);
-            return;
-        }
-
-        w.syncUtf8Count();
-        long currentUtf8 = (long) w.pos + w.utf8ExtraBytes;
-        if (utf8Needed > (long) w.maxMessageSize - currentUtf8) {
-            throw ProtoException.limitExceeded(
-                "JSON output exceeds max size " + w.maxMessageSize + " at byte " + currentUtf8);
         }
         String decoded = new String(encodedKeyColon, StandardCharsets.UTF_8);
         int charLen = decoded.length();
-        int totalChars = charLen + (w.prettyPrint ? 1 : 0);
-        w.ensureCharBufferCapacity(totalChars);
-        decoded.getChars(0, charLen, w.cbuf, w.pos);
-        w.pos += charLen;
+        boolean hasNonLatin1 = !w.sbExpanded && JsonCharStrings.indexOfNonLatin1(decoded) >= 0;
+        appendStringToSb(w, decoded, hasNonLatin1);
         if (w.prettyPrint) {
+            w.ensureCharStagingRoom(1);
             w.cbuf[w.pos++] = ' ';
         }
         w.utf8ExtraBytes += encodedKeyColon.length - charLen;
-        w.utf8CountedUpTo = w.pos;
+        w.utf8CountedUpTo = w.totalChars();
         w.setTopState(JsonWriter.STATE_OBJECT_VALUE);
     }
 
@@ -273,6 +280,15 @@ final class JsonCharWriterOps {
             w.finishValue();
             return;
         }
+        int total = w.totalChars();
+        if ((w.topState() == JsonWriter.STATE_OBJECT_VALUE || !w.prettyPrint)
+            && total <= w.safeCharLimit
+            && JsonDoubles.MAX_FLOAT_BYTES + 1 <= w.safeCharLimit - total) {
+            w.beforeScalarValueWithCharAsciiCapacity(JsonDoubles.MAX_FLOAT_BYTES);
+            w.pos = JsonDoubles.writeFloat(value, w.cbuf, w.pos);
+            w.finishValue();
+            return;
+        }
         byte[] ns = w.numScratch();
         int len = JsonDoubles.writeFloat(value, ns, 0);
         w.beforeScalarValueWithCharAsciiCapacity(len);
@@ -295,6 +311,15 @@ final class JsonCharWriterOps {
             } else {
                 writeAsciiChars(w, QUOTED_NEG_INFINITY_CHARS);
             }
+            w.finishValue();
+            return;
+        }
+        int total = w.totalChars();
+        if ((w.topState() == JsonWriter.STATE_OBJECT_VALUE || !w.prettyPrint)
+            && total <= w.safeCharLimit
+            && JsonDoubles.MAX_DOUBLE_BYTES + 1 <= w.safeCharLimit - total) {
+            w.beforeScalarValueWithCharAsciiCapacity(JsonDoubles.MAX_DOUBLE_BYTES);
+            w.pos = JsonDoubles.writeDouble(value, w.cbuf, w.pos);
             w.finishValue();
             return;
         }
@@ -324,32 +349,51 @@ final class JsonCharWriterOps {
 
     static void writeRawQuotedAsciiChar(JsonWriter w, byte[] quotedBytes) {
         w.beforeScalarValue();
-        w.ensureCharAsciiCapacity(quotedBytes.length);
-        char[] dst = w.cbuf;
-        int p = w.pos;
-        for (int i = 0; i < quotedBytes.length; i++) {
-            dst[p + i] = (char) quotedBytes[i];
-        }
-        w.pos = p + quotedBytes.length;
+        w.checkCharAsciiLimit(quotedBytes.length);
+        writeAsciiBytesToCharStaging(w, quotedBytes);
         w.finishValue();
     }
 
     static void writeBytesChar(JsonWriter w, byte[] value, int offset, int length) {
         w.beforeScalarValue();
         long encodedLen = JsonBase64.encodedLength(length) + 2L;
-        w.ensureCharAsciiCapacityLong(encodedLen);
+        w.checkCharAsciiLimitLong(encodedLen);
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '"';
-        w.pos = JsonBase64.encode(value, offset, length, w.cbuf, w.pos);
+        int maxInChunk = (w.cbuf.length / 4) * 3;
+        int off = offset;
+        int rem = length;
+        while (rem > 0) {
+            int inChunk = Math.min(rem, maxInChunk);
+            int outChunk = (int) JsonBase64.encodedLength(inChunk);
+            w.ensureCharStagingRoom(outChunk);
+            w.pos = JsonBase64.encode(value, off, inChunk, w.cbuf, w.pos);
+            off += inChunk;
+            rem -= inChunk;
+        }
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '"';
         w.finishValue();
     }
 
     static void writeBytesChar(JsonWriter w, ByteBuffer value) {
         w.beforeScalarValue();
-        long encodedLen = JsonBase64.encodedLength(value.remaining()) + 2L;
-        w.ensureCharAsciiCapacityLong(encodedLen);
+        int rem = value.remaining();
+        long encodedLen = JsonBase64.encodedLength(rem) + 2L;
+        w.checkCharAsciiLimitLong(encodedLen);
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '"';
-        w.pos = JsonBase64.encode(value, w.cbuf, w.pos);
+        int maxInChunk = (w.cbuf.length / 4) * 3;
+        int off = value.position();
+        while (rem > 0) {
+            int inChunk = Math.min(rem, maxInChunk);
+            int outChunk = (int) JsonBase64.encodedLength(inChunk);
+            w.ensureCharStagingRoom(outChunk);
+            w.pos = JsonBase64.encode(value, off, inChunk, w.cbuf, w.pos);
+            off += inChunk;
+            rem -= inChunk;
+        }
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '"';
         w.finishValue();
     }
@@ -409,11 +453,11 @@ final class JsonCharWriterOps {
                     dst[dp++] = (byte) c;
                     extra += 1;
                 } else {
-                    // First char > 0xFF: commit Latin-1 progress, promote to char[], hand off at i - 1.
+                    // First char > 0xFF: commit Latin-1 progress, promote to UTF-16 mode, hand off at i - 1.
                     w.pos = dp;
                     w.utf8ExtraBytes += extra;
                     w.latin1MaxPos -= extra;
-                    w.promoteToCharBuffer((len - (i - 1)) + suffixLen);
+                    w.promoteToUtf16();
                     writeQuotedStringSlowChar(w, s, i - 1, suffixLen);
                     return;
                 }
@@ -459,7 +503,7 @@ final class JsonCharWriterOps {
                 w.buf[w.pos++] = (byte) c;
                 w.addLatin1ExtraBytes(1);
             } else {
-                w.promoteToCharBuffer((len - (i - 1)) + suffixLen);
+                w.promoteToUtf16();
                 writeQuotedStringSlowChar(w, s, i - 1, suffixLen);
                 return;
             }
@@ -479,7 +523,21 @@ final class JsonCharWriterOps {
     }
 
     static void writeStringCharSlow(JsonWriter w, String value) {
-        w.beforeScalarValue();
+        w.checkNoPendingAnyForNonObject();
+        w.checkValuePosition();
+        byte s = w.topState();
+        if (s == JsonWriter.STATE_ARRAY_EMPTY) {
+            if (w.prettyPrint) {
+                writeNewlineAndIndentChar(w, w.depth);
+            }
+        } else if (s == JsonWriter.STATE_ARRAY_NONEMPTY) {
+            if (w.prettyPrint) {
+                writeCommaNewlineAndIndentChar(w, w.depth);
+            } else {
+                w.ensureCharAsciiCapacity(1);
+                w.cbuf[w.pos++] = ',';
+            }
+        }
         writeQuotedStringChar(w, value, 1);
         w.finishValue();
     }
@@ -487,123 +545,275 @@ final class JsonCharWriterOps {
     static void writeQuotedStringChar(JsonWriter w, String s, int suffixLen) {
         int len = s.length();
         long overhead = 1L + suffixLen;
+        int total = w.totalChars();
         // Fast safe-limit path: when total worst-case UTF-8 bytes (3 per char) fit maxMessageSize.
-        if (w.pos <= w.safeCharLimit && (long) len + overhead <= (long) (w.safeCharLimit - w.pos)) {
-            w.ensureCharBufferCapacity((int) (len + overhead));
-            char[] dst = w.cbuf;
-            int p = w.pos;
-            dst[p++] = '"';
-            if (len > 0) {
-                if (len < 24) {
-                    int i = 0;
-                    while (i < len) {
-                        char c = s.charAt(i);
-                        if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
-                            dst[p++] = c;
-                            i++;
-                        } else {
-                            break;
+        if (total <= w.safeCharLimit && (long) len + overhead <= (long) (w.safeCharLimit - total)) {
+            if (w.directCharMode && len + (int) overhead <= w.cbuf.length - w.pos) {
+                writeQuotedStringDirectChar(w, s, len, suffixLen);
+                return;
+            }
+            if (len < 24) {
+                w.ensureCharStagingRoom(len + 1 + suffixLen);
+                char[] dst = w.cbuf;
+                int p = w.pos;
+                dst[p++] = '"';
+                int orMask = 0;
+                int i = 0;
+                while (i < len) {
+                    char c = s.charAt(i);
+                    if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
+                        dst[p++] = c;
+                        orMask |= c;
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                if (i != len) {
+                    w.pos = p;
+                    if (orMask > 0xFF && !w.sbExpanded) {
+                        w.flushAndExpandUtf16();
+                    }
+                    writeQuotedStringSlowChar(w, s, i, suffixLen);
+                    return;
+                }
+                dst[p++] = '"';
+                if (suffixLen > 1) {
+                    dst[p++] = ':';
+                    if (suffixLen == 3) {
+                        dst[p++] = ' ';
+                    }
+                }
+                w.pos = p;
+                if (orMask > 0xFF && !w.sbExpanded) {
+                    w.flushAndExpandUtf16();
+                }
+                return;
+            }
+
+            if (w.sbExpanded) {
+                w.ensureCharStagingRoom(1);
+                w.cbuf[w.pos++] = '"';
+                if (JsonCharStrings.validatePlainJsonChars(s) >= 0) {
+                    w.flushCharBuffer();
+                    w.sb.append(s);
+                    w.updateCbufSafeLimit();
+                    char[] dst = w.cbuf;
+                    int p = 0;
+                    dst[p++] = '"';
+                    if (suffixLen > 1) {
+                        dst[p++] = ':';
+                        if (suffixLen == 3) {
+                            dst[p++] = ' ';
                         }
                     }
-                    if (i != len) {
-                        w.pos = p;
-                        writeQuotedStringSlowChar(w, s, i, suffixLen);
-                        return;
-                    }
-                } else {
-                    s.getChars(0, len, dst, p);
-                    if (JsonCharStrings.validatePlainJsonChars(dst, p, p + len) < 0) {
-                        w.pos = p;
-                        writeQuotedStringSlowChar(w, s, 0, suffixLen);
-                        return;
-                    }
-                    p += len;
+                    w.pos = p;
+                    return;
                 }
+                writeQuotedStringSlowChar(w, s, 0, suffixLen);
+                return;
             }
-            dst[p++] = '"';
-            if (suffixLen > 1) {
-                dst[p++] = ':';
-                if (suffixLen == 3) {
-                    dst[p++] = ' ';
+
+            int validated = JsonCharStrings.validatePlainJsonChars(s);
+            if (validated >= 0) {
+                w.ensureCharStagingRoom(1);
+                w.cbuf[w.pos++] = '"';
+                appendStringToSb(w, s, validated > 0);
+                char[] dst = w.cbuf;
+                int p = w.pos;
+                dst[p++] = '"';
+                if (suffixLen > 1) {
+                    dst[p++] = ':';
+                    if (suffixLen == 3) {
+                        dst[p++] = ' ';
+                    }
                 }
+                w.pos = p;
+                return;
             }
-            w.pos = p;
+            w.ensureCharStagingRoom(1);
+            w.cbuf[w.pos++] = '"';
+            writeQuotedStringSlowChar(w, s, 0, suffixLen);
             return;
         }
 
         writeQuotedStringCharExactSlow(w, s, len, suffixLen);
     }
 
+    private static void writeQuotedStringDirectChar(JsonWriter w, String s, int len, int suffixLen) {
+        char[] dst = w.cbuf;
+        int p = w.pos;
+        dst[p++] = '"';
+        if (len < 24) {
+            int i = 0;
+            while (i < len) {
+                char c = s.charAt(i);
+                if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
+                    dst[p++] = c;
+                    i++;
+                } else {
+                    break;
+                }
+            }
+            if (i != len) {
+                w.pos = p;
+                writeQuotedStringSlowChar(w, s, i, suffixLen);
+                return;
+            }
+        } else {
+            s.getChars(0, len, dst, p);
+            if (JsonCharStrings.validatePlainJsonChars(dst, p, p + len) < 0) {
+                w.pos = p;
+                writeQuotedStringSlowChar(w, s, 0, suffixLen);
+                return;
+            }
+            p += len;
+        }
+        dst[p++] = '"';
+        if (suffixLen > 1) {
+            dst[p++] = ':';
+            if (suffixLen == 3) {
+                dst[p++] = ' ';
+            }
+        }
+        w.pos = p;
+    }
+
+    private static void appendStringToSb(JsonWriter w, String s, boolean hasNonLatin1) {
+        w.directCharMode = false;
+        StringBuilder sb = w.sb;
+        int p = w.pos;
+        if (hasNonLatin1 && !w.sbExpanded) {
+            int first = JsonCharStrings.indexOfNonLatin1(s);
+            if (first >= 0) {
+                int len = s.length();
+                if (sb == null) {
+                    // Inflate on the single >0xFF char (40 B temp), allocate UTF-16 target once,
+                    // then insert Latin-1 prefix without ever setting maybeLatin1 = true.
+                    sb = new StringBuilder(0);
+                    sb.append(s.charAt(first));
+                    int target = Math.max(w.sizeHint, p + len);
+                    if (target > sb.capacity()) {
+                        sb.ensureCapacity(target);
+                    }
+                    if (p > 0) {
+                        sb.insert(0, w.cbuf, 0, p);
+                        w.pos = 0;
+                    }
+                    if (first > 0) {
+                        sb.insert(p, s, 0, first);
+                    }
+                    if (first + 1 < len) {
+                        sb.append(s, first + 1, len);
+                    }
+                    w.sb = sb;
+                    w.sbExpanded = true;
+                    w.updateCbufSafeLimit();
+                    return;
+                }
+                if (p > 0) {
+                    sb.append(w.cbuf, 0, p);
+                    w.pos = 0;
+                }
+                if (first > 0) {
+                    sb.append(s, 0, first);
+                }
+                sb.append(s.charAt(first));
+                w.expandSbToTarget();
+                if (first + 1 < len) {
+                    sb.append(s, first + 1, len);
+                }
+                w.updateCbufSafeLimit();
+                return;
+            }
+        }
+        if (sb == null) {
+            sb = new StringBuilder(Math.max(p, 1));
+            w.sb = sb;
+        }
+        if (p > 0) {
+            sb.append(w.cbuf, 0, p);
+            w.pos = 0;
+        }
+        sb.append(s);
+        w.updateCbufSafeLimit();
+    }
+
     private static void writeQuotedStringCharExactSlow(JsonWriter w, String s, int len, int suffixLen) {
         // Exact UTF-8 byte budget path (tight maxMessageSize or very large message).
         long overhead = 1L + suffixLen;
         w.syncUtf8Count();
-        long curUtf8 = (long) w.pos + w.utf8ExtraBytes;
+        long curUtf8 = (long) w.totalChars() + w.utf8ExtraBytes;
         if (overhead > (long) w.maxMessageSize - curUtf8
             || (long) len > (long) w.maxMessageSize - curUtf8 - overhead) {
             throw ProtoException.limitExceeded(
                 "JSON output exceeds max size " + w.maxMessageSize + " at byte " + curUtf8);
         }
-        w.ensureCharBufferCapacity(1);
+        w.ensureCharStagingRoom(1);
         w.cbuf[w.pos++] = '"';
-        w.utf8CountedUpTo = w.pos;
+        w.utf8CountedUpTo = w.totalChars();
         writeQuotedStringSlowChar(w, s, 0, suffixLen);
     }
 
     /**
-     * Escapes and validates UTF-16 surrogates from {@code s[i..len)} into {@code w.cbuf} and
-     * appends the closing quote (plus {@code ':'} / {@code ": "} per {@code suffixLen}).
+     * Escapes and validates UTF-16 surrogates from {@code s[i..len)} into {@code w.cbuf}/{@code w.sb}
+     * and appends the closing quote (plus {@code ':'} / {@code ": "} per {@code suffixLen}).
      * Enforces exact UTF-8 byte {@code maxMessageSize} when outside {@code safeCharLimit}.
      */
     static void writeQuotedStringSlowChar(JsonWriter w, String s, int i, int suffixLen) {
         int len = s.length();
-        // Fast chunked path when safely within safeCharLimit (worst-case 3 UTF-8 bytes/char).
-        fastChunk:
+        boolean seenUtf16 = false;
+        char[] dst = w.cbuf;
+        int cap = dst.length;
+
+        // Fast staged path when safely within safeCharLimit (worst-case 3 UTF-8 bytes/char).
         while (i < len) {
-            int chunkLen = Math.min(256, len - i);
-            int chunkEnd = i + chunkLen;
-            // Worst-case chars for chunk without Unicode u00XX escapes: 2 chars/input char + 1 for straddling surrogate.
-            int charBudget = chunkLen * 2 + 1 + suffixLen;
-            if (w.pos > w.safeCharLimit || charBudget > w.safeCharLimit - w.pos) {
+            int dp = w.pos;
+            if (cap - dp < 6) {
+                if (seenUtf16 && !w.sbExpanded) {
+                    w.flushAndExpandUtf16();
+                    seenUtf16 = false;
+                } else {
+                    w.flushCharBuffer();
+                }
+                dp = 0;
+            }
+            int sbLen = w.sbLen();
+            long safeRemaining = (long) w.safeCharLimit - (sbLen + dp);
+            if (safeRemaining < 6L) {
                 break;
             }
-            w.ensureCharBufferCapacity(charBudget);
-            char[] dst = w.cbuf;
-            int dp = w.pos;
-            while (i < chunkEnd) {
+            int limitDp = (int) Math.min(cap, dp + safeRemaining) - 6;
+            while (i < len && dp <= limitDp) {
                 char c = s.charAt(i++);
                 if ((char) (c - 0x20) < 0xD7E0 && c != '"' && c != '\\') {
                     dst[dp++] = c;
+                    if (c > 0xFF) {
+                        seenUtf16 = true;
+                    }
                 } else if (c < 128) {
                     byte esc = JsonStrings.ESCAPE_TABLE[c];
                     if (esc == 'u') {
-                        w.pos = dp;
-                        if (w.pos > w.safeCharLimit || 6 > w.safeCharLimit - w.pos) {
-                            i--;
-                            break fastChunk;
-                        }
-                        w.ensureCharBufferCapacity(6);
-                        dst = w.cbuf;
-                        dp = w.pos;
                         dst[dp++] = '\\';
                         dst[dp++] = 'u';
                         dst[dp++] = '0';
                         dst[dp++] = '0';
                         dst[dp++] = (char) JsonStrings.HEX_DIGITS[(c >>> 4) & 0x0F];
                         dst[dp++] = (char) JsonStrings.HEX_DIGITS[c & 0x0F];
-                        w.pos = dp;
-                        break;
+                    } else {
+                        dst[dp++] = '\\';
+                        dst[dp++] = (char) esc;
                     }
-                    dst[dp++] = '\\';
-                    dst[dp++] = (char) esc;
                 } else if (c >= 0xE000) {
                     dst[dp++] = c;
+                    seenUtf16 = true;
                 } else {
                     if (Character.isHighSurrogate(c)
                         && i < len
                         && Character.isLowSurrogate(s.charAt(i))) {
                         dst[dp++] = c;
                         dst[dp++] = s.charAt(i++);
+                        seenUtf16 = true;
                     } else {
                         throw ProtoException.encodeError(
                             "unpaired UTF-16 surrogate in string at char " + (i - 1));
@@ -618,18 +828,17 @@ final class JsonCharWriterOps {
             w.syncUtf8Count();
             while (i < len) {
                 char c = s.charAt(i++);
-                long curUtf8 = (long) w.pos + w.utf8ExtraBytes;
+                long curUtf8 = (long) w.totalChars() + w.utf8ExtraBytes;
                 if (((char) (c - 0x20) < 0x60) && c != '"' && c != '\\') {
                     checkExactUtf8Room(w, curUtf8, 1);
-                    w.ensureCharBufferCapacity(1);
-                    w.cbuf[w.pos++] = c;
-                    w.utf8CountedUpTo = w.pos;
+                    seenUtf16 = ensureStagingOrExpand(w, 1, seenUtf16);
+                    dst[w.pos++] = c;
+                    w.utf8CountedUpTo = w.totalChars();
                 } else if (c < 128) {
                     byte esc = JsonStrings.ESCAPE_TABLE[c];
                     if (esc == 'u') {
                         checkExactUtf8Room(w, curUtf8, 6);
-                        w.ensureCharBufferCapacity(6);
-                        char[] dst = w.cbuf;
+                        seenUtf16 = ensureStagingOrExpand(w, 6, seenUtf16);
                         int dp = w.pos;
                         dst[dp++] = '\\';
                         dst[dp++] = 'u';
@@ -638,51 +847,54 @@ final class JsonCharWriterOps {
                         dst[dp++] = (char) JsonStrings.HEX_DIGITS[(c >>> 4) & 0x0F];
                         dst[dp++] = (char) JsonStrings.HEX_DIGITS[c & 0x0F];
                         w.pos = dp;
-                        w.utf8CountedUpTo = dp;
+                        w.utf8CountedUpTo = w.totalChars();
                     } else {
                         checkExactUtf8Room(w, curUtf8, 2);
-                        w.ensureCharBufferCapacity(2);
-                        char[] dst = w.cbuf;
+                        seenUtf16 = ensureStagingOrExpand(w, 2, seenUtf16);
                         int dp = w.pos;
                         dst[dp++] = '\\';
                         dst[dp++] = (char) esc;
                         w.pos = dp;
-                        w.utf8CountedUpTo = dp;
+                        w.utf8CountedUpTo = w.totalChars();
                     }
                 } else if (c < 0x800) {
                     checkExactUtf8Room(w, curUtf8, 2);
-                    w.ensureCharBufferCapacity(1);
-                    w.cbuf[w.pos++] = c;
+                    seenUtf16 = ensureStagingOrExpand(w, 1, seenUtf16);
+                    dst[w.pos++] = c;
+                    if (c > 0xFF) {
+                        seenUtf16 = true;
+                    }
                     w.utf8ExtraBytes += 1;
-                    w.utf8CountedUpTo = w.pos;
+                    w.utf8CountedUpTo = w.totalChars();
                 } else if (Character.isSurrogate(c)) {
                     if (Character.isHighSurrogate(c)
                         && i < len
                         && Character.isLowSurrogate(s.charAt(i))) {
                         char lo = s.charAt(i++);
                         checkExactUtf8Room(w, curUtf8, 4);
-                        w.ensureCharBufferCapacity(2);
-                        char[] dst = w.cbuf;
+                        seenUtf16 = ensureStagingOrExpand(w, 2, seenUtf16);
                         dst[w.pos++] = c;
                         dst[w.pos++] = lo;
+                        seenUtf16 = true;
                         w.utf8ExtraBytes += 2;
-                        w.utf8CountedUpTo = w.pos;
+                        w.utf8CountedUpTo = w.totalChars();
                     } else {
                         throw ProtoException.encodeError(
                             "unpaired UTF-16 surrogate in string at char " + (i - 1));
                     }
                 } else {
                     checkExactUtf8Room(w, curUtf8, 3);
-                    w.ensureCharBufferCapacity(1);
-                    w.cbuf[w.pos++] = c;
+                    seenUtf16 = ensureStagingOrExpand(w, 1, seenUtf16);
+                    dst[w.pos++] = c;
+                    seenUtf16 = true;
                     w.utf8ExtraBytes += 2;
-                    w.utf8CountedUpTo = w.pos;
+                    w.utf8CountedUpTo = w.totalChars();
                 }
             }
         }
 
-        w.ensureCharAsciiCapacity(suffixLen);
-        char[] dst = w.cbuf;
+        w.checkCharAsciiLimit(suffixLen);
+        seenUtf16 = ensureStagingOrExpand(w, suffixLen, seenUtf16);
         int dp = w.pos;
         dst[dp++] = '"';
         if (suffixLen > 1) {
@@ -692,6 +904,20 @@ final class JsonCharWriterOps {
             }
         }
         w.pos = dp;
+        if (seenUtf16 && !w.sbExpanded && !w.directCharMode) {
+            w.flushAndExpandUtf16();
+        }
+    }
+
+    private static boolean ensureStagingOrExpand(JsonWriter w, int needed, boolean seenUtf16) {
+        if (needed > w.cbuf.length - w.pos) {
+            if (seenUtf16 && !w.sbExpanded) {
+                w.flushAndExpandUtf16();
+                return false;
+            }
+            w.flushCharBuffer();
+        }
+        return seenUtf16;
     }
 
     private static void checkExactUtf8Room(JsonWriter w, long curUtf8, int neededUtf8) {
@@ -702,27 +928,43 @@ final class JsonCharWriterOps {
     }
 
     static byte[] toUtf8BytesString(JsonWriter w) {
-        int len = w.pos;
-        if (len == 0) {
-            return JsonStrings.EMPTY_BYTES;
-        }
         if (w.cbuf == null) {
+            int len = w.pos;
+            if (len == 0) {
+                return JsonStrings.EMPTY_BYTES;
+            }
             if (w.utf8ExtraBytes == 0) {
                 return Arrays.copyOf(w.buf, len);
             }
             return JsonCharStrings.encodeLatin1ToUtf8(w.buf, len, w.utf8ExtraBytes);
         }
+        int total = w.totalChars();
+        if (total == 0) {
+            return JsonStrings.EMPTY_BYTES;
+        }
         w.syncUtf8Count();
-        return JsonCharStrings.encodeCharsToUtf8(w.cbuf, len, len + w.utf8ExtraBytes);
+        int utf8Total = total + w.utf8ExtraBytes;
+        if (w.sb == null) {
+            return JsonCharStrings.encodeCharsToUtf8(w.cbuf, w.pos, utf8Total);
+        }
+        return JsonCharStrings.encodeCharsToUtf8(w.sb, w.cbuf, w.pos, utf8Total);
     }
 
     static void writeToString(JsonWriter w, OutputStream out) throws IOException {
-        int len = w.pos;
-        if (len == 0) {
+        if (w.cbuf == null) {
+            int len = w.pos;
+            if (len == 0) {
+                return;
+            }
+            if (w.utf8ExtraBytes == 0) {
+                out.write(w.buf, 0, len);
+                return;
+            }
+            byte[] utf8 = JsonCharStrings.encodeLatin1ToUtf8(w.buf, len, w.utf8ExtraBytes);
+            out.write(utf8, 0, utf8.length);
             return;
         }
-        if (w.cbuf == null && w.utf8ExtraBytes == 0) {
-            out.write(w.buf, 0, len);
+        if (w.totalChars() == 0) {
             return;
         }
         byte[] utf8 = toUtf8BytesString(w);

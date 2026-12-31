@@ -41,31 +41,26 @@ final class JsonWktWriterOps {
         int year, int month, int day,
         int hour, int minute, int second,
         int fracValue, int fracDigits) {
+        byte s = w.state;
+        int p = w.pos;
+        if (s >= JsonWriter.STATE_OBJECT_VALUE
+            && s <= JsonWriter.STATE_ARRAY_NONEMPTY
+            && w.bufLimit - p >= MAX_TIMESTAMP_WITH_COMMA) {
+            byte[] dst = w.buf;
+            if (s == JsonWriter.STATE_ARRAY_NONEMPTY) {
+                dst[p++] = ',';
+            } else {
+                w.setTopState(s == JsonWriter.STATE_OBJECT_VALUE
+                    ? JsonWriter.STATE_OBJECT_NONEMPTY
+                    : JsonWriter.STATE_ARRAY_NONEMPTY);
+            }
+            w.pos = formatTimestampBytes(
+                dst, p, year, month, day, hour, minute, second, fracValue, fracDigits);
+            return;
+        }
         if (w.cbuf != null) {
             writeTimestampChar(w, year, month, day, hour, minute, second, fracValue, fracDigits);
             return;
-        }
-        int p = w.pos;
-        if (!w.prettyPrint
-            && !w.hasPendingAny()
-            && w.depth > 0
-            && w.bufLimit - p >= MAX_TIMESTAMP_WITH_COMMA) {
-            byte state = w.currentTopState();
-            if (state == JsonWriter.STATE_OBJECT_VALUE
-                || state == JsonWriter.STATE_ARRAY_EMPTY
-                || state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                byte[] dst = w.buf;
-                if (state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                    dst[p++] = ',';
-                } else {
-                    w.setTopState(state == JsonWriter.STATE_OBJECT_VALUE
-                        ? JsonWriter.STATE_OBJECT_NONEMPTY
-                        : JsonWriter.STATE_ARRAY_NONEMPTY);
-                }
-                w.pos = formatTimestampBytes(
-                    dst, p, year, month, day, hour, minute, second, fracValue, fracDigits);
-                return;
-            }
         }
         writeTimestampSlow(w, year, month, day, hour, minute, second, fracValue, fracDigits);
     }
@@ -88,21 +83,17 @@ final class JsonWktWriterOps {
         int hour, int minute, int second,
         int fracValue, int fracDigits) {
         int p = w.pos;
-        char[] dst = w.cbuf;
-        if (!w.prettyPrint
-            && !w.hasPendingAny()
-            && w.depth > 0
-            && dst.length - p >= MAX_TIMESTAMP_WITH_COMMA
-            && p <= w.safeCharLimit
-            && w.safeCharLimit - p >= MAX_TIMESTAMP_WITH_COMMA) {
-            byte state = w.currentTopState();
-            if (state == JsonWriter.STATE_OBJECT_VALUE
-                || state == JsonWriter.STATE_ARRAY_EMPTY
-                || state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                if (state == JsonWriter.STATE_ARRAY_NONEMPTY) {
+        if (!w.hasPendingAny()
+            && w.cbufSafeLimit - p >= MAX_TIMESTAMP_WITH_COMMA) {
+            byte s = w.currentTopState();
+            if (s == JsonWriter.STATE_OBJECT_VALUE
+                || (!w.prettyPrint
+                    && (s == JsonWriter.STATE_ARRAY_EMPTY || s == JsonWriter.STATE_ARRAY_NONEMPTY))) {
+                char[] dst = w.cbuf;
+                if (s == JsonWriter.STATE_ARRAY_NONEMPTY) {
                     dst[p++] = ',';
                 } else {
-                    w.setTopState(state == JsonWriter.STATE_OBJECT_VALUE
+                    w.setTopState(s == JsonWriter.STATE_OBJECT_VALUE
                         ? JsonWriter.STATE_OBJECT_NONEMPTY
                         : JsonWriter.STATE_ARRAY_NONEMPTY);
                 }
@@ -194,30 +185,25 @@ final class JsonWktWriterOps {
         JsonWriter w,
         boolean negative, long absSeconds,
         int fracValue, int fracDigits) {
+        byte s = w.state;
+        int p = w.pos;
+        if (s >= JsonWriter.STATE_OBJECT_VALUE
+            && s <= JsonWriter.STATE_ARRAY_NONEMPTY
+            && w.bufLimit - p >= MAX_DURATION_WITH_COMMA) {
+            byte[] dst = w.buf;
+            if (s == JsonWriter.STATE_ARRAY_NONEMPTY) {
+                dst[p++] = ',';
+            } else {
+                w.setTopState(s == JsonWriter.STATE_OBJECT_VALUE
+                    ? JsonWriter.STATE_OBJECT_NONEMPTY
+                    : JsonWriter.STATE_ARRAY_NONEMPTY);
+            }
+            w.pos = formatDurationBytes(dst, p, negative, absSeconds, fracValue, fracDigits);
+            return;
+        }
         if (w.cbuf != null) {
             writeDurationChar(w, negative, absSeconds, fracValue, fracDigits);
             return;
-        }
-        int p = w.pos;
-        if (!w.prettyPrint
-            && !w.hasPendingAny()
-            && w.depth > 0
-            && w.bufLimit - p >= MAX_DURATION_WITH_COMMA) {
-            byte state = w.currentTopState();
-            if (state == JsonWriter.STATE_OBJECT_VALUE
-                || state == JsonWriter.STATE_ARRAY_EMPTY
-                || state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                byte[] dst = w.buf;
-                if (state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                    dst[p++] = ',';
-                } else {
-                    w.setTopState(state == JsonWriter.STATE_OBJECT_VALUE
-                        ? JsonWriter.STATE_OBJECT_NONEMPTY
-                        : JsonWriter.STATE_ARRAY_NONEMPTY);
-                }
-                w.pos = formatDurationBytes(dst, p, negative, absSeconds, fracValue, fracDigits);
-                return;
-            }
         }
         writeDurationSlow(w, negative, absSeconds, fracValue, fracDigits);
     }
@@ -252,21 +238,17 @@ final class JsonWktWriterOps {
         boolean negative, long absSeconds,
         int fracValue, int fracDigits) {
         int p = w.pos;
-        char[] dst = w.cbuf;
-        if (!w.prettyPrint
-            && !w.hasPendingAny()
-            && w.depth > 0
-            && dst.length - p >= MAX_DURATION_WITH_COMMA
-            && p <= w.safeCharLimit
-            && w.safeCharLimit - p >= MAX_DURATION_WITH_COMMA) {
-            byte state = w.currentTopState();
-            if (state == JsonWriter.STATE_OBJECT_VALUE
-                || state == JsonWriter.STATE_ARRAY_EMPTY
-                || state == JsonWriter.STATE_ARRAY_NONEMPTY) {
-                if (state == JsonWriter.STATE_ARRAY_NONEMPTY) {
+        if (!w.hasPendingAny()
+            && w.cbufSafeLimit - p >= MAX_DURATION_WITH_COMMA) {
+            byte s = w.currentTopState();
+            if (s == JsonWriter.STATE_OBJECT_VALUE
+                || (!w.prettyPrint
+                    && (s == JsonWriter.STATE_ARRAY_EMPTY || s == JsonWriter.STATE_ARRAY_NONEMPTY))) {
+                char[] dst = w.cbuf;
+                if (s == JsonWriter.STATE_ARRAY_NONEMPTY) {
                     dst[p++] = ',';
                 } else {
-                    w.setTopState(state == JsonWriter.STATE_OBJECT_VALUE
+                    w.setTopState(s == JsonWriter.STATE_OBJECT_VALUE
                         ? JsonWriter.STATE_OBJECT_NONEMPTY
                         : JsonWriter.STATE_ARRAY_NONEMPTY);
                 }

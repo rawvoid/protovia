@@ -174,19 +174,18 @@ final class JsonBase64 {
         return dstPos;
     }
 
-    static int encode(ByteBuffer src, char[] dst, int dstPos) {
+    static int encode(ByteBuffer src, int offset, int length, char[] dst, int dstPos) {
         if (src.hasArray()) {
             return encode(
                 src.array(),
-                src.arrayOffset() + src.position(),
-                src.remaining(),
+                src.arrayOffset() + offset,
+                length,
                 dst,
                 dstPos);
         }
-        int p = src.position();
-        int end = src.limit();
-        int length = end - p;
-        int fullEnd = p + (length / 3) * 3;
+        int p = offset;
+        int end = offset + length;
+        int fullEnd = offset + (length / 3) * 3;
         while (p < fullEnd) {
             int triple = ((src.get(p) & 0xFF) << 16)
                 | ((src.get(p + 1) & 0xFF) << 8)

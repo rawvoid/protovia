@@ -58,6 +58,7 @@ public class RealisticJsonBench {
     private MetricBatch telemetryBatch10;
     private DocumentPayload sparseDocumentSparse;
     private FeedPage mixedLocaleFeed;
+    private FeedPage cjkFeed;
     private NumericPayload numericPayload;
     private EventBatch eventBatch;
     private NotificationBatch notificationBatch;
@@ -72,6 +73,7 @@ public class RealisticJsonBench {
     private byte[] sparseDocumentSparseUtf8;
     private byte[] sparseDocumentOutOfOrderUtf8;
     private byte[] mixedLocaleFeedUtf8;
+    private byte[] cjkFeedUtf8;
     private byte[] numericPayloadUtf8;
     private byte[] eventBatchUtf8;
     private byte[] notificationBatchUtf8;
@@ -86,6 +88,7 @@ public class RealisticJsonBench {
     private String sparseDocumentSparseJson;
     private String sparseDocumentOutOfOrderJson;
     private String mixedLocaleFeedJson;
+    private String cjkFeedJson;
     private String numericPayloadJson;
     private String eventBatchJson;
     private String notificationBatchJson;
@@ -132,6 +135,7 @@ public class RealisticJsonBench {
         telemetryBatch10 = RealisticJsonSamples.telemetryBatch10();
         sparseDocumentSparse = RealisticJsonSamples.sparseDocumentSparse();
         mixedLocaleFeed = RealisticJsonSamples.mixedLocaleFeed();
+        cjkFeed = RealisticJsonSamples.cjkFeed();
         numericPayload = RealisticJsonSamples.numericPayload();
         eventBatch = RealisticJsonSamples.eventBatch();
         notificationBatch = RealisticJsonSamples.notificationBatch();
@@ -161,6 +165,7 @@ public class RealisticJsonBench {
         telemetryBatch10Utf8 = metricBatchCodec.toBytes(telemetryBatch10);
         sparseDocumentSparseUtf8 = documentCodec.toBytes(sparseDocumentSparse);
         mixedLocaleFeedUtf8 = feedPageCodec.toBytes(mixedLocaleFeed);
+        cjkFeedUtf8 = feedPageCodec.toBytes(cjkFeed);
         numericPayloadUtf8 = numericCodec.toBytes(numericPayload);
         eventBatchUtf8 = eventBatchCodec.toBytes(eventBatch);
         notificationBatchUtf8 = notificationBatchCodec.toBytes(notificationBatch);
@@ -176,6 +181,7 @@ public class RealisticJsonBench {
         sparseDocumentOutOfOrderJson = RealisticJsonSamples.reverseTopLevelJsonFields(sparseDocumentSparseJson);
         sparseDocumentOutOfOrderUtf8 = sparseDocumentOutOfOrderJson.getBytes(StandardCharsets.UTF_8);
         mixedLocaleFeedJson = feedPageCodec.toJson(mixedLocaleFeed);
+        cjkFeedJson = feedPageCodec.toJson(cjkFeed);
         numericPayloadJson = numericCodec.toJson(numericPayload);
         eventBatchJson = eventBatchCodec.toJson(eventBatch);
         notificationBatchJson = notificationBatchCodec.toJson(notificationBatch);
@@ -758,6 +764,28 @@ public class RealisticJsonBench {
     @Benchmark
     public NotificationBatch protoviaStringDeserializeNotificationBatch() {
         return notificationBatchCodec.fromJson(notificationBatchJson);
+    }
+
+    // ---- CjkFeed (Protovia guardrail: long pure CJK + fullwidth punctuation + Emoji surrogates) ----
+
+    @Benchmark
+    public byte[] protoviaUtf8SerializeCjkFeed() {
+        return feedPageCodec.toBytes(cjkFeed);
+    }
+
+    @Benchmark
+    public FeedPage protoviaUtf8DeserializeCjkFeed() {
+        return feedPageCodec.fromBytes(cjkFeedUtf8);
+    }
+
+    @Benchmark
+    public String protoviaStringSerializeCjkFeed() {
+        return feedPageCodec.toJson(cjkFeed);
+    }
+
+    @Benchmark
+    public FeedPage protoviaStringDeserializeCjkFeed() {
+        return feedPageCodec.fromJson(cjkFeedJson);
     }
 
     // ---- OrderSnapshot (18-field Java 21 record across all 4 engines) ----

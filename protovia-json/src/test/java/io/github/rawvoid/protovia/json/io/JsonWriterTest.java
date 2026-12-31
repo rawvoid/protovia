@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1869,5 +1870,1067 @@ class JsonWriterTest {
             wFail.writeInt32(2);
             wFail.endObject();
         });
+    }
+
+    @Test
+    void stateAndSlowMaskInvariantsAcrossPrettyPrintAnyExitsWktAndPromotion() {
+        // 1. All 4 Any exit points across compact, pretty, and UTF-16 promoted modes.
+        for (boolean pretty : new boolean[]{false, true}) {
+            for (boolean promoted : new boolean[]{false, true}) {
+                JsonOptions opts = JsonOptions.builder().prettyPrint(pretty).build();
+                byte expectedMask = (pretty || promoted) ? (byte) 0x80 : 0;
+
+                // Exit 1: beginObject consumes pendingAnyTypeUrl.
+                JsonWriter w1 = promoted ? JsonWriter.forString(opts, 128) : JsonWriter.of(opts);
+                w1.beginObject();
+                if (promoted) {
+                    w1.writeFieldName("pre");
+                    w1.writeString("中文");
+                    assertNotNull(w1.cbuf);
+                }
+                w1.writeFieldName("any");
+                w1.beginAnyObject("type.googleapis.com/demo.Msg");
+                assertEquals((byte) 0x80, w1.slowMask);
+                assertTrue(w1.state < 0);
+                w1.beginObject();
+                assertEquals(expectedMask, w1.slowMask);
+                assertEquals(expectedMask, (byte) (w1.state & 0x80));
+                w1.writeRawAsciiFieldName(utf8("\"n\":"));
+                w1.writeInt32(42);
+                w1.writeRawAsciiFieldName(utf8("\"ts\":"));
+                w1.writeTimestamp(2026, 4, 15, 12, 30, 45, 500, 3);
+                w1.endObject();
+                w1.endAnyObject();
+                w1.writeRawAsciiFieldName(utf8("\"after\":"));
+                w1.writeBool(true);
+                w1.endObject();
+                assertEquals(expectedMask, w1.slowMask);
+                assertEquals((byte) (JsonWriter.STATE_ROOT_AFTER | expectedMask), w1.state);
+                assertUtf8Parity(w1, "any exit 1 pretty=" + pretty + " promoted=" + promoted);
+
+                // Exit 2: endAnyObject when delegate did not write an object.
+                JsonWriter w2 = promoted ? JsonWriter.forString(opts, 128) : JsonWriter.of(opts);
+                w2.beginObject();
+                if (promoted) {
+                    w2.writeFieldName("pre");
+                    w2.writeString("中文");
+                }
+                w2.writeFieldName("any");
+                w2.beginAnyObject("type.googleapis.com/demo.Empty");
+                assertEncodeError(w2::endAnyObject);
+                assertEquals(expectedMask, w2.slowMask);
+                assertEquals(expectedMask, (byte) (w2.state & 0x80));
+                w2.writeInt32(7);
+                w2.endObject();
+                assertUtf8Parity(w2, "any exit 2 pretty=" + pretty + " promoted=" + promoted);
+
+                // Exit 3: abortAnyObject restores slowMask & state.
+                JsonWriter w3 = promoted ? JsonWriter.forString(opts, 128) : JsonWriter.of(opts);
+                w3.beginObject();
+                if (promoted) {
+                    w3.writeFieldName("pre");
+                    w3.writeString("中文");
+                }
+                w3.writeFieldName("any");
+                w3.beginAnyObject("type.googleapis.com/demo.Aborted");
+                w3.abortAnyObject();
+                assertEquals(expectedMask, w3.slowMask);
+                assertEquals(expectedMask, (byte) (w3.state & 0x80));
+                w3.writeString("recovered");
+                w3.endObject();
+                assertUtf8Parity(w3, "any exit 3 pretty=" + pretty + " promoted=" + promoted);
+
+                // Exit 4: checkNoPendingAnyForNonObject (via beginArray / scalar / WKT).
+                JsonWriter w4 = promoted ? JsonWriter.forString(opts, 128) : JsonWriter.of(opts);
+                w4.beginObject();
+                if (promoted) {
+                    w4.writeFieldName("pre");
+                    w4.writeString("中文");
+                }
+                w4.writeFieldName("any");
+                w4.beginAnyObject("type.googleapis.com/demo.Bad");
+                assertEncodeError(w4::beginArray);
+                assertEquals(expectedMask, w4.slowMask);
+                assertEquals(expectedMask, (byte) (w4.state & 0x80));
+                w4.beginAnyObject("type.googleapis.com/demo.Bad2");
+                assertEncodeError(() -> w4.writeDuration(false, 5L, 0, 0));
+                assertEquals(expectedMask, w4.slowMask);
+                assertEquals(expectedMask, (byte) (w4.state & 0x80));
+                w4.writeDuration(true, 10L, 250, 3);
+                w4.endObject();
+                assertUtf8Parity(w4, "any exit 4 pretty=" + pretty + " promoted=" + promoted);
+            }
+        }
+
+        // Promotion triggered by non-ASCII @type URL itself during beginObjectSlow.
+        JsonWriter wAnyPromote = JsonWriter.forString(JsonOptions.DEFAULT, 128);
+        wAnyPromote.beginAnyObject("type.googleapis.com/demo.中文");
+        wAnyPromote.beginObject();
+        assertNotNull(wAnyPromote.cbuf);
+        assertEquals((byte) 0x80, wAnyPromote.slowMask);
+        assertTrue(wAnyPromote.state < 0);
+        wAnyPromote.writeRawAsciiFieldName(utf8("\"x\":"));
+        wAnyPromote.writeInt32(99);
+        wAnyPromote.endObject();
+        wAnyPromote.endAnyObject();
+        assertEquals("{\"@type\":\"type.googleapis.com/demo.中文\",\"x\":99}", wAnyPromote.toJsonString());
+        assertUtf8Parity(wAnyPromote, "any typeUrl promotion");
+    }
+
+    @Test
+    void utf16PromotionMidWritePreservesSlowMaskAcrossAllHotMethods() {
+        // Promotion inside writeString fast path on OBJECT_VALUE, ARRAY_EMPTY, and ARRAY_NONEMPTY.
+        for (int trigger : new int[]{0, 1, 2}) {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 256);
+            w.beginObject();
+            if (trigger == 0) {
+                w.writeRawAsciiFieldName(utf8("\"s\":"));
+                w.writeString("ascii_then_中文");
+            } else if (trigger == 1) {
+                w.writeRawAsciiFieldName(utf8("\"a\":"));
+                w.beginArray();
+                w.writeString("first_中文");
+                w.writeInt32(1);
+                w.endArray();
+            } else {
+                w.writeRawAsciiFieldName(utf8("\"a\":"));
+                w.beginArray();
+                w.writeString("first_ascii");
+                w.writeString("second_中文");
+                w.writeInt32(2);
+                w.endArray();
+            }
+            assertNull(w.buf);
+            assertNotNull(w.cbuf);
+            assertEquals((byte) 0x80, w.slowMask);
+            assertTrue(w.state < 0);
+
+            // Follow immediately with every hot write method; none may enter byte[] fast path (no NPE).
+            w.writeRawAsciiFieldName(utf8("\"i32\":"));
+            w.writeInt32(-123456);
+            w.writeRawAsciiFieldName(utf8("\"u32\":"));
+            w.writeUInt32(-1);
+            w.writeRawAsciiFieldName(utf8("\"i64\":"));
+            w.writeInt64(-9876543210L);
+            w.writeRawAsciiFieldName(utf8("\"u64\":"));
+            w.writeUInt64(-1L);
+            w.writeRawAsciiFieldName(utf8("\"f32\":"));
+            w.writeFloat(1.5f);
+            w.writeRawAsciiFieldName(utf8("\"f64\":"));
+            w.writeDouble(2.75d);
+            w.writeRawAsciiFieldName(utf8("\"b\":"));
+            w.writeBool(false);
+            w.writeRawAsciiFieldName(utf8("\"str\":"));
+            w.writeString("plain_after_promote");
+            w.writeRawAsciiFieldName(utf8("\"en\":"));
+            w.writeRawQuotedAscii(utf8("\"ENUM_OK\""));
+            w.writeRawAsciiFieldName(utf8("\"ts\":"));
+            w.writeTimestamp(2026, 1, 2, 3, 4, 5, 0, 0);
+            w.writeRawAsciiFieldName(utf8("\"dur\":"));
+            w.writeDuration(false, 60L, 0, 0);
+            w.writeRawAsciiFieldName(utf8("\"arr\":"));
+            JsonSpi.writeInt32Array(w, new int[]{10, 20, 30});
+            w.writeRawAsciiFieldName(utf8("\"sub\":"));
+            w.beginObject();
+            w.writeRawAsciiFieldName(utf8("\"k\":"));
+            w.writeInt32(7);
+            w.endObject();
+            w.endObject();
+
+            assertUtf8Parity(w, "post-promotion trigger=" + trigger);
+            assertTrue(w.toJsonString().contains("\"sub\":{\"k\":7}"));
+            assertTrue(w.toJsonString().contains("\"arr\":[10,20,30]"));
+            assertTrue(w.toJsonString().contains("\"ts\":\"2026-01-02T03:04:05Z\""));
+            assertTrue(w.toJsonString().contains("\"dur\":\"60s\""));
+        }
+    }
+
+    @Test
+    void protoLimitsMaxDepthEnforcedBelowAndAboveFastStackLimit() {
+        int[] maxDepths = {1, 2, 7, 15, 16, 17, 18, 32};
+        for (int maxDepth : maxDepths) {
+            for (boolean pretty : new boolean[]{false, true}) {
+                JsonOptions opts = JsonOptions.builder().limits(64 * 1024, maxDepth).prettyPrint(pretty).build();
+
+                // Objects: exactly maxDepth succeeds, maxDepth + 1 throws LIMIT_EXCEEDED.
+                JsonWriter okObj = JsonWriter.of(opts);
+                for (int d = 0; d < maxDepth; d++) {
+                    okObj.beginObject();
+                    if (d + 1 < maxDepth) {
+                        okObj.writeRawAsciiFieldName(utf8("\"n\":"));
+                    }
+                }
+                for (int d = 0; d < maxDepth; d++) {
+                    okObj.endObject();
+                }
+                assertEquals(0, okObj.depth());
+                assertThrows(IllegalStateException.class, okObj::beginObject);
+
+                JsonWriter failObj = JsonWriter.of(opts);
+                for (int d = 0; d < maxDepth; d++) {
+                    failObj.beginObject();
+                    failObj.writeRawAsciiFieldName(utf8("\"n\":"));
+                }
+                assertLimitExceeded(failObj::beginObject);
+
+                // Arrays: exactly maxDepth succeeds, maxDepth + 1 throws LIMIT_EXCEEDED.
+                JsonWriter okArr = JsonWriter.forString(opts, 64);
+                for (int d = 0; d < maxDepth; d++) {
+                    okArr.beginArray();
+                }
+                for (int d = 0; d < maxDepth; d++) {
+                    okArr.endArray();
+                }
+                assertEquals(0, okArr.depth());
+                assertThrows(IllegalStateException.class, okArr::beginArray);
+
+                JsonWriter failArr = JsonWriter.forString(opts, 64);
+                for (int d = 0; d < maxDepth; d++) {
+                    failArr.beginArray();
+                }
+                assertLimitExceeded(failArr::beginArray);
+            }
+        }
+    }
+
+    @Test
+    void rootValueSecondWriteAlwaysRejectedAcrossModesAndTypes() {
+        for (boolean pretty : new boolean[]{false, true}) {
+            for (boolean stringTarget : new boolean[]{false, true}) {
+                JsonOptions opts = JsonOptions.builder().prettyPrint(pretty).build();
+
+                // Root object -> second root rejected.
+                JsonWriter wObj = stringTarget ? JsonWriter.forString(opts, 64) : JsonWriter.of(opts);
+                wObj.beginObject();
+                wObj.writeFieldName("a");
+                wObj.writeString(stringTarget ? "中文" : "v");
+                wObj.endObject();
+                assertRootAlreadyWritten(wObj);
+
+                // Root array -> second root rejected.
+                JsonWriter wArr = stringTarget ? JsonWriter.forString(opts, 64) : JsonWriter.of(opts);
+                wArr.beginArray();
+                wArr.writeInt32(1);
+                wArr.endArray();
+                assertRootAlreadyWritten(wArr);
+
+                // Root WKT Timestamp -> second root rejected.
+                JsonWriter wTs = stringTarget ? JsonWriter.forString(opts, 64) : JsonWriter.of(opts);
+                wTs.writeTimestamp(2026, 6, 1, 0, 0, 0, 0, 0);
+                assertRootAlreadyWritten(wTs);
+
+                // Root WKT Duration -> second root rejected.
+                JsonWriter wDur = stringTarget ? JsonWriter.forString(opts, 64) : JsonWriter.of(opts);
+                wDur.writeDuration(false, 1L, 0, 0);
+                assertRootAlreadyWritten(wDur);
+            }
+        }
+    }
+
+    private static void assertRootAlreadyWritten(JsonWriter w) {
+        assertThrows(IllegalStateException.class, w::beginObject);
+        assertThrows(IllegalStateException.class, w::beginArray);
+        assertThrows(IllegalStateException.class, () -> w.writeInt32(1));
+        assertThrows(IllegalStateException.class, () -> w.writeString("x"));
+        assertThrows(IllegalStateException.class, () -> w.writeBool(true));
+        assertThrows(IllegalStateException.class, () -> w.writeDouble(1.0));
+        assertThrows(IllegalStateException.class, w::writeNull);
+        assertThrows(IllegalStateException.class, () -> w.writeTimestamp(2026, 1, 1, 0, 0, 0, 0, 0));
+        assertThrows(IllegalStateException.class, () -> w.writeDuration(false, 1L, 0, 0));
+        assertThrows(IllegalStateException.class, () -> w.beginAnyObject("type.googleapis.com/demo.X"));
+    }
+
+    @Test
+    void utf16StagedDelayedExpansionAcrossAllEntryPaths() throws Exception {
+        // 1. First character immediately non-ASCII (expectUtf16 = true and dynamic promotion):
+        //    hint < 512 uses direct char[] mode (no StringBuilder); hint >= 512 uses staged StringBuilder.
+        for (boolean expectUtf16 : new boolean[]{false, true}) {
+            for (int hint : new int[]{64, 300, 1024}) {
+                JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, hint, expectUtf16);
+                boolean expectDirect = hint < 512;
+                if (expectUtf16) {
+                    assertNull(w.buf);
+                    assertNotNull(w.cbuf);
+                    assertNull(w.sb);
+                    assertFalse(w.sbExpanded);
+                    assertEquals(expectDirect, w.directCharMode);
+                }
+                w.writeString("你好世界");
+                assertEquals("\"你好世界\"", w.toJsonString());
+                if (expectDirect) {
+                    assertTrue(w.directCharMode);
+                    assertNull(w.sb);
+                    assertFalse(w.sbExpanded);
+                } else {
+                    assertFalse(w.directCharMode);
+                    assertTrue(w.sbExpanded);
+                    assertNotNull(w.sb);
+                    assertTrue(w.sb.capacity() >= hint, "sb capacity should expand to hint=" + hint);
+                }
+                assertUtf8Parity(w, "root non-ASCII expectUtf16=" + expectUtf16 + " hint=" + hint);
+            }
+        }
+
+        // 2. Leading pure ASCII > 256 chars flushes to Latin-1 sb with sbExpanded == false,
+        //    then expands to sizeHint on first >0xFF char via short string, long string (>=24),
+        //    escaped string, or non-ASCII raw field name.
+        String ascii300 = "a".repeat(300);
+        int bigHint = 2048;
+
+        // 2a. Trigger via short string (< 24).
+        JsonWriter wShort = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, true);
+        wShort.beginObject();
+        wShort.writeFieldName("p");
+        wShort.writeString(ascii300);
+        assertNotNull(wShort.sb);
+        assertFalse(wShort.sbExpanded, "pure ASCII prefix >256 must keep sbExpanded=false");
+        assertTrue(wShort.sb.capacity() < bigHint, "Latin-1 sb must not pre-allocate bigHint");
+        wShort.writeFieldName("u");
+        wShort.writeString("中文");
+        assertTrue(wShort.sbExpanded);
+        assertTrue(wShort.sb.capacity() >= bigHint);
+        wShort.endObject();
+        assertEquals("{\"p\":\"" + ascii300 + "\",\"u\":\"中文\"}", wShort.toJsonString());
+        assertUtf8Parity(wShort, "leading >256 ASCII then short UTF-16");
+
+        // 2b. Trigger via long string (>= 24) with mid-string >0xFF.
+        String longMidUtf16 = "prefix-ascii-0123456789-".repeat(2) + "中文🚀" + "-tail-ascii-0123456789";
+        JsonWriter wLong = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, true);
+        wLong.beginObject();
+        wLong.writeFieldName("p");
+        wLong.writeString(ascii300);
+        assertFalse(wLong.sbExpanded);
+        wLong.writeFieldName("u");
+        wLong.writeString(longMidUtf16);
+        assertTrue(wLong.sbExpanded);
+        assertTrue(wLong.sb.capacity() >= bigHint);
+        wLong.endObject();
+        assertEquals("{\"p\":\"" + ascii300 + "\",\"u\":\"" + longMidUtf16 + "\"}", wLong.toJsonString());
+        assertUtf8Parity(wLong, "leading >256 ASCII then long UTF-16");
+
+        // 2c. Trigger via long string (>= 24) BEFORE any flush (sb == null -> insert fast-path).
+        JsonWriter wLongDirect = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, true);
+        wLongDirect.beginObject();
+        wLongDirect.writeFieldName("head");
+        wLongDirect.writeString("ascii");
+        assertNull(wLongDirect.sb);
+        assertFalse(wLongDirect.sbExpanded);
+        wLongDirect.writeFieldName("body");
+        wLongDirect.writeString(longMidUtf16);
+        assertTrue(wLongDirect.sbExpanded);
+        assertTrue(wLongDirect.sb.capacity() >= bigHint);
+        wLongDirect.endObject();
+        assertEquals("{\"head\":\"ascii\",\"body\":\"" + longMidUtf16 + "\"}", wLongDirect.toJsonString());
+        assertUtf8Parity(wLongDirect, "sb==null long mid UTF-16 insert path");
+
+        // 2d. Trigger via escaped string containing >0xFF.
+        JsonWriter wEsc = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, true);
+        wEsc.beginObject();
+        wEsc.writeFieldName("p");
+        wEsc.writeString(ascii300);
+        assertFalse(wEsc.sbExpanded);
+        wEsc.writeFieldName("e");
+        wEsc.writeString("line1\n中\t文\u0001");
+        assertTrue(wEsc.sbExpanded);
+        assertTrue(wEsc.sb.capacity() >= bigHint);
+        wEsc.endObject();
+        assertEquals("{\"p\":\"" + ascii300 + "\",\"e\":\"line1\\n中\\t文\\u0001\"}", wEsc.toJsonString());
+        assertUtf8Parity(wEsc, "leading >256 ASCII then escaped UTF-16");
+
+        // 2e. Trigger via non-ASCII UTF-8 raw field name (>0xFF).
+        JsonWriter wRawKey = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, true);
+        wRawKey.beginObject();
+        wRawKey.writeFieldName("p");
+        wRawKey.writeString(ascii300);
+        assertFalse(wRawKey.sbExpanded);
+        wRawKey.writeRawFieldName(utf8("\"名称\":"));
+        assertTrue(wRawKey.sbExpanded);
+        assertTrue(wRawKey.sb.capacity() >= bigHint);
+        wRawKey.writeInt32(7);
+        wRawKey.endObject();
+        assertEquals("{\"p\":\"" + ascii300 + "\",\"名称\":7}", wRawKey.toJsonString());
+        assertUtf8Parity(wRawKey, "leading >256 ASCII then raw UTF-16 key");
+
+        // 2f. Dynamic promotion after >256 Latin-1 bytes in byte[] buf.
+        JsonWriter wDyn = JsonWriter.forString(JsonOptions.DEFAULT, bigHint, false);
+        wDyn.beginObject();
+        wDyn.writeFieldName("p");
+        wDyn.writeString("café-".repeat(80)); // 400 Latin-1 chars -> stays in byte[] buf
+        assertNotNull(wDyn.buf);
+        assertNull(wDyn.cbuf);
+        wDyn.writeFieldName("u");
+        wDyn.writeString("你好");
+        assertNull(wDyn.buf);
+        assertNotNull(wDyn.cbuf);
+        assertTrue(wDyn.sbExpanded);
+        wDyn.endObject();
+        assertEquals("{\"p\":\"" + "café-".repeat(80) + "\",\"u\":\"你好\"}", wDyn.toJsonString());
+        assertUtf8Parity(wDyn, "dynamic promotion after >256 Latin-1 bytes");
+    }
+
+    @Test
+    void utf16ExpectedButPureLatin1ReturnsExactStringAndUtf8() throws Exception {
+        // Short (<= staging block, sb stays null).
+        for (int hint : new int[]{64, 300, 1024}) {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+            w.beginObject();
+            w.writeFieldName("k");
+            w.writeString("café");
+            w.endObject();
+            assertNull(w.sb);
+            assertFalse(w.sbExpanded);
+            String expected = "{\"k\":\"café\"}";
+            assertEquals(expected, w.toJsonString());
+            assertEquals(expected.getBytes(StandardCharsets.UTF_8).length, w.size());
+            assertUtf8Parity(w, "expectUtf16 short pure Latin-1 hint=" + hint);
+        }
+
+        // Long (> 256 chars, sb stays Latin-1 and sbExpanded remains false).
+        String longLatin1 = "hello-café-résumé-0123456789-".repeat(15);
+        JsonWriter wLong = JsonWriter.forString(JsonOptions.DEFAULT, 2048, true);
+        wLong.beginObject();
+        wLong.writeFieldName("a");
+        wLong.writeString(longLatin1);
+        wLong.writeFieldName("n");
+        wLong.writeInt32(42);
+        wLong.endObject();
+        assertNotNull(wLong.sb);
+        assertFalse(wLong.sbExpanded);
+        String expectedLong = "{\"a\":\"" + longLatin1 + "\",\"n\":42}";
+        assertEquals(expectedLong, wLong.toJsonString());
+        assertEquals(expectedLong.getBytes(StandardCharsets.UTF_8).length, wLong.size());
+        assertUtf8Parity(wLong, "expectUtf16 long pure Latin-1");
+    }
+
+    @Test
+    void utf16StagingBoundariesEscapesSurrogatesAndChunkedOperations() throws Exception {
+        // Test both small direct-write mode (hint < 512 -> UTF16_MIN_DIRECT_CAPACITY = 64) and standard staging block (hint >= 512 -> 256).
+        for (int hint : new int[]{128, 1024}) {
+            // Exact chunk boundary lengths: 31/32/33 and 255/256/257.
+            for (int len : new int[]{0, 1, 23, 24, 31, 32, 33, 63, 64, 65, 255, 256, 257, 513}) {
+                String payload = "中".repeat(len);
+                JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+                w.beginObject();
+                w.writeFieldName("v");
+                w.writeString(payload);
+                w.endObject();
+                assertEquals("{\"v\":\"" + payload + "\"}", w.toJsonString());
+                assertUtf8Parity(w, "boundary len=" + len + " hint=" + hint);
+            }
+
+            // Surrogate pairs straddling staging boundaries (32 and 256).
+            for (int prefixLen : new int[]{29, 30, 31, 32, 253, 254, 255, 256}) {
+                String str = "a".repeat(prefixLen) + "🚀😀" + "b".repeat(10);
+                JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+                w.beginObject();
+                w.writeFieldName("lead");
+                w.writeString("中"); // force sbExpanded == true to exercise chunked getChars validator
+                w.writeFieldName("s");
+                w.writeString(str);
+                w.endObject();
+                assertEquals("{\"lead\":\"中\",\"s\":\"" + str + "\"}", w.toJsonString());
+                assertUtf8Parity(w, "surrogate straddle prefix=" + prefixLen + " hint=" + hint);
+            }
+
+            // Unpaired surrogates straddling boundary must still throw ENCODE_ERROR.
+            for (int prefixLen : new int[]{31, 255}) {
+                String badHigh = "a".repeat(prefixLen) + "\uD83D" + "b".repeat(10);
+                String badLow = "a".repeat(prefixLen) + "\uDE80" + "b".repeat(10);
+                for (String bad : List.of(badHigh, badLow)) {
+                    JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+                    w.beginObject();
+                    w.writeFieldName("lead");
+                    w.writeString("中");
+                    w.writeFieldName("bad");
+                    ProtoException ex = assertThrows(ProtoException.class, () -> w.writeString(bad));
+                    assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+                }
+            }
+
+            // Escapes across staging boundary.
+            String escapedInput = "x".repeat(30) + "\"\\\b\f\n\r\t\u0000\u001F中🚀" + "y".repeat(260) + "\n\"";
+            String escapedExpected = "x".repeat(30)
+                + "\\\"\\\\\\b\\f\\n\\r\\t\\u0000\\u001f中🚀"
+                + "y".repeat(260)
+                + "\\n\\\"";
+            JsonWriter wEsc = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+            wEsc.writeString(escapedInput);
+            assertEquals("\"" + escapedExpected + "\"", wEsc.toJsonString());
+            assertUtf8Parity(wEsc, "escapes across staging boundary hint=" + hint);
+
+            // Chunked Base64 (byte[], heap ByteBuffer, direct ByteBuffer) > 256 chars + WKT Timestamp/Duration.
+            byte[] rawBytes = new byte[257];
+            for (int i = 0; i < rawBytes.length; i++) {
+                rawBytes[i] = (byte) (i * 13 + 5);
+            }
+            ByteBuffer directBuf = ByteBuffer.allocateDirect(rawBytes.length);
+            directBuf.put(rawBytes).flip();
+            ByteBuffer heapBuf = ByteBuffer.wrap(rawBytes.clone());
+
+            JsonWriter wChunked = JsonWriter.forString(JsonOptions.DEFAULT, hint, true);
+            JsonWriter wRef = JsonWriter.of();
+            for (JsonWriter w : List.of(wChunked, wRef)) {
+                w.beginObject();
+                w.writeFieldName("cjk");
+                w.writeString("中文");
+                w.writeFieldName("arr");
+                w.writeBytes(rawBytes);
+                w.writeFieldName("heap");
+                w.writeBytes(heapBuf);
+                w.writeFieldName("direct");
+                w.writeBytes(directBuf);
+                w.writeFieldName("ts");
+                w.writeTimestamp(9999, 12, 31, 23, 59, 59, 999_999_999, 9);
+                w.writeFieldName("dur");
+                w.writeDuration(true, 315_576_000_000L, 999_999_999, 9);
+                w.writeFieldName("arrTs");
+                w.beginArray();
+                w.writeTimestamp(2026, 1, 2, 3, 4, 5, 123_456_789, 9);
+                w.writeTimestamp(9999, 12, 31, 23, 59, 59, 999_999_999, 9);
+                w.endArray();
+                w.writeRawAsciiFieldName(utf8("\"" + "k".repeat(300) + "\":"));
+                w.writeRawQuotedAscii(utf8("\"" + "E".repeat(300) + "\""));
+                w.endObject();
+            }
+            assertEquals(0, directBuf.position());
+            assertEquals(rawBytes.length, directBuf.limit());
+            assertEquals(wRef.toJsonString(), wChunked.toJsonString());
+            assertUtf8Parity(wChunked, "chunked base64/wkt/long-key hint=" + hint);
+        }
+
+        // Deep prettyPrint indentation (> 64 spaces) in UTF-16 mode.
+        JsonOptions deepPretty = JsonOptions.builder().prettyPrint(true).limits(65_536, 64).build();
+        JsonWriter wPretty = JsonWriter.forString(deepPretty, 128, true);
+        JsonWriter wPrettyRef = JsonWriter.of(deepPretty);
+        for (JsonWriter w : List.of(wPretty, wPrettyRef)) {
+            for (int d = 0; d < 40; d++) {
+                w.beginObject();
+                w.writeFieldName("n");
+            }
+            w.writeString("深层中文🚀");
+            for (int d = 0; d < 40; d++) {
+                w.endObject();
+            }
+        }
+        assertEquals(wPrettyRef.toJsonString(), wPretty.toJsonString());
+        assertUtf8Parity(wPretty, "deep prettyPrint UTF-16");
+    }
+
+    @Test
+    void utf16PromotedSizeToUtf8BytesWriteToAndExactMaxMessageSize() throws Exception {
+        // Test exact UTF-8 byte maxMessageSize across expectUtf16=true and dynamic promotion,
+        // including outputs spanning sb + cbuf[0..pos).
+        String longCjk = "中文测试".repeat(80); // 320 chars = 960 UTF-8 bytes
+        String expectedJson = "{\"a\":\"cafe\u00e9\",\"b\":\"" + longCjk + "\",\"c\":\"🚀\"}";
+        byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
+
+        for (boolean expectUtf16 : new boolean[]{false, true}) {
+            for (int hint : new int[]{64, 1024}) {
+                // Exact maxMessageSize succeeds.
+                JsonOptions exactOpts = JsonOptions.builder().limits(expectedUtf8.length, 16).build();
+                JsonWriter ok = JsonWriter.forString(exactOpts, hint, expectUtf16);
+                ok.beginObject();
+                ok.writeFieldName("a");
+                ok.writeString("cafe\u00e9");
+                ok.writeFieldName("b");
+                ok.writeString(longCjk);
+                ok.writeFieldName("c");
+                ok.writeString("🚀");
+                ok.endObject();
+
+                // Verify idempotency of size(), toUtf8Bytes(), writeTo(OutputStream), toJsonString()
+                // both before and after toJsonString() flushes cbuf into sb.
+                assertEquals(expectedUtf8.length, ok.size());
+                assertArrayEquals(expectedUtf8, ok.toUtf8Bytes());
+                ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+                ok.writeTo(out1);
+                assertArrayEquals(expectedUtf8, out1.toByteArray());
+                assertEquals(expectedJson, ok.toJsonString());
+                assertEquals(expectedUtf8.length, ok.size());
+                assertArrayEquals(expectedUtf8, ok.toUtf8Bytes());
+                ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+                ok.writeTo(out2);
+                assertArrayEquals(expectedUtf8, out2.toByteArray());
+                assertEquals(expectedJson, ok.toJsonString());
+
+                // maxMessageSize - 1 throws LIMIT_EXCEEDED.
+                JsonOptions tooTight = JsonOptions.builder().limits(expectedUtf8.length - 1, 16).build();
+                assertLimitExceeded(() -> {
+                    JsonWriter fail = JsonWriter.forString(tooTight, hint, expectUtf16);
+                    fail.beginObject();
+                    fail.writeFieldName("a");
+                    fail.writeString("cafe\u00e9");
+                    fail.writeFieldName("b");
+                    fail.writeString(longCjk);
+                    fail.writeFieldName("c");
+                    fail.writeString("🚀");
+                    fail.endObject();
+                });
+            }
+        }
+    }
+
+    @Test
+    void utf16SmallDirectModeNormalOverflowEscapesSurrogatesFloatsAndExactLimits() throws Exception {
+        // 1. Normal small UTF-16 payload (hint < 512): short strings (<24), long CJK (>=24),
+        //    escapes, surrogate pairs, ints, floats, doubles -> stays in directCharMode with sb == null.
+        String longCjk = "中文内容测试数据".repeat(16); // 128 chars
+        for (boolean expectUtf16 : new boolean[]{false, true}) {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 320, expectUtf16);
+            JsonWriter ref = JsonWriter.of();
+            for (JsonWriter cur : List.of(w, ref)) {
+                cur.beginObject();
+                cur.writeRawAsciiFieldName(utf8("\"id\":"));
+                cur.writeInt32(7);
+                cur.writeRawAsciiFieldName(utf8("\"neg\":"));
+                cur.writeInt32(-42);
+                cur.writeRawAsciiFieldName(utf8("\"score\":"));
+                cur.writeDouble(-0.0d);
+                cur.writeRawAsciiFieldName(utf8("\"ratio\":"));
+                cur.writeFloat(1.25e-5f);
+                cur.writeRawAsciiFieldName(utf8("\"short\":"));
+                cur.writeString("你好🚀");
+                cur.writeRawAsciiFieldName(utf8("\"escaped\":"));
+                cur.writeString("a\"b\\c\n中\u0001😀");
+                cur.writeRawAsciiFieldName(utf8("\"bio\":"));
+                cur.writeString(longCjk);
+                cur.endObject();
+            }
+            assertTrue(w.directCharMode, "normal small UTF-16 must remain in directCharMode");
+            assertNull(w.sb, "normal small UTF-16 must not allocate StringBuilder");
+            String expected = ref.toJsonString();
+            assertEquals(expected, w.toJsonString());
+            assertEquals(expected.getBytes(StandardCharsets.UTF_8).length, w.size());
+            assertUtf8Parity(w, "small direct mode expectUtf16=" + expectUtf16);
+        }
+
+        // 2. Underestimated small UTF-16 (hint = 64) overflowing via long string, short strings,
+        //    escapes, and scalars -> safely transitions to StringBuilder (directCharMode == false).
+        for (int trigger = 0; trigger < 4; trigger++) {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 64, true);
+            JsonWriter ref = JsonWriter.of();
+            assertTrue(w.directCharMode);
+            for (JsonWriter cur : List.of(w, ref)) {
+                cur.beginObject();
+                cur.writeRawAsciiFieldName(utf8("\"lead\":"));
+                cur.writeString("中文");
+                if (trigger == 0) {
+                    // Overflow via long plain string (>= 24).
+                    cur.writeRawAsciiFieldName(utf8("\"long\":"));
+                    cur.writeString("测试🚀".repeat(40));
+                } else if (trigger == 1) {
+                    // Overflow via repeated short strings (< 24) and floats/doubles across cbuf boundary.
+                    cur.writeRawAsciiFieldName(utf8("\"arr\":"));
+                    cur.beginArray();
+                    for (int i = 0; i < 12; i++) {
+                        cur.writeString("项" + i);
+                        cur.writeDouble(i == 0 ? Double.MIN_VALUE : (i == 1 ? Double.MAX_VALUE : i * 0.1d));
+                        cur.writeFloat(i == 0 ? Float.MIN_VALUE : (i == 1 ? Float.MAX_VALUE : i * 0.5f));
+                    }
+                    cur.endArray();
+                } else if (trigger == 2) {
+                    // Overflow via escaped string + surrogate pairs.
+                    cur.writeRawAsciiFieldName(utf8("\"esc\":"));
+                    cur.writeString("line\n\t\"\\中🚀\u0007".repeat(15));
+                } else {
+                    // Overflow via non-ASCII raw field name.
+                    cur.writeRawFieldName(utf8("\"" + "键".repeat(30) + "\":"));
+                    cur.writeString("值".repeat(30));
+                }
+                cur.endObject();
+            }
+            assertFalse(w.directCharMode, "overflowed small UTF-16 must transition out of directCharMode, trigger=" + trigger);
+            assertNotNull(w.sb, "overflowed small UTF-16 must spill to StringBuilder, trigger=" + trigger);
+            String expected = ref.toJsonString();
+            assertEquals(expected, w.toJsonString());
+            assertEquals(expected.getBytes(StandardCharsets.UTF_8).length, w.size());
+            assertUtf8Parity(w, "small direct overflow trigger=" + trigger);
+        }
+
+        // 3. Exact maxMessageSize in directCharMode (no overflow into sb).
+        String smallDirectExpected = "{\"k\":\"你好世界🚀\"}";
+        byte[] smallDirectUtf8 = smallDirectExpected.getBytes(StandardCharsets.UTF_8);
+        JsonOptions exactDirectOpts = JsonOptions.builder().limits(smallDirectUtf8.length, 16).build();
+        JsonWriter okDirect = JsonWriter.forString(exactDirectOpts, 128, true);
+        okDirect.beginObject();
+        okDirect.writeFieldName("k");
+        okDirect.writeString("你好世界🚀");
+        okDirect.endObject();
+        assertTrue(okDirect.directCharMode);
+        assertNull(okDirect.sb);
+        assertEquals(smallDirectUtf8.length, okDirect.size());
+        assertArrayEquals(smallDirectUtf8, okDirect.toUtf8Bytes());
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        okDirect.writeTo(baos);
+        assertArrayEquals(smallDirectUtf8, baos.toByteArray());
+        assertEquals(smallDirectExpected, okDirect.toJsonString());
+
+        JsonOptions tightDirectOpts = JsonOptions.builder().limits(smallDirectUtf8.length - 1, 16).build();
+        assertLimitExceeded(() -> {
+            JsonWriter fail = JsonWriter.forString(tightDirectOpts, 128, true);
+            fail.beginObject();
+            fail.writeFieldName("k");
+            fail.writeString("你好世界🚀");
+            fail.endObject();
+        });
+
+        // 4. Unpaired surrogates rejected in directCharMode for both < 24 and >= 24 strings.
+        for (String bad : List.of("a\uD83Db", "a\uDE80b", "x".repeat(30) + "\uD83D" + "y".repeat(5))) {
+            JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 256, true);
+            w.beginObject();
+            w.writeFieldName("bad");
+            ProtoException ex = assertThrows(ProtoException.class, () -> w.writeString(bad));
+            assertEquals(ProtoException.Kind.ENCODE_ERROR, ex.kind());
+        }
+    }
+
+    @Test
+    void compactWriteFieldNameFastPathEscapesPromotionAndBoundaries() {
+        // 1. Compact ASCII, empty key, escaped key, Latin-1 key, and UTF-16 promotion mid-object.
+        for (boolean stringTarget : new boolean[] {false, true}) {
+            JsonWriter w = stringTarget
+                ? JsonWriter.forString(JsonOptions.DEFAULT, 256, false)
+                : JsonWriter.of(JsonOptions.DEFAULT, 256);
+            w.beginObject();
+            w.writeFieldName("");
+            w.writeInt32(0);
+            w.writeFieldName("plainKey");
+            w.writeInt32(1);
+            w.writeFieldName("esc\"\\\n\tkey");
+            w.writeInt32(2);
+            w.writeFieldName("caf\u00e9");
+            w.writeInt32(3);
+            w.writeFieldName("中键🚀");
+            w.writeInt32(4);
+            w.writeFieldName("afterPromo");
+            w.writeString("ok");
+            w.endObject();
+            String expected =
+                "{\"\":0,\"plainKey\":1,\"esc\\\"\\\\\\n\\tkey\":2,\"caf\u00e9\":3,\"中键🚀\":4,\"afterPromo\":\"ok\"}";
+            assertEquals(expected, w.toJsonString());
+            assertUtf8Parity(w, "writeFieldName stringTarget=" + stringTarget);
+        }
+
+        // 2. Exact maxMessageSize boundary on both first and second field names.
+        String exact = "{\"ab\":1,\"cd\":2}";
+        byte[] exactUtf8 = exact.getBytes(StandardCharsets.UTF_8);
+        JsonOptions exactOpts = JsonOptions.builder().limits(exactUtf8.length, 16).build();
+        JsonWriter ok = JsonWriter.of(exactOpts, exactUtf8.length);
+        ok.beginObject();
+        ok.writeFieldName("ab");
+        ok.writeInt32(1);
+        ok.writeFieldName("cd");
+        ok.writeInt32(2);
+        ok.endObject();
+        assertArrayEquals(exactUtf8, ok.toUtf8Bytes());
+
+        JsonOptions tightOpts = JsonOptions.builder().limits(exactUtf8.length - 1, 16).build();
+        assertLimitExceeded(() -> {
+            JsonWriter fail = JsonWriter.of(tightOpts, exactUtf8.length - 1);
+            fail.beginObject();
+            fail.writeFieldName("ab");
+            fail.writeInt32(1);
+            fail.writeFieldName("cd");
+            fail.writeInt32(2);
+            fail.endObject();
+        });
+
+        // 3. Invalid states (root, after key, inside array) and unpaired surrogates still rejected.
+        JsonWriter root = JsonWriter.of();
+        assertThrows(IllegalStateException.class, () -> root.writeFieldName("k"));
+        JsonWriter arr = JsonWriter.of();
+        arr.beginArray();
+        assertThrows(IllegalStateException.class, () -> arr.writeFieldName("k"));
+        JsonWriter dupKey = JsonWriter.of();
+        dupKey.beginObject();
+        dupKey.writeFieldName("k");
+        assertThrows(IllegalStateException.class, () -> dupKey.writeFieldName("k2"));
+        JsonWriter badKey = JsonWriter.forString(JsonOptions.DEFAULT, 128, false);
+        badKey.beginObject();
+        assertEncodeError(() -> badKey.writeFieldName("bad\uD83Dkey"));
+    }
+
+    @Test
+    void nullStringAndFieldNameAlwaysThrowNpe() {
+        // Valid positions.
+        assertThrows(NullPointerException.class, () -> JsonWriter.of().writeString(null));
+        assertThrows(NullPointerException.class, () -> JsonWriter.forString(JsonOptions.DEFAULT, 128, false).writeString(null));
+        JsonWriter objForNullKey = JsonWriter.of();
+        objForNullKey.beginObject();
+        assertThrows(NullPointerException.class, () -> objForNullKey.writeFieldName(null));
+
+        // Illegal positions still reject null with NullPointerException.
+        assertThrows(NullPointerException.class, () -> JsonWriter.of().writeFieldName(null));
+        assertThrows(NullPointerException.class, () -> JsonWriter.forString(JsonOptions.DEFAULT, 128, false).writeFieldName(null));
+
+        JsonWriter objMissingKey = JsonWriter.of();
+        objMissingKey.beginObject();
+        assertThrows(NullPointerException.class, () -> objMissingKey.writeString(null));
+
+        JsonWriter strObjMissingKey = JsonWriter.forString(JsonOptions.DEFAULT, 128, false);
+        strObjMissingKey.beginObject();
+        assertThrows(NullPointerException.class, () -> strObjMissingKey.writeString(null));
+    }
+
+    @Test
+    void directCharModeArrayNonEmptyLongStringEscapeFallback() {
+        JsonWriter w = JsonWriter.forString(JsonOptions.DEFAULT, 512, false);
+        w.beginArray();
+        w.writeString("first");
+        String longWithQuote = "abcdefghijklmnopqrstuvwxyz\"0123456789";
+        String longWithControl = "abcdefghijklmnopqrstuvwxyz\n0123456789";
+        String longWithBackslash = "abcdefghijklmnopqrstuvwxyz\\0123456789";
+        String longPlain = "abcdefghijklmnopqrstuvwxyz0123456789";
+        w.writeString(longWithQuote);
+        w.writeString(longWithControl);
+        w.writeString(longWithBackslash);
+        w.writeString(longPlain);
+        w.endArray();
+        String expected = "[\"first\","
+            + "\"abcdefghijklmnopqrstuvwxyz\\\"0123456789\","
+            + "\"abcdefghijklmnopqrstuvwxyz\\n0123456789\","
+            + "\"abcdefghijklmnopqrstuvwxyz\\\\0123456789\","
+            + "\"abcdefghijklmnopqrstuvwxyz0123456789\"]";
+        assertEquals(expected, w.toJsonString());
+        assertUtf8Parity(w, "directCharMode STATE_ARRAY_NONEMPTY long escape fallback");
+    }
+
+    @Test
+    void prettyCharObjectValueFastPathsFusedFieldNamesAndDeepFallback() throws Exception {
+        JsonOptions prettyOpts = JsonOptions.builder().prettyPrint(true).limits(1_048_576, 64).build();
+
+        // 1. Pretty UTF-16 object values (int32/uint32/int64/uint64/float/double/bool/enum/WKT/string)
+        //    across directCharMode (hint=300), large staging (hint=4096 -> cbuf.length=2048),
+        //    and dynamic Latin-1 -> UTF-16 promotion (expectUtf16=false), including staging wraparound.
+        for (int mode = 0; mode < 3; mode++) {
+            boolean expectUtf16 = mode != 2;
+            int hint = mode == 0 ? 300 : 4096;
+            JsonWriter w = JsonWriter.forString(prettyOpts, hint, expectUtf16);
+            JsonWriter ref = JsonWriter.of(prettyOpts);
+            if (mode == 1) {
+                assertEquals(2048, w.cbuf.length, "pretty large UTF-16 staging must be 2048 chars");
+            }
+            for (JsonWriter cur : List.of(w, ref)) {
+                cur.beginObject();
+                cur.writeRawAsciiFieldName(utf8("\"lead\":"));
+                cur.writeString("你好🚀"); // short (<24) CJK + surrogate in STATE_OBJECT_VALUE
+                cur.writeRawAsciiFieldName(utf8("\"empty\":"));
+                cur.writeString("");
+                cur.writeRawAsciiFieldName(utf8("\"shortEsc\":"));
+                cur.writeString("a\"b\\c\n\u0001中"); // <24 with escapes
+                cur.writeRawAsciiFieldName(utf8("\"longPlain\":"));
+                cur.writeString("长文本内容测试0123456789abcdefghijklmnopqrstuvwxyz"); // >=24 plain
+                cur.writeRawAsciiFieldName(utf8("\"longEsc\":"));
+                cur.writeString("01234567890123456789012345\"\\\t中🚀"); // >=24 escaped
+                cur.writeRawAsciiFieldName(utf8("\"i32Min\":"));
+                cur.writeInt32(Integer.MIN_VALUE);
+                cur.writeRawAsciiFieldName(utf8("\"i32Neg\":"));
+                cur.writeInt32(-99);
+                cur.writeRawAsciiFieldName(utf8("\"i32Zero\":"));
+                cur.writeInt32(0);
+                cur.writeRawAsciiFieldName(utf8("\"i32Max\":"));
+                cur.writeInt32(Integer.MAX_VALUE);
+                cur.writeRawAsciiFieldName(utf8("\"u32Max\":"));
+                cur.writeUInt32(-1);
+                cur.writeRawAsciiFieldName(utf8("\"i64Min\":"));
+                cur.writeInt64(Long.MIN_VALUE);
+                cur.writeRawAsciiFieldName(utf8("\"u64Max\":"));
+                cur.writeUInt64(-1L);
+                cur.writeRawAsciiFieldName(utf8("\"fVal\":"));
+                cur.writeFloat(-0.0f);
+                cur.writeRawAsciiFieldName(utf8("\"fNaN\":"));
+                cur.writeFloat(Float.NaN);
+                cur.writeRawAsciiFieldName(utf8("\"dVal\":"));
+                cur.writeDouble(3.141592653589793d);
+                cur.writeRawAsciiFieldName(utf8("\"dInf\":"));
+                cur.writeDouble(Double.NEGATIVE_INFINITY);
+                cur.writeRawAsciiFieldName(utf8("\"bTrue\":"));
+                cur.writeBool(true);
+                cur.writeRawAsciiFieldName(utf8("\"bFalse\":"));
+                cur.writeBool(false);
+                cur.writeRawAsciiFieldName(utf8("\"enumVal\":"));
+                cur.writeRawQuotedAscii(utf8("\"STATUS_ACTIVE\""));
+                cur.writeRawAsciiFieldName(utf8("\"ts\":"));
+                cur.writeTimestamp(2026, 12, 30, 17, 30, 0, 123_000_000, 3);
+                cur.writeRawAsciiFieldName(utf8("\"dur\":"));
+                cur.writeDuration(true, 42L, 500_000_000, 3);
+                // Pretty array elements MUST still emit newline+indent (never bypass prettyPrint in array states).
+                cur.writeRawAsciiFieldName(utf8("\"arr\":"));
+                cur.beginArray();
+                cur.writeString("短项");
+                cur.writeString("第二项");
+                cur.writeInt32(-10);
+                cur.writeDouble(1.5d);
+                cur.writeFloat(2.5f);
+                cur.writeBool(false);
+                cur.writeRawQuotedAscii(utf8("\"E_ONE\""));
+                cur.writeTimestamp(2026, 1, 2, 3, 4, 5, 0, 0);
+                cur.writeDuration(false, 9L, 0, 0);
+                cur.endArray();
+                // Loop enough fields to force multiple cbuf wraparounds across field names, short strings, floats, doubles.
+                cur.writeRawAsciiFieldName(utf8("\"batch\":"));
+                cur.beginArray();
+                for (int i = 0; i < 60; i++) {
+                    cur.beginObject();
+                    cur.writeRawAsciiFieldName(utf8("\"k\":"));
+                    cur.writeString("标签" + i);
+                    cur.writeRawAsciiFieldName(utf8("\"d\":"));
+                    cur.writeDouble(i * 1.125d);
+                    cur.writeRawAsciiFieldName(utf8("\"f\":"));
+                    cur.writeFloat(i * 0.25f);
+                    cur.writeRawAsciiFieldName(utf8("\"n\":"));
+                    cur.writeInt32(i - 30);
+                    cur.writeRawAsciiFieldName(utf8("\"ok\":"));
+                    cur.writeBool((i & 1) == 0);
+                    cur.endObject();
+                }
+                cur.endArray();
+                cur.endObject();
+            }
+            String expected = ref.toJsonString();
+            assertEquals(expected, w.toJsonString(), "pretty UTF-16 mode=" + mode);
+            assertEquals(expected.getBytes(StandardCharsets.UTF_8).length, w.size(), "pretty size mode=" + mode);
+            assertUtf8Parity(w, "pretty UTF-16 object values mode=" + mode);
+        }
+
+        // Verify Pretty UTF-16 object-value doubles/floats stay off numScratch() even across staging flushes.
+        java.lang.reflect.Field numScratchField = JsonWriter.class.getDeclaredField("numScratch");
+        numScratchField.setAccessible(true);
+        JsonWriter wNoScratch = JsonWriter.forString(prettyOpts, 600, true);
+        wNoScratch.beginObject();
+        wNoScratch.writeRawAsciiFieldName(utf8("\"cjk\":"));
+        wNoScratch.writeString("中文");
+        for (int i = 0; i < 80; i++) {
+            wNoScratch.writeRawAsciiFieldName(utf8("\"d" + i + "\":"));
+            wNoScratch.writeDouble(i + 0.125d);
+            wNoScratch.writeRawAsciiFieldName(utf8("\"f" + i + "\":"));
+            wNoScratch.writeFloat(i + 0.5f);
+        }
+        wNoScratch.endObject();
+        assertNull(numScratchField.get(wNoScratch), "Pretty object-value finite double/float must not allocate numScratch");
+        assertUtf8Parity(wNoScratch, "pretty no-scratch double/float");
+
+        // 2. Small directCharMode Pretty object fits without allocating StringBuilder (directCharMode => sb == null).
+        JsonWriter wDirect = JsonWriter.forString(prettyOpts, 300, true);
+        JsonWriter refDirect = JsonWriter.of(prettyOpts);
+        for (JsonWriter cur : List.of(wDirect, refDirect)) {
+            cur.beginObject();
+            cur.writeRawAsciiFieldName(utf8("\"title\":"));
+            cur.writeString("标题");
+            cur.writeRawAsciiFieldName(utf8("\"longDesc\":"));
+            cur.writeString("这是一个超过二十四个字符的直接写入测试字符串🚀");
+            cur.writeRawAsciiFieldName(utf8("\"score\":"));
+            cur.writeDouble(99.5d);
+            cur.writeRawAsciiFieldName(utf8("\"active\":"));
+            cur.writeBool(true);
+            cur.endObject();
+        }
+        assertTrue(wDirect.directCharMode);
+        assertNull(wDirect.sb);
+        assertEquals(refDirect.toJsonString(), wDirect.toJsonString());
+        assertUtf8Parity(wDirect, "small directCharMode pretty");
+
+        // 3. Fused Pretty field-name boundary at depth == 32 (64 spaces) and fallback at depth == 33..40,
+        //    plus oversized raw ASCII field name (> cbuf.length).
+        JsonWriter wDeep = JsonWriter.forString(prettyOpts, 1024, true);
+        JsonWriter refDeep = JsonWriter.of(prettyOpts);
+        byte[] hugeKey = utf8("\"" + "k".repeat(2200) + "\":");
+        for (JsonWriter cur : List.of(wDeep, refDeep)) {
+            for (int d = 1; d <= 40; d++) {
+                cur.beginObject();
+                if (d == 32 || d == 33) {
+                    cur.writeRawAsciiFieldName(utf8("\"first\":"));
+                    cur.writeInt32(d);
+                }
+                cur.writeRawAsciiFieldName(utf8("\"n\":"));
+            }
+            cur.beginObject();
+            cur.writeRawAsciiFieldName(hugeKey);
+            cur.writeString("深层中文");
+            cur.endObject();
+            for (int d = 1; d <= 40; d++) {
+                cur.endObject();
+            }
+        }
+        assertEquals(refDeep.toJsonString(), wDeep.toJsonString());
+        assertUtf8Parity(wDeep, "deep pretty fused field name depth=32/33..40 + huge key");
+
+        // 4. Pretty UTF-16 writeRawAsciiFieldName rejects pendingAny and invalid states.
+        JsonWriter pending = JsonWriter.forString(prettyOpts, 1024, true);
+        pending.beginAnyObject("type.googleapis.com/demo.Test");
+        assertThrows(IllegalStateException.class, () -> pending.writeRawAsciiFieldName(utf8("\"a\":")));
+
+        JsonWriter atRoot = JsonWriter.forString(prettyOpts, 1024, true);
+        assertThrows(IllegalStateException.class, () -> atRoot.writeRawAsciiFieldName(utf8("\"a\":")));
+
+        JsonWriter inArr = JsonWriter.forString(prettyOpts, 1024, true);
+        inArr.beginArray();
+        assertThrows(IllegalStateException.class, () -> inArr.writeRawAsciiFieldName(utf8("\"a\":")));
+    }
+
+    @Test
+    void prettyCharExactMaxMessageSizeAndOutputParity() throws Exception {
+        JsonOptions refOpts = JsonOptions.builder().prettyPrint(true).limits(65_536, 16).build();
+        JsonWriter ref = JsonWriter.of(refOpts);
+        writePrettySamplePayload(ref);
+        String expectedJson = ref.toJsonString();
+        byte[] expectedUtf8 = expectedJson.getBytes(StandardCharsets.UTF_8);
+
+        for (boolean expectUtf16 : new boolean[]{false, true}) {
+            for (int hint : new int[]{128, 4096}) {
+                JsonOptions exactOpts = JsonOptions.builder()
+                    .prettyPrint(true)
+                    .limits(expectedUtf8.length, 16)
+                    .build();
+                JsonWriter ok = JsonWriter.forString(exactOpts, hint, expectUtf16);
+                writePrettySamplePayload(ok);
+
+                // Verify size(), toUtf8Bytes(), writeTo(OutputStream), toJsonString() before and after flush.
+                assertEquals(expectedUtf8.length, ok.size(), "size before toJsonString");
+                assertArrayEquals(expectedUtf8, ok.toUtf8Bytes(), "toUtf8Bytes before toJsonString");
+                ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+                ok.writeTo(out1);
+                assertArrayEquals(expectedUtf8, out1.toByteArray(), "writeTo before toJsonString");
+                assertEquals(expectedJson, ok.toJsonString(), "toJsonString");
+                assertEquals(expectedUtf8.length, ok.size(), "size after toJsonString");
+                assertArrayEquals(expectedUtf8, ok.toUtf8Bytes(), "toUtf8Bytes after toJsonString");
+                ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+                ok.writeTo(out2);
+                assertArrayEquals(expectedUtf8, out2.toByteArray(), "writeTo after toJsonString");
+                assertEquals(expectedJson, ok.toJsonString(), "toJsonString idempotent");
+
+                // maxMessageSize - 1 must fail with LIMIT_EXCEEDED.
+                JsonOptions tooTight = JsonOptions.builder()
+                    .prettyPrint(true)
+                    .limits(expectedUtf8.length - 1, 16)
+                    .build();
+                assertLimitExceeded(() -> {
+                    JsonWriter fail = JsonWriter.forString(tooTight, hint, expectUtf16);
+                    writePrettySamplePayload(fail);
+                });
+            }
+        }
+    }
+
+    private static void writePrettySamplePayload(JsonWriter w) {
+        w.beginObject();
+        w.writeRawAsciiFieldName(utf8("\"title\":"));
+        w.writeString("中文标题🚀");
+        w.writeRawAsciiFieldName(utf8("\"num\":"));
+        w.writeInt32(-99);
+        w.writeRawAsciiFieldName(utf8("\"price\":"));
+        w.writeDouble(123.45d);
+        w.writeRawAsciiFieldName(utf8("\"ratio\":"));
+        w.writeFloat(0.25f);
+        w.writeRawAsciiFieldName(utf8("\"flag\":"));
+        w.writeBool(true);
+        w.writeRawAsciiFieldName(utf8("\"items\":"));
+        w.beginArray();
+        w.writeString("短词");
+        w.writeString("第二项🚀");
+        w.endArray();
+        w.writeRawAsciiFieldName(utf8("\"tail\":"));
+        w.writeString("end");
+        w.endObject();
     }
 }

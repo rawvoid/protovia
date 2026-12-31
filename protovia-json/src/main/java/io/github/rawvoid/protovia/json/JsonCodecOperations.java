@@ -55,7 +55,17 @@ final class JsonCodecOperations {
     }
 
     private static <T> JsonWriter newStringWriter(JsonCodec<T> raw, JsonOptions options, T value) {
-        return JsonSpi.newStringWriter(options, estimateCapacity(raw, value));
+        if (raw instanceof GeneratedJsonCodec<T> gen) {
+            int hint = gen.estimateJsonCharSize(value, 0);
+            boolean expectUtf16 = hint < 0;
+            int est = expectUtf16 ? ~hint : hint;
+            int clamped = Math.clamp(est, 64, 262_144);
+            if (options.prettyPrint()) {
+                clamped = Math.min(clamped << 1, 262_144);
+            }
+            return JsonSpi.newStringWriter(options, clamped, expectUtf16);
+        }
+        return JsonSpi.newStringWriter(options, options.prettyPrint() ? 512 : 256, false);
     }
 
     static <T> String toJson(JsonCodec<T> codec, T value) {
