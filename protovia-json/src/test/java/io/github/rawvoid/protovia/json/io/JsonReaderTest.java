@@ -1963,25 +1963,15 @@ class JsonReaderTest {
                 fr.ensureEnd();
             }
 
-            // 4. Non-ASCII key: UTF-8 mode matches directly; String mode falls back safely to nextField().
+            // 4. Non-ASCII key: both UTF-8 and String modes match directly.
             String nonAsciiKey = "{\"标签\":11}";
             JsonReader nak = stringMode
                 ? JsonReader.of(nonAsciiKey)
                 : JsonReader.of(utf8(nonAsciiKey));
             nak.beginObject();
-            int nakRes = nak.tryMatchField(keyUtf8);
-            if (stringMode) {
-                assertEquals(JsonSpi.MATCH_MISS, nakRes, mode);
-                assertTrue(nak.nextField(), mode);
-                assertEquals("标签", nak.fieldName(), mode);
-                assertEquals(11, nak.readInt32(), mode);
-                assertFalse(nak.nextField(), mode);
-                nak.endObject();
-            } else {
-                assertEquals(JsonSpi.MATCH_VALUE, nakRes, mode);
-                assertEquals(11, nak.readInt32(), mode);
-                assertTrue(nak.tryEndObject(), mode);
-            }
+            assertEquals(JsonSpi.MATCH_VALUE, nak.tryMatchField(keyUtf8), mode);
+            assertEquals(11, nak.readInt32(), mode);
+            assertTrue(nak.tryEndObject(), mode);
             nak.ensureEnd();
 
             // 5. Active @type ignore scope forces MATCH_EXIT so nextField() strips @type.

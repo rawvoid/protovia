@@ -258,9 +258,9 @@ class JsonReadOptimizationTest {
         for (String model : List.of("OneofPojo", "OneofRecord", "OneofCreator", "OneofBuilder")) {
             String codecFqcn = "demo." + model + "JsonCodec";
             String genSrc = bundle.generatedSource(codecFqcn);
-            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_4_JSON)) >= 0)"),
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_4_JSON, \"\\\"aMiddle\\\":\")) >= 0)"),
                 model + " must chain grouped oneof alternatives:\n" + genSrc);
-            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_6_JSON)) >= 0)"),
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_6_JSON, \"\\\"aLast\\\":\")) >= 0)"),
                 model + " must chain third oneof case:\n" + genSrc);
             assertTrue(genSrc.contains("_oneofs |= 1L;"), model + " must mark oneof 0 bit in _spec");
             assertTrue(genSrc.contains("_oneofs |= 1L << 1;"), model + " must mark oneof 1 bit in _spec");
@@ -1273,5 +1273,133 @@ class JsonReadOptimizationTest {
         ProtoException ex = assertThrows(ProtoException.class, action::run);
         assertEquals(expected, ex.kind(),
             () -> "expected " + expected + " but got " + ex.kind() + ": " + ex.getMessage());
+    }
+
+    @Test
+    void nonAsciiEscapedJsonFieldAndUtf16CrossCoderMatching() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.ItemStatus", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                @ProtoEnum
+                public enum ItemStatus {
+                  @ProtoEnumValue(0) UNKNOWN,
+                  @ProtoEnumValue(1) ACTIVE,
+                  @ProtoEnumValue(2) PAUSED
+                }
+                """),
+            src("demo.SpecialKeyPojo", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                @ProtoMessage
+                public class SpecialKeyPojo {
+                  @ProtoField(number = 1, name = "full_name") @JsonField(name = "姓名") public String fullName;
+                  @ProtoField(number = 2, name = "quoted_key") @JsonField(name = "a\\"b") public String quotedKey;
+                  @ProtoField(number = 3, name = "slash_key") @JsonField(name = "a\\\\b") public String slashKey;
+                  @ProtoField(number = 4) public String note;
+                  @ProtoField(number = 5) public ItemStatus status;
+                  @ProtoField(number = 6) public int foo;
+                }
+                """),
+            src("demo.SpecialKeyRecord", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                @ProtoMessage
+                public record SpecialKeyRecord(
+                    @ProtoField(number = 1, name = "full_name") @JsonField(name = "姓名") String fullName,
+                    @ProtoField(number = 2, name = "quoted_key") @JsonField(name = "a\\"b") String quotedKey,
+                    @ProtoField(number = 3, name = "slash_key") @JsonField(name = "a\\\\b") String slashKey,
+                    @ProtoField(number = 4) String note,
+                    @ProtoField(number = 5) ItemStatus status,
+                    @ProtoField(number = 6) int foo) {}
+                """));
+
+        Object statusActive = bundle.enumConstant("demo.ItemStatus", "ACTIVE");
+        Object statusPaused = bundle.enumConstant("demo.ItemStatus", "PAUSED");
+
+        for (String model : List.of("SpecialKeyPojo", "SpecialKeyRecord")) {
+            String codecFqcn = "demo." + model + "JsonCodec";
+            String genSrc = bundle.generatedSource(codecFqcn);
+
+            // Dual-arg SPI emission and zero new static String fields.
+            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_1_JSON, \"\\\"姓名\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_2_JSON, \"\\\"a\\\\\\\"b\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_3_JSON, \"\\\"a\\\\\\\\b\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_1_JSON, \"姓名\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_2_JSON, \"a\\\"b\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_3_JSON, \"a\\\\b\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.stringSliceEquals(reader, ENUM_demo_ItemStatus_ACTIVE, \"ITEM_STATUS_ACTIVE\")"), genSrc);
+            assertFalse(genSrc.contains("private static final String "),
+                model + " must not declare additional static String fields:\n" + genSrc);
+
+            JsonCodec<Object> codec = bundle.jsonCodec(codecFqcn);
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Function<String, Object> dec = j -> utf8
+                    ? codec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                    : codec.fromJson(j);
+
+                // 1. Canonical in-order compact JSON (speculative path + UTF-16 CJK payload + Latin-1 field/enum names)
+                Object inOrder = dec.apply(
+                    "{\"姓名\":\"张三\",\"a\\\"b\":\"val-quote\",\"a\\\\b\":\"val-slash\","
+                        + "\"note\":\"中文🚀日本語\",\"status\":\"ITEM_STATUS_ACTIVE\",\"foo\":99}");
+                assertSpecialKeyDecoded(model, inOrder, "张三", "val-quote", "val-slash", "中文🚀日本語", statusActive, 99);
+
+                // 2. Out-of-order JSON (fallback _matchField + fieldNameEquals + stringSliceEquals)
+                Object outOfOrder = dec.apply(
+                    "{\"foo\":42,\"status\":\"ITEM_STATUS_PAUSED\",\"note\":\"日本語テスト\","
+                        + "\"a\\\\b\":\"bs-2\",\"a\\\"b\":\"q-2\",\"姓名\":\"李四\"}");
+                assertSpecialKeyDecoded(model, outOfOrder, "李四", "q-2", "bs-2", "日本語テスト", statusPaused, 42);
+
+                // 3. Space before colon on both non-ASCII and ASCII keys triggers MATCH_EXIT -> fallback succeeds
+                Object spacedColon = dec.apply(
+                    "{\"姓名\" : \"王五\",\"a\\\"b\":\"q-3\",\"a\\\\b\":\"bs-3\","
+                        + "\"note\":\"中文\",\"status\":\"ITEM_STATUS_ACTIVE\",\"foo\" : 7}");
+                assertSpecialKeyDecoded(model, spacedColon, "王五", "q-3", "bs-3", "中文", statusActive, 7);
+
+                // 4. Unicode-escaped keys trigger MATCH_EXIT -> fallback unescapes and matches
+                Object escapedKeys = dec.apply(
+                    "{\"\\u59d3\\u540d\":\"赵六\",\"a\\u0022b\":\"q-4\",\"a\\u005cb\":\"bs-4\","
+                        + "\"note\":\"中文\",\"status\":\"ITEM_STATUS_PAUSED\",\"\\u0066oo\":12}");
+                assertSpecialKeyDecoded(model, escapedKeys, "赵六", "q-4", "bs-4", "中文", statusPaused, 12);
+
+                // 5. Proto-name fallback alongside UTF-16 payload
+                Object protoNames = dec.apply(
+                    "{\"full_name\":\"proto-n\",\"quoted_key\":\"proto-q\",\"slash_key\":\"proto-s\","
+                        + "\"note\":\"中文\",\"status\":\"ITEM_STATUS_ACTIVE\",\"foo\":5}");
+                assertSpecialKeyDecoded(model, protoNames, "proto-n", "proto-q", "proto-s", "中文", statusActive, 5);
+            }
+        }
+    }
+
+    private static void assertSpecialKeyDecoded(
+        String model,
+        Object decoded,
+        String expectedFullName,
+        String expectedQuotedKey,
+        String expectedSlashKey,
+        String expectedNote,
+        Object expectedStatus,
+        int expectedFoo) throws Exception {
+        if ("SpecialKeyPojo".equals(model)) {
+            assertEquals(expectedFullName, decoded.getClass().getField("fullName").get(decoded));
+            assertEquals(expectedQuotedKey, decoded.getClass().getField("quotedKey").get(decoded));
+            assertEquals(expectedSlashKey, decoded.getClass().getField("slashKey").get(decoded));
+            assertEquals(expectedNote, decoded.getClass().getField("note").get(decoded));
+            assertEquals(expectedStatus, decoded.getClass().getField("status").get(decoded));
+            assertEquals(expectedFoo, decoded.getClass().getField("foo").get(decoded));
+        } else {
+            assertEquals(expectedFullName, decoded.getClass().getMethod("fullName").invoke(decoded));
+            assertEquals(expectedQuotedKey, decoded.getClass().getMethod("quotedKey").invoke(decoded));
+            assertEquals(expectedSlashKey, decoded.getClass().getMethod("slashKey").invoke(decoded));
+            assertEquals(expectedNote, decoded.getClass().getMethod("note").invoke(decoded));
+            assertEquals(expectedStatus, decoded.getClass().getMethod("status").invoke(decoded));
+            assertEquals(expectedFoo, decoded.getClass().getMethod("foo").invoke(decoded));
+        }
     }
 }

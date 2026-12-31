@@ -401,6 +401,30 @@ class AnyJsonCodecTest {
     }
 
     @Test
+    void utf16CjkPayloadAtTypeAndValueDualArgFieldMatch() {
+        String regularReordered =
+            "{\"name\":\"中文🚀\",\"@type\":\"type.googleapis.com/test.SampleMsg\",\"count\":7}";
+        String wktReordered =
+            "{\"value\":\"日本語テスト\",\"@type\":\"type.googleapis.com/google.protobuf.StringValue\"}";
+        String wktCanonical =
+            "{\"@type\":\"type.googleapis.com/google.protobuf.StringValue\",\"value\":\"日本語テスト\"}";
+
+        for (boolean utf8 : new boolean[]{false, true}) {
+            ProtoAny regDecoded = utf8
+                ? anyCodec.fromBytes(regularReordered.getBytes(StandardCharsets.UTF_8))
+                : anyCodec.fromJson(regularReordered);
+            assertEquals(new SampleMsg("中文🚀", 7), SAMPLE_PROTO_CODEC.unpack(regDecoded));
+
+            for (String wktJson : List.of(wktReordered, wktCanonical)) {
+                ProtoAny wktDecoded = utf8
+                    ? anyCodec.fromBytes(wktJson.getBytes(StandardCharsets.UTF_8))
+                    : anyCodec.fromJson(wktJson);
+                assertEquals(new StringValue("日本語テスト"), WrapperProtoCodecs.STRING.unpack(wktDecoded));
+            }
+        }
+    }
+
+    @Test
     void embeddedBinaryLimitsAndErrors() {
         // toJson when ProtoAny.value().length > maxMessageSize -> LIMIT_EXCEEDED
         JsonOptions smallSizeOpts = JsonOptions.builder()

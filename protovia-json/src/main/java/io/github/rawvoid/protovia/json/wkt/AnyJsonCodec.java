@@ -151,7 +151,8 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         String typeUrl = null;
         while (reader.nextField()) {
             anyField = true;
-            if (JsonSpi.fieldNameHash(reader) == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
+            if (JsonSpi.fieldNameHash(reader) == HASH_AT_TYPE
+                && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE, "@type")) {
                 typeUrl = reader.readString();
                 break;
             }
@@ -240,13 +241,13 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         T decoded = null;
         while (reader.nextField()) {
             int hash = JsonSpi.fieldNameHash(reader);
-            if (hash == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE)) {
+            if (hash == HASH_AT_TYPE && JsonSpi.fieldNameEquals(reader, NAME_AT_TYPE, "@type")) {
                 if (seenType) {
                     throw ProtoException.decodeError("duplicate @type field in Any");
                 }
                 reader.readString();
                 seenType = true;
-            } else if (hash == HASH_VALUE && JsonSpi.fieldNameEquals(reader, NAME_VALUE)) {
+            } else if (hash == HASH_VALUE && JsonSpi.fieldNameEquals(reader, NAME_VALUE, "value")) {
                 if (seenValue) {
                     throw ProtoException.decodeError("duplicate value field in Any");
                 }

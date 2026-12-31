@@ -198,9 +198,10 @@ final class JsonHelperEmitter {
                     if (i > 0) {
                         expr.add(" : ");
                     }
-                    expr.add("$T.stringSliceEqualsQuoted(reader, $L) ? $L",
+                    expr.add("$T.stringSliceEquals(reader, $L, $S) ? $L",
                         JSON_SPI,
                         JsonNames.enumConstField(enumModel, c.name()),
+                        enumModel.protoConstantName(c),
                         enumConstant(enumModel, c.name()));
                 }
                 expr.add(" : null");

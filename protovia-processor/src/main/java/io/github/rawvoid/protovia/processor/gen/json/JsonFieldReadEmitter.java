@@ -123,7 +123,8 @@ final class JsonFieldReadEmitter {
         boolean boundedMisses,
         boolean resetMisses,
         boolean canExceedBudget) {
-        b.beginControlFlow("if ((_m = $T.tryMatchField(reader, $L)) >= 0)", JSON_SPI, slot.keyJsonConst());
+        b.beginControlFlow("if ((_m = $T.tryMatchField(reader, $L, $S)) >= 0)",
+            JSON_SPI, slot.keyJsonConst(), slot.keyJsonLiteral());
         emitMarkSeen(b, slot.index());
         if (resetMisses) {
             b.addStatement("_misses = 0");
@@ -150,9 +151,11 @@ final class JsonFieldReadEmitter {
             Slot c = cases.get(i);
             boolean isLastCase = (i == cases.size() - 1);
             if (i == 0) {
-                b.beginControlFlow("if ((_m = $T.tryMatchField(reader, $L)) >= 0)", JSON_SPI, c.keyJsonConst());
+                b.beginControlFlow("if ((_m = $T.tryMatchField(reader, $L, $S)) >= 0)",
+                    JSON_SPI, c.keyJsonConst(), c.keyJsonLiteral());
             } else {
-                b.nextControlFlow("else if ((_m = $T.tryMatchField(reader, $L)) >= 0)", JSON_SPI, c.keyJsonConst());
+                b.nextControlFlow("else if ((_m = $T.tryMatchField(reader, $L, $S)) >= 0)",
+                    JSON_SPI, c.keyJsonConst(), c.keyJsonLiteral());
             }
             emitMarkSeen(b, c.index());
             if (resetMisses) {

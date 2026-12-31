@@ -166,6 +166,7 @@ class JsonSpiTest {
             "tryReadStringSlice",
             "readStringSlice",
             "stringSliceHash",
+            "stringSliceEquals",
             "stringSliceEqualsQuoted",
             "stringSlice",
             "tryBeginAnyAtType",
@@ -448,6 +449,193 @@ class JsonSpiTest {
         assertFalse(JsonRuntime.hasNonLatin1Sample("café-résumé-".repeat(30)));
         assertTrue(JsonRuntime.hasNonLatin1Sample("a".repeat(20) + "中文测试" + "b".repeat(20)));
         assertTrue(JsonRuntime.hasNonLatin1Sample("a".repeat(300) + "中"));
+    }
+
+    @Test
+    void dualArgFieldAndStringSliceMatchBoundaries() {
+        byte[] keyFooUtf8 = "\"foo\":".getBytes(StandardCharsets.UTF_8);
+        byte[] nameFooUtf8 = "foo".getBytes(StandardCharsets.UTF_8);
+        byte[] keyCjkUtf8 = "\"姓名\":".getBytes(StandardCharsets.UTF_8);
+        byte[] nameCjkUtf8 = "姓名".getBytes(StandardCharsets.UTF_8);
+        byte[] keyQuoteUtf8 = "\"a\\\"b\":".getBytes(StandardCharsets.UTF_8);
+        byte[] nameQuoteUtf8 = "a\"b".getBytes(StandardCharsets.UTF_8);
+        byte[] keySlashUtf8 = "\"a\\\\b\":".getBytes(StandardCharsets.UTF_8);
+        byte[] nameSlashUtf8 = "a\\b".getBytes(StandardCharsets.UTF_8);
+        byte[] enumActiveUtf8 = "\"ACTIVE\"".getBytes(StandardCharsets.US_ASCII);
+        byte[] enumPausedUtf8 = "\"PAUSED\"".getBytes(StandardCharsets.US_ASCII);
+
+        // 1. Null parameter NPE contracts on all dual-arg SPI methods (both modes, inactive & active).
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            String sample = "{\"foo\":\"ACTIVE\"}";
+            JsonReader r = stringMode
+                ? JsonReader.of(sample)
+                : JsonReader.of(sample.getBytes(StandardCharsets.UTF_8));
+
+            assertThrows(NullPointerException.class, () -> JsonSpi.tryMatchField(null, keyFooUtf8, "\"foo\":"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.tryMatchField(r, null, "\"foo\":"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.tryMatchField(r, keyFooUtf8, null), mode);
+
+            assertThrows(NullPointerException.class, () -> JsonSpi.fieldNameEquals(null, nameFooUtf8, "foo"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.fieldNameEquals(r, null, "foo"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.fieldNameEquals(r, nameFooUtf8, null), mode);
+            assertThrows(IllegalStateException.class, () -> JsonSpi.fieldNameEquals(r, nameFooUtf8, "foo"), mode);
+
+            assertThrows(NullPointerException.class, () -> JsonSpi.stringSliceEquals(null, enumActiveUtf8, "ACTIVE"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.stringSliceEquals(r, null, "ACTIVE"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.stringSliceEquals(r, enumActiveUtf8, null), mode);
+            assertThrows(IllegalStateException.class, () -> JsonSpi.stringSliceEquals(r, enumActiveUtf8, "ACTIVE"), mode);
+
+            r.beginObject();
+            assertTrue(r.nextField(), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.fieldNameEquals(r, null, "foo"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.fieldNameEquals(r, nameFooUtf8, null), mode);
+            assertTrue(JsonSpi.fieldNameEquals(r, nameFooUtf8, "foo"), mode);
+            assertTrue(JsonSpi.tryReadStringSlice(r), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.stringSliceEquals(r, null, "ACTIVE"), mode);
+            assertThrows(NullPointerException.class, () -> JsonSpi.stringSliceEquals(r, enumActiveUtf8, null), mode);
+            assertTrue(JsonSpi.stringSliceEquals(r, enumActiveUtf8, "ACTIVE"), mode);
+            assertFalse(JsonSpi.stringSliceEquals(r, new byte[1], "ACTIVE"), mode);
+            r.endObject();
+            r.ensureEnd();
+        }
+
+        // 2. Malformed keyStr (no colon, no quote, length < 3, matching prefix) returns MATCH_EXIT without mutating state.
+        List<String> invalidKeyStrs = List.of("", "\"", "\"a", "foo\":", "\"foo\"", "\"foo\"x", "\"ab:", "notAKey");
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            String json = "{\"foo\":42}";
+            JsonReader r = stringMode
+                ? JsonReader.of(json)
+                : JsonReader.of(json.getBytes(StandardCharsets.UTF_8));
+            r.beginObject();
+            for (String bad : invalidKeyStrs) {
+                byte[] badUtf8 = bad.getBytes(StandardCharsets.UTF_8);
+                assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, badUtf8, bad),
+                    mode + " badKey=" + bad);
+            }
+            // State machine must remain completely intact at STATE_OBJECT_START.
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(r, keyFooUtf8, "\"foo\":"), mode);
+            assertEquals(42, r.readInt32(), mode);
+            assertTrue(JsonSpi.tryEndObject(r), mode);
+            r.ensureEnd();
+        }
+
+        // 3. Space before colon ("foo" : 1, "姓名" : 1) and escaped key ("\u0066oo":1) return MATCH_EXIT then fallback cleanly.
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            for (String json : List.of("{\"foo\" : 1}", "{\"\\u0066oo\":1}")) {
+                JsonReader r = stringMode
+                    ? JsonReader.of(json)
+                    : JsonReader.of(json.getBytes(StandardCharsets.UTF_8));
+                r.beginObject();
+                assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyFooUtf8, "\"foo\":"), mode + " " + json);
+                assertTrue(r.nextField(), mode + " " + json);
+                assertTrue(JsonSpi.fieldNameEquals(r, nameFooUtf8, "foo"), mode + " " + json);
+                assertEquals(1, r.readInt32(), mode + " " + json);
+                assertFalse(r.nextField(), mode + " " + json);
+                r.endObject();
+                r.ensureEnd();
+            }
+
+            // Non-ASCII key with space before colon verifies classifyMissStr uses keyStr.length() (5), not keyUtf8.length (9).
+            String spacedCjk = "{\"姓名\" : 1}";
+            JsonReader cjkReader = stringMode
+                ? JsonReader.of(spacedCjk)
+                : JsonReader.of(spacedCjk.getBytes(StandardCharsets.UTF_8));
+            cjkReader.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(cjkReader, keyCjkUtf8, "\"姓名\":"), mode);
+            assertTrue(cjkReader.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(cjkReader, nameCjkUtf8, "姓名"), mode);
+            assertEquals(1, cjkReader.readInt32(), mode);
+            assertFalse(cjkReader.nextField(), mode);
+            cjkReader.endObject();
+            cjkReader.ensureEnd();
+        }
+
+        // 4. Non-ASCII and escaped quote/backslash keys match directly in both speculative and fallback paths.
+        String specialKeysJson = "{\"姓名\":11,\"a\\\"b\":\"q\",\"a\\\\b\":\"bs\"}";
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            JsonReader spec = stringMode
+                ? JsonReader.of(specialKeysJson)
+                : JsonReader.of(specialKeysJson.getBytes(StandardCharsets.UTF_8));
+            spec.beginObject();
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keyCjkUtf8, "\"姓名\":"), mode);
+            assertEquals(11, spec.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keyQuoteUtf8, "\"a\\\"b\":"), mode);
+            assertEquals("q", spec.readString(), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keySlashUtf8, "\"a\\\\b\":"), mode);
+            assertEquals("bs", spec.readString(), mode);
+            assertTrue(JsonSpi.tryEndObject(spec), mode);
+            spec.ensureEnd();
+
+            JsonReader fb = stringMode
+                ? JsonReader.of(specialKeysJson)
+                : JsonReader.of(specialKeysJson.getBytes(StandardCharsets.UTF_8));
+            fb.beginObject();
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameCjkUtf8, "姓名"), mode);
+            assertEquals(11, fb.readInt32(), mode);
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameQuoteUtf8, "a\"b"), mode);
+            assertEquals("q", fb.readString(), mode);
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameSlashUtf8, "a\\b"), mode);
+            assertEquals("bs", fb.readString(), mode);
+            assertFalse(fb.nextField(), mode);
+            fb.endObject();
+            fb.ensureEnd();
+        }
+
+        // 5. UTF-16 CJK JSON payload matching Latin-1 field names and enum names (cross-coder String.startsWith).
+        String utf16PayloadJson = "{\"note\":\"中文日本語🚀\",\"status\":\"ACTIVE\",\"foo\":7}";
+        byte[] keyNoteUtf8 = "\"note\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] nameNoteUtf8 = "note".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyStatusUtf8 = "\"status\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] nameStatusUtf8 = "status".getBytes(StandardCharsets.US_ASCII);
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            // Speculative path
+            JsonReader spec = stringMode
+                ? JsonReader.of(utf16PayloadJson)
+                : JsonReader.of(utf16PayloadJson.getBytes(StandardCharsets.UTF_8));
+            spec.beginObject();
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keyNoteUtf8, "\"note\":"), mode);
+            assertEquals("中文日本語🚀", spec.readString(), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keyStatusUtf8, "\"status\":"), mode);
+            assertTrue(JsonSpi.tryReadStringSlice(spec), mode);
+            assertTrue(JsonSpi.stringSliceEquals(spec, enumActiveUtf8, "ACTIVE"), mode);
+            assertFalse(JsonSpi.stringSliceEquals(spec, enumPausedUtf8, "PAUSED"), mode);
+            assertFalse(JsonSpi.stringSliceEquals(spec, "\"ACT\"".getBytes(StandardCharsets.US_ASCII), "ACT"), mode);
+            assertFalse(JsonSpi.stringSliceEquals(spec, "\"ACTIVES\"".getBytes(StandardCharsets.US_ASCII), "ACTIVES"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchField(spec, keyFooUtf8, "\"foo\":"), mode);
+            assertEquals(7, spec.readInt32(), mode);
+            assertTrue(JsonSpi.tryEndObject(spec), mode);
+            spec.ensureEnd();
+
+            // Fallback fieldNameEquals + stringSliceEquals path
+            JsonReader fb = stringMode
+                ? JsonReader.of(utf16PayloadJson)
+                : JsonReader.of(utf16PayloadJson.getBytes(StandardCharsets.UTF_8));
+            fb.beginObject();
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameNoteUtf8, "note"), mode);
+            assertFalse(JsonSpi.fieldNameEquals(fb, "not".getBytes(StandardCharsets.US_ASCII), "not"), mode);
+            assertFalse(JsonSpi.fieldNameEquals(fb, "notes".getBytes(StandardCharsets.US_ASCII), "notes"), mode);
+            assertEquals("中文日本語🚀", fb.readString(), mode);
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameStatusUtf8, "status"), mode);
+            assertTrue(JsonSpi.tryReadStringSlice(fb), mode);
+            assertTrue(JsonSpi.stringSliceEquals(fb, enumActiveUtf8, "ACTIVE"), mode);
+            assertFalse(JsonSpi.stringSliceEquals(fb, enumPausedUtf8, "PAUSED"), mode);
+            assertTrue(fb.nextField(), mode);
+            assertTrue(JsonSpi.fieldNameEquals(fb, nameFooUtf8, "foo"), mode);
+            assertEquals(7, fb.readInt32(), mode);
+            assertFalse(fb.nextField(), mode);
+            fb.endObject();
+            fb.ensureEnd();
+        }
     }
 
     private static void assertNoPublicMethods(Class<?> type, Set<String> forbiddenNames) {

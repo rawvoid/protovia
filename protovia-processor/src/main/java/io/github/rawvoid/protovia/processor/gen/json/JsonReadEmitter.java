@@ -116,7 +116,8 @@ final class JsonReadEmitter {
             if (i > 0) {
                 b.add(" : ");
             }
-            b.add("$T.fieldNameEquals(reader, $L) ? $L", JSON_SPI, entry.nameConst(), entry.slotIndex());
+            b.add("$T.fieldNameEquals(reader, $L, $S) ? $L",
+                JSON_SPI, entry.nameConst(), entry.name(), entry.slotIndex());
         }
         b.add(" : -1");
         return b.build();

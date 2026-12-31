@@ -700,7 +700,16 @@ public final class JsonReader {
         Objects.requireNonNull(keyUtf8, "keyUtf8");
         return buf != null
             ? tryMatchFieldUtf8(keyUtf8)
-            : tryMatchFieldStr(keyUtf8);
+            : tryMatchFieldStr(new String(keyUtf8, StandardCharsets.UTF_8));
+    }
+
+    int tryMatchField(byte[] keyUtf8, String keyStr) {
+        Objects.requireNonNull(keyUtf8, "keyUtf8");
+        Objects.requireNonNull(keyStr, "keyStr");
+        if (buf != null) {
+            return tryMatchFieldUtf8(keyUtf8);
+        }
+        return tryMatchFieldStr(keyStr);
     }
 
     private int tryMatchFieldUtf8(byte[] key) {
@@ -757,7 +766,7 @@ public final class JsonReader {
         return JsonSpi.MATCH_MISS;
     }
 
-    private int tryMatchFieldStr(byte[] key) {
+    private int tryMatchFieldStr(String keyStr) {
         byte st = this.state;
         int p = this.pos;
         int lim = this.limit;
@@ -770,18 +779,12 @@ public final class JsonReader {
         } else if (st != STATE_OBJECT_START) {
             return JsonSpi.MATCH_EXIT;
         }
-        int rem = lim - p;
-        int len = key.length;
-        if (rem < 3 || s.charAt(p) != '"' || len < 3) {
+        int len = keyStr.length();
+        if (!isValidKeyStr(keyStr, len)) {
             return JsonSpi.MATCH_EXIT;
         }
-        if (len > rem
-            || s.charAt(p + 1) != key[1]
-            || s.charAt(p + len - 1) != ':'
-            || s.charAt(p + len - 2) != '"'
-            || s.charAt(p + len - 3) != key[len - 3]
-            || !matchMiddleStr(s, p, key, len)) {
-            return classifyMissStr(s, p, rem, key);
+        if (!s.startsWith(keyStr, p)) {
+            return classifyMissStr(s, p, lim - p, keyStr, len);
         }
         p += len;
         if (p < lim) {
@@ -797,24 +800,18 @@ public final class JsonReader {
         return JsonSpi.MATCH_VALUE;
     }
 
-    private static boolean matchMiddleStr(String s, int p, byte[] key, int len) {
-        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
-            return false;
-        }
-        for (int i = 2, end = len - 3; i < end; i++) {
-            if (s.charAt(p + i) != key[i]) {
-                return false;
-            }
-        }
-        return true;
+    private static boolean isValidKeyStr(String keyStr, int len) {
+        return len >= 3
+            && keyStr.charAt(0) == '"'
+            && keyStr.charAt(len - 2) == '"'
+            && keyStr.charAt(len - 1) == ':';
     }
 
-    private static int classifyMissStr(String s, int p, int rem, byte[] key) {
-        int len = key.length;
-        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+    private static int classifyMissStr(String s, int p, int rem, String keyStr, int len) {
+        if (rem < 3 || s.charAt(p) != '"') {
             return JsonSpi.MATCH_EXIT;
         }
-        if (s.charAt(p + 1) == '\\' && key[1] != '\\') {
+        if (s.charAt(p + 1) == '\\' && keyStr.charAt(1) != '\\') {
             return JsonSpi.MATCH_EXIT;
         }
         if (len <= rem && s.charAt(p + len - 2) == '"' && JsonNumbers.isWhitespace(s.charAt(p + len - 1))) {
@@ -993,8 +990,8 @@ public final class JsonReader {
     }
 
     boolean stringSliceEqualsQuoted(byte[] quotedUtf8) {
-        ensureActiveSlice();
         Objects.requireNonNull(quotedUtf8, "quotedUtf8");
+        ensureActiveSlice();
         int qLen = quotedUtf8.length;
         if (qLen < 2) {
             return false;
@@ -1003,30 +1000,27 @@ public final class JsonReader {
         if (sb != null) {
             return Arrays.equals(sb, sliceStart, sliceEnd, quotedUtf8, 1, qLen - 1);
         }
-        return stringSliceEqualsQuotedStr(quotedUtf8, qLen - 2);
+        String expectedStr = new String(quotedUtf8, 1, qLen - 2, StandardCharsets.UTF_8);
+        int start = this.sliceStart;
+        return this.sliceEnd - start == expectedStr.length()
+            && this.str.startsWith(expectedStr, start);
     }
 
-    private boolean stringSliceEqualsQuotedStr(byte[] quotedUtf8, int expectedLen) {
-        int start = this.sliceStart;
-        if (this.sliceEnd - start != expectedLen) {
+    boolean stringSliceEquals(byte[] quotedUtf8, String expectedStr) {
+        Objects.requireNonNull(quotedUtf8, "quotedUtf8");
+        Objects.requireNonNull(expectedStr, "expectedStr");
+        ensureActiveSlice();
+        int qLen = quotedUtf8.length;
+        if (qLen < 2) {
             return false;
         }
-        String s = this.str;
-        int i = 0;
-        for (; i + 4 <= expectedLen; i += 4) {
-            if (s.charAt(start + i) != quotedUtf8[1 + i]
-                || s.charAt(start + i + 1) != quotedUtf8[2 + i]
-                || s.charAt(start + i + 2) != quotedUtf8[3 + i]
-                || s.charAt(start + i + 3) != quotedUtf8[4 + i]) {
-                return false;
-            }
+        byte[] sb = this.sliceBuf;
+        if (sb != null) {
+            return Arrays.equals(sb, sliceStart, sliceEnd, quotedUtf8, 1, qLen - 1);
         }
-        for (; i < expectedLen; i++) {
-            if (s.charAt(start + i) != quotedUtf8[1 + i]) {
-                return false;
-            }
-        }
-        return true;
+        int start = this.sliceStart;
+        return this.sliceEnd - start == expectedStr.length()
+            && this.str.startsWith(expectedStr, start);
     }
 
     String stringSlice() {
@@ -1208,37 +1202,29 @@ public final class JsonReader {
     }
 
     boolean fieldNameEquals(byte[] expectedUtf8) {
-        ensureActiveField();
         Objects.requireNonNull(expectedUtf8, "expectedUtf8");
+        ensureActiveField();
         byte[] kb = this.keyBuf;
         if (kb != null) {
             return Arrays.equals(kb, keyStart, keyEnd, expectedUtf8, 0, expectedUtf8.length);
         }
-        return fieldNameEqualsStr(expectedUtf8);
+        String expectedStr = new String(expectedUtf8, StandardCharsets.UTF_8);
+        int start = this.keyStart;
+        return this.keyEnd - start == expectedStr.length()
+            && this.str.startsWith(expectedStr, start);
     }
 
-    private boolean fieldNameEqualsStr(byte[] expectedUtf8) {
+    boolean fieldNameEquals(byte[] expectedUtf8, String expectedStr) {
+        Objects.requireNonNull(expectedUtf8, "expectedUtf8");
+        Objects.requireNonNull(expectedStr, "expectedStr");
+        ensureActiveField();
+        byte[] kb = this.keyBuf;
+        if (kb != null) {
+            return Arrays.equals(kb, keyStart, keyEnd, expectedUtf8, 0, expectedUtf8.length);
+        }
         int start = this.keyStart;
-        int len = this.keyEnd - start;
-        if (len != expectedUtf8.length) {
-            return false;
-        }
-        String s = this.str;
-        int i = 0;
-        for (; i + 4 <= len; i += 4) {
-            if (s.charAt(start + i) != expectedUtf8[i]
-                || s.charAt(start + i + 1) != expectedUtf8[i + 1]
-                || s.charAt(start + i + 2) != expectedUtf8[i + 2]
-                || s.charAt(start + i + 3) != expectedUtf8[i + 3]) {
-                return false;
-            }
-        }
-        for (; i < len; i++) {
-            if (s.charAt(start + i) != expectedUtf8[i]) {
-                return false;
-            }
-        }
-        return true;
+        return this.keyEnd - start == expectedStr.length()
+            && this.str.startsWith(expectedStr, start);
     }
 
     /**
