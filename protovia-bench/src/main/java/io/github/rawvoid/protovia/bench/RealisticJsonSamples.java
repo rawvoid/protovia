@@ -171,6 +171,52 @@ final class RealisticJsonSamples {
         return page;
     }
 
+    static FeedPage cjkFeed() {
+        FeedPage page = new FeedPage();
+        page.pageId = "page-20261227-cjk-01";
+        page.cursor = "cur-cjk-0012";
+        String[] cjkOrdinals = {
+            "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"
+        };
+        String[] titlePrefixes = {
+            "分布式消息队列高吞吐架构设计与低延迟序列化实践专题第",
+            "云原生可观测性指标采集链路优化与存储压缩策略解析专题第",
+            "实时推荐引擎特征索引构建、多级缓存协同与容灾演练专题第",
+            "跨地域数据同步一致性保障、热点分片治理与灰度发布专题第"
+        };
+        String[] bodySegments64 = {
+            "实时数据管道在高峰流量下保持稳定吞吐，通过批量编解码、零拷贝缓冲复用与紧凑字段索引降低内存分配压力，确保多语言文本完整无损传输。",
+            "服务端网关在跨地域多活部署中执行细粒度熔断，结合异步回压、连接池预热与自适应分片路由维持平稳延迟，支撑核心在线业务持续高可用运行。",
+            "流式计算作业在面对突发峰值采用分层窗口聚合，借助列式压缩、本地状态快照与增量检查点缩短故障恢复耗时，保障离线与在线指标高度一致。",
+            "多租户检索集群通过冷热数据分层优化查询成本，利用倒排索引、向量量化加速与动态副本调度提升召回精度，满足复杂业务语义分析响应目标。"
+        };
+        List<FeedCard> cards = new ArrayList<>(12);
+        for (int i = 0; i < 12; i++) {
+            int seq = i + 1;
+            int segmentCount = (i % 4) + 1; // rotates 64 / 128 / 192 / 256 CJK chars
+            boolean includeEmoji = (i % 4) == 3;
+            StringBuilder body = new StringBuilder(segmentCount * 64 + 16);
+            for (int s = 0; s < segmentCount; s++) {
+                if (includeEmoji && s > 0) {
+                    body.append("🚀✨😀");
+                }
+                body.append(bodySegments64[(i + s) % bodySegments64.length]);
+            }
+            FeedCard card = new FeedCard();
+            card.id = seq;
+            card.author = "author-" + seq;
+            card.locale = "zh-CN";
+            card.title = titlePrefixes[i % titlePrefixes.length] + cjkOrdinals[i] + "期";
+            card.body = body.toString();
+            card.score = 80.5 + i * 1.25;
+            card.pinned = i % 4 == 0;
+            card.tags = List.of("中文", "长文本", "基准");
+            cards.add(card);
+        }
+        page.cards = cards;
+        return page;
+    }
+
     static NumericPayload numericPayload() {
         NumericPayload sample = new NumericPayload();
         sample.id = -1_234_567_890_123L;

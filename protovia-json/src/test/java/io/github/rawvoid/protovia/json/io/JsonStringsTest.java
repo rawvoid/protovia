@@ -516,6 +516,70 @@ class JsonStringsTest {
     }
 
     @Test
+    void validatePlainJsonCharsLongCjkEmojiAndAsciiReturnOracle() {
+        String cjkBlock16 = "中文基准测试数据，索引、吞吐。"; // 15 chars -> pad to 16
+        String cjkUnit16 = cjkBlock16 + "快"; // exact 16 CJK/fullwidth chars including U+FF0C (> 0xD7FF)
+        assertEquals(16, cjkUnit16.length());
+
+        // 1. Long pure CJK (64 / 256 / 512 chars): valid and invalid probes at head / mid / tail
+        int[] cjkLengths = {64, 256, 512};
+        String[] badProbes = {"\"", "\\", "\u0000", "\n", "\u001F", "\uD83D", "\uDE00", "\uDC00\uD800"};
+        for (int len : cjkLengths) {
+            String pureCjk = cjkUnit16.repeat(len / 16);
+            assertEquals(len, pureCjk.length());
+            assertValidatePlainMatchesOracle(pureCjk);
+            int mid = len / 2;
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(probe + pureCjk);
+                assertValidatePlainMatchesOracle(pureCjk.substring(0, mid) + probe + pureCjk.substring(mid));
+                assertValidatePlainMatchesOracle(pureCjk + probe);
+            }
+        }
+
+        // 2. Long pure CJK + Emoji surrogate pairs (valid pairs + malformed surrogate injections)
+        String cjkEmojiUnit = "中文段落缓冲复用🚀✨😀吞吐测量，全角标点。";
+        for (int repeats : new int[]{3, 11, 22}) {
+            String cjkEmoji = cjkEmojiUnit.repeat(repeats);
+            assertValidatePlainMatchesOracle(cjkEmoji);
+            int mid = cjkEmoji.length() / 2;
+            // Ensure mid does not split an existing surrogate pair when constructing valid/invalid variants
+            if (Character.isLowSurrogate(cjkEmoji.charAt(mid))) {
+                mid++;
+            }
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(cjkEmoji.substring(0, mid) + probe + cjkEmoji.substring(mid));
+                assertValidatePlainMatchesOracle(cjkEmoji + probe);
+            }
+        }
+
+        // 3. ASCII prefix -> long CJK -> returning ASCII (exercises break from 4-way ASCII loop into Tail)
+        String longCjk64 = cjkUnit16.repeat(4);
+        String longCjk128 = cjkUnit16.repeat(8);
+        String[] asciiPrefixes = {"", "a", "ab", "abc", "abcd", "abcde", "prefix-012345678", "prefix-0123456789abc"};
+        String asciiTailSafe = "returning-ascii-segment-0123456789-ok";
+        for (String prefix : asciiPrefixes) {
+            for (String middle : new String[]{longCjk64, longCjk128, longCjk64 + "🚀✨😀" + longCjk64}) {
+                String valid = prefix + middle + asciiTailSafe;
+                assertValidatePlainMatchesOracle(valid);
+
+                // Verify Tail accurately rejects escapes, control chars, and lone surrogates in returning ASCII
+                for (String probe : badProbes) {
+                    assertValidatePlainMatchesOracle(prefix + middle + probe + asciiTailSafe);
+                    assertValidatePlainMatchesOracle(prefix + middle + "ascii-mid-" + probe + "-end");
+                    assertValidatePlainMatchesOracle(prefix + middle + asciiTailSafe + probe);
+                }
+            }
+
+            // ASCII prefix -> Latin-1 (0x80..0xFF) -> returning ASCII must still return 0 unless invalid
+            String latin1Valid = prefix + "café résumé \u0080\u00FF" + asciiTailSafe;
+            assertValidatePlainMatchesOracle(latin1Valid);
+            for (String probe : badProbes) {
+                assertValidatePlainMatchesOracle(prefix + "café résumé" + asciiTailSafe + probe);
+            }
+        }
+    }
+
+    @Test
     void validatePlainJsonCharsSliceBoundariesDoNotReadOutsideRange() {
         // Poison characters placed immediately before start and at end must never leak into slice validation.
         char[] poisons = {'\u0000', '"', '\\', '\uD800', '\uDC00'};

@@ -271,6 +271,45 @@ class RealisticJsonParityTest {
         assertEquals(
             JACKSON_MAPPER.readTree(preserveJson),
             JACKSON_MAPPER.readTree(preserveCodec.toJson(preserveCodec.fromJson(preserveJson))));
+
+        FeedPage cjkFeed = RealisticJsonSamples.cjkFeed();
+        JsonCodec<FeedPage> feedPageCodec =
+            ProtoviaJson.codec(FeedPage.class).withOptions(INCLUDE_DEFAULTS);
+        byte[] cjkUtf8 = feedPageCodec.toBytes(cjkFeed);
+        String cjkJson = feedPageCodec.toJson(cjkFeed);
+
+        assertTrue(cjkUtf8.length >= 4096, "CjkFeed UTF-8 bytes should be >= 4096, got " + cjkUtf8.length);
+        assertTrue(cjkJson.length() >= 2048, "CjkFeed JSON chars should be >= 2048, got " + cjkJson.length());
+        assertEquals(12, cjkFeed.cards.size());
+        int emojiCardCount = 0;
+        for (int i = 0; i < cjkFeed.cards.size(); i++) {
+            FeedCard card = cjkFeed.cards.get(i);
+            assertTrue(
+                card.title.length() >= 24 && card.title.length() <= 32,
+                "CjkFeed card " + i + " title length out of [24, 32]: " + card.title.length());
+            int minBodyChars = ((i % 4) + 1) * 64;
+            assertTrue(
+                card.body.length() >= minBodyChars,
+                "CjkFeed card " + i + " body length < " + minBodyChars + ": " + card.body.length());
+            assertTrue(card.body.indexOf('\uFF0C') >= 0, "CjkFeed card " + i + " body should include U+FF0C");
+            boolean hasSurrogate = card.body.codePoints().anyMatch(Character::isSupplementaryCodePoint);
+            assertEquals((i % 4) == 3, hasSurrogate, "CjkFeed card " + i + " surrogate expectation");
+            if (hasSurrogate) {
+                emojiCardCount++;
+            }
+        }
+        assertEquals(3, emojiCardCount);
+
+        JsonNode cjkTree = JACKSON_MAPPER.readTree(cjkUtf8);
+        assertEquals(cjkTree, JACKSON_MAPPER.readTree(cjkJson));
+        assertEquals(
+            JACKSON_MAPPER.readTree(JACKSON_MAPPER.writeValueAsBytes(cjkFeed)),
+            cjkTree);
+        assertEquals(
+            JACKSON_MAPPER.readTree(JACKSON_MAPPER.writeValueAsString(cjkFeed)),
+            cjkTree);
+        assertArrayEquals(cjkUtf8, feedPageCodec.toBytes(feedPageCodec.fromBytes(cjkUtf8)));
+        assertEquals(cjkJson, feedPageCodec.toJson(feedPageCodec.fromJson(cjkJson)));
     }
 
     @Test

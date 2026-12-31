@@ -50,8 +50,8 @@ final class JsonCharStrings {
      * unescaped JSON text ({@code >= 0x20}, not {@code '"'}, not {@code '\\'}) and that all
      * UTF-16 surrogates are validly paired.
      *
-     * @return non-negative if completely valid and escape-free, or negative ({@code < 0}) if any
-     *     character requires escaping or any surrogate is unpaired
+     * @return {@code 0} if completely valid and escape-free, or {@code -1} if any character
+     *     requires escaping or any surrogate is unpaired
      */
     static int validatePlainJsonChars(char[] a, int start, int end) {
         byte[] plain = PLAIN_ASCII;
@@ -121,7 +121,6 @@ final class JsonCharStrings {
     static int validatePlainJsonChars(String s) {
         byte[] plain = PLAIN_ASCII;
         int len = s.length();
-        int orNonAscii = 0;
         int i = 0;
         int limit4 = len - 3;
         while (i < limit4) {
@@ -129,33 +128,20 @@ final class JsonCharStrings {
             int c1 = s.charAt(i + 1);
             int c2 = s.charAt(i + 2);
             int c3 = s.charAt(i + 3);
-            if ((c0 | c1 | c2 | c3) < 0x80) {
-                if ((plain[c0] | plain[c1] | plain[c2] | plain[c3]) < 0) {
-                    return -1;
-                }
-                i += 4;
-            } else if (c0 < 0x80) {
-                if (plain[c0] < 0) {
-                    return -1;
-                }
-                i++;
-            } else if ((c0 & 0xF800) != 0xD800) {
-                orNonAscii |= c0;
-                i++;
-            } else if (c0 < 0xDC00 && (c1 & 0xFC00) == 0xDC00) {
-                orNonAscii |= c0;
-                i += 2;
-            } else {
+            if ((c0 | c1 | c2 | c3) >= 0x80) {
+                break;
+            }
+            if ((plain[c0] | plain[c1] | plain[c2] | plain[c3]) < 0) {
                 return -1;
             }
+            i += 4;
         }
-        return i < len
-            ? validatePlainJsonCharsTail(s, i, len, orNonAscii)
-            : (orNonAscii > 0xFF ? 1 : 0);
+        return i < len ? validatePlainJsonCharsTail(s, i, len) : 0;
     }
 
-    private static int validatePlainJsonCharsTail(String s, int i, int len, int orNonAscii) {
+    private static int validatePlainJsonCharsTail(String s, int i, int len) {
         byte[] plain = PLAIN_ASCII;
+        int orNonAscii = 0;
         while (i < len) {
             int c = s.charAt(i);
             if (c < 0x80) {
