@@ -73,7 +73,7 @@ final class JsonPrimitiveListReaderOps {
         r.hasActiveField = false;
         r.hasActiveSlice = false;
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int p = skipWsStr(s, r.pos, lim);
         if (p >= lim || s.charAt(p) != '[') {
             r.pos = p;
@@ -131,19 +131,44 @@ final class JsonPrimitiveListReaderOps {
         return (p < lim && (b[p] == ',' || b[p] == ']')) ? p : -1;
     }
 
-    private static int skipToSepStr(String s, int p, int lim) {
+    private static int skipWsToSepStr(String s, char c, int p, int lim) {
+        if (!JsonNumbers.isWhitespace(c)) {
+            return -1;
+        }
+        p = skipWsStr(s, p + 1, lim);
         if (p >= lim) {
             return -1;
         }
         char sep = s.charAt(p);
-        if (sep == ',' || sep == ']') {
-            return p;
+        return (sep == ',' || sep == ']') ? p : -1;
+    }
+
+    private static long parseExpStr(String s, int p, int lim) {
+        if (++p >= lim) {
+            return -1L;
         }
-        if (!JsonNumbers.isWhitespace(sep)) {
-            return -1;
+        boolean expNeg = false;
+        char c = s.charAt(p);
+        if (c == '-' || c == '+') {
+            expNeg = (c == '-');
+            if (++p >= lim) {
+                return -1L;
+            }
+            c = s.charAt(p);
         }
-        p = skipWsStr(s, p + 1, lim);
-        return (p < lim && (s.charAt(p) == ',' || s.charAt(p) == ']')) ? p : -1;
+        int d = (char) (c - '0');
+        if (d > 9) {
+            return -1L;
+        }
+        int exp = d;
+        p++;
+        int expEnd = (lim - p > 3) ? (p + 3) : lim;
+        while (p < expEnd && (d = (char) (s.charAt(p) - '0')) <= 9) {
+            exp = exp * 10 + d;
+            p++;
+        }
+        int signedExp = expNeg ? -exp : exp;
+        return ((long) p << 32) | (signedExp & 0xFFFF_FFFFL);
     }
 
     // ---- Int32 ----
@@ -237,28 +262,69 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         int[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            boolean neg = false;
+            if (c == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            long val;
+            if (c == '0') {
+                val = 0L;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            } else if (c >= '1' && c <= '9') {
+                val = c - '0';
+                p++;
+                int maxEnd = (lim - p > 9) ? (p + 9) : lim;
+                while (p < maxEnd) {
+                    c = s.charAt(p);
+                    int d = (char) (c - '0');
+                    if (d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+                if ((neg ? val > 0x8000_0000L : val > 0x7FFF_FFFFL) || p >= lim) {
+                    break;
+                }
+                if (p == maxEnd) {
+                    c = s.charAt(p);
+                }
+            } else {
                 break;
             }
-            long parsed = parseInt32ElemStr(r, s, p, lim);
-            if (parsed == INT_PARSE_FAIL) {
-                break;
-            }
-            p = skipToSepStr(s, r.pos, lim);
-            if (p < 0) {
-                break;
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
-            arr[n++] = (int) parsed;
-            if (s.charAt(p) == ']') {
+            arr[n++] = (int) (neg ? -val : val);
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -268,42 +334,6 @@ final class JsonPrimitiveListReaderOps {
             p++;
         }
         return finishInt32Slow(r, list, origSize, n, resumePos);
-    }
-
-    private static long parseInt32ElemStr(JsonReader r, String s, int p, int lim) {
-        char c = s.charAt(p);
-        boolean neg = false;
-        if (c == '-') {
-            neg = true;
-            if (++p >= lim) {
-                return INT_PARSE_FAIL;
-            }
-            c = s.charAt(p);
-        }
-        long val;
-        if (c == '0') {
-            p++;
-            val = 0L;
-        } else if (c >= '1' && c <= '9') {
-            val = c - '0';
-            p++;
-            int maxEnd = (lim - p > 9) ? (p + 9) : lim;
-            while (p < maxEnd) {
-                int d = s.charAt(p) - '0';
-                if (d < 0 || d > 9) {
-                    break;
-                }
-                val = val * 10L + d;
-                p++;
-            }
-            if (neg ? val > 0x8000_0000L : val > 0x7FFF_FFFFL) {
-                return INT_PARSE_FAIL;
-            }
-        } else {
-            return INT_PARSE_FAIL;
-        }
-        r.pos = p;
-        return neg ? -val : val;
     }
 
     private static IntArrayList finishInt32Slow(
@@ -402,28 +432,61 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         int[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            long val;
+            if (c == '0') {
+                val = 0L;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            } else if (c >= '1' && c <= '9') {
+                val = c - '0';
+                p++;
+                int maxEnd = (lim - p > 9) ? (p + 9) : lim;
+                while (p < maxEnd) {
+                    c = s.charAt(p);
+                    int d = (char) (c - '0');
+                    if (d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+                if (val > 0xFFFF_FFFFL || p >= lim) {
+                    break;
+                }
+                if (p == maxEnd) {
+                    c = s.charAt(p);
+                }
+            } else {
                 break;
             }
-            long parsed = parseUInt32ElemStr(r, s, p, lim);
-            if (parsed < 0L) {
-                break;
-            }
-            p = skipToSepStr(s, r.pos, lim);
-            if (p < 0) {
-                break;
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
-            arr[n++] = (int) parsed;
-            if (s.charAt(p) == ']') {
+            arr[n++] = (int) val;
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -433,34 +496,6 @@ final class JsonPrimitiveListReaderOps {
             p++;
         }
         return finishUInt32Slow(r, list, origSize, n, resumePos);
-    }
-
-    private static long parseUInt32ElemStr(JsonReader r, String s, int p, int lim) {
-        char c = s.charAt(p);
-        long val;
-        if (c == '0') {
-            p++;
-            val = 0L;
-        } else if (c >= '1' && c <= '9') {
-            val = c - '0';
-            p++;
-            int maxEnd = (lim - p > 9) ? (p + 9) : lim;
-            while (p < maxEnd) {
-                int d = s.charAt(p) - '0';
-                if (d < 0 || d > 9) {
-                    break;
-                }
-                val = val * 10L + d;
-                p++;
-            }
-            if (val > 0xFFFF_FFFFL) {
-                return -1L;
-            }
-        } else {
-            return -1L;
-        }
-        r.pos = p;
-        return val;
     }
 
     private static IntArrayList finishUInt32Slow(
@@ -546,43 +581,83 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         long[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
-                break;
-            }
-            boolean quoted = s.charAt(p) == '"';
-            if (quoted && ++p >= lim) {
-                break;
-            }
-            boolean neg = s.charAt(p) == '-';
-            if (neg && ++p >= lim) {
-                break;
-            }
-            long mag = parseNonNegLong18Str(r, s, p, lim);
-            if (mag < 0L) {
-                break;
-            }
-            p = r.pos;
-            if (quoted) {
-                if (p >= lim || s.charAt(p) != '"') {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
                     break;
                 }
-                p++;
+                c = s.charAt(p);
             }
-            p = skipToSepStr(s, p, lim);
-            if (p < 0) {
+            boolean quoted = false;
+            if (c == '"') {
+                quoted = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            boolean neg = false;
+            if (c == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            long val;
+            if (c == '0') {
+                val = 0L;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            } else if (c >= '1' && c <= '9') {
+                val = c - '0';
+                p++;
+                int maxEnd = (lim - p > 17) ? (p + 17) : lim;
+                while (p < maxEnd) {
+                    c = s.charAt(p);
+                    int d = (char) (c - '0');
+                    if (d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+                if (p >= lim) {
+                    break;
+                }
+                if (p == maxEnd) {
+                    c = s.charAt(p);
+                }
+            } else {
                 break;
+            }
+            if (quoted) {
+                if (c != '"' || ++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
-            arr[n++] = neg ? -mag : mag;
-            if (s.charAt(p) == ']') {
+            arr[n++] = neg ? -val : val;
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -606,31 +681,6 @@ final class JsonPrimitiveListReaderOps {
             int maxEnd = (lim - p > 17) ? (p + 17) : lim;
             while (p < maxEnd) {
                 int d = b[p] - '0';
-                if (d < 0 || d > 9) {
-                    break;
-                }
-                val = val * 10L + d;
-                p++;
-            }
-        } else {
-            return -1L;
-        }
-        r.pos = p;
-        return val;
-    }
-
-    private static long parseNonNegLong18Str(JsonReader r, String s, int p, int lim) {
-        char c = s.charAt(p);
-        long val;
-        if (c == '0') {
-            p++;
-            val = 0L;
-        } else if (c >= '1' && c <= '9') {
-            val = c - '0';
-            p++;
-            int maxEnd = (lim - p > 17) ? (p + 17) : lim;
-            while (p < maxEnd) {
-                int d = s.charAt(p) - '0';
                 if (d < 0 || d > 9) {
                     break;
                 }
@@ -723,39 +773,75 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         long[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
-                break;
-            }
-            boolean quoted = s.charAt(p) == '"';
-            if (quoted && ++p >= lim) {
-                break;
-            }
-            long val = parseNonNegLong18Str(r, s, p, lim);
-            if (val < 0L) {
-                break;
-            }
-            p = r.pos;
-            if (quoted) {
-                if (p >= lim || s.charAt(p) != '"') {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
                     break;
                 }
-                p++;
+                c = s.charAt(p);
             }
-            p = skipToSepStr(s, p, lim);
-            if (p < 0) {
+            boolean quoted = false;
+            if (c == '"') {
+                quoted = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            long val;
+            if (c == '0') {
+                val = 0L;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            } else if (c >= '1' && c <= '9') {
+                val = c - '0';
+                p++;
+                int maxEnd = (lim - p > 17) ? (p + 17) : lim;
+                while (p < maxEnd) {
+                    c = s.charAt(p);
+                    int d = (char) (c - '0');
+                    if (d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+                if (p >= lim) {
+                    break;
+                }
+                if (p == maxEnd) {
+                    c = s.charAt(p);
+                }
+            } else {
                 break;
+            }
+            if (quoted) {
+                if (c != '"' || ++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
             arr[n++] = val;
-            if (s.charAt(p) == ']') {
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -917,28 +1003,91 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         float[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
+        fast:
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            boolean neg = false;
+            if (c == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            int d = (char) (c - '0');
+            if (d > 9) {
                 break;
             }
-            float v = parseFloatElemStr(r, s, p, lim);
+            p++;
+            long sig = d;
+            int dotPos = d == 0 ? -1 : 0;
+            for (; p < lim; p++) {
+                int dig = (char) ((c = s.charAt(p)) - '0');
+                if (dig <= 9) {
+                    if (sig >= JsonReader.MAX_FAST_SIG || dotPos < 0) {
+                        break fast;
+                    }
+                    sig = sig * 10L + dig;
+                } else if (c == '.' && dotPos <= 0) {
+                    dotPos = p + 1;
+                } else {
+                    break;
+                }
+            }
+            if (p >= lim) {
+                break;
+            }
+            int fracDigits = 0;
+            if (dotPos > 0) {
+                fracDigits = p - dotPos;
+                if (fracDigits == 0) {
+                    break;
+                }
+            }
+            int exp10 = -fracDigits;
+            if ((c | 0x20) == 'e') {
+                if (fracDigits > 350) {
+                    break;
+                }
+                long expPacked = parseExpStr(s, p, lim);
+                if (expPacked < 0L) {
+                    break;
+                }
+                p = (int) (expPacked >>> 32);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+                exp10 += (int) expPacked;
+            }
+            float v = JsonDoubles.tryParseFloat(neg, sig, exp10);
             if (!Float.isFinite(v)) {
                 break;
             }
-            p = skipToSepStr(s, r.pos, lim);
-            if (p < 0) {
-                break;
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
             arr[n++] = v;
-            if (s.charAt(p) == ']') {
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -948,88 +1097,6 @@ final class JsonPrimitiveListReaderOps {
             p++;
         }
         return finishFloatSlow(r, list, origSize, n, resumePos);
-    }
-
-    private static float parseFloatElemStr(JsonReader r, String s, int p, int lim) {
-        boolean neg = false;
-        if (s.charAt(p) == '-') {
-            neg = true;
-            if (++p >= lim) {
-                return Float.NaN;
-            }
-        }
-        int d = (char) (s.charAt(p) - '0');
-        if (d > 9) {
-            return Float.NaN;
-        }
-        p++;
-        long sig = d;
-        int dotPos = -1;
-        if (d == 0 && p < lim && s.charAt(p) == '.') {
-            dotPos = p++;
-        }
-        if (d != 0 || dotPos >= 0) {
-            while (p < lim) {
-                char ch = s.charAt(p);
-                int dig = (char) (ch - '0');
-                if (dig <= 9) {
-                    if (sig >= JsonReader.MAX_FAST_SIG) {
-                        return Float.NaN;
-                    }
-                    sig = sig * 10L + dig;
-                    p++;
-                } else if (ch == '.' && dotPos < 0) {
-                    dotPos = p++;
-                } else {
-                    break;
-                }
-            }
-        }
-        int fracDigits = 0;
-        if (dotPos >= 0) {
-            fracDigits = p - dotPos - 1;
-            if (fracDigits == 0 || fracDigits > 350) {
-                return Float.NaN;
-            }
-        }
-        if (p < lim && (s.charAt(p) | 0x20) == 'e') {
-            return parseFloatExpStr(r, s, p, lim, neg, sig, fracDigits);
-        }
-        float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
-        r.pos = p;
-        return v;
-    }
-
-    private static float parseFloatExpStr(
-        JsonReader r, String s, int p, int lim, boolean neg, long sig, int fracDigits) {
-        if (++p >= lim) {
-            return Float.NaN;
-        }
-        boolean expNeg = false;
-        char c = s.charAt(p);
-        if (c == '-' || c == '+') {
-            expNeg = (c == '-');
-            if (++p >= lim) {
-                return Float.NaN;
-            }
-            c = s.charAt(p);
-        }
-        int d = (char) (c - '0');
-        if (d > 9) {
-            return Float.NaN;
-        }
-        int exp = d;
-        p++;
-        int expEnd = (lim - p > 3) ? (p + 3) : lim;
-        while (p < expEnd && (d = (char) (s.charAt(p) - '0')) <= 9) {
-            exp = exp * 10 + d;
-            p++;
-        }
-        float v = sig == 0L
-            ? (neg ? -0.0f : 0.0f)
-            : JsonDoubles.tryParseFloat(neg, sig, (expNeg ? -exp : exp) - fracDigits);
-        r.pos = p;
-        return v;
     }
 
     private static FloatArrayList finishFloatSlow(
@@ -1182,28 +1249,91 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         double[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
+        fast:
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            boolean neg = false;
+            if (c == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            int d = (char) (c - '0');
+            if (d > 9) {
                 break;
             }
-            double v = parseDoubleElemStr(r, s, p, lim);
+            p++;
+            long sig = d;
+            int dotPos = d == 0 ? -1 : 0;
+            for (; p < lim; p++) {
+                int dig = (char) ((c = s.charAt(p)) - '0');
+                if (dig <= 9) {
+                    if (sig >= JsonReader.MAX_FAST_SIG || dotPos < 0) {
+                        break fast;
+                    }
+                    sig = sig * 10L + dig;
+                } else if (c == '.' && dotPos <= 0) {
+                    dotPos = p + 1;
+                } else {
+                    break;
+                }
+            }
+            if (p >= lim) {
+                break;
+            }
+            int fracDigits = 0;
+            if (dotPos > 0) {
+                fracDigits = p - dotPos;
+                if (fracDigits == 0) {
+                    break;
+                }
+            }
+            int exp10 = -fracDigits;
+            if ((c | 0x20) == 'e') {
+                if (fracDigits > 350) {
+                    break;
+                }
+                long expPacked = parseExpStr(s, p, lim);
+                if (expPacked < 0L) {
+                    break;
+                }
+                p = (int) (expPacked >>> 32);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+                exp10 += (int) expPacked;
+            }
+            double v = JsonDoubles.tryParseDouble(neg, sig, exp10);
             if (!Double.isFinite(v)) {
                 break;
             }
-            p = skipToSepStr(s, r.pos, lim);
-            if (p < 0) {
-                break;
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
             arr[n++] = v;
-            if (s.charAt(p) == ']') {
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -1213,88 +1343,6 @@ final class JsonPrimitiveListReaderOps {
             p++;
         }
         return finishDoubleSlow(r, list, origSize, n, resumePos);
-    }
-
-    private static double parseDoubleElemStr(JsonReader r, String s, int p, int lim) {
-        boolean neg = false;
-        if (s.charAt(p) == '-') {
-            neg = true;
-            if (++p >= lim) {
-                return Double.NaN;
-            }
-        }
-        int d = (char) (s.charAt(p) - '0');
-        if (d > 9) {
-            return Double.NaN;
-        }
-        p++;
-        long sig = d;
-        int dotPos = -1;
-        if (d == 0 && p < lim && s.charAt(p) == '.') {
-            dotPos = p++;
-        }
-        if (d != 0 || dotPos >= 0) {
-            while (p < lim) {
-                char ch = s.charAt(p);
-                int dig = (char) (ch - '0');
-                if (dig <= 9) {
-                    if (sig >= JsonReader.MAX_FAST_SIG) {
-                        return Double.NaN;
-                    }
-                    sig = sig * 10L + dig;
-                    p++;
-                } else if (ch == '.' && dotPos < 0) {
-                    dotPos = p++;
-                } else {
-                    break;
-                }
-            }
-        }
-        int fracDigits = 0;
-        if (dotPos >= 0) {
-            fracDigits = p - dotPos - 1;
-            if (fracDigits == 0 || fracDigits > 350) {
-                return Double.NaN;
-            }
-        }
-        if (p < lim && (s.charAt(p) | 0x20) == 'e') {
-            return parseDoubleExpStr(r, s, p, lim, neg, sig, fracDigits);
-        }
-        double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
-        r.pos = p;
-        return v;
-    }
-
-    private static double parseDoubleExpStr(
-        JsonReader r, String s, int p, int lim, boolean neg, long sig, int fracDigits) {
-        if (++p >= lim) {
-            return Double.NaN;
-        }
-        boolean expNeg = false;
-        char c = s.charAt(p);
-        if (c == '-' || c == '+') {
-            expNeg = (c == '-');
-            if (++p >= lim) {
-                return Double.NaN;
-            }
-            c = s.charAt(p);
-        }
-        int d = (char) (c - '0');
-        if (d > 9) {
-            return Double.NaN;
-        }
-        int exp = d;
-        p++;
-        int expEnd = (lim - p > 3) ? (p + 3) : lim;
-        while (p < expEnd && (d = (char) (s.charAt(p) - '0')) <= 9) {
-            exp = exp * 10 + d;
-            p++;
-        }
-        double v = sig == 0L
-            ? (neg ? -0.0d : 0.0d)
-            : JsonDoubles.tryParseDouble(neg, sig, (expNeg ? -exp : exp) - fracDigits);
-        r.pos = p;
-        return v;
     }
 
     private static DoubleArrayList finishDoubleSlow(
@@ -1380,28 +1428,46 @@ final class JsonPrimitiveListReaderOps {
             return list;
         }
         String s = r.str;
-        int lim = r.limit;
+        final int lim = Math.min(r.limit, s.length());
         int origSize = list.size();
         int n = origSize;
         boolean[] arr = CollectSpi.rawArray(list);
         int resumePos = p;
         while (p < lim) {
-            if (s.charAt(p) <= ' ' && (p = skipWsStr(s, p, lim)) >= lim) {
+            char c = s.charAt(p);
+            if (c <= ' ') {
+                p = skipWsStr(s, p, lim);
+                if (p >= lim) {
+                    break;
+                }
+                c = s.charAt(p);
+            }
+            boolean val;
+            if (c == 't' && lim - p >= 5
+                && s.charAt(p + 1) == 'r' && s.charAt(p + 2) == 'u' && s.charAt(p + 3) == 'e') {
+                val = true;
+                p += 4;
+            } else if (c == 'f' && lim - p >= 6
+                && s.charAt(p + 1) == 'a' && s.charAt(p + 2) == 'l'
+                && s.charAt(p + 3) == 's' && s.charAt(p + 4) == 'e') {
+                val = false;
+                p += 5;
+            } else {
                 break;
             }
-            int parsed = parseBoolElemStr(r, s, p, lim);
-            if (parsed < 0) {
-                break;
-            }
-            p = skipToSepStr(s, r.pos, lim);
-            if (p < 0) {
-                break;
+            c = s.charAt(p);
+            if (c != ',' && c != ']') {
+                p = skipWsToSepStr(s, c, p, lim);
+                if (p < 0) {
+                    break;
+                }
+                c = s.charAt(p);
             }
             if (n == arr.length) {
                 arr = CollectSpi.ensureRawArray(list, n + 1);
             }
-            arr[n++] = parsed != 0;
-            if (s.charAt(p) == ']') {
+            arr[n++] = val;
+            if (c == ']') {
                 CollectSpi.setSizeAfterAppend(list, n);
                 r.pos = p + 1;
                 r.finishValue();
@@ -1411,22 +1477,6 @@ final class JsonPrimitiveListReaderOps {
             p++;
         }
         return finishBoolSlow(r, list, origSize, n, resumePos);
-    }
-
-    private static int parseBoolElemStr(JsonReader r, String s, int p, int lim) {
-        char c = s.charAt(p);
-        if (c == 't' && lim - p >= 4
-            && s.charAt(p + 1) == 'r' && s.charAt(p + 2) == 'u' && s.charAt(p + 3) == 'e') {
-            r.pos = p + 4;
-            return 1;
-        }
-        if (c == 'f' && lim - p >= 5
-            && s.charAt(p + 1) == 'a' && s.charAt(p + 2) == 'l'
-            && s.charAt(p + 3) == 's' && s.charAt(p + 4) == 'e') {
-            r.pos = p + 5;
-            return 0;
-        }
-        return -1;
     }
 
     private static BooleanArrayList finishBoolSlow(

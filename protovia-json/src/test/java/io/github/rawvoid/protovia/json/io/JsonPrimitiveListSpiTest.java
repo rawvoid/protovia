@@ -420,58 +420,442 @@ class JsonPrimitiveListSpiTest {
     }
 
     @Test
-    void rejectsMalformedArraysAndValuesInBothUtf8AndStringModes() {
-        List<String> badInt32 = List.of(
-            "null", "123", "[", "[1,", "[1,2", "[1,2,]", "[1 2]", "[01]",
-            "[2147483648]", "[-2147483649]", "[1.5]", "[\"abc\"]", "[true]");
-        for (String bad : badInt32) {
-            assertDecodeErrorBoth(bad, JsonSpi::readInt32List);
+    void fusedStringLoopsCoverEmptySingleMultiAndTargetReuseGrowthAcrossAllSevenFamilies() {
+        // Empty and whitespace-only arrays across all 7 families.
+        for (String emptyJson : List.of("[]", "[ \t\r\n ]")) {
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertArrayEquals(new int[0], JsonSpi.readInt32List(r).toIntArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertArrayEquals(new int[0], JsonSpi.readUInt32List(r).toIntArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertArrayEquals(new long[0], JsonSpi.readInt64List(r).toLongArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertArrayEquals(new long[0], JsonSpi.readUInt64List(r).toLongArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertFloatArraysBitEqual(new float[0], JsonSpi.readFloatList(r).toFloatArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertDoubleArraysBitEqual(new double[0], JsonSpi.readDoubleList(r).toDoubleArray());
+                r.ensureEnd();
+            }
+            for (JsonReader r : bothReaders(emptyJson)) {
+                assertArrayEquals(new boolean[0], JsonSpi.readBoolList(r).toBooleanArray());
+                r.ensureEnd();
+            }
         }
 
-        List<String> badUInt32 = List.of(
-            "null", "[-1]", "[4294967296]", "[01]", "[1,]", "[1 2]");
-        for (String bad : badUInt32) {
-            assertDecodeErrorBoth(bad, JsonSpi::readUInt32List);
+        // Single-element arrays and whitespace variations across all 7 families.
+        for (JsonReader r : bothReaders("[42]")) {
+            assertArrayEquals(new int[]{42}, JsonSpi.readInt32List(r).toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n 1 \n,\t 2 , 3 ]")) {
+            assertArrayEquals(new int[]{1, 2, 3}, JsonSpi.readInt32List(r).toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[ 4294967295 ]")) {
+            assertArrayEquals(new int[]{-1}, JsonSpi.readUInt32List(r).toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n 0 \n,\t 7 , 4294967295 ]")) {
+            assertArrayEquals(new int[]{0, 7, -1}, JsonSpi.readUInt32List(r).toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\"-42\"]")) {
+            assertArrayEquals(new long[]{-42L}, JsonSpi.readInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n \"1\" \n,\t -2 , \"0\" ]")) {
+            assertArrayEquals(new long[]{1L, -2L, 0L}, JsonSpi.readInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\"12345\"]")) {
+            assertArrayEquals(new long[]{12345L}, JsonSpi.readUInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n \"0\" \n,\t 99 , \"100\" ]")) {
+            assertArrayEquals(new long[]{0L, 99L, 100L}, JsonSpi.readUInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[1.5]")) {
+            assertFloatArraysBitEqual(new float[]{1.5f}, JsonSpi.readFloatList(r).toFloatArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n 1.25 \n,\t -2.5 ]")) {
+            assertFloatArraysBitEqual(new float[]{1.25f, -2.5f}, JsonSpi.readFloatList(r).toFloatArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[-3.75]")) {
+            assertDoubleArraysBitEqual(new double[]{-3.75d}, JsonSpi.readDoubleList(r).toDoubleArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n 0.5 \n,\t -1.25 ]")) {
+            assertDoubleArraysBitEqual(new double[]{0.5d, -1.25d}, JsonSpi.readDoubleList(r).toDoubleArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[true]")) {
+            assertArrayEquals(new boolean[]{true}, JsonSpi.readBoolList(r).toBooleanArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[false]")) {
+            assertArrayEquals(new boolean[]{false}, JsonSpi.readBoolList(r).toBooleanArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders("[\t\r\n true \n,\t false , true \r\n]")) {
+            assertArrayEquals(new boolean[]{true, false, true}, JsonSpi.readBoolList(r).toBooleanArray());
+            r.ensureEnd();
         }
 
-        List<String> badInt64 = List.of(
-            "null", "[\"9223372036854775808\"]", "[\"-9223372036854775809\"]",
-            "[\"\"]", "[\"01\"]", "[\"1\"2]", "[1,]");
-        for (String bad : badInt64) {
-            assertDecodeErrorBoth(bad, JsonSpi::readInt64List);
-        }
+        // > 600 elements with pre-filled target reuse forcing multiple backing-array growths across all 7 families.
+        int count = 650;
+        StringBuilder i32Json = new StringBuilder("[");
+        StringBuilder u32Json = new StringBuilder("[");
+        StringBuilder i64Json = new StringBuilder("[");
+        StringBuilder u64Json = new StringBuilder("[");
+        StringBuilder fltJson = new StringBuilder("[");
+        StringBuilder dblJson = new StringBuilder("[");
+        StringBuilder blnJson = new StringBuilder("[");
 
-        List<String> badUInt64 = List.of(
-            "null", "[\"-1\"]", "[-1]", "[\"18446744073709551616\"]", "[1,]");
-        for (String bad : badUInt64) {
-            assertDecodeErrorBoth(bad, JsonSpi::readUInt64List);
-        }
+        int[] expectedI32 = new int[count + 2];
+        int[] expectedU32 = new int[count + 2];
+        long[] expectedI64 = new long[count + 2];
+        long[] expectedU64 = new long[count + 2];
+        float[] expectedFlt = new float[count + 2];
+        double[] expectedDbl = new double[count + 2];
+        boolean[] expectedBln = new boolean[count + 2];
 
-        List<String> badFloat = List.of(
-            "null", "[1.]", "[01.5]", "[1e]", "[1e+]", "[3.5e38]", "[\"bad\"]", "[1,]");
-        for (String bad : badFloat) {
-            assertDecodeErrorBoth(bad, JsonSpi::readFloatList);
-        }
+        expectedI32[0] = -77;
+        expectedI32[1] = 88;
+        expectedU32[0] = 11;
+        expectedU32[1] = -1;
+        expectedI64[0] = -999L;
+        expectedI64[1] = 1001L;
+        expectedU64[0] = 7L;
+        expectedU64[1] = 42L;
+        expectedFlt[0] = -0.5f;
+        expectedFlt[1] = 2.25f;
+        expectedDbl[0] = -1.5d;
+        expectedDbl[1] = 3.125d;
+        expectedBln[0] = true;
+        expectedBln[1] = false;
 
-        List<String> badDouble = List.of(
-            "null", "[1.]", "[01.5]", "[1e]", "[1e999]", "[\"bad\"]", "[1,]");
-        for (String bad : badDouble) {
-            assertDecodeErrorBoth(bad, JsonSpi::readDoubleList);
-        }
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                i32Json.append(',');
+                u32Json.append(',');
+                i64Json.append(',');
+                u64Json.append(',');
+                fltJson.append(',');
+                dblJson.append(',');
+                blnJson.append(',');
+            }
+            int i32 = (i % 2 == 0 ? 1 : -1) * (i * 12345);
+            expectedI32[i + 2] = i32;
+            i32Json.append(i32);
 
-        List<String> badBool = List.of(
-            "null", "[1]", "[\"true\"]", "[tru]", "[truefalse]", "[true,]");
-        for (String bad : badBool) {
-            assertDecodeErrorBoth(bad, JsonSpi::readBoolList);
+            long u32Unsigned = (i % 3 == 0) ? (3_000_000_000L + i) : (i * 97L);
+            expectedU32[i + 2] = (int) u32Unsigned;
+            u32Json.append(u32Unsigned);
+
+            long i64 = (i % 2 == 0 ? 1L : -1L) * (i * 1_000_003L);
+            expectedI64[i + 2] = i64;
+            if (i % 2 == 0) {
+                i64Json.append('"').append(i64).append('"');
+            } else {
+                i64Json.append(i64);
+            }
+
+            long u64 = i * 10_000_019L;
+            expectedU64[i + 2] = u64;
+            if (i % 2 == 0) {
+                u64Json.append('"').append(u64).append('"');
+            } else {
+                u64Json.append(u64);
+            }
+
+            float f = (i - 325) * 0.25f;
+            expectedFlt[i + 2] = f;
+            fltJson.append(f);
+
+            double d = (i - 325) * 0.125d;
+            expectedDbl[i + 2] = d;
+            dblJson.append(d);
+
+            boolean b = (i % 3) != 0;
+            expectedBln[i + 2] = b;
+            blnJson.append(b);
+        }
+        i32Json.append(']');
+        u32Json.append(']');
+        i64Json.append(']');
+        u64Json.append(']');
+        fltJson.append(']');
+        dblJson.append(']');
+        blnJson.append(']');
+
+        for (JsonReader r : bothReaders(i32Json.toString())) {
+            IntArrayList target = toIntList(new int[]{-77, 88});
+            IntArrayList out = JsonSpi.readInt32List(r, target);
+            assertSame(target, out);
+            assertArrayEquals(expectedI32, out.toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(u32Json.toString())) {
+            IntArrayList target = toIntList(new int[]{11, -1});
+            IntArrayList out = JsonSpi.readUInt32List(r, target);
+            assertSame(target, out);
+            assertArrayEquals(expectedU32, out.toIntArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(i64Json.toString())) {
+            LongArrayList target = toLongList(new long[]{-999L, 1001L});
+            LongArrayList out = JsonSpi.readInt64List(r, target);
+            assertSame(target, out);
+            assertArrayEquals(expectedI64, out.toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(u64Json.toString())) {
+            LongArrayList target = toLongList(new long[]{7L, 42L});
+            LongArrayList out = JsonSpi.readUInt64List(r, target);
+            assertSame(target, out);
+            assertArrayEquals(expectedU64, out.toLongArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(fltJson.toString())) {
+            FloatArrayList target = toFloatList(new float[]{-0.5f, 2.25f});
+            FloatArrayList out = JsonSpi.readFloatList(r, target);
+            assertSame(target, out);
+            assertFloatArraysBitEqual(expectedFlt, out.toFloatArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(dblJson.toString())) {
+            DoubleArrayList target = toDoubleList(new double[]{-1.5d, 3.125d});
+            DoubleArrayList out = JsonSpi.readDoubleList(r, target);
+            assertSame(target, out);
+            assertDoubleArraysBitEqual(expectedDbl, out.toDoubleArray());
+            r.ensureEnd();
+        }
+        for (JsonReader r : bothReaders(blnJson.toString())) {
+            BooleanArrayList target = toBoolList(new boolean[]{true, false});
+            BooleanArrayList out = JsonSpi.readBoolList(r, target);
+            assertSame(target, out);
+            assertArrayEquals(expectedBln, out.toBooleanArray());
+            r.ensureEnd();
         }
     }
 
-    private static void assertDecodeErrorBoth(String json, Function<JsonReader, ?> op) {
-        for (JsonReader r : bothReaders(json)) {
-            ProtoException ex = assertThrows(ProtoException.class, () -> op.apply(r),
-                () -> "expected DECODE_ERROR for: " + json);
-            assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), () -> "input: " + json);
+    @Test
+    void handlesIntegerExtremesNegativeZeroAndQuotedUnquotedInt64UInt64Mixes() {
+        // int32 extremes, 0, and -0 (both compact and spaced, including 10-digit boundary values).
+        for (JsonReader r : bothReaders("[-2147483648,2147483647,0,-0,-1,1,1000000000,-1000000000]")) {
+            assertArrayEquals(
+                new int[]{Integer.MIN_VALUE, Integer.MAX_VALUE, 0, 0, -1, 1, 1_000_000_000, -1_000_000_000},
+                JsonSpi.readInt32List(r).toIntArray());
+            r.ensureEnd();
         }
+
+        // uint32 extremes including 0, -0 (slow path), 2^31 - 1, 2^31, and 2^32 - 1.
+        for (JsonReader r : bothReaders("[0,2147483647,2147483648,4294967295,-0]")) {
+            assertArrayEquals(
+                new int[]{0, Integer.MAX_VALUE, Integer.MIN_VALUE, -1, 0},
+                JsonSpi.readUInt32List(r).toIntArray());
+            r.ensureEnd();
+        }
+
+        // int64 quoted/unquoted mix, 18-digit fast-path max, 19-digit slow-path extremes, and -0 / "-0".
+        String int64Mix = "[\"1\", 2, \"-9223372036854775808\", \"9223372036854775807\", "
+            + "-9223372036854775808, 9223372036854775807, "
+            + "\"999999999999999999\", -999999999999999999, 0, -0, \"0\", \"-0\"]";
+        for (JsonReader r : bothReaders(int64Mix)) {
+            assertArrayEquals(
+                new long[]{
+                    1L, 2L, Long.MIN_VALUE, Long.MAX_VALUE,
+                    Long.MIN_VALUE, Long.MAX_VALUE,
+                    999_999_999_999_999_999L, -999_999_999_999_999_999L, 0L, 0L, 0L, 0L
+                },
+                JsonSpi.readInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+
+        // uint64 quoted/unquoted mix, 18-digit fast-path max, 19/20-digit slow-path precision, and -0 / "-0".
+        String uint64Mix = "[\"0\", \"18446744073709551615\", 18446744073709551615, "
+            + "\"9223372036854775807\", \"9223372036854775808\", 999999999999999999, "
+            + "\"999999999999999999\", 0, -0, \"-0\"]";
+        for (JsonReader r : bothReaders(uint64Mix)) {
+            assertArrayEquals(
+                new long[]{
+                    0L, -1L, -1L,
+                    Long.MAX_VALUE, Long.MIN_VALUE, 999_999_999_999_999_999L,
+                    999_999_999_999_999_999L, 0L, 0L, 0L
+                },
+                JsonSpi.readUInt64List(r).toLongArray());
+            r.ensureEnd();
+        }
+    }
+
+    @Test
+    void handlesFloatingPointScientificOver18DigitsNegativeZeroAndSpecialValues() {
+        // Scientific notation (both fast 1..4-digit exponents and >4-digit slow fallback) + -0.0 bit preservation.
+        String floatSci = "[0,-0,0.0,-0.0,1.25E-4,3.45E7,-0.0e0,1e+10,1.25e-00004,0e+99999,-0e-12]";
+        float[] expectedFloatSci = {
+            0.0f, -0.0f, 0.0f, -0.0f, 1.25e-4f, 3.45e7f, -0.0f, 1e10f, 1.25e-4f, 0.0f, -0.0f
+        };
+        for (JsonReader r : bothReaders(floatSci)) {
+            assertFloatArraysBitEqual(expectedFloatSci, JsonSpi.readFloatList(r).toFloatArray());
+            r.ensureEnd();
+        }
+
+        String doubleSci = "[0,-0,0.0,-0.0,1.25E-4,3.45E7,-0.0e0,1e+10,1.7976931348623157e+308,"
+            + "1.25e-00004,0e+99999,-0e-12]";
+        double[] expectedDoubleSci = {
+            0.0d, -0.0d, 0.0d, -0.0d, 1.25e-4d, 3.45e7d, -0.0d, 1e10d, Double.MAX_VALUE,
+            1.25e-4d, 0.0d, -0.0d
+        };
+        for (JsonReader r : bothReaders(doubleSci)) {
+            assertDoubleArraysBitEqual(expectedDoubleSci, JsonSpi.readDoubleList(r).toDoubleArray());
+            r.ensureEnd();
+        }
+
+        // > 18 decimal digits and > 350 fractional zero digits (forcing slow path) + non-finite strings.
+        String zeros360 = "0".repeat(360);
+        String floatSpecial = "[1.234567890123456789012345,0.1234567890123456789012345,"
+            + "0." + zeros360 + "0,0." + zeros360 + "1,0." + zeros360 + "1e+361,"
+            + "\"NaN\",\"Infinity\",\"-Infinity\",2.5]";
+        float[] expectedFloatSpecial = {
+            1.2345679f, 0.12345679f, 0.0f, 0.0f, 1.0f,
+            Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 2.5f
+        };
+        for (JsonReader r : bothReaders(floatSpecial)) {
+            assertFloatArraysBitEqual(expectedFloatSpecial, JsonSpi.readFloatList(r).toFloatArray());
+            r.ensureEnd();
+        }
+
+        String doubleSpecial = "[1.234567890123456789012345,0.1234567890123456789012345,"
+            + "0." + zeros360 + "0,0." + zeros360 + "1,0." + zeros360 + "1e+361,"
+            + "\"NaN\",\"Infinity\",\"-Infinity\",-2.5]";
+        double[] expectedDoubleSpecial = {
+            1.2345678901234567d, 0.12345678901234568d, 0.0d, 0.0d, 1.0d,
+            Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -2.5d
+        };
+        for (JsonReader r : bothReaders(doubleSpecial)) {
+            assertDoubleArraysBitEqual(expectedDoubleSpecial, JsonSpi.readDoubleList(r).toDoubleArray());
+            r.ensureEnd();
+        }
+    }
+
+    @Test
+    void rejectsMalformedArraysAndValuesInBothUtf8AndStringModes() {
+        List<String> badInt32 = List.of(
+            "null", "123", "[", "[-", "[0", "[1", "[1,", "[1, ", "[1,2", "[1,]", "[1,2,]", "[,]",
+            "[1 2]", "[01]", "[-01]", "[1, 01]", "[1, -01]", "[1, 2,]",
+            "[2147483648]", "[-2147483649]", "[10000000000]", "[-10000000000]",
+            "[1.5]", "[\"abc\"]", "[true]", "[\u00001]", "[1\u000B,2]");
+        for (String bad : badInt32) {
+            assertDecodeErrorParity(bad, JsonSpi::readInt32List);
+        }
+
+        List<String> badUInt32 = List.of(
+            "null", "[", "[0", "[1", "[1,", "[1,]", "[-1]", "[1, -1]", "[4294967296]",
+            "[10000000000]", "[01]", "[-01]", "[1, 01]", "[1 2]", "[\u000C1]");
+        for (String bad : badUInt32) {
+            assertDecodeErrorParity(bad, JsonSpi::readUInt32List);
+        }
+
+        List<String> badInt64 = List.of(
+            "null", "[", "[1", "[1,", "[\"1", "[\"1\"", "[\"1\",", "[\"1\",]", "[1,]",
+            "[\"9223372036854775808\"]", "[9223372036854775808]",
+            "[\"-9223372036854775809\"]", "[-9223372036854775809]",
+            "[\"\"]", "[\"-\"]", "[01]", "[-01]", "[\"01\"]", "[\"-01\"]", "[1, 01]",
+            "[\"1\"2]", "[1 2]");
+        for (String bad : badInt64) {
+            assertDecodeErrorParity(bad, JsonSpi::readInt64List);
+        }
+
+        List<String> badUInt64 = List.of(
+            "null", "[", "[1", "[1,", "[\"1", "[\"1\"", "[\"1\",]", "[1,]",
+            "[\"-1\"]", "[-1]", "[\"18446744073709551616\"]", "[18446744073709551616]",
+            "[01]", "[\"01\"]", "[1, 01]", "[\"\"]", "[\"1\"2]");
+        for (String bad : badUInt64) {
+            assertDecodeErrorParity(bad, JsonSpi::readUInt64List);
+        }
+
+        List<String> badFloat = List.of(
+            "null", "[", "[1", "[1.", "[1.]", "[0.]", "[.5]", "[-.5]", "[1.e5]", "[1.2.3]",
+            "[01]", "[-01]", "[00.5]", "[01.5]", "[-01.5]", "[1, 01]",
+            "[1e]", "[1e+]", "[1e-]", "[1e5a]", "[3.5e38]", "[\"bad\"]",
+            "[1.5,]", "[1.5", "[1.5,", "[1.5 2.5]");
+        for (String bad : badFloat) {
+            assertDecodeErrorParity(bad, JsonSpi::readFloatList);
+        }
+
+        List<String> badDouble = List.of(
+            "null", "[", "[1", "[1.", "[1.]", "[0.]", "[.5]", "[-.5]", "[1.e5]", "[1.2.3]",
+            "[01]", "[-01]", "[00.5]", "[01.5]", "[-01.5]", "[1, 01]",
+            "[1e]", "[1e+]", "[1e-]", "[1e5a]", "[1e309]", "[1.7976931348623159e+308]",
+            "[\"bad\"]", "[1.5,]", "[1.5", "[1.5,", "[1.5 2.5]");
+        for (String bad : badDouble) {
+            assertDecodeErrorParity(bad, JsonSpi::readDoubleList);
+        }
+
+        List<String> badBool = List.of(
+            "null", "[", "[1]", "[\"true\"]", "[TRUE]", "[tru]", "[fals]",
+            "[truee]", "[falsee]", "[truefalse]", "[true", "[false", "[true,",
+            "[true,]", "[false,]", "[true, false,]", "[true false]");
+        for (String bad : badBool) {
+            assertDecodeErrorParity(bad, JsonSpi::readBoolList);
+        }
+
+        // Exact UTF-8 byte-offset parity after non-ASCII prefix when slow-path error triggers mid-array.
+        assertObjectFieldDecodeErrorParity("{\"中文\":[1,]}", JsonSpi::readInt32List);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[1, 01]}", JsonSpi::readInt32List);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[1, -1]}", JsonSpi::readUInt32List);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[\"1\",]}", JsonSpi::readInt64List);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[\"1\", -1]}", JsonSpi::readUInt64List);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[1.5,]}", JsonSpi::readFloatList);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[1.5, 1.]}", JsonSpi::readDoubleList);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[true,]}", JsonSpi::readBoolList);
+        assertObjectFieldDecodeErrorParity("{\"中文\":[true, tru]}", JsonSpi::readBoolList);
+    }
+
+    private static void assertDecodeErrorParity(String json, Function<JsonReader, ?> op) {
+        JsonReader utf8Reader = JsonReader.of(json.getBytes(StandardCharsets.UTF_8));
+        JsonReader strReader = JsonReader.of(json);
+        ProtoException utf8Ex = assertThrows(ProtoException.class, () -> op.apply(utf8Reader),
+            () -> "expected UTF-8 DECODE_ERROR for: " + json);
+        ProtoException strEx = assertThrows(ProtoException.class, () -> op.apply(strReader),
+            () -> "expected String DECODE_ERROR for: " + json);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, utf8Ex.kind(), () -> "input: " + json);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, strEx.kind(), () -> "input: " + json);
+        assertEquals(utf8Ex.getMessage(), strEx.getMessage(),
+            () -> "UTF-8 vs String error message mismatch for: " + json);
+    }
+
+    private static void assertObjectFieldDecodeErrorParity(String json, Function<JsonReader, ?> op) {
+        JsonReader utf8Reader = JsonReader.of(json.getBytes(StandardCharsets.UTF_8));
+        utf8Reader.beginObject();
+        assertTrue(utf8Reader.nextField());
+        ProtoException utf8Ex = assertThrows(ProtoException.class, () -> op.apply(utf8Reader),
+            () -> "expected UTF-8 DECODE_ERROR for: " + json);
+
+        JsonReader strReader = JsonReader.of(json);
+        strReader.beginObject();
+        assertTrue(strReader.nextField());
+        ProtoException strEx = assertThrows(ProtoException.class, () -> op.apply(strReader),
+            () -> "expected String DECODE_ERROR for: " + json);
+
+        assertEquals(ProtoException.Kind.DECODE_ERROR, utf8Ex.kind(), () -> "input: " + json);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, strEx.kind(), () -> "input: " + json);
+        assertEquals(utf8Ex.getMessage(), strEx.getMessage(),
+            () -> "UTF-8 vs String error message mismatch for: " + json);
     }
 
     private static List<JsonReader> bothReaders(String json) {

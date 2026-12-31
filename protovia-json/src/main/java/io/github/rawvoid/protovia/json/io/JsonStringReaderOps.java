@@ -97,7 +97,7 @@ final class JsonStringReaderOps {
         r.pos++;
         r.hasActiveField = false;
         r.hasActiveSlice = false;
-        r.depth--;
+        r.popContainer();
     }
 
     static void beginArrayStr(JsonReader r) {
@@ -180,7 +180,7 @@ final class JsonStringReaderOps {
         }
         r.pos++;
         r.hasActiveSlice = false;
-        r.depth--;
+        r.popContainer();
     }
 
     static void ensureEndStr(JsonReader r) {
@@ -754,6 +754,9 @@ final class JsonStringReaderOps {
     }
 
     static float readFloatWithExpStr(JsonReader r, int p, boolean neg, long sig, int fracDigits) {
+        if (fracDigits > 350) {
+            return readFloatStrSlow(r);
+        }
         String s = r.str;
         int lim = r.limit;
         if (++p >= lim) {
@@ -818,6 +821,9 @@ final class JsonStringReaderOps {
     }
 
     static double readDoubleWithExpStr(JsonReader r, int p, boolean neg, long sig, int fracDigits) {
+        if (fracDigits > 350) {
+            return readDoubleStrSlow(r);
+        }
         String s = r.str;
         int lim = r.limit;
         if (++p >= lim) {

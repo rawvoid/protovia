@@ -846,7 +846,476 @@ class JsonStringsTest {
         }
     }
 
+    @Test
+    void utf8FastPathValidRfc3629BoundariesAndAllLeadClasses() {
+        record ValidUtf8Case(String label, byte[] rawUtf8, String expected) {
+        }
+        ValidUtf8Case[] cases = {
+            // Smallest non-ASCII input ("中")
+            new ValidUtf8Case("small CJK U+4E2D", new byte[]{(byte) 0xE4, (byte) 0xB8, (byte) 0xAD}, "\u4E2D"),
+            // 2-byte fast branch [0xC2..0xDF]
+            new ValidUtf8Case("min 2B U+0080", new byte[]{(byte) 0xC2, (byte) 0x80}, "\u0080"),
+            new ValidUtf8Case("2B latin U+00E9", new byte[]{(byte) 0xC3, (byte) 0xA9}, "\u00E9"),
+            new ValidUtf8Case("max 2B U+07FF", new byte[]{(byte) 0xDF, (byte) 0xBF}, "\u07FF"),
+            // 3-byte 0xE0 delegated branch
+            new ValidUtf8Case("min 3B U+0800", new byte[]{(byte) 0xE0, (byte) 0xA0, (byte) 0x80}, "\u0800"),
+            new ValidUtf8Case("3B 0xE0 max U+0FFF", new byte[]{(byte) 0xE0, (byte) 0xBF, (byte) 0xBF}, "\u0FFF"),
+            // 3-byte [0xE1..0xEC] fast branch
+            new ValidUtf8Case("3B 0xE1 min U+1000", new byte[]{(byte) 0xE1, (byte) 0x80, (byte) 0x80}, "\u1000"),
+            new ValidUtf8Case("3B 0xEC max U+CFFF", new byte[]{(byte) 0xEC, (byte) 0xBF, (byte) 0xBF}, "\uCFFF"),
+            // 3-byte 0xED delegated branch (valid pre-surrogate)
+            new ValidUtf8Case("3B 0xED min U+D000", new byte[]{(byte) 0xED, (byte) 0x80, (byte) 0x80}, "\uD000"),
+            new ValidUtf8Case("3B 0xED max U+D7FF", new byte[]{(byte) 0xED, (byte) 0x9F, (byte) 0xBF}, "\uD7FF"),
+            // 3-byte [0xEE..0xEF] fast branch (post-surrogate)
+            new ValidUtf8Case("3B 0xEE min U+E000", new byte[]{(byte) 0xEE, (byte) 0x80, (byte) 0x80}, "\uE000"),
+            new ValidUtf8Case("3B 0xEF U+FFFD", new byte[]{(byte) 0xEF, (byte) 0xBF, (byte) 0xBD}, "\uFFFD"),
+            new ValidUtf8Case("max 3B U+FFFF", new byte[]{(byte) 0xEF, (byte) 0xBF, (byte) 0xBF}, "\uFFFF"),
+            // 4-byte [0xF0..0xF4] delegated branch (surrogate pairs)
+            new ValidUtf8Case("min 4B U+10000", new byte[]{(byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0x80}, "\uD800\uDC00"),
+            new ValidUtf8Case("4B emoji U+1F600", new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80}, "\uD83D\uDE00"),
+            new ValidUtf8Case("4B 0xF1 U+40000", new byte[]{(byte) 0xF1, (byte) 0x80, (byte) 0x80, (byte) 0x80}, "\uD8C0\uDC00"),
+            new ValidUtf8Case("4B 0xF3 U+FFFFF", new byte[]{(byte) 0xF3, (byte) 0xBF, (byte) 0xBF, (byte) 0xBF}, "\uDBBF\uDFFF"),
+            new ValidUtf8Case("max 4B U+10FFFF", new byte[]{(byte) 0xF4, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF}, "\uDBFF\uDFFF")
+        };
+
+        for (ValidUtf8Case tc : cases) {
+            byte[] json = wrap(new byte[]{'"'}, tc.rawUtf8, new byte[]{'"'});
+            JsonReader r = JsonReader.of(json);
+            assertEquals(tc.expected, r.readString(), tc.label);
+            r.ensureEnd();
+        }
+
+        // Small input ("中") must allocate floor capacity INITIAL_SCRATCH_CAPACITY (64), not over-allocate 1024.
+        JsonReader small = JsonReader.of(new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD, '"'});
+        assertEquals("\u4E2D", small.readString());
+        small.ensureEnd();
+        assertNotNull(small.charScratch);
+        assertEquals(64, small.charScratch.length);
+
+        // Interleave ASCII (including space and 0x7F DEL) with every UTF-8 lead class in one readUtf8StringFast call.
+        byte[] interleaved = {
+            '"',
+            ' ', (byte) 0xC2, (byte) 0x80,
+            'a', (byte) 0xDF, (byte) 0xBF,
+            0x7F, (byte) 0xE0, (byte) 0xA0, (byte) 0x80,
+            'b', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD,
+            'c', (byte) 0xED, (byte) 0x9F, (byte) 0xBF,
+            'd', (byte) 0xEE, (byte) 0x80, (byte) 0x80,
+            'e', (byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0x80,
+            'f', (byte) 0xF4, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF,
+            'z',
+            '"'
+        };
+        String expectedInterleaved = " \u0080a\u07FF\u007F\u0800b\u4E2Dc\uD7FFd\uE000e\uD800\uDC00f\uDBFF\uDFFFz";
+        JsonReader ri = JsonReader.of(interleaved);
+        assertEquals(expectedInterleaved, ri.readString());
+        ri.ensureEnd();
+    }
+
+    @Test
+    void utf8ReadStringRejectsMalformedRfc3629WithExactByteOffsets() {
+        byte[][] malformed = {
+            // Overlong 2-byte, 3-byte, 4-byte
+            {(byte) 0xC0, (byte) 0x80},
+            {(byte) 0xC1, (byte) 0xBF},
+            {(byte) 0xE0, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xE0, (byte) 0x9F, (byte) 0xBF},
+            {(byte) 0xF0, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF},
+            // UTF-8 encoded lone surrogates (U+D800, U+DB7F, U+DBFF, U+DC00, U+DFFF)
+            {(byte) 0xED, (byte) 0xA0, (byte) 0x80},
+            {(byte) 0xED, (byte) 0xAD, (byte) 0xBF},
+            {(byte) 0xED, (byte) 0xAF, (byte) 0xBF},
+            {(byte) 0xED, (byte) 0xB0, (byte) 0x80},
+            {(byte) 0xED, (byte) 0xBF, (byte) 0xBF},
+            // Above U+10FFFF and invalid lead bytes
+            {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF5, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xFE},
+            {(byte) 0xFF},
+            // Stray continuation bytes
+            {(byte) 0x80},
+            {(byte) 0xBF},
+            // Truncated 2-byte / 3-byte / 4-byte sequences
+            {(byte) 0xC2},
+            {(byte) 0xDF},
+            {(byte) 0xE0},
+            {(byte) 0xE0, (byte) 0xA0},
+            {(byte) 0xE1},
+            {(byte) 0xE1, (byte) 0x80},
+            {(byte) 0xE4},
+            {(byte) 0xE4, (byte) 0xB8},
+            {(byte) 0xED},
+            {(byte) 0xED, (byte) 0x80},
+            {(byte) 0xEF},
+            {(byte) 0xEF, (byte) 0xBF},
+            {(byte) 0xF0},
+            {(byte) 0xF0, (byte) 0x90},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80},
+            {(byte) 0xF4},
+            {(byte) 0xF4, (byte) 0x8F},
+            {(byte) 0xF4, (byte) 0x8F, (byte) 0xBF},
+            // Invalid continuation bytes (ASCII, 0x00, 0x7F, 0xC0) across 2B/3B/4B
+            {(byte) 0xC2, 0x20},
+            {(byte) 0xC2, 0x00},
+            {(byte) 0xC2, 0x7F},
+            {(byte) 0xC2, (byte) 0xC0},
+            {(byte) 0xE4, 0x20, (byte) 0x80},
+            {(byte) 0xE4, (byte) 0xB8, 0x20},
+            {(byte) 0xE4, 0x7F, (byte) 0x80},
+            {(byte) 0xE4, (byte) 0xB8, 0x7F},
+            {(byte) 0xE4, (byte) 0xC0, (byte) 0x80},
+            {(byte) 0xE4, (byte) 0xB8, (byte) 0xC0},
+            {(byte) 0xE0, (byte) 0xA0, 0x20},
+            {(byte) 0xE0, (byte) 0xC0, (byte) 0x80},
+            {(byte) 0xED, 0x20, (byte) 0x80},
+            {(byte) 0xED, (byte) 0x9F, 0x20},
+            {(byte) 0xED, (byte) 0x9F, (byte) 0xC0},
+            {(byte) 0xF0, 0x20, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x90, 0x20, (byte) 0x80},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80, 0x20},
+            {(byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0xC0},
+            {(byte) 0xF4, 0x20, (byte) 0x80, (byte) 0x80},
+            {(byte) 0xF4, (byte) 0x8F, 0x20, (byte) 0x80},
+            {(byte) 0xF4, (byte) 0x8F, (byte) 0x80, 0x20}
+        };
+
+        byte[] fastPrefix = {'"', 'a', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD}; // 5 bytes: '"' + 'a' + "中"
+        byte[] escPrefix = {'"', '\\', 'n', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD}; // 6 bytes: '"' + "\n" + "中"
+
+        for (byte[] seq : malformed) {
+            String hex = toHex(seq);
+
+            // 1. Directly at byte 1 in readUtf8StringFast (quoted)
+            byte[] directQuoted = wrap(new byte[]{'"'}, seq, new byte[]{'"'});
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(directQuoted).readString(),
+                "invalid UTF-8 sequence at byte 1",
+                "direct quoted " + hex);
+
+            // 2. Directly at EOF without closing quote (exercises limit - p < 2 / < 3 / < 4 truncation)
+            byte[] directEof = wrap(new byte[]{'"'}, seq, new byte[0]);
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(directEof).readString(),
+                "invalid UTF-8 sequence at byte 1",
+                "direct eof " + hex);
+
+            // 3. Inside readUtf8StringFast loop after ASCII + CJK prefix, with non-zero baseOffset
+            byte[] afterPrefix = wrap(fastPrefix, seq, new byte[]{'"'});
+            byte[] padded = wrap(new byte[]{'X', 'X', 'X', 'X', 'X', 'X', 'X'}, afterPrefix, new byte[]{'Y', 'Y'});
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(padded, 7, afterPrefix.length).readString(),
+                "invalid UTF-8 sequence at byte 5",
+                "fast sliced " + hex);
+
+            // 4. Inside unescapeUtf8StringSlow after escape + CJK, with non-zero baseOffset
+            byte[] afterEsc = wrap(escPrefix, seq, new byte[]{'"'});
+            byte[] escPadded = wrap(new byte[]{'P', 'P', 'P', 'P', 'P'}, afterEsc, new byte[]{'Q'});
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(escPadded, 5, afterEsc.length).readString(),
+                "invalid UTF-8 sequence at byte 6",
+                "escape sliced " + hex);
+        }
+    }
+
+    @Test
+    void utf8ReadStringRejectsUnescapedControlCharsAndUnterminatedInFastAndEscapePaths() {
+        for (int c = 0; c <= 0x1F; c++) {
+            String hex = String.format("0x%02X", c);
+
+            // 1. At byte 1 in readUtf8StringFast (zero prefix)
+            byte[] direct = {'"', (byte) c, '"'};
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(direct).readString(),
+                "unescaped control character in JSON string at byte 1",
+                "direct ctrl " + hex);
+
+            // 2. Inside readUtf8StringFast after CJK char (offset 4), with non-zero baseOffset=3
+            byte[] fastAfterCjk = {'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD, (byte) c, '"'};
+            byte[] fastPadded = wrap(new byte[]{'Z', 'Z', 'Z'}, fastAfterCjk, new byte[]{'W'});
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(fastPadded, 3, fastAfterCjk.length).readString(),
+                "unescaped control character in JSON string at byte 4",
+                "fast ctrl " + hex);
+
+            // 3. Inside unescapeUtf8StringSlow right after \n (offset 3)
+            byte[] afterEsc = {'"', '\\', 'n', (byte) c, '"'};
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(afterEsc).readString(),
+                "unescaped control character in JSON string at byte 3",
+                "escape ctrl " + hex);
+
+            // 4. Inside unescapeUtf8StringSlow after \n + CJK (offset 6), with non-zero baseOffset=4
+            byte[] afterEscCjk = {'"', '\\', 'n', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD, (byte) c, '"'};
+            byte[] escPadded = wrap(new byte[]{'Z', 'Z', 'Z', 'Z'}, afterEscCjk, new byte[]{'W'});
+            assertDecodeErrorMessage(
+                () -> JsonReader.of(escPadded, 4, afterEscCjk.length).readString(),
+                "unescaped control character in JSON string at byte 6",
+                "escape+cjk ctrl " + hex);
+        }
+
+        // Unterminated strings in fast and escape paths with exact offsets.
+        byte[] unterminatedAscii = {'"', 'a', 'b', 'c'};
+        assertDecodeErrorMessage(
+            () -> JsonReader.of(unterminatedAscii).readString(),
+            "unterminated JSON string at byte 4",
+            "unterminated ascii");
+
+        byte[] unterminatedUtf8 = {'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD};
+        assertDecodeErrorMessage(
+            () -> JsonReader.of(unterminatedUtf8).readString(),
+            "unterminated JSON string at byte 4",
+            "unterminated utf8");
+
+        byte[] unterminatedAfterEsc = {'"', '\\', 't', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD};
+        assertDecodeErrorMessage(
+            () -> JsonReader.of(unterminatedAfterEsc).readString(),
+            "unterminated JSON string at byte 6",
+            "unterminated after escape");
+
+        byte[] unterminatedEscAfterUtf8 = {'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD, '\\'};
+        assertDecodeErrorMessage(
+            () -> JsonReader.of(unterminatedEscAfterUtf8).readString(),
+            "unterminated escape sequence at byte 5",
+            "unterminated escape after utf8");
+    }
+
+    @Test
+    void utf8ReadStringPrefixOver1024SurrogateGrowBoundaryAndMixedEscapes() {
+        // 1. prefixLen > 1024 followed by CJK, by 4B Emoji, and by escape + CJK + surrogate escape
+        byte[] ascii1200 = new byte[1200];
+        Arrays.fill(ascii1200, (byte) 'a');
+        String expectedPrefix = "a".repeat(1200);
+
+        byte[] prefixThenCjk = wrap(new byte[]{'"'}, wrap(ascii1200, new byte[]{(byte) 0xE4, (byte) 0xB8, (byte) 0xAD}, new byte[0]), new byte[]{'"'});
+        JsonReader r1 = JsonReader.of(prefixThenCjk);
+        assertEquals(expectedPrefix + "\u4E2D", r1.readString());
+        r1.ensureEnd();
+        assertEquals(1202, r1.charScratch.length);
+
+        byte[] prefixThenEmoji = wrap(new byte[]{'"'}, wrap(ascii1200, new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80}, new byte[0]), new byte[]{'"'});
+        JsonReader r2 = JsonReader.of(prefixThenEmoji);
+        assertEquals(expectedPrefix + "\uD83D\uDE00", r2.readString());
+        r2.ensureEnd();
+        assertEquals(1202, r2.charScratch.length);
+
+        byte[] escTail = {
+            '\\', 'n',
+            (byte) 0xE4, (byte) 0xB8, (byte) 0xAD,
+            '\\', 'u', 'D', '8', '3', 'D', '\\', 'u', 'D', 'E', '0', '0'
+        };
+        byte[] prefixThenEsc = wrap(new byte[]{'"'}, wrap(ascii1200, escTail, new byte[0]), new byte[]{'"'});
+        JsonReader r3 = JsonReader.of(prefixThenEsc);
+        assertEquals(expectedPrefix + "\n\u4E2D\uD83D\uDE00", r3.readString());
+        r3.ensureEnd();
+
+        // 2. Exact outLen == out.length - 1 boundary before a 4B Emoji surrogate pair across
+        //    geometric scratch capacities: 64 (63), 128 (127), 256 (255), 1024 (1023), 2048 (2047).
+        //    First char is 3B CJK so prefixLen == 0 and initial charScratch.length == 64.
+        int[] capacities = {64, 128, 256, 1024, 2048};
+        for (int cap : capacities) {
+            byte[] ascii = new byte[cap - 2];
+            Arrays.fill(ascii, (byte) 'x');
+            // 1 CJK + (cap - 2) ASCII => outLen == cap - 1 right before 4B Emoji.
+            byte[] boundary = wrap(
+                new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD},
+                ascii,
+                new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80, '"'});
+            JsonReader rb = JsonReader.of(boundary);
+            assertEquals("\u4E2D" + "x".repeat(cap - 2) + "\uD83D\uDE00", rb.readString(), "cap=" + cap);
+            rb.ensureEnd();
+            assertEquals(cap << 1, rb.charScratch.length, "grown cap=" + cap);
+        }
+
+        //    Exact outLen == out.length - 2 (62) before 4B Emoji fills char[64] with zero grow.
+        byte[] ascii61 = new byte[61];
+        Arrays.fill(ascii61, (byte) 'y');
+        byte[] exact64Emoji = wrap(
+            new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD},
+            ascii61,
+            new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80, '"'});
+        JsonReader r64Emoji = JsonReader.of(exact64Emoji);
+        assertEquals("\u4E2D" + "y".repeat(61) + "\uD83D\uDE00", r64Emoji.readString());
+        r64Emoji.ensureEnd();
+        assertEquals(64, r64Emoji.charScratch.length);
+
+        //    Exact outLen == out.length (64) via ASCII drain loop followed by '"', by 4B Emoji, and by ASCII.
+        byte[] ascii63 = new byte[63];
+        Arrays.fill(ascii63, (byte) 'a');
+        byte[] exact64AsciiEnd = wrap(
+            new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD},
+            ascii63,
+            new byte[]{'"'});
+        JsonReader r64End = JsonReader.of(exact64AsciiEnd);
+        assertEquals("\u4E2D" + "a".repeat(63), r64End.readString());
+        r64End.ensureEnd();
+        assertEquals(64, r64End.charScratch.length);
+
+        byte[] exact64ThenEmoji = wrap(
+            new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD},
+            ascii63,
+            new byte[]{(byte) 0xF4, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF, '"'});
+        JsonReader r64ThenEmoji = JsonReader.of(exact64ThenEmoji);
+        assertEquals("\u4E2D" + "a".repeat(63) + "\uDBFF\uDFFF", r64ThenEmoji.readString());
+        r64ThenEmoji.ensureEnd();
+        assertEquals(128, r64ThenEmoji.charScratch.length);
+
+        byte[] exact64ThenAscii = wrap(
+            new byte[]{'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD},
+            ascii63,
+            new byte[]{'!', '"'});
+        JsonReader r64ThenAscii = JsonReader.of(exact64ThenAscii);
+        assertEquals("\u4E2D" + "a".repeat(63) + "!", r64ThenAscii.readString());
+        r64ThenAscii.ensureEnd();
+        assertEquals(128, r64ThenAscii.charScratch.length);
+
+        //    Exact outLen == 63 and outLen == 1023 boundaries before 4B Emoji inside unescapeUtf8StringSlow.
+        for (int cap : new int[]{64, 1024}) {
+            byte[] ascii = new byte[cap - 2];
+            Arrays.fill(ascii, (byte) 'x');
+            byte[] escBoundary = wrap(
+                new byte[]{'"', '\\', 'n'},
+                ascii,
+                new byte[]{(byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80, '"'});
+            JsonReader rEsc = JsonReader.of(escBoundary);
+            assertEquals("\n" + "x".repeat(cap - 2) + "\uD83D\uDE00", rEsc.readString(), "esc cap=" + cap);
+            rEsc.ensureEnd();
+        }
+
+        // 3. Mixed ASCII + 2B + 3B + 4B + escapes (including \uD83D\uDE00 -> CJK -> more escapes -> 4B -> ASCII)
+        byte[] mixed = {
+            '"',
+            'A', '1', ' ',
+            (byte) 0xC3, (byte) 0xA9,                                       // é (2B)
+            (byte) 0xE4, (byte) 0xB8, (byte) 0xAD,                          // 中 (3B fast)
+            (byte) 0xE0, (byte) 0xA0, (byte) 0x80,                          // U+0800 (3B 0xE0)
+            (byte) 0xED, (byte) 0x9F, (byte) 0xBF,                          // U+D7FF (3B 0xED)
+            (byte) 0xF0, (byte) 0x9F, (byte) 0x9A, (byte) 0x80,             // 🚀 U+1F680 (4B)
+            '\\', 'u', 'D', '8', '3', 'D', '\\', 'u', 'D', 'E', '0', '0',   // \uD83D\uDE00 (😀)
+            (byte) 0xE6, (byte) 0x97, (byte) 0xA5,                          // 日 (3B after escape)
+            (byte) 0xE6, (byte) 0x9C, (byte) 0xAC,                          // 本 (3B after escape)
+            ' ', 'o', 'k',
+            '\\', '"', '\\', '\\', '\\', '/', '\\', 'b', '\\', 'f', '\\', 'n', '\\', 'r', '\\', 't',
+            (byte) 0xC2, (byte) 0xA2,                                       // ¢ (2B after second escape)
+            (byte) 0xF0, (byte) 0x90, (byte) 0x80, (byte) 0x80,             // U+10000 (4B after escape)
+            '\\', 'u', '0', '0', '4', '1',                                  // \u0041 ('A')
+            '!',
+            '"'
+        };
+        String expectedMixed =
+            "A1 \u00E9\u4E2D\u0800\uD7FF\uD83D\uDE80\uD83D\uDE00\u65E5\u672C ok\"\\/\b\f\n\r\t\u00A2\uD800\uDC00A!";
+        JsonReader rm = JsonReader.of(mixed);
+        assertEquals(expectedMixed, rm.readString());
+        rm.ensureEnd();
+    }
+
+    @Test
+    void utf8ReaderReuseEnsureCharScratchFreshNoStaleDataLeak() {
+        // Build a raw UTF-8 JSON array (> 4 KB total) without calling JsonWriter:
+        // [ short non-ASCII ("€" / "中文"), medium CJK (160 chars), >1024 ASCII prefix + CJK (1201 chars),
+        //   >1024 pure CJK (1300 chars), very short CJK (1 char), short escape ("a\nb"), short 2B ("é!") ]
+        byte[] item0 = {'"', (byte) 0xE2, (byte) 0x82, (byte) 0xAC, '"'}; // "€"
+        byte[] item1 = {'"', (byte) 0xE4, (byte) 0xB8, (byte) 0xAD, (byte) 0xE6, (byte) 0x96, (byte) 0x87, '"'}; // "中文"
+        byte[] cjk160 = repeatBytes(new byte[]{(byte) 0xE6, (byte) 0xB1, (byte) 0x89}, 160); // "汉" * 160
+        byte[] item2 = wrap(new byte[]{'"'}, cjk160, new byte[]{'"'});
+
+        byte[] p1200 = new byte[1200];
+        Arrays.fill(p1200, (byte) 'p');
+        byte[] item3 = wrap(new byte[]{'"'}, wrap(p1200, new byte[]{(byte) 0xE4, (byte) 0xB8, (byte) 0xAD}, new byte[0]), new byte[]{'"'});
+
+        byte[] cjk1300 = repeatBytes(new byte[]{(byte) 0xE5, (byte) 0xAD, (byte) 0x97}, 1300); // "字" * 1300
+        byte[] item4 = wrap(new byte[]{'"'}, cjk1300, new byte[]{'"'});
+
+        byte[] item5 = {'"', (byte) 0xE6, (byte) 0x97, (byte) 0xA5, '"'}; // "日"
+        byte[] item6 = {'"', 'a', '\\', 'n', 'b', '"'};                   // "a\nb"
+        byte[] item7 = {'"', (byte) 0xC3, (byte) 0xA9, '!', '"'};         // "é!"
+
+        byte[] json = joinJsonArray(item0, item1, item2, item3, item4, item5, item6, item7);
+        assertTrue(json.length > 4096);
+        JsonReader r = JsonReader.of(json);
+        r.beginArray();
+
+        // Short non-ASCII string inside a >4 KB document must only allocate floor capacity 64 (never 1024).
+        assertTrue(r.nextElement());
+        assertEquals("\u20AC", r.readString());
+        char[] scratchAfterItem0 = r.charScratch;
+        assertNotNull(scratchAfterItem0);
+        assertEquals(64, scratchAfterItem0.length);
+
+        assertTrue(r.nextElement());
+        assertEquals("\u4E2D\u6587", r.readString());
+        assertSame(scratchAfterItem0, r.charScratch);
+
+        // Item 2 (160 CJK chars) grows 64 -> 128 -> 256 via ensureCharScratch.
+        assertTrue(r.nextElement());
+        assertEquals("\u6C49".repeat(160), r.readString());
+        char[] scratchAfterItem2 = r.charScratch;
+        assertNotSame(scratchAfterItem0, scratchAfterItem2);
+        assertEquals(256, scratchAfterItem2.length);
+
+        // Item 3 requires initCap == 1202 > 256: ensureCharScratchFresh allocates fresh array (no stale copy).
+        assertTrue(r.nextElement());
+        assertEquals("p".repeat(1200) + "\u4E2D", r.readString());
+        char[] scratchAfterItem3 = r.charScratch;
+        assertNotSame(scratchAfterItem2, scratchAfterItem3);
+        assertEquals(1202, scratchAfterItem3.length);
+
+        // Item 4 (1300 CJK chars) doubles 1202 -> 2404.
+        assertTrue(r.nextElement());
+        assertEquals("\u5B57".repeat(1300), r.readString());
+        char[] scratchAfterItem4 = r.charScratch;
+        assertEquals(2404, scratchAfterItem4.length);
+
+        // Subsequent short strings reuse the large charScratch with zero stale trailing characters.
+        assertTrue(r.nextElement());
+        assertEquals("\u65E5", r.readString());
+        assertSame(scratchAfterItem4, r.charScratch);
+
+        assertTrue(r.nextElement());
+        assertEquals("a\nb", r.readString());
+
+        assertTrue(r.nextElement());
+        assertEquals("\u00E9!", r.readString());
+
+        assertFalse(r.nextElement());
+        r.endArray();
+        r.ensureEnd();
+    }
+
     // ---- Helpers ----
+
+    private static void assertDecodeErrorMessage(Executable action, String expectedMessage, String label) {
+        ProtoException ex = assertThrows(ProtoException.class, action, label);
+        assertEquals(ProtoException.Kind.DECODE_ERROR, ex.kind(), label + ": " + ex.getMessage());
+        assertEquals(expectedMessage, ex.getMessage(), label);
+    }
+
+    private static byte[] repeatBytes(byte[] unit, int count) {
+        byte[] out = new byte[unit.length * count];
+        for (int i = 0; i < count; i++) {
+            System.arraycopy(unit, 0, out, i * unit.length, unit.length);
+        }
+        return out;
+    }
+
+    private static byte[] joinJsonArray(byte[]... items) {
+        int total = 2 + Math.max(0, items.length - 1);
+        for (byte[] item : items) {
+            total += item.length;
+        }
+        byte[] out = new byte[total];
+        int p = 0;
+        out[p++] = '[';
+        for (int i = 0; i < items.length; i++) {
+            if (i > 0) {
+                out[p++] = ',';
+            }
+            System.arraycopy(items[i], 0, out, p, items[i].length);
+            p += items[i].length;
+        }
+        out[p] = ']';
+        return out;
+    }
 
     private static void assertLimitExceeded(Executable action, String label) {
         ProtoException ex = assertThrows(ProtoException.class, action, label);

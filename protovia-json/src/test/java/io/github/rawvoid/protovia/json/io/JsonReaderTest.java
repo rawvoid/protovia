@@ -1963,25 +1963,15 @@ class JsonReaderTest {
                 fr.ensureEnd();
             }
 
-            // 4. Non-ASCII key: UTF-8 mode matches directly; String mode falls back safely to nextField().
+            // 4. Non-ASCII key: both UTF-8 and String modes match directly.
             String nonAsciiKey = "{\"标签\":11}";
             JsonReader nak = stringMode
                 ? JsonReader.of(nonAsciiKey)
                 : JsonReader.of(utf8(nonAsciiKey));
             nak.beginObject();
-            int nakRes = nak.tryMatchField(keyUtf8);
-            if (stringMode) {
-                assertEquals(JsonSpi.MATCH_MISS, nakRes, mode);
-                assertTrue(nak.nextField(), mode);
-                assertEquals("标签", nak.fieldName(), mode);
-                assertEquals(11, nak.readInt32(), mode);
-                assertFalse(nak.nextField(), mode);
-                nak.endObject();
-            } else {
-                assertEquals(JsonSpi.MATCH_VALUE, nakRes, mode);
-                assertEquals(11, nak.readInt32(), mode);
-                assertTrue(nak.tryEndObject(), mode);
-            }
+            assertEquals(JsonSpi.MATCH_VALUE, nak.tryMatchField(keyUtf8), mode);
+            assertEquals(11, nak.readInt32(), mode);
+            assertTrue(nak.tryEndObject(), mode);
             nak.ensureEnd();
 
             // 5. Active @type ignore scope forces MATCH_EXIT so nextField() strips @type.
@@ -2275,6 +2265,560 @@ class JsonReaderTest {
             assertTrue(bs.nextElement(), mode);
             assertWireFormat(bs::tryReadStringSlice, mode + " malformed second element");
             assertThrows(IllegalStateException.class, bs::stringSlice, mode + " after failed tryReadStringSlice");
+        }
+    }
+
+    // ---- 11. Cached byte state, depth 16/17/18 boundaries, Any slowMask, and float/double edge cases ----
+
+    @Test
+    void rootScalarSecondReadThrowsExactRootConsumedMessage() {
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+
+            JsonReader rInt = stringMode ? JsonReader.of("42") : JsonReader.of(utf8("42"));
+            assertEquals(42, rInt.readInt32(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rInt::readInt32, mode).getMessage());
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rInt::beginObject, mode).getMessage());
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rInt::tryConsumeNull, mode).getMessage());
+
+            JsonReader rUInt = stringMode ? JsonReader.of("7") : JsonReader.of(utf8("7"));
+            assertEquals(7, rUInt.readUInt32(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rUInt::readUInt32, mode).getMessage());
+
+            JsonReader rLong = stringMode ? JsonReader.of("123456789012") : JsonReader.of(utf8("123456789012"));
+            assertEquals(123456789012L, rLong.readInt64(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rLong::readInt64, mode).getMessage());
+
+            JsonReader rULong = stringMode ? JsonReader.of("99") : JsonReader.of(utf8("99"));
+            assertEquals(99L, rULong.readUInt64(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rULong::readUInt64, mode).getMessage());
+
+            JsonReader rFloat = stringMode ? JsonReader.of("1.5") : JsonReader.of(utf8("1.5"));
+            assertEquals(1.5f, rFloat.readFloat(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rFloat::readFloat, mode).getMessage());
+
+            JsonReader rDouble = stringMode ? JsonReader.of("2.5") : JsonReader.of(utf8("2.5"));
+            assertEquals(2.5d, rDouble.readDouble(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rDouble::readDouble, mode).getMessage());
+
+            JsonReader rBool = stringMode ? JsonReader.of("true") : JsonReader.of(utf8("true"));
+            assertTrue(rBool.readBool(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rBool::readBool, mode).getMessage());
+
+            JsonReader rStr = stringMode ? JsonReader.of("\"ok\"") : JsonReader.of(utf8("\"ok\""));
+            assertEquals("ok", rStr.readString(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rStr::readString, mode).getMessage());
+
+            JsonReader rNull = stringMode ? JsonReader.of("null") : JsonReader.of(utf8("null"));
+            assertTrue(rNull.tryConsumeNull(), mode);
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rNull::skipValue, mode).getMessage());
+
+            JsonReader rObj = stringMode ? JsonReader.of("{}") : JsonReader.of(utf8("{}"));
+            rObj.beginObject();
+            rObj.endObject();
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rObj::beginObject, mode).getMessage());
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rObj::readInt32, mode).getMessage());
+
+            // Root scalar consumed while SLOW_FLAG (ignoreAtTypeSize > 0) is active must also transition to ROOT_AFTER.
+            JsonReader rSlow = stringMode ? JsonReader.of("10") : JsonReader.of(utf8("10"));
+            int tok = rSlow.pushIgnoreAtTypeForNextObject();
+            try {
+                assertEquals(10, rSlow.readInt32(), mode);
+                assertEquals("root JSON value already consumed",
+                    assertThrows(IllegalStateException.class, rSlow::readInt32, mode).getMessage());
+                assertEquals("root JSON value already consumed",
+                    assertThrows(IllegalStateException.class, rSlow::beginObject, mode).getMessage());
+            } finally {
+                rSlow.popIgnoreAtType(tok);
+            }
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, rSlow::readInt32, mode).getMessage());
+        }
+    }
+
+    @Test
+    void endObjectAndEndArrayAtDepthZeroThrowExactMessage() {
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+
+            // Initial root (depth == 0, STATE_ROOT_BEFORE)
+            JsonReader r0 = stringMode ? JsonReader.of("{}") : JsonReader.of(utf8("{}"));
+            assertEquals("not inside a JSON object",
+                assertThrows(IllegalStateException.class, r0::endObject, mode + " before obj").getMessage());
+            assertEquals("not inside a JSON array",
+                assertThrows(IllegalStateException.class, r0::endArray, mode + " before arr").getMessage());
+            assertEquals("not inside a JSON object",
+                assertThrows(IllegalStateException.class, r0::nextField, mode + " before field").getMessage());
+            assertEquals("not inside a JSON array",
+                assertThrows(IllegalStateException.class, r0::nextElement, mode + " before elem").getMessage());
+            assertFalse(r0.tryEndObject(), mode + " tryEndObject at root before");
+
+            // After closing root object (depth == 0, STATE_ROOT_AFTER)
+            r0.beginObject();
+            assertFalse(r0.nextField(), mode);
+            r0.endObject();
+            assertEquals("not inside a JSON object",
+                assertThrows(IllegalStateException.class, r0::endObject, mode + " after obj").getMessage());
+            assertEquals("not inside a JSON array",
+                assertThrows(IllegalStateException.class, r0::endArray, mode + " after obj->arr").getMessage());
+            assertFalse(r0.tryEndObject(), mode + " tryEndObject at root after");
+
+            // After closing root array (depth == 0, STATE_ROOT_AFTER)
+            JsonReader rArr = stringMode ? JsonReader.of("[]") : JsonReader.of(utf8("[]"));
+            rArr.beginArray();
+            assertFalse(rArr.nextElement(), mode);
+            rArr.endArray();
+            assertEquals("not inside a JSON object",
+                assertThrows(IllegalStateException.class, rArr::endObject, mode + " after arr->obj").getMessage());
+            assertEquals("not inside a JSON array",
+                assertThrows(IllegalStateException.class, rArr::endArray, mode + " after arr").getMessage());
+        }
+    }
+
+    @Test
+    void depth16To18PushPopAndMaxDepth17And18Boundaries() {
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+
+            // Push/pop across stateBits (depth 1..16), exact stateBits cap (depth 17), and overflowStack (depth 18).
+            // Each level carries a trailing sibling so parent state restoration is directly exercised on pop.
+            JsonOptions deepOpts = JsonOptions.builder().limits(64 * 1024, 32).build();
+            for (int targetDepth : new int[]{16, 17, 18}) {
+                StringBuilder objSb = new StringBuilder();
+                for (int d = 1; d < targetDepth; d++) {
+                    objSb.append("{\"n\":");
+                }
+                objSb.append("{\"leaf\":7}");
+                for (int d = targetDepth - 1; d >= 1; d--) {
+                    objSb.append(",\"t\":").append(d).append('}');
+                }
+                String objJson = objSb.toString();
+
+                // Verify both endObject() and tryEndObject() across depth 16/17/18.
+                for (boolean useTryEnd : new boolean[]{false, true}) {
+                    JsonReader ro = stringMode
+                        ? JsonReader.of(objJson, deepOpts)
+                        : JsonReader.of(utf8(objJson), deepOpts);
+                    for (int d = 1; d < targetDepth; d++) {
+                        ro.beginObject();
+                        assertEquals(d, ro.depth(), mode);
+                        assertTrue(ro.nextField(), mode);
+                        assertEquals("n", ro.fieldName(), mode);
+                    }
+                    ro.beginObject();
+                    assertEquals(targetDepth, ro.depth(), mode);
+                    assertTrue(ro.nextField(), mode);
+                    assertEquals("leaf", ro.fieldName(), mode);
+                    assertEquals(7, ro.readInt32(), mode);
+                    if (useTryEnd) {
+                        assertTrue(ro.tryEndObject(), mode + " leaf tryEnd d=" + targetDepth);
+                    } else {
+                        assertFalse(ro.nextField(), mode);
+                        ro.endObject();
+                    }
+                    for (int d = targetDepth - 1; d >= 1; d--) {
+                        assertEquals(d, ro.depth(), mode);
+                        assertTrue(ro.nextField(), mode + " sibling d=" + d);
+                        assertEquals("t", ro.fieldName(), mode);
+                        assertEquals(d, ro.readInt32(), mode);
+                        if (useTryEnd) {
+                            assertTrue(ro.tryEndObject(), mode + " parent tryEnd d=" + d);
+                        } else {
+                            assertFalse(ro.nextField(), mode);
+                            ro.endObject();
+                        }
+                    }
+                    assertEquals(0, ro.depth(), mode);
+                    ro.ensureEnd();
+                }
+
+                // Arrays with trailing sibling elements (STATE_ARRAY_AFTER_VALUE == 8 has bit 3 set in bits 60..63).
+                StringBuilder arrSb = new StringBuilder();
+                for (int d = 1; d < targetDepth; d++) {
+                    arrSb.append('[');
+                }
+                arrSb.append("[99]");
+                for (int d = targetDepth - 1; d >= 1; d--) {
+                    arrSb.append(',').append(d).append(']');
+                }
+                String arrJson = arrSb.toString();
+                JsonReader ra = stringMode
+                    ? JsonReader.of(arrJson, deepOpts)
+                    : JsonReader.of(utf8(arrJson), deepOpts);
+                for (int d = 1; d < targetDepth; d++) {
+                    ra.beginArray();
+                    assertEquals(d, ra.depth(), mode);
+                    assertTrue(ra.nextElement(), mode);
+                }
+                ra.beginArray();
+                assertEquals(targetDepth, ra.depth(), mode);
+                assertTrue(ra.nextElement(), mode);
+                assertEquals(99, ra.readInt32(), mode);
+                assertFalse(ra.nextElement(), mode);
+                ra.endArray();
+                for (int d = targetDepth - 1; d >= 1; d--) {
+                    assertEquals(d, ra.depth(), mode);
+                    assertTrue(ra.nextElement(), mode + " arr sibling d=" + d);
+                    assertEquals(d, ra.readInt32(), mode);
+                    assertFalse(ra.nextElement(), mode);
+                    ra.endArray();
+                }
+                assertEquals(0, ra.depth(), mode);
+                ra.ensureEnd();
+            }
+
+            // Exact maxDepth == 17 and maxDepth == 18 enforcement (succeeds at maxDepth, fails at maxDepth + 1).
+            for (int maxD : new int[]{17, 18}) {
+                JsonOptions exactOpts = JsonOptions.builder().limits(64 * 1024, maxD).build();
+                String okArr = "[".repeat(maxD) + "]".repeat(maxD);
+                String failArr = "[".repeat(maxD + 1) + "]".repeat(maxD + 1);
+                String okObj = "{\"a\":".repeat(maxD - 1) + "{}" + "}".repeat(maxD - 1);
+                String failObj = "{\"a\":".repeat(maxD) + "{}" + "}".repeat(maxD);
+
+                JsonReader rOkArr = stringMode
+                    ? JsonReader.of(okArr, exactOpts)
+                    : JsonReader.of(utf8(okArr), exactOpts);
+                for (int d = 1; d <= maxD; d++) {
+                    rOkArr.beginArray();
+                    if (d < maxD) {
+                        assertTrue(rOkArr.nextElement(), mode);
+                    }
+                }
+                for (int d = maxD; d >= 1; d--) {
+                    assertFalse(rOkArr.nextElement(), mode);
+                    rOkArr.endArray();
+                }
+                rOkArr.ensureEnd();
+
+                assertLimitExceeded(() -> {
+                    JsonReader rFail = stringMode
+                        ? JsonReader.of(failArr, exactOpts)
+                        : JsonReader.of(utf8(failArr), exactOpts);
+                    for (int d = 1; d <= maxD + 1; d++) {
+                        rFail.beginArray();
+                        if (d <= maxD) {
+                            assertTrue(rFail.nextElement(), mode);
+                        }
+                    }
+                });
+
+                JsonReader rOkObj = stringMode
+                    ? JsonReader.of(okObj, exactOpts)
+                    : JsonReader.of(utf8(okObj), exactOpts);
+                for (int d = 1; d <= maxD; d++) {
+                    rOkObj.beginObject();
+                    if (d < maxD) {
+                        assertTrue(rOkObj.nextField(), mode);
+                    }
+                }
+                for (int d = maxD; d >= 1; d--) {
+                    assertFalse(rOkObj.nextField(), mode);
+                    rOkObj.endObject();
+                }
+                rOkObj.ensureEnd();
+
+                assertLimitExceeded(() -> {
+                    JsonReader rFail = stringMode
+                        ? JsonReader.of(failObj, exactOpts)
+                        : JsonReader.of(utf8(failObj), exactOpts);
+                    for (int d = 1; d <= maxD + 1; d++) {
+                        rFail.beginObject();
+                        if (d <= maxD) {
+                            assertTrue(rFail.nextField(), mode);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    @Test
+    void nestedAnyMarkRewindAcrossDepth16To18AndEmptyAnyTryEndObject() {
+        JsonOptions deepOpts = JsonOptions.builder().limits(64 * 1024, 32).build();
+        byte[] keyTail = utf8("\"tail\":");
+
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+
+            // 1. Empty Any {"@type":"..."}: peek() in STATE_OBJECT_PENDING_ANY returns BEGIN_OBJECT,
+            //    tryEndObject() fails before beginObject(), and succeeds after beginObject() despite SLOW_FLAG.
+            String emptyAny = "{\"@type\":\"type.googleapis.com/demo.Empty\"}";
+            JsonReader re = stringMode ? JsonReader.of(emptyAny) : JsonReader.of(utf8(emptyAny));
+            assertEquals("type.googleapis.com/demo.Empty", JsonSpi.tryBeginAnyAtType(re), mode);
+            int emptyTok = JsonSpi.beginOpenedAnyObject(re);
+            try {
+                assertEquals(JsonToken.BEGIN_OBJECT, re.peek(), mode + " pending Any peek");
+                assertFalse(JsonSpi.tryEndObject(re), mode + " tryEndObject must not fire while pending Any");
+                re.beginObject();
+                assertEquals(JsonToken.END_OBJECT, re.peek(), mode + " after beginObject peek");
+                assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(re, keyTail), mode + " slowMask forces MATCH_EXIT");
+                assertTrue(JsonSpi.tryEndObject(re), mode + " empty Any tryEndObject must mask SLOW_FLAG");
+            } finally {
+                JsonSpi.endOpenedAnyObject(re, emptyTok, true);
+            }
+            re.ensureEnd();
+            assertEquals("root JSON value already consumed",
+                assertThrows(IllegalStateException.class, re::readInt32, mode + " after empty Any").getMessage());
+
+            // 2. Nested Any + mark/rewindTo at depth 16, 17, 18 with ignoreAtTypeSize > 0.
+            for (int outerAnyDepth : new int[]{16, 17, 18}) {
+                String prefix = "[".repeat(outerAnyDepth - 1);
+                String suffix = ",77" + "]".repeat(outerAnyDepth - 1);
+                String nestedAnyJson = prefix
+                    + "{\"@type\":\"type.googleapis.com/demo.Outer\","
+                    + "\"inner\":{\"@type\":\"type.googleapis.com/demo.InnerEmpty\"},"
+                    + "\"tail\":42}"
+                    + suffix;
+
+                JsonReader r = stringMode
+                    ? JsonReader.of(nestedAnyJson, deepOpts)
+                    : JsonReader.of(utf8(nestedAnyJson), deepOpts);
+                for (int d = 1; d < outerAnyDepth; d++) {
+                    r.beginArray();
+                    assertTrue(r.nextElement(), mode);
+                }
+                assertEquals(outerAnyDepth - 1, r.depth(), mode);
+
+                assertEquals("type.googleapis.com/demo.Outer", JsonSpi.tryBeginAnyAtType(r), mode);
+                assertEquals(outerAnyDepth, r.depth(), mode);
+                int outerTok = JsonSpi.beginOpenedAnyObject(r);
+                try {
+                    assertEquals(JsonToken.BEGIN_OBJECT, r.peek(), mode + " d=" + outerAnyDepth);
+                    JsonSpi.Mark pendingMark = JsonSpi.mark(r);
+
+                    // Execute twice: first pass consumes outer+inner Any and pops back to depth-1,
+                    // then rewinds to pendingMark while ignoreAtTypeSize == 1 (SLOW_FLAG active).
+                    for (int pass = 0; pass < 2; pass++) {
+                        if (pass == 1) {
+                            JsonSpi.rewindTo(r, pendingMark);
+                            assertEquals(outerAnyDepth, r.depth(), mode + " rewind d=" + outerAnyDepth);
+                            assertEquals(JsonToken.BEGIN_OBJECT, r.peek(), mode + " rewind pending peek");
+                        }
+                        r.beginObject();
+                        assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyTail), mode);
+                        assertTrue(r.nextField(), mode);
+                        assertEquals("inner", r.fieldName(), mode);
+
+                        // Inner Any at depth outerAnyDepth + 1 (exercises 17, 18, 19) with ignoreAtTypeSize == 2.
+                        assertEquals("type.googleapis.com/demo.InnerEmpty", JsonSpi.tryBeginAnyAtType(r), mode);
+                        assertEquals(outerAnyDepth + 1, r.depth(), mode);
+                        int innerTok = JsonSpi.beginOpenedAnyObject(r);
+                        try {
+                            assertEquals(JsonToken.BEGIN_OBJECT, r.peek(), mode + " inner pending peek");
+                            JsonSpi.Mark innerMark = JsonSpi.mark(r);
+                            r.beginObject();
+                            assertTrue(JsonSpi.tryEndObject(r), mode + " inner empty Any tryEndObject");
+                            JsonSpi.rewindTo(r, innerMark);
+                            assertEquals(outerAnyDepth + 1, r.depth(), mode + " inner rewind depth");
+                            assertEquals(JsonToken.BEGIN_OBJECT, r.peek(), mode + " inner rewind peek");
+                            r.beginObject();
+                            assertTrue(JsonSpi.tryEndObject(r), mode + " inner empty Any replay tryEndObject");
+                        } finally {
+                            JsonSpi.endOpenedAnyObject(r, innerTok, true);
+                        }
+                        assertEquals(outerAnyDepth, r.depth(), mode + " restored outer Any depth");
+
+                        // Outer ignoreAtTypeSize == 1 must remain active after inner pop.
+                        assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r, keyTail), mode);
+                        assertTrue(r.nextField(), mode);
+                        assertEquals("tail", r.fieldName(), mode);
+                        assertEquals(42, r.readInt32(), mode);
+                        assertTrue(JsonSpi.tryEndObject(r), mode + " outer Any tryEndObject");
+                        assertEquals(outerAnyDepth - 1, r.depth(), mode + " parent array depth");
+                    }
+                } finally {
+                    JsonSpi.endOpenedAnyObject(r, outerTok, true);
+                }
+
+                // Parent frame at outerAnyDepth - 1 must have restored STATE_ARRAY_AFTER_VALUE so ",77]" succeeds.
+                assertTrue(r.nextElement(), mode + " sibling after outer Any d=" + outerAnyDepth);
+                assertEquals(77, r.readInt32(), mode);
+                for (int d = outerAnyDepth - 1; d >= 1; d--) {
+                    assertFalse(r.nextElement(), mode);
+                    r.endArray();
+                }
+                r.ensureEnd();
+
+                // 3. mark() taken before pushIgnoreAtTypeForNextObject(), then rewindTo() after push must
+                //    preserve active SLOW_FLAG (mark.topState | this.slowMask) at depth 16/17/18.
+                String twoPassJson = "[".repeat(outerAnyDepth - 1)
+                    + "{\"tail\":5,\"@type\":\"type.googleapis.com/demo.TwoPass\"}"
+                    + "]".repeat(outerAnyDepth - 1);
+                JsonReader r2 = stringMode
+                    ? JsonReader.of(twoPassJson, deepOpts)
+                    : JsonReader.of(utf8(twoPassJson), deepOpts);
+                for (int d = 1; d < outerAnyDepth - 1; d++) {
+                    r2.beginArray();
+                    assertTrue(r2.nextElement(), mode);
+                }
+                r2.beginArray();
+                assertTrue(r2.nextElement(), mode);
+                JsonSpi.Mark beforeIgnore = JsonSpi.mark(r2);
+                r2.beginObject();
+                assertTrue(r2.nextField(), mode);
+                assertEquals("tail", r2.fieldName(), mode);
+                assertEquals(5, r2.readInt32(), mode);
+                assertTrue(r2.nextField(), mode);
+                assertEquals("@type", r2.fieldName(), mode);
+                assertEquals("type.googleapis.com/demo.TwoPass", r2.readString(), mode);
+                JsonSpi.rewindTo(r2, beforeIgnore);
+                int pushTok = JsonSpi.pushIgnoreAtTypeForNextObject(r2);
+                try {
+                    // Pass 1 consumes @type, then rewindTo(beforeIgnore) (a mark taken before push) must
+                    // preserve active slowMask (mark.topState | this.slowMask) and reset ignoreAtTypeSeen.
+                    for (int pass = 0; pass < 2; pass++) {
+                        if (pass == 1) {
+                            JsonSpi.rewindTo(r2, beforeIgnore);
+                        }
+                        assertEquals(outerAnyDepth - 1, r2.depth(), mode);
+                        r2.beginObject();
+                        assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchField(r2, keyTail), mode);
+                        assertTrue(r2.nextField(), mode);
+                        assertEquals("tail", r2.fieldName(), mode);
+                        assertEquals(5, r2.readInt32(), mode);
+                        // @type is silently ignored by nextFieldSlow because SLOW_FLAG remained active after rewindTo.
+                        assertFalse(r2.nextField(), mode);
+                        assertTrue(JsonSpi.tryEndObject(r2), mode);
+                    }
+                } finally {
+                    JsonSpi.popIgnoreAtType(r2, pushTok);
+                }
+                for (int d = outerAnyDepth - 1; d >= 1; d--) {
+                    assertFalse(r2.nextElement(), mode);
+                    r2.endArray();
+                }
+                r2.ensureEnd();
+            }
+        }
+    }
+
+    @Test
+    void floatAndDoubleScientificNotationAndEdgeCasesBothModes() {
+        record NumCase(String json, float expectedFloat, double expectedDouble) {
+        }
+        NumCase[] validCases = {
+            new NumCase("1.25E-4", 1.25E-4f, 1.25E-4d),
+            new NumCase("3.45E7", 3.45E7f, 3.45E7d),
+            new NumCase("-0.0e0", -0.0f, -0.0d),
+            new NumCase("0.0", 0.0f, 0.0d),
+            new NumCase("-0", -0.0f, -0.0d),
+            new NumCase("0", 0.0f, 0.0d),
+            new NumCase("0e0", 0.0f, 0.0d),
+            new NumCase("-0E+12", -0.0f, -0.0d),
+            new NumCase("0." + "0".repeat(360), 0.0f, 0.0d),
+            new NumCase("-0." + "0".repeat(360), -0.0f, -0.0d),
+            new NumCase("0." + "0".repeat(360) + "1e+361", 1.0f, 1.0d),
+            new NumCase("1.25e+00004", 12500.0f, 12500.0d),
+        };
+
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+
+            for (NumCase tc : validCases) {
+                JsonReader rf = stringMode ? JsonReader.of(tc.json) : JsonReader.of(utf8(tc.json));
+                assertEquals(
+                    Float.floatToRawIntBits(tc.expectedFloat),
+                    Float.floatToRawIntBits(rf.readFloat()),
+                    mode + " float: " + tc.json);
+                rf.ensureEnd();
+
+                JsonReader rd = stringMode ? JsonReader.of(tc.json) : JsonReader.of(utf8(tc.json));
+                assertEquals(
+                    Double.doubleToRawLongBits(tc.expectedDouble),
+                    Double.doubleToRawLongBits(rd.readDouble()),
+                    mode + " double: " + tc.json);
+                rd.ensureEnd();
+            }
+
+            // Inside compact object (',' and '}' delimiters after scientific notation and zero variants).
+            String obj = "{\"a\":1.25E-4,\"b\":3.45E7,\"c\":-0.0e0,\"d\":0.0,\"e\":-0}";
+            JsonReader roF = stringMode ? JsonReader.of(obj) : JsonReader.of(utf8(obj));
+            roF.beginObject();
+            assertTrue(roF.nextField());
+            assertEquals(Float.floatToRawIntBits(1.25E-4f), Float.floatToRawIntBits(roF.readFloat()), mode);
+            assertTrue(roF.nextField());
+            assertEquals(Float.floatToRawIntBits(3.45E7f), Float.floatToRawIntBits(roF.readFloat()), mode);
+            assertTrue(roF.nextField());
+            assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(roF.readFloat()), mode);
+            assertTrue(roF.nextField());
+            assertEquals(Float.floatToRawIntBits(0.0f), Float.floatToRawIntBits(roF.readFloat()), mode);
+            assertTrue(roF.nextField());
+            assertEquals(Float.floatToRawIntBits(-0.0f), Float.floatToRawIntBits(roF.readFloat()), mode);
+            assertTrue(roF.tryEndObject(), mode);
+            roF.ensureEnd();
+
+            JsonReader roD = stringMode ? JsonReader.of(obj) : JsonReader.of(utf8(obj));
+            roD.beginObject();
+            assertTrue(roD.nextField());
+            assertEquals(Double.doubleToRawLongBits(1.25E-4d), Double.doubleToRawLongBits(roD.readDouble()), mode);
+            assertTrue(roD.nextField());
+            assertEquals(Double.doubleToRawLongBits(3.45E7d), Double.doubleToRawLongBits(roD.readDouble()), mode);
+            assertTrue(roD.nextField());
+            assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(roD.readDouble()), mode);
+            assertTrue(roD.nextField());
+            assertEquals(Double.doubleToRawLongBits(0.0d), Double.doubleToRawLongBits(roD.readDouble()), mode);
+            assertTrue(roD.nextField());
+            assertEquals(Double.doubleToRawLongBits(-0.0d), Double.doubleToRawLongBits(roD.readDouble()), mode);
+            assertTrue(roD.tryEndObject(), mode);
+            roD.ensureEnd();
+
+            // Quoted NaN / Infinity / -Infinity accepted in both modes.
+            JsonReader rfNan = stringMode ? JsonReader.of("\"NaN\"") : JsonReader.of(utf8("\"NaN\""));
+            assertTrue(Float.isNaN(rfNan.readFloat()), mode + " float NaN");
+            rfNan.ensureEnd();
+            JsonReader rfInf = stringMode ? JsonReader.of("\"Infinity\"") : JsonReader.of(utf8("\"Infinity\""));
+            assertEquals(Float.POSITIVE_INFINITY, rfInf.readFloat(), mode + " float +Inf");
+            rfInf.ensureEnd();
+            JsonReader rfNInf = stringMode ? JsonReader.of("\"-Infinity\"") : JsonReader.of(utf8("\"-Infinity\""));
+            assertEquals(Float.NEGATIVE_INFINITY, rfNInf.readFloat(), mode + " float -Inf");
+            rfNInf.ensureEnd();
+
+            JsonReader rdNan = stringMode ? JsonReader.of("\"NaN\"") : JsonReader.of(utf8("\"NaN\""));
+            assertTrue(Double.isNaN(rdNan.readDouble()), mode + " double NaN");
+            rdNan.ensureEnd();
+            JsonReader rdInf = stringMode ? JsonReader.of("\"Infinity\"") : JsonReader.of(utf8("\"Infinity\""));
+            assertEquals(Double.POSITIVE_INFINITY, rdInf.readDouble(), mode + " double +Inf");
+            rdInf.ensureEnd();
+            JsonReader rdNInf = stringMode ? JsonReader.of("\"-Infinity\"") : JsonReader.of(utf8("\"-Infinity\""));
+            assertEquals(Double.NEGATIVE_INFINITY, rdNInf.readDouble(), mode + " double -Inf");
+            rdNInf.ensureEnd();
+
+            // Leading zeros, trailing dots, overflow fallback, and unquoted NaN/Infinity rejected in both modes.
+            String[] rejectedBoth = {
+                "01", "-01", "00", "0.", "-0.", "1.", "0.1.2",
+                "1e+309", "-1e+309", "NaN", "Infinity", "-Infinity"
+            };
+            for (String bad : rejectedBoth) {
+                assertWireFormat(() -> {
+                    JsonReader r = stringMode ? JsonReader.of(bad) : JsonReader.of(utf8(bad));
+                    r.readFloat();
+                }, mode + " float reject: " + bad);
+                assertWireFormat(() -> {
+                    JsonReader r = stringMode ? JsonReader.of(bad) : JsonReader.of(utf8(bad));
+                    r.readDouble();
+                }, mode + " double reject: " + bad);
+            }
+            // Float-only overflow (1e+39 fits in double, overflows float).
+            assertWireFormat(() -> {
+                JsonReader r = stringMode ? JsonReader.of("1e+39") : JsonReader.of(utf8("1e+39"));
+                r.readFloat();
+            }, mode + " float 1e+39 overflow");
+            JsonReader rd39 = stringMode ? JsonReader.of("1e+39") : JsonReader.of(utf8("1e+39"));
+            assertEquals(Double.doubleToRawLongBits(1e+39d), Double.doubleToRawLongBits(rd39.readDouble()), mode);
+            rd39.ensureEnd();
         }
     }
 

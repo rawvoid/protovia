@@ -83,6 +83,20 @@ public final class JsonSpi {
     }
 
     /**
+     * Checks whether {@code reader}'s active field name equals the expected field name, using
+     * {@code expectedUtf8} for UTF-8 or scratch-backed field names and {@code expectedStr} for
+     * plain ASCII {@link String}-backed field names.
+     *
+     * @param reader       source reader positioned on an active JSON object field
+     * @param expectedUtf8 non-null expected UTF-8 field name bytes
+     * @param expectedStr  non-null expected field name string
+     * @return {@code true} if equal
+     */
+    public static boolean fieldNameEquals(JsonReader reader, byte[] expectedUtf8, String expectedStr) {
+        return reader.fieldNameEquals(expectedUtf8, expectedStr);
+    }
+
+    /**
      * Parser receiving a validated UTF-8 byte slice of a JSON string token without intermediate
      * {@link String} allocation.
      *
@@ -136,7 +150,7 @@ public final class JsonSpi {
         final JsonReader owner;
         final int pos;
         final int depth;
-        final byte rootState;
+        final byte topState;
         final long stateBits;
         final byte[] overflowSnapshot;
         final int[] ignoreAtTypeDepthsSnapshot;
@@ -146,7 +160,7 @@ public final class JsonSpi {
             JsonReader owner,
             int pos,
             int depth,
-            byte rootState,
+            byte topState,
             long stateBits,
             byte[] overflowSnapshot,
             int[] ignoreAtTypeDepthsSnapshot,
@@ -154,7 +168,7 @@ public final class JsonSpi {
             this.owner = owner;
             this.pos = pos;
             this.depth = depth;
-            this.rootState = rootState;
+            this.topState = topState;
             this.stateBits = stateBits;
             this.overflowSnapshot = overflowSnapshot;
             this.ignoreAtTypeDepthsSnapshot = ignoreAtTypeDepthsSnapshot;
@@ -200,6 +214,22 @@ public final class JsonSpi {
     }
 
     /**
+     * Speculatively matches the next compact JSON object field against a pre-encoded
+     * {@code "\"name\":"} literal (using {@code keyUtf8} in UTF-8 mode and {@code keyStr} in
+     * {@link String} mode) and checks for a JSON {@code null} value in one step.
+     *
+     * @param reader  source reader
+     * @param keyUtf8 non-null pre-encoded UTF-8 bytes of {@code "\"name\":"}
+     * @param keyStr  non-null pre-encoded JSON literal {@code "\"name\":"}
+     * @return {@link #MATCH_VALUE} ({@code 1}), {@link #MATCH_NULL} ({@code 0}),
+     *         {@link #MATCH_MISS} ({@code -1}, safe to skip expected field), or
+     *         {@link #MATCH_EXIT} ({@code -2}, must exit speculative matching)
+     */
+    public static int tryMatchField(JsonReader reader, byte[] keyUtf8, String keyStr) {
+        return reader.tryMatchField(keyUtf8, keyStr);
+    }
+
+    /**
      * Speculatively consumes the closing {@code '}'} of the current JSON object when immediately
      * present without leading whitespace.
      *
@@ -239,6 +269,21 @@ public final class JsonSpi {
      */
     public static boolean stringSliceEqualsQuoted(JsonReader reader, byte[] quotedUtf8) {
         return reader.stringSliceEqualsQuoted(quotedUtf8);
+    }
+
+    /**
+     * Checks whether {@code reader}'s active string slice equals the expected value, comparing
+     * against the unquoted interior of {@code quotedUtf8}
+     * ({@code quotedUtf8[1 .. quotedUtf8.length - 1)}) for UTF-8 or scratch-backed slices and
+     * against unquoted {@code expectedStr} for plain ASCII {@link String}-backed slices.
+     *
+     * @param reader      source reader with an active string slice
+     * @param quotedUtf8  non-null pre-encoded quoted UTF-8 literal ({@code "\"value\""})
+     * @param expectedStr non-null unquoted expected value string ({@code "value"})
+     * @return {@code true} if equal
+     */
+    public static boolean stringSliceEquals(JsonReader reader, byte[] quotedUtf8, String expectedStr) {
+        return reader.stringSliceEquals(quotedUtf8, expectedStr);
     }
 
     /**

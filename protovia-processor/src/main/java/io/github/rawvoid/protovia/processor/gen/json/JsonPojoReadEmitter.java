@@ -52,6 +52,15 @@ import static io.github.rawvoid.protovia.processor.gen.json.JsonReadEmitter.read
  */
 final class JsonPojoReadEmitter {
 
+    /**
+     * Minimum POJO slot count above which the unsplit {@code switch (_slot)} is outlined from the
+     * {@code while (reader.nextField())} loop into a dedicated {@code _readSlot} helper. At
+     * {@code >= 25} slots, {@code _readSlot} exceeds HotSpot C2's {@code FreqInlineSize} (325 B)
+     * even for minimal scalar fields, preventing C2 from re-inlining the switch into the field
+     * loop while keeping the loop frame small and register-spill-free.
+     */
+    static final int SLOT_OUTLINE_THRESHOLD = 24;
+
     private JsonPojoReadEmitter() {
     }
 
@@ -69,6 +78,7 @@ final class JsonPojoReadEmitter {
         int slotCount = plan.slots().size();
         int oneofCount = plan.oneofCount();
         boolean speculate = plan.speculative();
+        boolean outlineSlot = slotCount > SLOT_OUTLINE_THRESHOLD;
 
         CodeBlock.Builder b = CodeBlock.builder();
         if (speculate) {
@@ -82,7 +92,7 @@ final class JsonPojoReadEmitter {
         } else {
             emitReadPrologue(b, slotCount, oneofCount, true);
             b.addStatement("$T msg = new $T()", msgType, msgType);
-            emitReadLoop(b, plan, ReadMode.POJO);
+            emitReadLoop(b, plan, ReadMode.POJO, outlineSlot);
         }
         for (FieldModel field : plan.collectionFields()) {
             b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
@@ -93,16 +103,21 @@ final class JsonPojoReadEmitter {
         b.addStatement("return msg");
         type.addMethod(readFromSpec(msgType, b.build()));
         if (speculate) {
-            type.addMethod(pojoReadFallback(plan));
+            type.addMethod(pojoReadFallback(plan, outlineSlot));
+        }
+        if (outlineSlot) {
+            type.addMethod(pojoSlotMethod("_readSlot", plan.slots(), plan, ReadMode.POJO, speculate));
+        }
+        if (speculate) {
             emitRepeatedReadHelpers(type, plan, true);
         }
     }
 
-    private static MethodSpec pojoReadFallback(JsonMessagePlan plan) {
+    private static MethodSpec pojoReadFallback(JsonMessagePlan plan, boolean outlineSlot) {
         int oneofCount = plan.oneofCount();
         CodeBlock.Builder b = CodeBlock.builder();
         b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
-        emitReadLoopBody(b, plan, ReadMode.POJO, true);
+        emitReadLoopBody(b, plan, ReadMode.POJO, true, outlineSlot);
         b.addStatement("reader.endObject()");
         MethodSpec.Builder m = MethodSpec.methodBuilder("_readFallback")
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
@@ -136,23 +151,28 @@ final class JsonPojoReadEmitter {
         type.addMethod(readFromSpec(msgType, b.build()));
 
         for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(pojoReadChunk(i, chunks.get(i), plan));
+            type.addMethod(pojoSlotMethod("_readChunk_" + i, chunks.get(i), plan, ReadMode.POJO_SPLIT, false));
         }
         for (int i = 0; i < collectionChunks.size(); i++) {
             type.addMethod(pojoFillAbsentChunk(i, collectionChunks.get(i), msgType));
         }
     }
 
-    private static MethodSpec pojoReadChunk(int index, List<Slot> chunk, JsonMessagePlan plan) {
+    private static MethodSpec pojoSlotMethod(
+        String name,
+        List<Slot> slots,
+        JsonMessagePlan plan,
+        ReadMode mode,
+        boolean useRepeatedHelpers) {
         int oneofCount = plan.oneofCount();
         boolean returnOneofs = oneofCount > 0 && oneofCount <= 64;
         boolean arrayOneofs = oneofCount > 64;
         CodeBlock.Builder b = CodeBlock.builder();
-        emitSlotSwitch(b, chunk, plan, ReadMode.POJO_SPLIT, false);
+        emitSlotSwitch(b, slots, plan, mode, useRepeatedHelpers);
         if (returnOneofs) {
             b.addStatement("return _oneofs");
         }
-        MethodSpec.Builder m = MethodSpec.methodBuilder("_readChunk_" + index)
+        MethodSpec.Builder m = MethodSpec.methodBuilder(name)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(returnOneofs ? TypeName.LONG : TypeName.VOID)
             .addParameter(JSON_READER, "reader")

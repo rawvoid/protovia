@@ -136,7 +136,7 @@ public final class JsonMessagePlan {
     /**
      * Single field-name candidate within a {@link HashBucket}.
      */
-    record HashEntry(int hash, String nameConst, int slotIndex) {
+    record HashEntry(int hash, String nameConst, String name, int slotIndex) {
     }
 
     /**
@@ -581,10 +581,10 @@ public final class JsonMessagePlan {
         Map<Integer, List<HashEntry>> byHash = new HashMap<>();
         for (Slot slot : slots) {
             byHash.computeIfAbsent(slot.jsonHash(), ignored -> new ArrayList<>())
-                .add(new HashEntry(slot.jsonHash(), slot.nameJsonConst(), slot.index()));
+                .add(new HashEntry(slot.jsonHash(), slot.nameJsonConst(), slot.jsonName(), slot.index()));
             if (slot.hasDistinctProtoName()) {
                 byHash.computeIfAbsent(slot.protoHash(), ignored -> new ArrayList<>())
-                    .add(new HashEntry(slot.protoHash(), slot.nameProtoConst(), slot.index()));
+                    .add(new HashEntry(slot.protoHash(), slot.nameProtoConst(), slot.protoName(), slot.index()));
             }
         }
         List<Integer> sortedHashes = new ArrayList<>(byHash.keySet());

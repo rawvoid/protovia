@@ -173,7 +173,10 @@ class JsonMessagePlanTest {
         for (HashBucket bucket : buckets) {
             for (HashEntry entry : bucket.entries()) {
                 assertEquals(bucket.hash(), entry.hash());
+                assertEquals(JsonMessagePlan.fnv1a32(entry.name()), entry.hash());
                 assertTrue(entry.slotIndex() >= 0 && entry.slotIndex() < plan.slots().size());
+                Slot slot = plan.slots().get(entry.slotIndex());
+                assertTrue(entry.name().equals(slot.jsonName()) || entry.name().equals(slot.protoName()));
             }
         }
     }

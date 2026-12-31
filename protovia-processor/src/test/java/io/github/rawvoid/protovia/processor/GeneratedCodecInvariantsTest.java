@@ -68,11 +68,12 @@ class GeneratedCodecInvariantsTest {
                 nestedSource(),
                 richPojoSource(),
                 richRecordSource(),
+                mediumWidePojoSource(),
                 widePojoSource(),
                 wideRecordSource());
         assertThat(compilation).succeededWithoutWarnings();
 
-        List<String> models = List.of("Nested", "RichPojo", "RichRecord", "WidePojo", "WideRecord");
+        List<String> models = List.of("Nested", "RichPojo", "RichRecord", "MediumWidePojo", "WidePojo", "WideRecord");
         for (String model : models) {
             String protoSrc = generated(compilation, "demo." + model + "ProtoCodec");
             String jsonSrc = generated(compilation, "demo." + model + "JsonCodec");
@@ -105,11 +106,19 @@ class GeneratedCodecInvariantsTest {
                 model + "JsonCodec must not emit Objects.requireNonNull inside generated codec");
         }
 
-        for (String mappedModel : List.of("RichPojo", "RichRecord", "WidePojo", "WideRecord")) {
+        for (String mappedModel : List.of("RichPojo", "RichRecord", "MediumWidePojo", "WidePojo", "WideRecord")) {
             String jsonSrc = generated(compilation, "demo." + mappedModel + "JsonCodec");
             assertTrue(jsonSrc.contains("JsonRuntime.UTF8_COMPARATOR"),
                 mappedModel + "JsonCodec must use JsonRuntime.UTF8_COMPARATOR for string-keyed maps");
         }
+
+        String mediumWideJsonSrc = generated(compilation, "demo.MediumWidePojoJsonCodec");
+        assertTrue(mediumWideJsonSrc.contains("_readFallback("),
+            "MediumWidePojoJsonCodec must emit _readFallback");
+        assertTrue(mediumWideJsonSrc.contains("_readSlot("),
+            "MediumWidePojoJsonCodec (>24 slots, <=80 units) must emit _readSlot");
+        assertFalse(mediumWideJsonSrc.contains("_readChunk_0("),
+            "MediumWidePojoJsonCodec must not emit _readChunk_0");
 
         assertTrue(generated(compilation, "demo.WideRecordProtoCodec").contains("class _ReadState"));
         assertTrue(generated(compilation, "demo.WideRecordJsonCodec").contains("class _ReadState"));
@@ -278,6 +287,35 @@ class GeneratedCodecInvariantsTest {
                 @ProtoField(number = 5) Map<String, Integer> scores,
                 @ProtoUnknown UnknownFields unknown) {}
             """);
+    }
+
+    private static JavaFileObject mediumWidePojoSource() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("package demo;\n");
+        sb.append("import io.github.rawvoid.protovia.UnknownFields;\n");
+        sb.append("import io.github.rawvoid.protovia.annotation.ProtoField;\n");
+        sb.append("import io.github.rawvoid.protovia.annotation.ProtoMessage;\n");
+        sb.append("import io.github.rawvoid.protovia.annotation.ProtoOneof;\n");
+        sb.append("import io.github.rawvoid.protovia.annotation.ProtoUnknown;\n");
+        sb.append("import java.util.List;\n");
+        sb.append("import java.util.Map;\n");
+        sb.append("@ProtoMessage\npublic class MediumWidePojo {\n");
+        sb.append("  @ProtoField(number = 1) public Map<String, Integer> scores;\n");
+        sb.append("  @ProtoField(number = 2) public Status status;\n");
+        sb.append("  @ProtoField(number = 3) public List<String> tags;\n");
+        sb.append("  @ProtoField(number = 4) public List<Integer> nums;\n");
+        sb.append("  @ProtoOneof({\n");
+        sb.append("    @ProtoOneof.Case(number = 5, of = EmptyCase.class),\n");
+        sb.append("    @ProtoOneof.Case(number = 6, of = TextCase.class),\n");
+        sb.append("    @ProtoOneof.Case(number = 7, of = StatusCase.class)\n");
+        sb.append("  })\n");
+        sb.append("  public Choice choice;\n");
+        for (int i = 8; i <= 30; i++) {
+            sb.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        sb.append("  @ProtoUnknown public UnknownFields unknown;\n");
+        sb.append("}\n");
+        return JavaFileObjects.forSourceString("demo.MediumWidePojo", sb.toString());
     }
 
     private static JavaFileObject widePojoSource() {
