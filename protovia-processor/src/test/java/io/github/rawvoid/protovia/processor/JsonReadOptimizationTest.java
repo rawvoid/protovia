@@ -61,7 +61,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Compile-time and runtime verification for JSON read-side codegen optimizations:
  * grouped {@code @ProtoOneof} speculative matching, bounded skip-omitted speculation,
- * POJO exact-class empty-collection reuse, primitive list batch read SPI, and
+ * POJO exact-class empty-collection reuse, primitive list batch read SPI,
+ * wide POJO {@code _readSlot} outlining, and
  * {@code SPEC_MAX_SLOTS} bytecode safety in {@code LOCALS} immutable read mode.
  *
  * @author Rawvoid
@@ -1188,7 +1189,7 @@ class JsonReadOptimizationTest {
         return m.invoke(target);
     }
 
-    private static void assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
+    private static Map<String, Integer> methodCodeLengths(Compilation compilation, String classPath) throws IOException {
         JavaFileObject classFile = compilation.generatedFile(StandardLocation.CLASS_OUTPUT, classPath)
             .orElseThrow(() -> new AssertionError("missing generated class file: " + classPath));
         byte[] bytes;
@@ -1197,6 +1198,24 @@ class JsonReadOptimizationTest {
         }
         Map<String, Integer> codeLengths = parseMethodCodeLengths(bytes);
         assertFalse(codeLengths.isEmpty(), "expected methods in " + classPath);
+        return codeLengths;
+    }
+
+    private static int singleMethodCodeLength(Map<String, Integer> codeLengths, String methodName) {
+        String prefix = methodName + "(";
+        Integer found = null;
+        for (Map.Entry<String, Integer> entry : codeLengths.entrySet()) {
+            if (entry.getKey().startsWith(prefix)) {
+                assertNull(found, "expected single method matching " + prefix + " in " + codeLengths.keySet());
+                found = entry.getValue();
+            }
+        }
+        assertTrue(found != null, "missing method " + prefix + " in " + codeLengths.keySet());
+        return found;
+    }
+
+    private static void assertAllMethodsUnderLimit(Compilation compilation, String classPath) throws IOException {
+        Map<String, Integer> codeLengths = methodCodeLengths(compilation, classPath);
         for (Map.Entry<String, Integer> entry : codeLengths.entrySet()) {
             assertTrue(entry.getValue() < HOTSPOT_HUGE_METHOD_LIMIT,
                 () -> classPath + "#" + entry.getKey() + " bytecode length "
@@ -1400,6 +1419,578 @@ class JsonReadOptimizationTest {
             assertEquals(expectedNote, decoded.getClass().getMethod("note").invoke(decoded));
             assertEquals(expectedStatus, decoded.getClass().getMethod("status").invoke(decoded));
             assertEquals(expectedFoo, decoded.getClass().getMethod("foo").invoke(decoded));
+        }
+    }
+
+    @Test
+    void widePojoSlotOutlineThresholdAndFallbackCollectionReuse() throws Exception {
+        StringBuilder pojo24 = new StringBuilder();
+        pojo24.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("import java.util.*;\n")
+            .append("@ProtoMessage\npublic class Slots24Pojo {\n")
+            .append("  @ProtoField(number = 1) public String label;\n")
+            .append("  @ProtoField(number = 2) public Tier tier;\n")
+            .append("  @ProtoField(number = 3) public List<String> tags = new ArrayList<>();\n")
+            .append("  @ProtoField(number = 4) public Map<String, Integer> scores = new LinkedHashMap<>();\n");
+        for (int i = 5; i <= 24; i++) {
+            pojo24.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        pojo24.append("}\n");
+
+        StringBuilder pojo25 = new StringBuilder();
+        pojo25.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("import io.github.rawvoid.protovia.collect.IntArrayList;\n")
+            .append("import java.util.*;\n")
+            .append("@ProtoMessage\npublic class Slots25Pojo {\n")
+            .append("  @ProtoField(number = 1) public String label;\n")
+            .append("  @ProtoField(number = 2) public Tier tier;\n")
+            .append("  @ProtoField(number = 3) public List<String> tags = new ArrayList<>();\n")
+            .append("  @ProtoField(number = 4) public Map<String, Integer> scores = new LinkedHashMap<>();\n")
+            .append("  @ProtoField(number = 5) public List<Integer> nums = new IntArrayList();\n")
+            .append("  @ProtoField(number = 6) public List<String> subTags = new TrackedArrayList<>();\n")
+            .append("  @ProtoField(number = 7) public Map<String, Integer> subScores = new TrackedLinkedHashMap<>();\n")
+            .append("  public final List<String> initTags = tags;\n")
+            .append("  public final Map<String, Integer> initScores = scores;\n")
+            .append("  public final List<Integer> initNums = nums;\n")
+            .append("  public final List<String> initSubTags = subTags;\n")
+            .append("  public final Map<String, Integer> initSubScores = subScores;\n");
+        for (int i = 8; i <= 25; i++) {
+            pojo25.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        pojo25.append("}\n");
+
+        StringBuilder minScalar25 = new StringBuilder();
+        minScalar25.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("@ProtoMessage\npublic class MinScalar25Pojo {\n");
+        for (int i = 1; i <= 25; i++) {
+            minScalar25.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        minScalar25.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.Tier", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                @ProtoEnum
+                public enum Tier {
+                  @ProtoEnumValue(0) UNKNOWN,
+                  @ProtoEnumValue(1) GOLD,
+                  @ProtoEnumValue(2) PLATINUM
+                }
+                """),
+            src("demo.TrackedArrayList", """
+                package demo;
+                import java.util.ArrayList;
+                public class TrackedArrayList<E> extends ArrayList<E> {
+                  public boolean mutated;
+                  @Override public boolean add(E e) { mutated = true; return super.add(e); }
+                }
+                """),
+            src("demo.TrackedLinkedHashMap", """
+                package demo;
+                import java.util.LinkedHashMap;
+                public class TrackedLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
+                  public boolean mutated;
+                  @Override public V put(K k, V v) { mutated = true; return super.put(k, v); }
+                }
+                """),
+            src("demo.Slots24Pojo", pojo24.toString()),
+            src("demo.Slots25Pojo", pojo25.toString()),
+            src("demo.MinScalar25Pojo", minScalar25.toString()));
+
+        // Exact threshold: 24 slots keeps switch inline in _readFallback; 25 slots outlines _readSlot.
+        String src24 = bundle.generatedSource("demo.Slots24PojoJsonCodec");
+        assertTrue(src24.contains("_readFallback("), src24);
+        assertFalse(src24.contains("_readSlot("), "24-slot POJO must not outline _readSlot:\n" + src24);
+        assertFalse(src24.contains("_readChunk_0("), src24);
+
+        for (String name : List.of("Slots25Pojo", "MinScalar25Pojo")) {
+            String genSrc = bundle.generatedSource("demo." + name + "JsonCodec");
+            String norm = genSrc.replaceAll("\\s+", " ");
+            assertTrue(genSrc.contains("_readFallback("), name + " must keep _readFallback");
+            assertTrue(norm.contains("private static void _readSlot(JsonReader reader, int _slot, " + name + " msg)"),
+                name + " must emit void _readSlot:\n" + genSrc);
+            assertTrue(genSrc.contains("_readSlot(reader, _slot, msg);"), name + " must call _readSlot");
+            assertFalse(genSrc.contains("_readChunk_0("), name + " must not emit _readChunk_0");
+
+            Map<String, Integer> lengths = methodCodeLengths(bundle.compilation(), "demo/" + name + "JsonCodec.class");
+            int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback");
+            int slotBytes = singleMethodCodeLength(lengths, "_readSlot");
+            assertTrue(fallbackBytes > 0 && fallbackBytes < 200,
+                name + "._readFallback bytecode expected < 200 B, got " + fallbackBytes);
+            assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT,
+                name + "._readSlot bytecode expected in (325, 8000), got " + slotBytes);
+            assertAllMethodsUnderLimit(bundle.compilation(), "demo/" + name + "JsonCodec.class");
+        }
+
+        Object tierGold = bundle.enumConstant("demo.Tier", "GOLD");
+        Object tierPlatinum = bundle.enumConstant("demo.Tier", "PLATINUM");
+
+        // 24-slot POJO runtime check in reversed order (fallback without _readSlot).
+        JsonCodec<Object> codec24 = bundle.jsonCodec("demo.Slots24PojoJsonCodec");
+        String rev24 = "{\"f24\":24,\"f5\":5,\"scores\":{\"a\":1},\"tags\":[\"t1\"],\"tier\":\"TIER_GOLD\",\"label\":\"ok24\"}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8 ? codec24.fromBytes(rev24.getBytes(StandardCharsets.UTF_8)) : codec24.fromJson(rev24);
+            assertEquals("ok24", getField(d, "label"));
+            assertEquals(tierGold, getField(d, "tier"));
+            assertEquals(List.of("t1"), getField(d, "tags"));
+            assertEquals(Map.of("a", 1), getField(d, "scores"));
+            assertEquals(5, getField(d, "f5"));
+            assertEquals(24, getField(d, "f24"));
+        }
+
+        // 25-slot POJO runtime check: canonical (_spec) AND reversed (_readFallback -> _readSlot),
+        // including exact-class empty-collection reuse and custom-subclass non-mutation.
+        JsonCodec<Object> codec25 = bundle.jsonCodec("demo.Slots25PojoJsonCodec");
+        String canon25 = """
+            {"label":"in-order","tier":"TIER_PLATINUM","tags":["a","b"],"scores":{"k":7},\
+            "nums":[10,20],"subTags":["s1"],"subScores":{"sk":3},"f8":8,"f25":25}""";
+        String rev25 = """
+            {"f25":25,"f8":8,"subScores":{"sk":3},"subTags":["s1"],"nums":[10,20],\
+            "scores":{"k":7},"tags":["a","b"],"tier":"TIER_PLATINUM","label":"in-order"}""";
+        for (String json : List.of(canon25, rev25)) {
+            for (boolean utf8 : new boolean[]{false, true}) {
+                Object d = utf8 ? codec25.fromBytes(json.getBytes(StandardCharsets.UTF_8)) : codec25.fromJson(json);
+                assertEquals("in-order", getField(d, "label"), json);
+                assertEquals(tierPlatinum, getField(d, "tier"), json);
+                assertEquals(List.of("a", "b"), getField(d, "tags"), json);
+                assertEquals(Map.of("k", 7), getField(d, "scores"), json);
+                assertEquals(List.of(10, 20), getField(d, "nums"), json);
+                assertEquals(List.of("s1"), getField(d, "subTags"), json);
+                assertEquals(Map.of("sk", 3), getField(d, "subScores"), json);
+                assertEquals(8, getField(d, "f8"), json);
+                assertEquals(25, getField(d, "f25"), json);
+
+                assertSame(getField(d, "initTags"), getField(d, "tags"), "ArrayList reused: " + json);
+                assertSame(getField(d, "initScores"), getField(d, "scores"), "LinkedHashMap reused: " + json);
+                assertSame(getField(d, "initNums"), getField(d, "nums"), "IntArrayList reused: " + json);
+
+                Object initSubTags = getField(d, "initSubTags");
+                assertNotSame(initSubTags, getField(d, "subTags"), "custom List subclass not reused: " + json);
+                assertEquals(false, getField(initSubTags, "mutated"), "custom List subclass not mutated: " + json);
+
+                Object initSubScores = getField(d, "initSubScores");
+                assertNotSame(initSubScores, getField(d, "subScores"), "custom Map subclass not reused: " + json);
+                assertEquals(false, getField(initSubScores, "mutated"), "custom Map subclass not mutated: " + json);
+            }
+        }
+
+        // Null values in reversed fallback path preserve empty pre-initialized collections; duplicate fails.
+        String nullRev25 = "{\"f25\":25,\"nums\":null,\"scores\":null,\"tags\":null}";
+        String dupRev25 = "{\"f25\":25,\"tags\":[\"x\"],\"tags\":[\"y\"]}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Object d = utf8 ? codec25.fromBytes(nullRev25.getBytes(StandardCharsets.UTF_8)) : codec25.fromJson(nullRev25);
+            assertEquals(25, getField(d, "f25"));
+            assertSame(getField(d, "initTags"), getField(d, "tags"));
+            assertSame(getField(d, "initScores"), getField(d, "scores"));
+            assertSame(getField(d, "initNums"), getField(d, "nums"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> {
+                if (utf8) {
+                    codec25.fromBytes(dupRev25.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    codec25.fromJson(dupRev25);
+                }
+            });
+        }
+    }
+
+    @Test
+    void widePojoSpeculativeWithOneofsExercisesOutlinedReadSlot() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        sb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("import java.util.List;\n")
+            .append("@ProtoMessage\npublic class WideOneofPojo {\n")
+            .append("  @ProtoField(number = 1, name = \"field_1\") public int field1;\n")
+            .append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = 2, name = \"a_int\", of = WideAInt.class),\n")
+            .append("    @ProtoOneof.Case(number = 3, name = \"a_str\", of = WideAStr.class),\n")
+            .append("    @ProtoOneof.Case(number = 4, name = \"a_enum\", of = WideAEnum.class)\n")
+            .append("  })\n")
+            .append("  public WideChoiceA choiceA;\n");
+        for (int i = 2; i <= 20; i++) {
+            sb.append("  @ProtoField(number = ").append(i + 3).append(", name = \"field_").append(i)
+                .append("\") public int field").append(i).append(";\n");
+        }
+        sb.append("  @ProtoField(number = 24, name = \"label_text\") public String labelText;\n")
+            .append("  @ProtoField(number = 25, name = \"tags_list\") public List<String> tagsList;\n")
+            .append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = 26, name = \"b_str\", of = WideBStr.class),\n")
+            .append("    @ProtoOneof.Case(number = 27, name = \"b_empty\", of = WideBEmpty.class)\n")
+            .append("  })\n")
+            .append("  public WideChoiceB choiceB;\n")
+            .append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.WideColor", """
+                package demo;
+                import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                @ProtoEnum
+                public enum WideColor {
+                  @ProtoEnumValue(0) UNKNOWN,
+                  @ProtoEnumValue(1) RED,
+                  @ProtoEnumValue(2) GREEN
+                }
+                """),
+            src("demo.WideChoiceA", "package demo; public sealed interface WideChoiceA permits WideAInt, WideAStr, WideAEnum {}"),
+            src("demo.WideAInt", "package demo; public record WideAInt(int v) implements WideChoiceA {}"),
+            src("demo.WideAStr", "package demo; public record WideAStr(String v) implements WideChoiceA {}"),
+            src("demo.WideAEnum", "package demo; public record WideAEnum(WideColor v) implements WideChoiceA {}"),
+            src("demo.WideChoiceB", "package demo; public sealed interface WideChoiceB permits WideBStr, WideBEmpty {}"),
+            src("demo.WideBStr", "package demo; public record WideBStr(String v) implements WideChoiceB {}"),
+            src("demo.WideBEmpty", "package demo; public record WideBEmpty() implements WideChoiceB {}"),
+            src("demo.WideOneofPojo", sb.toString()));
+
+        String genSrc = bundle.generatedSource("demo.WideOneofPojoJsonCodec");
+        String norm = genSrc.replaceAll("\\s+", " ");
+        assertTrue(genSrc.contains("JsonSpi.tryMatchField("), "must stay speculative");
+        assertTrue(genSrc.contains("_readFallback("), "must emit _readFallback");
+        assertTrue(norm.contains("private static long _readSlot(JsonReader reader, int _slot, WideOneofPojo msg, long _oneofs)"),
+            "1..64 oneofs must emit long _readSlot(..., long _oneofs):\n" + genSrc);
+        assertTrue(genSrc.contains("_oneofs = _readSlot(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_readRepeated_25("), "speculative POJO must reuse _readRepeated helpers");
+        assertFalse(genSrc.contains("_readChunk_0("), genSrc);
+
+        Map<String, Integer> lengths = methodCodeLengths(bundle.compilation(), "demo/WideOneofPojoJsonCodec.class");
+        int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback");
+        int slotBytes = singleMethodCodeLength(lengths, "_readSlot");
+        assertTrue(fallbackBytes > 0 && fallbackBytes < 200, "_readFallback expected < 200 B, got " + fallbackBytes);
+        assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT, "_readSlot expected in (325, 8000), got " + slotBytes);
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/WideOneofPojoJsonCodec.class");
+
+        Object red = bundle.enumConstant("demo.WideColor", "RED");
+        Object green = bundle.enumConstant("demo.WideColor", "GREEN");
+        Object aInt10 = bundle.newRecord("demo.WideAInt", new Class<?>[]{int.class}, 10);
+        Object aInt77 = bundle.newRecord("demo.WideAInt", new Class<?>[]{int.class}, 77);
+        Object aStrHi = bundle.newRecord("demo.WideAStr", new Class<?>[]{String.class}, "hi");
+        Object aEnumRed = bundle.newRecord("demo.WideAEnum", new Class<?>[]{bundle.loadClass("demo.WideColor")}, red);
+        Object aEnumGreen = bundle.newRecord("demo.WideAEnum", new Class<?>[]{bundle.loadClass("demo.WideColor")}, green);
+        Object bStrOk = bundle.newRecord("demo.WideBStr", new Class<?>[]{String.class}, "ok");
+        Object bEmpty = bundle.newRecord("demo.WideBEmpty", new Class<?>[0]);
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.WideOneofPojoJsonCodec");
+        JsonCodec<Object> lenient = codec.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
+
+        String canonicalJson = "{\"field1\":1,\"aInt\":10,\"field2\":2,\"field3\":3,\"field4\":4,\"field5\":5,"
+            + "\"field6\":6,\"field7\":7,\"field8\":8,\"field9\":9,\"field10\":10,"
+            + "\"field11\":11,\"field12\":12,\"field13\":13,\"field14\":14,\"field15\":15,"
+            + "\"field16\":16,\"field17\":17,\"field18\":18,\"field19\":19,\"field20\":20,"
+            + "\"labelText\":\"lbl\",\"tagsList\":[\"x\",\"y\"],\"bStr\":\"ok\"}";
+        String reversedJson = "{\"bEmpty\":{},\"tagsList\":[\"r\"],\"labelText\":\"rev\",\"field20\":20,"
+            + "\"field10\":10,\"aEnum\":\"WIDE_COLOR_RED\",\"field1\":1}";
+        String sparseJson = "{\"field1\":1,\"field15\":15,\"aStr\":\"hi\",\"bEmpty\":{}}";
+        String prettyJson = "{\n  \"field1\": 1,\n  \"aEnum\": \"WIDE_COLOR_GREEN\",\n  \"field20\": 20,\n  \"bStr\": \"ok\"\n}";
+        String protoNamesJson = "{\"field_1\":1,\"a_str\":\"hi\",\"field_20\":20,\"label_text\":\"sn\",\"tags_list\":[\"s\"],\"b_empty\":{}}";
+
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? codec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : codec.fromJson(j);
+            Function<String, Object> decLenient = j -> utf8
+                ? lenient.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : lenient.fromJson(j);
+
+            // 1. Canonical in-order (_spec)
+            Object c = dec.apply(canonicalJson);
+            assertEquals(1, getField(c, "field1"));
+            assertEquals(20, getField(c, "field20"));
+            assertEquals("lbl", getField(c, "labelText"));
+            assertEquals(List.of("x", "y"), getField(c, "tagsList"));
+            assertEquals(aInt10, getField(c, "choiceA"));
+            assertEquals(bStrOk, getField(c, "choiceB"));
+
+            // 2. Reversed (_readFallback -> _readSlot)
+            Object r = dec.apply(reversedJson);
+            assertEquals(1, getField(r, "field1"));
+            assertEquals(10, getField(r, "field10"));
+            assertEquals(20, getField(r, "field20"));
+            assertEquals("rev", getField(r, "labelText"));
+            assertEquals(List.of("r"), getField(r, "tagsList"));
+            assertEquals(aEnumRed, getField(r, "choiceA"));
+            assertEquals(bEmpty, getField(r, "choiceB"));
+
+            // 3. Sparse (_spec miss budget -> _readFallback -> _readSlot)
+            Object sp = dec.apply(sparseJson);
+            assertEquals(1, getField(sp, "field1"));
+            assertEquals(15, getField(sp, "field15"));
+            assertEquals(aStrHi, getField(sp, "choiceA"));
+            assertEquals(bEmpty, getField(sp, "choiceB"));
+
+            // 4. Pretty-printed (_readFallback -> _readSlot)
+            Object pr = dec.apply(prettyJson);
+            assertEquals(1, getField(pr, "field1"));
+            assertEquals(20, getField(pr, "field20"));
+            assertEquals(aEnumGreen, getField(pr, "choiceA"));
+            assertEquals(bStrOk, getField(pr, "choiceB"));
+
+            // 5. PreserveProtoNames / snake_case (_readFallback -> _readSlot)
+            Object pn = dec.apply(protoNamesJson);
+            assertEquals(1, getField(pn, "field1"));
+            assertEquals(20, getField(pn, "field20"));
+            assertEquals("sn", getField(pn, "labelText"));
+            assertEquals(List.of("s"), getField(pn, "tagsList"));
+            assertEquals(aStrHi, getField(pn, "choiceA"));
+            assertEquals(bEmpty, getField(pn, "choiceB"));
+
+            // 6. Null oneof case followed by active case in same oneof (both in _spec and inside _readFallback->_readSlot)
+            Object nullInSpec = dec.apply("{\"field1\":1,\"aInt\":null,\"aStr\":\"hi\"}");
+            assertEquals(aStrHi, getField(nullInSpec, "choiceA"));
+            Object nullInFallback = dec.apply("{\"field20\":20,\"aInt\":null,\"aStr\":\"hi\",\"bStr\":null,\"bEmpty\":{}}");
+            assertEquals(20, getField(nullInFallback, "field20"));
+            assertEquals(aStrHi, getField(nullInFallback, "choiceA"));
+            assertEquals(bEmpty, getField(nullInFallback, "choiceB"));
+
+            // 7. Unknown enum (lenient) followed by valid case in same oneof inside _readFallback -> _readSlot
+            Object unkEnumLenient = decLenient.apply("{\"field20\":20,\"aEnum\":\"NO_SUCH_COLOR\",\"aInt\":77}");
+            assertEquals(20, getField(unkEnumLenient, "field20"));
+            assertEquals(aInt77, getField(unkEnumLenient, "choiceA"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"aEnum\":\"NO_SUCH_COLOR\",\"aInt\":77}"));
+
+            // 8. Duplicate oneof across _spec -> _readFallback -> _readSlot must fail with DECODE_ERROR
+            // field1 & aInt match in _spec (_oneofs |= 1L), field20 breaks _spec, aStr runs in _readSlot!
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field1\":1,\"aInt\":10,\"field20\":20,\"aStr\":\"dup\"}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field1\":1,\"aInt\":10,\"field20\":20,\"aEnum\":\"WIDE_COLOR_RED\"}"));
+
+            // 9. Duplicate oneof twice inside _readSlot (both oneof index 0 and oneof index 1) must fail
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"aStr\":\"hi\",\"aInt\":10}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"bEmpty\":{},\"bStr\":\"ok\"}"));
+
+            // 10. Duplicate regular fields (cross-boundary, in fallback, snake_case alias, after null) must fail
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field1\":1,\"field20\":20,\"field1\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"field15\":15,\"field20\":21}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"field_20\":21}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"field20\":20,\"labelText\":null,\"labelText\":\"x\"}"));
+
+            // 11. Unknown field rejected in strict mode and skipped in lenient mode
+            String withUnknown = "{\"field20\":20,\"extraUnknown\":{\"k\":[1,2]},\"aInt\":10,\"bEmpty\":{}}";
+            assertProtoError(ProtoException.Kind.DECODE_ERROR, () -> dec.apply(withUnknown));
+            Object skipped = decLenient.apply(withUnknown);
+            assertEquals(20, getField(skipped, "field20"));
+            assertEquals(aInt10, getField(skipped, "choiceA"));
+            assertEquals(bEmpty, getField(skipped, "choiceB"));
+        }
+    }
+
+    @Test
+    void nonSpeculativeUnsplitWidePojoOutlinesReadSlot() throws Exception {
+        // 66 slots, 68 write units (<= 80): !splitRead && !speculative && outlineSlot, oneofCount == 0.
+        StringBuilder sb66 = new StringBuilder();
+        sb66.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("import io.github.rawvoid.protovia.collect.IntArrayList;\n")
+            .append("import java.util.*;\n")
+            .append("@ProtoMessage\npublic class NonSpec66Pojo {\n")
+            .append("  @ProtoField(number = 1) public List<String> tags = new ArrayList<>();\n")
+            .append("  @ProtoField(number = 2) public Map<String, Integer> scores = new LinkedHashMap<>();\n")
+            .append("  @ProtoField(number = 3) public IntArrayList nums = new IntArrayList();\n")
+            .append("  public final List<String> initTags = tags;\n")
+            .append("  public final Map<String, Integer> initScores = scores;\n")
+            .append("  public final IntArrayList initNums = nums;\n");
+        for (int i = 4; i <= 66; i++) {
+            sb66.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        sb66.append("}\n");
+
+        // Also cover 66-slot non-speculative unsplit POJO with 1 <= oneofCount <= 64 (2 two-case oneofs).
+        StringBuilder sb66Oneof = new StringBuilder();
+        sb66Oneof.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("@ProtoMessage\npublic class NonSpec66OneofPojo {\n")
+            .append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = 1, name = \"c1_a\", of = Integer.class),\n")
+            .append("    @ProtoOneof.Case(number = 2, name = \"c1_b\", of = String.class)\n")
+            .append("  })\n")
+            .append("  public Object o1;\n")
+            .append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = 3, name = \"c2_a\", of = Integer.class),\n")
+            .append("    @ProtoOneof.Case(number = 4, name = \"c2_b\", of = String.class)\n")
+            .append("  })\n")
+            .append("  public Object o2;\n");
+        for (int i = 5; i <= 66; i++) {
+            sb66Oneof.append("  @ProtoField(number = ").append(i).append(") public int f").append(i).append(";\n");
+        }
+        sb66Oneof.append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.NonSpec66Pojo", sb66.toString()),
+            src("demo.NonSpec66OneofPojo", sb66Oneof.toString()));
+
+        String src66 = bundle.generatedSource("demo.NonSpec66PojoJsonCodec");
+        String norm66 = src66.replaceAll("\\s+", " ");
+        assertFalse(src66.contains("tryMatchField("), "66-slot POJO must not be speculative:\n" + src66);
+        assertFalse(src66.contains("_readFallback("), "non-speculative POJO must not emit _readFallback");
+        assertFalse(src66.contains("_readChunk_0("), "66-slot POJO must not split chunks");
+        assertFalse(src66.contains("_readRepeated_"), "non-speculative POJO must inline repeated decoding");
+        assertTrue(norm66.contains("private static void _readSlot(JsonReader reader, int _slot, NonSpec66Pojo msg)"),
+            "non-speculative 66-slot POJO must emit void _readSlot:\n" + src66);
+        assertTrue(src66.contains("_readSlot(reader, _slot, msg);"), src66);
+
+        Map<String, Integer> lengths66 = methodCodeLengths(bundle.compilation(), "demo/NonSpec66PojoJsonCodec.class");
+        assertTrue(singleMethodCodeLength(lengths66, "_readSlot") > 325);
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/NonSpec66PojoJsonCodec.class");
+
+        String src66Oneof = bundle.generatedSource("demo.NonSpec66OneofPojoJsonCodec");
+        String norm66Oneof = src66Oneof.replaceAll("\\s+", " ");
+        assertFalse(src66Oneof.contains("tryMatchField("));
+        assertFalse(src66Oneof.contains("_readFallback("));
+        assertFalse(src66Oneof.contains("_readChunk_0("));
+        assertTrue(norm66Oneof.contains(
+            "private static long _readSlot(JsonReader reader, int _slot, NonSpec66OneofPojo msg, long _oneofs)"),
+            src66Oneof);
+        assertTrue(src66Oneof.contains("_oneofs = _readSlot(reader, _slot, msg, _oneofs);"), src66Oneof);
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/NonSpec66OneofPojoJsonCodec.class");
+
+        // Build independent full 66-field JSON payload covering every slot (including word-0/word-1 boundary).
+        StringBuilder fullJson = new StringBuilder();
+        fullJson.append("{\"tags\":[\"t1\",\"t2\"],\"scores\":{\"k1\":11,\"k2\":22},\"nums\":[3,5,8]");
+        for (int i = 4; i <= 66; i++) {
+            fullJson.append(",\"f").append(i).append("\":").append(i * 10);
+        }
+        fullJson.append("}");
+        String full = fullJson.toString();
+
+        JsonCodec<Object> codec66 = bundle.jsonCodec("demo.NonSpec66PojoJsonCodec");
+        JsonCodec<Object> lenient66 = codec66.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? codec66.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : codec66.fromJson(j);
+            Function<String, Object> decLenient = j -> utf8
+                ? lenient66.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : lenient66.fromJson(j);
+
+            Object d = dec.apply(full);
+            assertEquals(List.of("t1", "t2"), getField(d, "tags"));
+            assertEquals(Map.of("k1", 11, "k2", 22), getField(d, "scores"));
+            assertEquals(List.of(3, 5, 8), getField(d, "nums"));
+            assertSame(getField(d, "initTags"), getField(d, "tags"));
+            assertSame(getField(d, "initScores"), getField(d, "scores"));
+            assertSame(getField(d, "initNums"), getField(d, "nums"));
+            for (int i = 4; i <= 66; i++) {
+                assertEquals(i * 10, getField(d, "f" + i), "field f" + i);
+            }
+
+            // Duplicate keys across both long[] _seen words (slot 0, slot 63=f64, slot 64=f65, slot 65=f66)
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"tags\":[\"a\"],\"tags\":[\"b\"]}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"f64\":1,\"f64\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"f65\":1,\"f65\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"f66\":1,\"f66\":2}"));
+
+            // Unknown field strict vs lenient
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"f66\":9,\"unknownKey\":1}"));
+            Object skipped = decLenient.apply("{\"f66\":9,\"unknownKey\":1,\"f4\":null}");
+            assertEquals(9, getField(skipped, "f66"));
+            assertEquals(0, getField(skipped, "f4"));
+        }
+
+        // Verify 66-slot non-speculative oneof POJO updates long _oneofs properly across _readSlot calls.
+        JsonCodec<Object> codec66Oneof = bundle.jsonCodec("demo.NonSpec66OneofPojoJsonCodec");
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? codec66Oneof.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : codec66Oneof.fromJson(j);
+            Object ok = dec.apply("{\"f66\":66,\"c1A\":11,\"c2B\":\"two\"}");
+            assertEquals(66, getField(ok, "f66"));
+            assertEquals(11, getField(ok, "o1"));
+            assertEquals("two", getField(ok, "o2"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c1A\":11,\"c1B\":\"dup\"}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c2B\":\"two\",\"c2A\":22}"));
+        }
+    }
+
+    @Test
+    void nonSpeculativeUnsplitPojoWithMoreThan64OneofsUsesLongArrayOneofs() throws Exception {
+        // 66 oneofs: o1 (2 cases) + o2..o65 (1 case each) + o66 (2 cases) = 68 slots, 68 units (<= 80).
+        // Triggers !splitRead && !speculative && outlineSlot && oneofCount > 64 (long[] _oneofs).
+        StringBuilder sb = new StringBuilder();
+        sb.append("package demo;\n")
+            .append("import io.github.rawvoid.protovia.annotation.*;\n")
+            .append("@ProtoMessage\npublic class Oneof66Pojo {\n")
+            .append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = 1, name = \"c1_a\", of = Integer.class),\n")
+            .append("    @ProtoOneof.Case(number = 2, name = \"c1_b\", of = String.class)\n")
+            .append("  })\n")
+            .append("  public Object o1;\n");
+        int num = 3;
+        for (int i = 2; i <= 65; i++) {
+            sb.append("  @ProtoOneof({@ProtoOneof.Case(number = ").append(num++)
+                .append(", name = \"c").append(i).append("\", of = Integer.class)})\n")
+                .append("  public Object o").append(i).append(";\n");
+        }
+        sb.append("  @ProtoOneof({\n")
+            .append("    @ProtoOneof.Case(number = ").append(num++).append(", name = \"c66_a\", of = Integer.class),\n")
+            .append("    @ProtoOneof.Case(number = ").append(num).append(", name = \"c66_b\", of = String.class)\n")
+            .append("  })\n")
+            .append("  public Object o66;\n")
+            .append("}\n");
+
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("demo.Oneof66Pojo", sb.toString()));
+
+        String genSrc = bundle.generatedSource("demo.Oneof66PojoJsonCodec");
+        String norm = genSrc.replaceAll("\\s+", " ");
+        assertFalse(genSrc.contains("tryMatchField("), "66-oneof POJO must not be speculative");
+        assertFalse(genSrc.contains("_readFallback("), "non-speculative POJO must not emit _readFallback");
+        assertFalse(genSrc.contains("_readChunk_0("), "68-slot/68-unit POJO must not split chunks");
+        assertTrue(norm.contains(
+            "private static void _readSlot(JsonReader reader, int _slot, Oneof66Pojo msg, long[] _oneofs)"),
+            "oneofCount > 64 must emit void _readSlot(..., long[] _oneofs):\n" + genSrc);
+        assertTrue(genSrc.contains("_readSlot(reader, _slot, msg, _oneofs);"), genSrc);
+        assertAllMethodsUnderLimit(bundle.compilation(), "demo/Oneof66PojoJsonCodec.class");
+
+        JsonCodec<Object> codec = bundle.jsonCodec("demo.Oneof66PojoJsonCodec");
+        String valid = "{\"c1A\":101,\"c64\":640,\"c65\":650,\"c66B\":\"tail-66\"}";
+        String nullThenValid = "{\"c66A\":null,\"c66B\":\"after-null\"}";
+        for (boolean utf8 : new boolean[]{false, true}) {
+            Function<String, Object> dec = j -> utf8
+                ? codec.fromBytes(j.getBytes(StandardCharsets.UTF_8))
+                : codec.fromJson(j);
+
+            Object d = dec.apply(valid);
+            assertEquals(101, getField(d, "o1"));
+            assertEquals(640, getField(d, "o64"));
+            assertEquals(650, getField(d, "o65"));
+            assertEquals("tail-66", getField(d, "o66"));
+            assertNull(getField(d, "o2"));
+
+            Object dNull = dec.apply(nullThenValid);
+            assertEquals("after-null", getField(dNull, "o66"));
+
+            // Duplicate oneof on word 0 (o1, oneofIndex=0) and word 1 (o66, oneofIndex=65)
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c1A\":1,\"c1B\":\"dup\"}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c66A\":1,\"c66B\":\"dup\"}"));
+            // Duplicate exact key on word 0 (slot 0) and word 1 (slot 67)
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c1A\":1,\"c1A\":2}"));
+            assertProtoError(ProtoException.Kind.DECODE_ERROR,
+                () -> dec.apply("{\"c66B\":\"a\",\"c66B\":\"b\"}"));
         }
     }
 }

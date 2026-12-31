@@ -108,7 +108,7 @@ final class JsonFieldReadEmitter {
             }
         } else {
             b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
-            emitReadLoopBody(b, plan, mode, true);
+            emitReadLoopBody(b, plan, mode, true, false);
             b.addStatement("reader.endObject()");
         }
         b.endControlFlow();
@@ -200,8 +200,16 @@ final class JsonFieldReadEmitter {
     }
 
     static void emitReadLoop(CodeBlock.Builder b, JsonMessagePlan plan, ReadMode mode) {
+        emitReadLoop(b, plan, mode, false);
+    }
+
+    static void emitReadLoop(
+        CodeBlock.Builder b,
+        JsonMessagePlan plan,
+        ReadMode mode,
+        boolean outlineSlotSwitch) {
         b.addStatement("reader.beginObject()");
-        emitReadLoopBody(b, plan, mode, false);
+        emitReadLoopBody(b, plan, mode, false, outlineSlotSwitch);
         b.addStatement("reader.endObject()");
     }
 
@@ -209,7 +217,8 @@ final class JsonFieldReadEmitter {
         CodeBlock.Builder b,
         JsonMessagePlan plan,
         ReadMode mode,
-        boolean useRepeatedHelpers) {
+        boolean useRepeatedHelpers,
+        boolean outlineSlotSwitch) {
         int slotCount = plan.slots().size();
         b.beginControlFlow("while (reader.nextField())");
         b.addStatement("int _slot = _matchField(reader)");
@@ -229,6 +238,8 @@ final class JsonFieldReadEmitter {
             b.endControlFlow();
             if (mode == ReadMode.POJO_SPLIT || mode == ReadMode.LOCALS_SPLIT) {
                 emitChunkDispatch(b, plan.readChunks(), mode, plan.oneofCount());
+            } else if (outlineSlotSwitch && mode == ReadMode.POJO) {
+                emitPojoSlotCall(b, "_readSlot", plan.oneofCount());
             } else {
                 emitSlotSwitch(b, plan.slots(), plan, mode, useRepeatedHelpers);
             }
@@ -283,12 +294,18 @@ final class JsonFieldReadEmitter {
     private static void emitChunkCall(CodeBlock.Builder b, int index, ReadMode mode, int oneofCount) {
         if (mode == ReadMode.LOCALS_SPLIT) {
             b.addStatement("_readChunk_$L(reader, _slot, _s)", index);
-        } else if (oneofCount == 0) {
-            b.addStatement("_readChunk_$L(reader, _slot, msg)", index);
-        } else if (oneofCount <= 64) {
-            b.addStatement("_oneofs = _readChunk_$L(reader, _slot, msg, _oneofs)", index);
         } else {
-            b.addStatement("_readChunk_$L(reader, _slot, msg, _oneofs)", index);
+            emitPojoSlotCall(b, "_readChunk_" + index, oneofCount);
+        }
+    }
+
+    private static void emitPojoSlotCall(CodeBlock.Builder b, String methodName, int oneofCount) {
+        if (oneofCount == 0) {
+            b.addStatement("$L(reader, _slot, msg)", methodName);
+        } else if (oneofCount <= 64) {
+            b.addStatement("_oneofs = $L(reader, _slot, msg, _oneofs)", methodName);
+        } else {
+            b.addStatement("$L(reader, _slot, msg, _oneofs)", methodName);
         }
     }
 
