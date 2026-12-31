@@ -2323,7 +2323,7 @@ public final class JsonReader {
         }
 
         // Slow path: UTF-8 multi-byte characters or escape sequences decoded directly to UTF-16.
-        return readStringSlow(start, p);
+        return readUtf8StringFast(start, p);
     }
 
     private String readStringStr() {
@@ -2889,18 +2889,93 @@ public final class JsonReader {
         return p;
     }
 
-    private String readStringSlow(int start, int p) {
+    private String readUtf8StringFast(int start, int p) {
+        byte[] buf = this.buf;
+        int limit = this.limit;
         if (p >= limit) {
             throw ProtoException.decodeError(
                 "unterminated JSON string at byte " + (p - baseOffset));
         }
         int prefixLen = p - start;
-        ensureCharScratch(0, prefixLen);
+        long initCapLong = (long) prefixLen + 2L;
+        if (initCapLong > MAX_ARRAY_SIZE) {
+            throw ProtoException.limitExceeded("string scratch buffer exceeds max array size");
+        }
+        ensureCharScratchFresh((int) initCapLong);
         char[] out = this.charScratch;
         for (int i = 0; i < prefixLen; i++) {
             out[i] = (char) buf[start + i];
         }
         int outLen = prefixLen;
+        int maxOut = out.length - 2;
+
+        while (p < limit) {
+            byte b = buf[p];
+            if (b < 0) {
+                if (outLen > maxOut) {
+                    ensureCharScratch(outLen, 2);
+                    out = this.charScratch;
+                    maxOut = out.length - 2;
+                }
+                if (b >= (byte) 0xE1 && b <= (byte) 0xEF && b != (byte) 0xED) {
+                    if (limit - p >= 3) {
+                        byte b1 = buf[p + 1];
+                        byte b2 = buf[p + 2];
+                        if (b1 <= (byte) 0xBF && b2 <= (byte) 0xBF) {
+                            out[outLen++] = (char) (((b & 0x0F) << 12)
+                                | ((b1 & 0x3F) << 6)
+                                | (b2 & 0x3F));
+                            p += 3;
+                            continue;
+                        }
+                    }
+                } else if (b >= (byte) 0xC2 && b <= (byte) 0xDF) {
+                    if (limit - p >= 2) {
+                        byte b1 = buf[p + 1];
+                        if (b1 <= (byte) 0xBF) {
+                            out[outLen++] = (char) (((b & 0x1F) << 6) | (b1 & 0x3F));
+                            p += 2;
+                            continue;
+                        }
+                    }
+                }
+                int packed = JsonStrings.decodeUtf8Char(buf, p, limit, baseOffset);
+                p += packed >>> 24;
+                int cp = packed & 0x00FF_FFFF;
+                if (cp <= 0xFFFF) {
+                    out[outLen++] = (char) cp;
+                } else {
+                    out[outLen++] = Character.highSurrogate(cp);
+                    out[outLen++] = Character.lowSurrogate(cp);
+                }
+            } else if (b >= 0x20 && b != '"' && b != '\\') {
+                if (outLen >= out.length) {
+                    ensureCharScratch(outLen, 1);
+                    out = this.charScratch;
+                    maxOut = out.length - 2;
+                }
+                int asciiLim = p + Math.min(limit - p, out.length - outLen);
+                do {
+                    out[outLen++] = (char) b;
+                } while (++p < asciiLim && (b = buf[p]) >= 0x20 && b != '"' && b != '\\');
+            } else if (b == '"') {
+                this.pos = p + 1;
+                finishValue();
+                return outLen == 0 ? "" : new String(out, 0, outLen);
+            } else if (b == '\\') {
+                return unescapeUtf8StringSlow(p, outLen);
+            } else {
+                throw ProtoException.decodeError(
+                    "unescaped control character in JSON string at byte " + (p - baseOffset));
+            }
+        }
+        throw ProtoException.decodeError("unterminated JSON string at byte " + (p - baseOffset));
+    }
+
+    private String unescapeUtf8StringSlow(int p, int outLen) {
+        byte[] buf = this.buf;
+        int limit = this.limit;
+        char[] out = this.charScratch;
 
         while (p < limit) {
             byte b = buf[p];
@@ -2991,6 +3066,24 @@ public final class JsonReader {
             }
         }
         throw ProtoException.decodeError("unterminated JSON string at byte " + (p - baseOffset));
+    }
+
+    private void ensureCharScratchFresh(int minCap) {
+        char[] cs = this.charScratch;
+        if (cs != null && cs.length >= minCap) {
+            return;
+        }
+        if (minCap > MAX_ARRAY_SIZE) {
+            throw ProtoException.limitExceeded("string scratch buffer exceeds max array size");
+        }
+        long newCap = Math.max(INITIAL_SCRATCH_CAPACITY, (long) minCap);
+        if (cs != null) {
+            newCap = Math.max(newCap, (long) cs.length << 1);
+            if (newCap > MAX_ARRAY_SIZE) {
+                newCap = MAX_ARRAY_SIZE;
+            }
+        }
+        this.charScratch = new char[(int) newCap];
     }
 
     char[] ensureCharScratchForValidation(int minLen) {
