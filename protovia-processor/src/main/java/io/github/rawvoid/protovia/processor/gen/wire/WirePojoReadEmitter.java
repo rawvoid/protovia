@@ -66,8 +66,14 @@ final class WirePojoReadEmitter {
         } else if (plan.speculativePojo()) {
             type.addMethod(mergeFromPojoSpeculative(plan));
             type.addMethod(mergeFallback(plan));
+            if (outlinesAbsentCollections(plan)) {
+                type.addMethod(pojoFillAbsentCollections(plan));
+            }
         } else {
             type.addMethod(mergeFromPojo(plan));
+            if (outlinesAbsentCollections(plan)) {
+                type.addMethod(pojoFillAbsentCollections(plan));
+            }
         }
     }
 
@@ -254,18 +260,37 @@ final class WirePojoReadEmitter {
 
     private static MethodSpec pojoFillAbsentChunk(int index, List<WireFieldPlan> fields, TypeName msgType) {
         CodeBlock.Builder b = CodeBlock.builder();
-        for (WireFieldPlan fp : fields) {
-            FieldModel field = fp.field();
-            b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
-            EmitSupport.assign(b, field, "msg", newImpl(field));
-            b.endControlFlow();
-        }
+        emitFillAbsentFields(b, fields);
         return MethodSpec.methodBuilder("_fillAbsent_" + index)
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(msgType, "msg")
             .addCode(b.build())
             .build();
+    }
+
+    private static boolean outlinesAbsentCollections(WireMessagePlan plan) {
+        return plan.collectionFields().size() >= 2;
+    }
+
+    private static MethodSpec pojoFillAbsentCollections(WireMessagePlan plan) {
+        CodeBlock.Builder b = CodeBlock.builder();
+        emitFillAbsentFields(b, plan.collectionFields());
+        return MethodSpec.methodBuilder("_fillAbsentCollections")
+            .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+            .returns(TypeName.VOID)
+            .addParameter(plan.msgType(), "msg")
+            .addCode(b.build())
+            .build();
+    }
+
+    private static void emitFillAbsentFields(CodeBlock.Builder b, List<WireFieldPlan> fields) {
+        for (WireFieldPlan fp : fields) {
+            FieldModel field = fp.field();
+            b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
+            EmitSupport.assign(b, field, "msg", newImpl(field));
+            b.endControlFlow();
+        }
     }
 
     private static void initCollectionCaches(CodeBlock.Builder b, WireMessagePlan plan) {
@@ -276,7 +301,24 @@ final class WirePojoReadEmitter {
     }
 
     private static void fillAbsentCollections(CodeBlock.Builder b, WireMessagePlan plan) {
-        for (WireFieldPlan fp : plan.collectionFields()) {
+        List<WireFieldPlan> cols = plan.collectionFields();
+        if (cols.isEmpty()) {
+            return;
+        }
+        if (outlinesAbsentCollections(plan)) {
+            CodeBlock.Builder cond = CodeBlock.builder();
+            for (int i = 0; i < cols.size(); i++) {
+                if (i > 0) {
+                    cond.add(" || ");
+                }
+                cond.add("$L == null", collectionCacheVar(cols.get(i).field()));
+            }
+            b.beginControlFlow("if ($L)", cond.build());
+            b.addStatement("_fillAbsentCollections(msg)");
+            b.endControlFlow();
+            return;
+        }
+        for (WireFieldPlan fp : cols) {
             FieldModel field = fp.field();
             b.beginControlFlow("if ($L == null && $L == null)",
                 collectionCacheVar(field), field.accessOn("msg"));
