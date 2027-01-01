@@ -62,6 +62,9 @@ final class Utf8 {
         return encodedLengthLong(value, n);
     }
 
+    // Intentionally self-contained (not delegated to scanAsciiPrefixSwar8): a thin wrapper falls
+    // under HotSpot MaxInlineSize (35 B), causing cascading inlining into encodedLength that blows
+    // past InlineSmallCode (2500 B) and blocks computeSize call-site inlining.
     private static int encodedLengthLong(String value, int n) {
         int i = 0;
         int limit8 = n - 7;
@@ -79,6 +82,33 @@ final class Utf8 {
             }
         }
         return n;
+    }
+
+    /**
+     * Scans {@code s[from..limit)} with an 8-char bitwise-OR SWAR loop and returns the end index
+     * {@code asciiEnd} in {@code [from, limit]} of the maximal pure-ASCII ({@code <= 0x7F}) prefix.
+     *
+     * <p>Short-circuits immediately when {@code s.charAt(from) > 0x7F} so non-ASCII-leading
+     * strings (such as CJK) do not pay for an 8-char block load.
+     */
+    static int scanAsciiPrefixSwar8(String s, int from, int limit) {
+        if (from >= limit || s.charAt(from) > 0x7F) {
+            return from;
+        }
+        int i = from;
+        int limit8 = limit - 7;
+        while (i < limit8) {
+            int or = s.charAt(i) | s.charAt(i + 1) | s.charAt(i + 2) | s.charAt(i + 3)
+                | s.charAt(i + 4) | s.charAt(i + 5) | s.charAt(i + 6) | s.charAt(i + 7);
+            if ((or & ~0x7F) != 0) {
+                break;
+            }
+            i += 8;
+        }
+        while (i < limit && s.charAt(i) <= 0x7F) {
+            i++;
+        }
+        return i;
     }
 
     static int encode(String in, byte[] out, int offset, int length) {
@@ -116,7 +146,10 @@ final class Utf8 {
 
     static int encodeUnchecked(String in, byte[] out, int offset, int length) {
         int utf16Length = in.length();
-        int copied = encodeAsciiPrefix(in, Math.min(utf16Length, length), out, offset);
+        int limit = Math.min(utf16Length, length);
+        int copied = limit >= 32
+            ? encodeAsciiPrefixLong(in, 0, limit, out, offset)
+            : encodeAsciiPrefix(in, limit, out, offset);
         if (copied == utf16Length) {
             return offset + copied;
         }
@@ -129,6 +162,41 @@ final class Utf8 {
             out[j] = (byte) c;
         }
         return i;
+    }
+
+    /**
+     * Scans and copies the maximal pure-ASCII prefix of {@code in[srcBegin..srcEnd)} into
+     * {@code out[dstBegin..)}, returning {@code asciiEnd} in {@code [srcBegin, srcEnd]}.
+     *
+     * <p>Only calls {@link #copyAsciiBytes} after {@link #scanAsciiPrefixSwar8} proves every char
+     * in {@code [srcBegin, asciiEnd)} is {@code <= 0x7F} and the verified prefix is at least 8
+     * chars; shorter prefixes stay scalar to avoid {@code String.getBytes} overhead on CJK/mixed
+     * strings.
+     */
+    static int encodeAsciiPrefixLong(String in, int srcBegin, int srcEnd, byte[] out, int dstBegin) {
+        int asciiEnd = scanAsciiPrefixSwar8(in, srcBegin, srcEnd);
+        if (asciiEnd - srcBegin >= 8) {
+            copyAsciiBytes(in, srcBegin, asciiEnd, out, dstBegin);
+            return asciiEnd;
+        }
+        for (int i = srcBegin, j = dstBegin; i < asciiEnd; i++, j++) {
+            out[j] = (byte) in.charAt(i);
+        }
+        return asciiEnd;
+    }
+
+    /**
+     * Copies a verified pure-ASCII slice {@code s[srcBegin..srcEnd)} into
+     * {@code dst[dstBegin..dstBegin + (srcEnd - srcBegin))}.
+     *
+     * <p>Precondition: caller must have already proved every {@code char} in
+     * {@code [srcBegin, srcEnd)} is {@code <= 0x7F} via explicit bitmask scanning. Never infer
+     * ASCII from {@code utf8Len == utf16Len} because unpaired surrogates encode to 1 byte
+     * ({@code '?'}).
+     */
+    @SuppressWarnings("deprecation")
+    private static void copyAsciiBytes(String s, int srcBegin, int srcEnd, byte[] dst, int dstBegin) {
+        s.getBytes(srcBegin, srcEnd, dst, dstBegin);
     }
 
     static int encodeNonAscii(String in, int start, byte[] out, int j, int limit) {
