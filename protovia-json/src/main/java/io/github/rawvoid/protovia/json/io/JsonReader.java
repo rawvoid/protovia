@@ -725,18 +725,13 @@ public final class JsonReader {
         } else if (st != STATE_OBJECT_START) {
             return JsonSpi.MATCH_EXIT;
         }
-        int rem = lim - p;
         int len = key.length;
-        if (rem < 3 || b[p] != '"' || len < 3) {
+        if (!isValidKeyUtf8(key, len)) {
             return JsonSpi.MATCH_EXIT;
         }
-        if (len > rem
-            || b[p + 1] != key[1]
-            || b[p + len - 1] != ':'
-            || b[p + len - 2] != '"'
-            || b[p + len - 3] != key[len - 3]
-            || !Arrays.equals(b, p, p + len, key, 0, len)) {
-            return classifyMissUtf8(b, p, rem, key);
+        int rem = lim - p;
+        if (len > rem || !Arrays.equals(b, p, p + len, key, 0, len)) {
+            return classifyMissUtf8(b, p, rem, key, len);
         }
         p += len;
         if (p < lim) {
@@ -752,9 +747,15 @@ public final class JsonReader {
         return JsonSpi.MATCH_VALUE;
     }
 
-    private static int classifyMissUtf8(byte[] b, int p, int rem, byte[] key) {
-        int len = key.length;
-        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+    private static boolean isValidKeyUtf8(byte[] key, int len) {
+        return len >= 3
+            && key[0] == '"'
+            && key[len - 2] == '"'
+            && key[len - 1] == ':';
+    }
+
+    private static int classifyMissUtf8(byte[] b, int p, int rem, byte[] key, int len) {
+        if (rem < 3 || b[p] != '"') {
             return JsonSpi.MATCH_EXIT;
         }
         if (b[p + 1] == '\\' && key[1] != '\\') {
