@@ -175,7 +175,32 @@ class JsonSpiTest {
             "mark",
             "rewindTo",
             "pushIgnoreAtTypeForNextObject",
-            "popIgnoreAtType"));
+            "popIgnoreAtType",
+            "peekUtf8", "peekStr",
+            "beginObjectUtf8", "beginObjectStr",
+            "endObjectUtf8", "endObjectStr",
+            "nextFieldUtf8", "nextFieldStr",
+            "beginArrayUtf8", "beginArrayStr",
+            "nextElementUtf8", "nextElementStr",
+            "endArrayUtf8", "endArrayStr",
+            "tryConsumeNullUtf8", "tryConsumeNullStr",
+            "tryEndObjectUtf8", "tryEndObjectStr",
+            "tryMatchFieldUtf8", "tryMatchFieldStr",
+            "tryReadStringSliceUtf8", "tryReadStringSliceStr",
+            "readInt32Utf8", "readInt32Str",
+            "readUInt32Utf8", "readUInt32Str",
+            "readInt64Utf8", "readInt64Str",
+            "readUInt64Utf8", "readUInt64Str",
+            "readFloatUtf8", "readFloatStr",
+            "readDoubleUtf8", "readDoubleStr",
+            "readBoolUtf8", "readBoolStr",
+            "readStringUtf8", "readStringStr",
+            "readBytesUtf8", "readBytesStr",
+            "ensureEndUtf8", "ensureEndStr",
+            "tryBeginAnyAtTypeUtf8", "tryBeginAnyAtTypeStr",
+            "readStringSliceUtf8", "readStringSliceStr",
+            "fieldNameUtf8", "fieldNameStr",
+            "fieldNameEqualsUtf8", "fieldNameEqualsStr"));
 
         assertNoPublicMethods(JsonWriter.class, Set.of(
             "forString",
@@ -211,8 +236,9 @@ class JsonSpiTest {
                 "JsonCodecLookup must not declare public method " + method.getName());
         }
 
-        Set<String> removedJsonCodecMethods =
-            Set.of("estimateJsonSize", "estimateJsonCharSize", "estimateNestedJsonSize");
+        Set<String> removedJsonCodecMethods = Set.of(
+            "estimateJsonSize", "estimateJsonCharSize", "estimateNestedJsonSize",
+            "readFromUtf8", "readFromStr");
         for (Method method : JsonCodec.class.getDeclaredMethods()) {
             assertFalse(removedJsonCodecMethods.contains(method.getName()),
                 "JsonCodec must not declare " + method.getName());
@@ -635,6 +661,222 @@ class JsonSpiTest {
             assertFalse(fb.nextField(), mode);
             fb.endObject();
             fb.ensureEnd();
+        }
+    }
+
+    @Test
+    void modeSpecializedReaderSpiSymmetryAndBoundaries() {
+        String fullJson = "{\"i32\":-42,\"u32\":4294967295,\"i64\":\"-9223372036854775808\","
+            + "\"u64\":\"18446744073709551615\",\"f\":1.5,\"d\":-2.25,\"b\":true,"
+            + "\"s\":\"hello-中文\",\"bin\":\"AQID\",\"arr\":[10,20],\"nul\":null,\"e\":\"ACTIVE\"}";
+        byte[] fullUtf8 = fullJson.getBytes(StandardCharsets.UTF_8);
+
+        byte[] keyI32 = "\"i32\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keySkip = "\"omitted\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyU32 = "\"u32\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] keyBad = "bad".getBytes(StandardCharsets.US_ASCII);
+        byte[] enumActive = "\"ACTIVE\"".getBytes(StandardCharsets.US_ASCII);
+
+        // Interleave UTF-8 and String single-mode SPI sequences across multiple iterations.
+        for (int iter = 0; iter < 4; iter++) {
+            JsonReader ur = JsonReader.of(fullUtf8);
+            assertTrue(JsonSpi.isUtf8(ur));
+            assertEquals(JsonToken.BEGIN_OBJECT, JsonSpi.peekUtf8(ur));
+            JsonSpi.beginObjectUtf8(ur);
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchFieldUtf8(ur, keySkip));
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchFieldUtf8(ur, keyBad));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchFieldUtf8(ur, keyI32));
+            assertEquals(-42, JsonSpi.readInt32Utf8(ur));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchFieldUtf8(ur, keyU32));
+            assertEquals(-1, JsonSpi.readUInt32Utf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertEquals("i64", ur.fieldName());
+            assertEquals(Long.MIN_VALUE, JsonSpi.readInt64Utf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertEquals(-1L, JsonSpi.readUInt64Utf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertEquals(1.5f, JsonSpi.readFloatUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertEquals(-2.25d, JsonSpi.readDoubleUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertTrue(JsonSpi.readBoolUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertEquals("hello-中文", JsonSpi.readStringUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertArrayEquals(new byte[]{1, 2, 3}, JsonSpi.readBytesUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            JsonSpi.beginArrayUtf8(ur);
+            assertTrue(JsonSpi.nextElementUtf8(ur));
+            assertEquals(10, JsonSpi.readInt32Utf8(ur));
+            assertTrue(JsonSpi.nextElementUtf8(ur));
+            assertEquals(20, JsonSpi.readInt32Utf8(ur));
+            assertFalse(JsonSpi.nextElementUtf8(ur));
+            JsonSpi.endArrayUtf8(ur);
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertTrue(JsonSpi.tryConsumeNullUtf8(ur));
+            assertTrue(JsonSpi.nextFieldUtf8(ur));
+            assertFalse(JsonSpi.tryConsumeNullUtf8(ur));
+            assertTrue(JsonSpi.tryReadStringSliceUtf8(ur));
+            assertTrue(JsonSpi.stringSliceEqualsQuoted(ur, enumActive));
+            assertTrue(JsonSpi.tryEndObjectUtf8(ur));
+            assertFalse(JsonSpi.tryEndObjectUtf8(ur));
+            JsonSpi.ensureEndUtf8(ur);
+
+            JsonReader sr = JsonReader.of(fullJson);
+            assertFalse(JsonSpi.isUtf8(sr));
+            assertEquals(JsonToken.BEGIN_OBJECT, JsonSpi.peekStr(sr));
+            JsonSpi.beginObjectStr(sr);
+            assertEquals(JsonSpi.MATCH_MISS, JsonSpi.tryMatchFieldStr(sr, "\"omitted\":"));
+            assertEquals(JsonSpi.MATCH_EXIT, JsonSpi.tryMatchFieldStr(sr, "bad"));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchFieldStr(sr, "\"i32\":"));
+            assertEquals(-42, JsonSpi.readInt32Str(sr));
+            assertEquals(JsonSpi.MATCH_VALUE, JsonSpi.tryMatchFieldStr(sr, "\"u32\":"));
+            assertEquals(-1, JsonSpi.readUInt32Str(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertEquals("i64", sr.fieldName());
+            assertEquals(Long.MIN_VALUE, JsonSpi.readInt64Str(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertEquals(-1L, JsonSpi.readUInt64Str(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertEquals(1.5f, JsonSpi.readFloatStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertEquals(-2.25d, JsonSpi.readDoubleStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertTrue(JsonSpi.readBoolStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertEquals("hello-中文", JsonSpi.readStringStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertArrayEquals(new byte[]{1, 2, 3}, JsonSpi.readBytesStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            JsonSpi.beginArrayStr(sr);
+            assertTrue(JsonSpi.nextElementStr(sr));
+            assertEquals(10, JsonSpi.readInt32Str(sr));
+            assertTrue(JsonSpi.nextElementStr(sr));
+            assertEquals(20, JsonSpi.readInt32Str(sr));
+            assertFalse(JsonSpi.nextElementStr(sr));
+            JsonSpi.endArrayStr(sr);
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertTrue(JsonSpi.tryConsumeNullStr(sr));
+            assertTrue(JsonSpi.nextFieldStr(sr));
+            assertFalse(JsonSpi.tryConsumeNullStr(sr));
+            assertTrue(JsonSpi.tryReadStringSliceStr(sr));
+            assertTrue(JsonSpi.stringSliceEquals(sr, enumActive, "ACTIVE"));
+            assertTrue(JsonSpi.tryEndObjectStr(sr));
+            assertFalse(JsonSpi.tryEndObjectStr(sr));
+            JsonSpi.ensureEndStr(sr);
+        }
+
+        // Single-mode endObject + readStringSliceUtf8/Str (plain ASCII, escaped unicode, non-ASCII)
+        for (String raw : List.of("\"2026-03-04T05:06:07Z\"", "\"\\u0032026-03-04T05:06:07Z\"", "\"caf\\u00e9-中\"")) {
+            String expected = raw.contains("caf") ? "café-中" : "2026-03-04T05:06:07Z";
+            JsonReader ur = JsonReader.of(raw.getBytes(StandardCharsets.UTF_8));
+            String uOut = JsonSpi.readStringSliceUtf8(ur,
+                (b, s, e) -> new String(b, s, e - s, StandardCharsets.UTF_8));
+            assertEquals(expected, uOut);
+            JsonSpi.ensureEndUtf8(ur);
+
+            JsonReader sr = JsonReader.of(raw);
+            String sOut = JsonSpi.readStringSliceStr(sr, String::substring);
+            assertEquals(expected, sOut);
+            JsonSpi.ensureEndStr(sr);
+        }
+
+        // Single-mode tryBeginAnyAtType + peek{Utf8,Str} during STATE_OBJECT_PENDING_ANY
+        String anyJson = "{\"@type\":\"type.googleapis.com/demo.Item\",\"x\":7}";
+        JsonReader ua = JsonReader.of(anyJson.getBytes(StandardCharsets.UTF_8));
+        assertEquals("type.googleapis.com/demo.Item", JsonSpi.tryBeginAnyAtTypeUtf8(ua));
+        int uTok = JsonSpi.beginOpenedAnyObject(ua);
+        assertEquals(JsonToken.BEGIN_OBJECT, JsonSpi.peekUtf8(ua));
+        assertFalse(JsonSpi.tryConsumeNullUtf8(ua));
+        JsonSpi.beginObjectUtf8(ua);
+        assertTrue(JsonSpi.nextFieldUtf8(ua));
+        assertEquals(7, JsonSpi.readInt32Utf8(ua));
+        assertFalse(JsonSpi.nextFieldUtf8(ua));
+        JsonSpi.endObjectUtf8(ua);
+        JsonSpi.endOpenedAnyObject(ua, uTok, true);
+        JsonSpi.ensureEndUtf8(ua);
+
+        JsonReader sa = JsonReader.of(anyJson);
+        assertEquals("type.googleapis.com/demo.Item", JsonSpi.tryBeginAnyAtTypeStr(sa));
+        int sTok = JsonSpi.beginOpenedAnyObject(sa);
+        assertEquals(JsonToken.BEGIN_OBJECT, JsonSpi.peekStr(sa));
+        assertFalse(JsonSpi.tryConsumeNullStr(sa));
+        JsonSpi.beginObjectStr(sa);
+        assertTrue(JsonSpi.nextFieldStr(sa));
+        assertEquals(7, JsonSpi.readInt32Str(sa));
+        assertFalse(JsonSpi.nextFieldStr(sa));
+        JsonSpi.endObjectStr(sa);
+        JsonSpi.endOpenedAnyObject(sa, sTok, true);
+        JsonSpi.ensureEndStr(sa);
+
+        // Empty {} and non-@type-first Any single-mode checks
+        assertEquals("", JsonSpi.tryBeginAnyAtTypeUtf8(JsonReader.of("{}".getBytes(StandardCharsets.UTF_8))));
+        assertEquals("", JsonSpi.tryBeginAnyAtTypeStr(JsonReader.of("{}")));
+        assertEquals(null, JsonSpi.tryBeginAnyAtTypeUtf8(JsonReader.of("{\"x\":1}".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(null, JsonSpi.tryBeginAnyAtTypeStr(JsonReader.of("{\"x\":1}")));
+    }
+
+    @Test
+    void fieldNameAndFieldNameEqualsSingleModeSymmetryAndCharScratchGrowth() {
+        String objJson = "{\"\":0,\"alpha\":1,\"\\u0061lpha\":2,\"姓名🚀\":3,"
+            + "\"\\u59d3\\u540d\":4,\"a\\\"b\":5,\"a\\\\b\":6}";
+        byte[] objUtf8 = objJson.getBytes(StandardCharsets.UTF_8);
+
+        String[] expectedNames = {"", "alpha", "alpha", "姓名🚀", "姓名", "a\"b", "a\\b"};
+        byte[][] expectedUtf8s = new byte[expectedNames.length][];
+        for (int i = 0; i < expectedNames.length; i++) {
+            expectedUtf8s[i] = expectedNames[i].getBytes(StandardCharsets.UTF_8);
+        }
+        byte[] wrongUtf8 = "other".getBytes(StandardCharsets.UTF_8);
+
+        // Inactive field throws IllegalStateException in both single-mode SPIs.
+        JsonReader idleUtf8 = JsonReader.of(objUtf8);
+        JsonReader idleStr = JsonReader.of(objJson);
+        assertThrows(IllegalStateException.class, () -> JsonSpi.fieldNameUtf8(idleUtf8));
+        assertThrows(IllegalStateException.class, () -> JsonSpi.fieldNameStr(idleStr));
+        assertThrows(IllegalStateException.class, () -> JsonSpi.fieldNameEqualsUtf8(idleUtf8, wrongUtf8));
+        assertThrows(IllegalStateException.class, () -> JsonSpi.fieldNameEqualsStr(idleStr, wrongUtf8, "other"));
+
+        for (int iter = 0; iter < 4; iter++) {
+            JsonReader ur = JsonReader.of(objUtf8);
+            JsonSpi.beginObjectUtf8(ur);
+            for (int i = 0; i < expectedNames.length; i++) {
+                assertTrue(JsonSpi.nextFieldUtf8(ur));
+                assertEquals(expectedNames[i], JsonSpi.fieldNameUtf8(ur));
+                assertTrue(JsonSpi.fieldNameEqualsUtf8(ur, expectedUtf8s[i]));
+                assertFalse(JsonSpi.fieldNameEqualsUtf8(ur, wrongUtf8));
+                assertEquals(i, JsonSpi.readInt32Utf8(ur));
+            }
+            assertFalse(JsonSpi.nextFieldUtf8(ur));
+            JsonSpi.endObjectUtf8(ur);
+            JsonSpi.ensureEndUtf8(ur);
+
+            JsonReader sr = JsonReader.of(objJson);
+            JsonSpi.beginObjectStr(sr);
+            for (int i = 0; i < expectedNames.length; i++) {
+                assertTrue(JsonSpi.nextFieldStr(sr));
+                assertEquals(expectedNames[i], JsonSpi.fieldNameStr(sr));
+                assertTrue(JsonSpi.fieldNameEqualsStr(sr, expectedUtf8s[i], expectedNames[i]));
+                assertFalse(JsonSpi.fieldNameEqualsStr(sr, wrongUtf8, "other"));
+                assertEquals(i, JsonSpi.readInt32Str(sr));
+            }
+            assertFalse(JsonSpi.nextFieldStr(sr));
+            JsonSpi.endObjectStr(sr);
+            JsonSpi.ensureEndStr(sr);
+        }
+
+        // Exercise charScratch fresh init + multi-step growCharScratch across both UTF-8 and String modes.
+        String longExpected = "a".repeat(80) + "\n\"\\" + "中文🚀".repeat(40) + "\t" + "z".repeat(200);
+        String longJson = "\"" + "a".repeat(80) + "\\n\\\"\\\\" + "中文🚀".repeat(40) + "\\t" + "z".repeat(200) + "\"";
+        byte[] longUtf8 = longJson.getBytes(StandardCharsets.UTF_8);
+        for (int iter = 0; iter < 4; iter++) {
+            JsonReader ur = JsonReader.of(longUtf8);
+            assertEquals(longExpected, JsonSpi.readStringUtf8(ur));
+            JsonSpi.ensureEndUtf8(ur);
+
+            JsonReader sr = JsonReader.of(longJson);
+            assertEquals(longExpected, JsonSpi.readStringStr(sr));
+            JsonSpi.ensureEndStr(sr);
         }
     }
 

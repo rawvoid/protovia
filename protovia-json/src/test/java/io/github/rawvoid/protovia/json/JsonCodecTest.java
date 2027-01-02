@@ -900,6 +900,106 @@ public class JsonCodecTest {
     static final class NestedHolder {
         static final class Child {}
     }
+
+    @Test
+    void generatedJsonCodecSingleModeReadDelegationAndDirectDispatch() throws IOException {
+        SampleItem item = new SampleItem("dispatch", 17);
+        String json = "{\"itemName\":\"dispatch\",\"count\":17}";
+        byte[] utf8 = json.getBytes(StandardCharsets.UTF_8);
+
+        // Default GeneratedJsonCodec.readFromUtf8 / readFromStr delegate to readFrom(JsonReader).
+        AtomicInteger defaultReadFromCalls = new AtomicInteger();
+        GeneratedJsonCodec<SampleItem> defaultDelegator = new GeneratedJsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                defaultReadFromCalls.incrementAndGet();
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+        assertEquals(item, defaultDelegator.readFromUtf8(JsonReader.of(utf8)));
+        assertEquals(item, defaultDelegator.readFromStr(JsonReader.of(json)));
+        assertEquals(2, defaultReadFromCalls.get());
+        assertEquals(item, defaultDelegator.fromBytes(utf8));
+        assertEquals(item, defaultDelegator.fromJson(json));
+        assertEquals(4, defaultReadFromCalls.get());
+
+        // Overridden readFromUtf8 / readFromStr are called directly by JsonCodecOperations
+        // (including when wrapped by withOptions), bypassing generic readFrom(JsonReader).
+        AtomicInteger utf8Calls = new AtomicInteger();
+        AtomicInteger strCalls = new AtomicInteger();
+        AtomicInteger genericCalls = new AtomicInteger();
+        GeneratedJsonCodec<SampleItem> specialized = new GeneratedJsonCodec<>() {
+            @Override
+            public Class<SampleItem> type() {
+                return SampleItem.class;
+            }
+
+            @Override
+            public void writeTo(JsonWriter writer, SampleItem value) {
+                SampleItemCodec.INSTANCE.writeTo(writer, value);
+            }
+
+            @Override
+            public SampleItem readFrom(JsonReader reader) {
+                genericCalls.incrementAndGet();
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+
+            @Override
+            public SampleItem readFromUtf8(JsonReader reader) {
+                utf8Calls.incrementAndGet();
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+
+            @Override
+            public SampleItem readFromStr(JsonReader reader) {
+                strCalls.incrementAndGet();
+                return SampleItemCodec.INSTANCE.readFrom(reader);
+            }
+        };
+
+        JsonCodec<SampleItem> configured = specialized.withOptions(JsonOptions.DEFAULT.withIgnoreUnknownFields(true));
+        for (JsonCodec<SampleItem> codec : List.of(specialized, configured)) {
+            assertEquals(item, codec.fromJson(json));
+            assertEquals(item, codec.fromBytes(utf8));
+            assertEquals(item, codec.fromBytes(utf8, 0, utf8.length));
+            assertEquals(item, codec.fromByteBuffer(ByteBuffer.wrap(utf8)));
+            assertEquals(item, codec.read(new ByteArrayInputStream(utf8)));
+        }
+        assertEquals(0, genericCalls.get());
+        assertEquals(2, strCalls.get());
+        assertEquals(8, utf8Calls.get());
+
+        // JsonStringAdapter default readFrom works identically across interleaved UTF-8 & String modes.
+        JsonStringAdapter<String> upperAdapter = new JsonStringAdapter<>() {
+            @Override
+            public String toJsonString(String value) {
+                return value;
+            }
+
+            @Override
+            public String fromJsonString(String value) {
+                return value.toUpperCase(java.util.Locale.ROOT);
+            }
+        };
+        assertThrows(NullPointerException.class, () -> upperAdapter.readFrom(null));
+        for (int i = 0; i < 4; i++) {
+            assertEquals("HELLO-中文", upperAdapter.readFrom(
+                JsonReader.of("\"hello-中文\"".getBytes(StandardCharsets.UTF_8))));
+            assertEquals("HELLO-中文", upperAdapter.readFrom(JsonReader.of("\"hello-中文\"")));
+            assertEquals("HELLO", upperAdapter.readFrom(JsonReader.of("\"\\u0068ello\"")));
+        }
+    }
 }
 
 record SampleItem(String name, int count) {}

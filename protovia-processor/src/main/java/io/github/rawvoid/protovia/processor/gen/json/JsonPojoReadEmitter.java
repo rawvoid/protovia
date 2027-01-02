@@ -80,46 +80,50 @@ final class JsonPojoReadEmitter {
         boolean speculate = plan.speculative();
         boolean outlineSlot = slotCount > SLOT_OUTLINE_THRESHOLD;
 
-        CodeBlock.Builder b = CodeBlock.builder();
-        if (speculate) {
-            b.addStatement("$T msg = new $T()", msgType, msgType);
-            b.addStatement("int _m");
-            b.addStatement("long _seen = 0L");
-            if (oneofCount > 0) {
-                b.addStatement("long _oneofs = 0L");
+        for (JsonReadMode ioMode : JsonReadMode.values()) {
+            CodeBlock.Builder b = CodeBlock.builder();
+            if (speculate) {
+                b.addStatement("$T msg = new $T()", msgType, msgType);
+                b.addStatement("int _m");
+                b.addStatement("long _seen = 0L");
+                if (oneofCount > 0) {
+                    b.addStatement("long _oneofs = 0L");
+                }
+                emitSpeculativeBody(b, plan, ReadMode.POJO, ioMode);
+            } else {
+                emitReadPrologue(b, slotCount, oneofCount, true);
+                b.addStatement("$T msg = new $T()", msgType, msgType);
+                emitReadLoop(b, plan, ReadMode.POJO, outlineSlot, ioMode);
             }
-            emitSpeculativeBody(b, plan, ReadMode.POJO);
-        } else {
-            emitReadPrologue(b, slotCount, oneofCount, true);
-            b.addStatement("$T msg = new $T()", msgType, msgType);
-            emitReadLoop(b, plan, ReadMode.POJO, outlineSlot);
-        }
-        for (FieldModel field : plan.collectionFields()) {
-            b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
-            EmitSupport.assign(b, field, "msg", newImpl(field));
-            b.endControlFlow();
-        }
-        emitPojoUnknownEmpty(b, model);
-        b.addStatement("return msg");
-        type.addMethod(readFromSpec(msgType, b.build()));
-        if (speculate) {
-            type.addMethod(pojoReadFallback(plan, outlineSlot));
-        }
-        if (outlineSlot) {
-            type.addMethod(pojoSlotMethod("_readSlot", plan.slots(), plan, ReadMode.POJO, speculate));
-        }
-        if (speculate) {
-            emitRepeatedReadHelpers(type, plan, true);
+            for (FieldModel field : plan.collectionFields()) {
+                b.beginControlFlow("if ($L == null)", field.accessOn("msg"));
+                EmitSupport.assign(b, field, "msg", newImpl(field));
+                b.endControlFlow();
+            }
+            emitPojoUnknownEmpty(b, model);
+            b.addStatement("return msg");
+            type.addMethod(readFromSpec(msgType, ioMode, b.build()));
+            if (speculate) {
+                type.addMethod(pojoReadFallback(plan, outlineSlot, ioMode));
+            }
+            if (outlineSlot) {
+                type.addMethod(pojoSlotMethod(
+                    ioMode.slotMethod(), plan.slots(), plan, ReadMode.POJO, speculate, ioMode));
+            }
+            if (speculate) {
+                emitRepeatedReadHelpers(type, plan, true, ioMode);
+            }
         }
     }
 
-    private static MethodSpec pojoReadFallback(JsonMessagePlan plan, boolean outlineSlot) {
+    private static MethodSpec pojoReadFallback(
+        JsonMessagePlan plan, boolean outlineSlot, JsonReadMode ioMode) {
         int oneofCount = plan.oneofCount();
         CodeBlock.Builder b = CodeBlock.builder();
         b.addStatement("boolean _ignoreUnknown = reader.options().ignoreUnknownFields()");
-        emitReadLoopBody(b, plan, ReadMode.POJO, true, outlineSlot);
-        b.addStatement("reader.endObject()");
-        MethodSpec.Builder m = MethodSpec.methodBuilder("_readFallback")
+        emitReadLoopBody(b, plan, ReadMode.POJO, true, outlineSlot, ioMode);
+        b.addStatement("$L", ioMode.spiCall("endObject"));
+        MethodSpec.Builder m = MethodSpec.methodBuilder(ioMode.fallbackMethod())
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(JSON_READER, "reader")
@@ -139,19 +143,22 @@ final class JsonPojoReadEmitter {
         List<List<Slot>> chunks = plan.readChunks();
         List<List<FieldModel>> collectionChunks = chunkCollections(plan);
 
-        CodeBlock.Builder b = CodeBlock.builder();
-        emitReadPrologue(b, slotCount, oneofCount, true);
-        b.addStatement("$T msg = new $T()", msgType, msgType);
-        emitReadLoop(b, plan, ReadMode.POJO_SPLIT);
-        for (int i = 0; i < collectionChunks.size(); i++) {
-            b.addStatement("_fillAbsent_$L(msg)", i);
-        }
-        emitPojoUnknownEmpty(b, model);
-        b.addStatement("return msg");
-        type.addMethod(readFromSpec(msgType, b.build()));
+        for (JsonReadMode ioMode : JsonReadMode.values()) {
+            CodeBlock.Builder b = CodeBlock.builder();
+            emitReadPrologue(b, slotCount, oneofCount, true);
+            b.addStatement("$T msg = new $T()", msgType, msgType);
+            emitReadLoop(b, plan, ReadMode.POJO_SPLIT, ioMode);
+            for (int i = 0; i < collectionChunks.size(); i++) {
+                b.addStatement("_fillAbsent_$L(msg)", i);
+            }
+            emitPojoUnknownEmpty(b, model);
+            b.addStatement("return msg");
+            type.addMethod(readFromSpec(msgType, ioMode, b.build()));
 
-        for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(pojoSlotMethod("_readChunk_" + i, chunks.get(i), plan, ReadMode.POJO_SPLIT, false));
+            for (int i = 0; i < chunks.size(); i++) {
+                type.addMethod(pojoSlotMethod(
+                    ioMode.chunkMethod(i), chunks.get(i), plan, ReadMode.POJO_SPLIT, false, ioMode));
+            }
         }
         for (int i = 0; i < collectionChunks.size(); i++) {
             type.addMethod(pojoFillAbsentChunk(i, collectionChunks.get(i), msgType));
@@ -163,12 +170,13 @@ final class JsonPojoReadEmitter {
         List<Slot> slots,
         JsonMessagePlan plan,
         ReadMode mode,
-        boolean useRepeatedHelpers) {
+        boolean useRepeatedHelpers,
+        JsonReadMode ioMode) {
         int oneofCount = plan.oneofCount();
         boolean returnOneofs = oneofCount > 0 && oneofCount <= 64;
         boolean arrayOneofs = oneofCount > 64;
         CodeBlock.Builder b = CodeBlock.builder();
-        emitSlotSwitch(b, slots, plan, mode, useRepeatedHelpers);
+        emitSlotSwitch(b, slots, plan, mode, useRepeatedHelpers, ioMode);
         if (returnOneofs) {
             b.addStatement("return _oneofs");
         }

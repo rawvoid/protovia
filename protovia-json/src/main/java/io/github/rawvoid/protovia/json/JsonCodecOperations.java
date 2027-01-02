@@ -96,8 +96,11 @@ final class JsonCodecOperations {
     static <T> T fromJson(JsonCodec<T> codec, String json) {
         Objects.requireNonNull(json, "json");
         JsonReader reader = JsonReader.of(json, codec.options());
-        T result = unwrap(codec).readFrom(reader);
-        reader.ensureEnd();
+        JsonCodec<T> raw = unwrap(codec);
+        T result = raw instanceof GeneratedJsonCodec<T> gen
+            ? gen.readFromStr(reader)
+            : raw.readFrom(reader);
+        JsonSpi.ensureEndStr(reader);
         return result;
     }
 
@@ -136,8 +139,11 @@ final class JsonCodecOperations {
     private static <T> T readFrom(
         JsonCodec<T> codec, byte[] utf8, int offset, int length, JsonOptions options) {
         JsonReader reader = JsonReader.of(utf8, offset, length, options);
-        T result = unwrap(codec).readFrom(reader);
-        reader.ensureEnd();
+        JsonCodec<T> raw = unwrap(codec);
+        T result = raw instanceof GeneratedJsonCodec<T> gen
+            ? gen.readFromUtf8(reader)
+            : raw.readFrom(reader);
+        JsonSpi.ensureEndUtf8(reader);
         return result;
     }
 }
