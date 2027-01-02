@@ -44,7 +44,10 @@ final class JsonReadEmitter {
     }
 
     static void emit(TypeSpec.Builder type, JsonMessagePlan plan) {
-        emitMatchField(type, plan);
+        for (JsonReadMode ioMode : JsonReadMode.values()) {
+            emitMatchField(type, plan, ioMode);
+        }
+        type.addMethod(readFromDispatchSpec(plan.msgType()));
         if (plan.model().instantiation.usesLocals()) {
             JsonImmutableReadEmitter.emit(type, plan);
         } else {
@@ -54,9 +57,10 @@ final class JsonReadEmitter {
 
     // ---- Field name hash matching ----
 
-    private static void emitMatchField(TypeSpec.Builder type, JsonMessagePlan plan) {
+    private static void emitMatchField(
+        TypeSpec.Builder type, JsonMessagePlan plan, JsonReadMode ioMode) {
         List<HashBucket> buckets = plan.hashBuckets();
-        MethodSpec.Builder m = MethodSpec.methodBuilder("_matchField")
+        MethodSpec.Builder m = MethodSpec.methodBuilder(ioMode.matchFieldMethod())
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
             .addParameter(JSON_READER, "reader");
@@ -66,7 +70,7 @@ final class JsonReadEmitter {
             return;
         }
         if (buckets.size() <= JsonMessagePlan.MATCH_SPLIT_THRESHOLD) {
-            m.addCode(matchSwitch(CodeBlock.of("$T.fieldNameHash(reader)", JSON_SPI), buckets));
+            m.addCode(matchSwitch(CodeBlock.of("$T.fieldNameHash(reader)", JSON_SPI), buckets, ioMode));
             type.addMethod(m.build());
             return;
         }
@@ -75,40 +79,42 @@ final class JsonReadEmitter {
         b.addStatement("int _h = $T.fieldNameHash(reader)", JSON_SPI);
         for (int i = 0; i < chunks.size() - 1; i++) {
             b.beginControlFlow("if (_h <= $L)", chunks.get(i).getLast().hash());
-            b.addStatement("return _matchField_$L(reader, _h)", i);
+            b.addStatement("return $L(reader, _h)", ioMode.matchFieldChunkMethod(i));
             b.endControlFlow();
         }
-        b.addStatement("return _matchField_$L(reader, _h)", chunks.size() - 1);
+        b.addStatement("return $L(reader, _h)", ioMode.matchFieldChunkMethod(chunks.size() - 1));
         m.addCode(b.build());
         type.addMethod(m.build());
 
         for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(matchFieldChunk(i, chunks.get(i)));
+            type.addMethod(matchFieldChunk(i, chunks.get(i), ioMode));
         }
     }
 
-    private static MethodSpec matchFieldChunk(int index, List<HashBucket> buckets) {
-        return MethodSpec.methodBuilder("_matchField_" + index)
+    private static MethodSpec matchFieldChunk(
+        int index, List<HashBucket> buckets, JsonReadMode ioMode) {
+        return MethodSpec.methodBuilder(ioMode.matchFieldChunkMethod(index))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.INT)
             .addParameter(JSON_READER, "reader")
             .addParameter(TypeName.INT, "_h")
-            .addCode(matchSwitch(CodeBlock.of("_h"), buckets))
+            .addCode(matchSwitch(CodeBlock.of("_h"), buckets, ioMode))
             .build();
     }
 
-    private static CodeBlock matchSwitch(CodeBlock hashExpr, List<HashBucket> buckets) {
+    private static CodeBlock matchSwitch(
+        CodeBlock hashExpr, List<HashBucket> buckets, JsonReadMode ioMode) {
         CodeBlock.Builder b = CodeBlock.builder();
         b.add("return switch ($L) {\n", hashExpr).indent();
         for (HashBucket bucket : buckets) {
-            b.addStatement("case $L -> $L", bucket.hash(), bucketMatchExpr(bucket));
+            b.addStatement("case $L -> $L", bucket.hash(), bucketMatchExpr(bucket, ioMode));
         }
         b.addStatement("default -> -1");
         b.unindent().add("};\n");
         return b.build();
     }
 
-    private static CodeBlock bucketMatchExpr(HashBucket bucket) {
+    private static CodeBlock bucketMatchExpr(HashBucket bucket, JsonReadMode ioMode) {
         List<HashEntry> entries = bucket.entries();
         CodeBlock.Builder b = CodeBlock.builder();
         for (int i = 0; i < entries.size(); i++) {
@@ -116,8 +122,7 @@ final class JsonReadEmitter {
             if (i > 0) {
                 b.add(" : ");
             }
-            b.add("$T.fieldNameEquals(reader, $L, $S) ? $L",
-                JSON_SPI, entry.nameConst(), entry.name(), entry.slotIndex());
+            b.add("$L ? $L", ioMode.fieldNameEqualsExpr(entry), entry.slotIndex());
         }
         b.add(" : -1");
         return b.build();
@@ -125,8 +130,18 @@ final class JsonReadEmitter {
 
     // ---- Shared read-shell helpers ----
 
-    static MethodSpec readFromSpec(TypeName msgType, CodeBlock body) {
+    static MethodSpec readFromDispatchSpec(TypeName msgType) {
         return MethodSpec.methodBuilder("readFrom")
+            .addAnnotation(Override.class)
+            .addModifiers(Modifier.PUBLIC)
+            .returns(msgType)
+            .addParameter(JSON_READER, "reader")
+            .addStatement("return $T.isUtf8(reader) ? readFromUtf8(reader) : readFromStr(reader)", JSON_SPI)
+            .build();
+    }
+
+    static MethodSpec readFromSpec(TypeName msgType, JsonReadMode ioMode, CodeBlock body) {
+        return MethodSpec.methodBuilder(ioMode.readFromMethod())
             .addAnnotation(Override.class)
             .addModifiers(Modifier.PUBLIC)
             .returns(msgType)

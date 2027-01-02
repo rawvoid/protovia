@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.json.wkt;
 
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 import io.github.rawvoid.protovia.wkt.BoolValue;
 import io.github.rawvoid.protovia.wkt.BytesValue;
@@ -79,7 +80,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public DoubleValue readFrom(JsonReader reader) {
-            return new DoubleValue(reader.readDouble());
+            return new DoubleValue(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readDoubleUtf8(reader)
+                : JsonSpi.readDoubleStr(reader));
         }
     }
 
@@ -109,7 +112,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public FloatValue readFrom(JsonReader reader) {
-            return new FloatValue(reader.readFloat());
+            return new FloatValue(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readFloatUtf8(reader)
+                : JsonSpi.readFloatStr(reader));
         }
     }
 
@@ -139,7 +144,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public Int64Value readFrom(JsonReader reader) {
-            return new Int64Value(reader.readInt64());
+            return new Int64Value(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readInt64Utf8(reader)
+                : JsonSpi.readInt64Str(reader));
         }
     }
 
@@ -169,7 +176,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public UInt64Value readFrom(JsonReader reader) {
-            return new UInt64Value(reader.readUInt64());
+            return new UInt64Value(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readUInt64Utf8(reader)
+                : JsonSpi.readUInt64Str(reader));
         }
     }
 
@@ -199,7 +208,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public Int32Value readFrom(JsonReader reader) {
-            return new Int32Value(reader.readInt32());
+            return new Int32Value(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readInt32Utf8(reader)
+                : JsonSpi.readInt32Str(reader));
         }
     }
 
@@ -229,7 +240,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public UInt32Value readFrom(JsonReader reader) {
-            return new UInt32Value(reader.readUInt32());
+            return new UInt32Value(JsonSpi.isUtf8(reader)
+                ? JsonSpi.readUInt32Utf8(reader)
+                : JsonSpi.readUInt32Str(reader));
         }
     }
 
@@ -261,7 +274,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public BoolValue readFrom(JsonReader reader) {
-            return reader.readBool() ? TRUE : FALSE;
+            return (JsonSpi.isUtf8(reader)
+                ? JsonSpi.readBoolUtf8(reader)
+                : JsonSpi.readBoolStr(reader)) ? TRUE : FALSE;
         }
     }
 
@@ -292,7 +307,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public StringValue readFrom(JsonReader reader) {
-            String s = reader.readString();
+            String s = JsonSpi.isUtf8(reader)
+                ? JsonSpi.readStringUtf8(reader)
+                : JsonSpi.readStringStr(reader);
             return s.isEmpty() ? EMPTY : new StringValue(s);
         }
     }
@@ -324,7 +341,9 @@ public final class WrapperJsonCodecs {
 
         @Override
         public BytesValue readFrom(JsonReader reader) {
-            byte[] b = reader.readBytes();
+            byte[] b = JsonSpi.isUtf8(reader)
+                ? JsonSpi.readBytesUtf8(reader)
+                : JsonSpi.readBytesStr(reader);
             return b.length == 0 ? EMPTY : new BytesValue(b);
         }
     }

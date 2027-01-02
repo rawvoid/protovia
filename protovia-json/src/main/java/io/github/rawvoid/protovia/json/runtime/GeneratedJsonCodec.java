@@ -17,6 +17,7 @@
 package io.github.rawvoid.protovia.json.runtime;
 
 import io.github.rawvoid.protovia.json.JsonCodec;
+import io.github.rawvoid.protovia.json.io.JsonReader;
 
 /**
  * Base class for compile-time generated JSON codecs that participate in bounded initial buffer
@@ -75,5 +76,39 @@ public abstract class GeneratedJsonCodec<T> extends JsonCodec<T> {
      */
     public int estimateJsonCharSize(T value, int depth) {
         return Math.max(0, estimateJsonSize(value, depth));
+    }
+
+    /**
+     * Reads a message from a UTF-8 {@code byte[]}-backed {@link JsonReader}.
+     *
+     * <p>The default implementation delegates to {@link #readFrom(JsonReader)}. Compile-time
+     * generated codecs override this method with a UTF-8-specialized read path so HotSpot C2
+     * compiles UTF-8 and {@link String} deserialization independently without mixed-mode
+     * dispatcher bloat.
+     *
+     * @implNote Generated-code SPI; not a stable user API. Callers must ensure
+     *     {@link io.github.rawvoid.protovia.json.io.JsonSpi#isUtf8(JsonReader)} is {@code true}.
+     * @param reader UTF-8-backed source reader positioned at a JSON object value
+     * @return decoded message instance
+     */
+    public T readFromUtf8(JsonReader reader) {
+        return readFrom(reader);
+    }
+
+    /**
+     * Reads a message from a {@link String}-backed {@link JsonReader}.
+     *
+     * <p>The default implementation delegates to {@link #readFrom(JsonReader)}. Compile-time
+     * generated codecs override this method with a {@link String}-specialized read path so
+     * HotSpot C2 compiles UTF-8 and {@link String} deserialization independently without
+     * mixed-mode dispatcher bloat.
+     *
+     * @implNote Generated-code SPI; not a stable user API. Callers must ensure
+     *     {@link io.github.rawvoid.protovia.json.io.JsonSpi#isUtf8(JsonReader)} is {@code false}.
+     * @param reader {@link String}-backed source reader positioned at a JSON object value
+     * @return decoded message instance
+     */
+    public T readFromStr(JsonReader reader) {
+        return readFrom(reader);
     }
 }

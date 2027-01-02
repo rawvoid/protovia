@@ -91,7 +91,9 @@ final class JsonHelperEmitter {
             type.addMethod(EmitSupport.buildEnumNumberOf(enumModel));
             type.addMethod(buildEnumJsonNameOf(enumModel));
             type.addMethod(buildEnumJsonWrite(enumModel));
-            type.addMethod(buildEnumJsonRead(enumModel));
+            for (JsonReadMode ioMode : JsonReadMode.values()) {
+                type.addMethod(buildEnumJsonRead(enumModel, ioMode));
+            }
         }
         for (FieldModel field : plan.repeatedFallbackFields()) {
             type.addMethod(buildListWrite(field, plan));
@@ -99,7 +101,10 @@ final class JsonHelperEmitter {
         boolean pojo = !plan.model().instantiation.usesLocals();
         for (FieldModel field : plan.mapFields()) {
             type.addMethod(buildMapWrite(field, plan));
-            type.addMethod(buildMapRead(field, plan, pojo ? reusableExactClass(field) : null));
+            ClassName reuseExactClass = pojo ? reusableExactClass(field) : null;
+            for (JsonReadMode ioMode : JsonReadMode.values()) {
+                type.addMethod(buildMapRead(field, plan, reuseExactClass, ioMode));
+            }
         }
     }
 
@@ -176,7 +181,7 @@ final class JsonHelperEmitter {
             .build();
     }
 
-    private static MethodSpec buildEnumJsonRead(EnumModel enumModel) {
+    private static MethodSpec buildEnumJsonRead(EnumModel enumModel, JsonReadMode ioMode) {
         Map<Integer, List<EnumModel.Constant>> byHash = new HashMap<>();
         for (EnumModel.Constant c : enumModel.constants) {
             int hash = JsonMessagePlan.fnv1a32(enumModel.protoConstantName(c));
@@ -186,7 +191,7 @@ final class JsonHelperEmitter {
         sortedHashes.sort(Integer::compare);
 
         CodeBlock.Builder body = CodeBlock.builder();
-        body.beginControlFlow("if ($T.tryReadStringSlice(reader))", JSON_SPI);
+        body.beginControlFlow("if ($L)", ioMode.spiCall("tryReadStringSlice"));
         if (!sortedHashes.isEmpty()) {
             body.add("$T _e = switch ($T.stringSliceHash(reader)) {\n", enumType(enumModel), JSON_SPI);
             body.indent();
@@ -198,10 +203,8 @@ final class JsonHelperEmitter {
                     if (i > 0) {
                         expr.add(" : ");
                     }
-                    expr.add("$T.stringSliceEquals(reader, $L, $S) ? $L",
-                        JSON_SPI,
-                        JsonNames.enumConstField(enumModel, c.name()),
-                        enumModel.protoConstantName(c),
+                    expr.add("$L ? $L",
+                        ioMode.stringSliceEqualsExpr(enumModel, c),
                         enumConstant(enumModel, c.name()));
                 }
                 expr.add(" : null");
@@ -223,8 +226,8 @@ final class JsonHelperEmitter {
             "' for " + enumModel.typeName);
         body.endControlFlow();
 
-        body.beginControlFlow("if (reader.peek() == $T.NUMBER)", JSON_TOKEN);
-        body.add("return switch (reader.readInt32()) {\n");
+        body.beginControlFlow("if ($L == $T.NUMBER)", ioMode.spiCall("peek"), JSON_TOKEN);
+        body.add("return switch ($L) {\n", ioMode.spiCall("readInt32"));
         body.indent();
         for (EnumModel.Constant c : enumModel.constants) {
             body.addStatement("case $L -> $L", c.number(), enumConstant(enumModel, c.name()));
@@ -240,7 +243,7 @@ final class JsonHelperEmitter {
         body.addStatement("throw $T.decodeError($S)",
             PROTO_EXCEPTION,
             "expected enum string or int32 for " + enumModel.typeName);
-        return MethodSpec.methodBuilder(JsonNames.enumJsonRead(enumModel))
+        return MethodSpec.methodBuilder(ioMode.enumMethod(enumModel))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(enumType(enumModel))
             .addParameter(JSON_READER, "reader")
@@ -395,7 +398,8 @@ final class JsonHelperEmitter {
         }
     }
 
-    private static MethodSpec buildMapRead(FieldModel field, JsonMessagePlan plan, ClassName reuseExactClass) {
+    private static MethodSpec buildMapRead(
+        FieldModel field, JsonMessagePlan plan, ClassName reuseExactClass, JsonReadMode ioMode) {
         FieldModel mapKey = field.mapKey;
         FieldModel mapValue = field.mapValue;
         JsonAdapterRef keyAdapter = plan.mapKeyAdapter(field);
@@ -403,7 +407,7 @@ final class JsonHelperEmitter {
         boolean unadaptedEnum = valAdapter == null && mapValue.kind == FieldKind.ENUM;
         TypeName boxedKey = boxedType(mapKey);
         CodeBlock.Builder body = CodeBlock.builder();
-        body.addStatement("reader.beginObject()");
+        body.addStatement("$L", ioMode.spiCall("beginObject"));
         if (reuseExactClass != null) {
             body.addStatement(
                 "$T _map = _target != null && _target.getClass() == $T.class && _target.isEmpty() ? _target : $L",
@@ -414,11 +418,12 @@ final class JsonHelperEmitter {
         if (unadaptedEnum) {
             body.addStatement("$T<$T> _skipped = null", SET, boxedKey);
         }
-        body.beginControlFlow("while (reader.nextField())");
+        body.beginControlFlow("while ($L)", ioMode.spiCall("nextField"));
         if (keyAdapter != null) {
-            emitJsonStringAdapterFrom(body, keyAdapter, boxedKey, "_k", "reader.fieldName()", "field " + field.name);
+            emitJsonStringAdapterFrom(
+                body, keyAdapter, boxedKey, "_k", ioMode.spiCall("fieldName"), "field " + field.name);
         } else {
-            CodeBlock keyRead = readMapKeyExpr(mapKey.protoType);
+            CodeBlock keyRead = readMapKeyExpr(mapKey.protoType, ioMode);
             if (mapKey.adapterType != null) {
                 body.addStatement("$T _k = $L.fromWire($L)", boxedKey, adapterInstance(mapKey), keyRead);
             } else {
@@ -427,7 +432,7 @@ final class JsonHelperEmitter {
         }
         if (unadaptedEnum) {
             EnumModel enumModel = mapValue.enumModel;
-            body.addStatement("$T _v = $L(reader)", enumType(enumModel), JsonNames.enumJsonRead(enumModel));
+            body.addStatement("$T _v = $L(reader)", enumType(enumModel), ioMode.enumMethod(enumModel));
             if (enumModel.unrecognized != null) {
                 body.beginControlFlow("if (_v == null || _v == $L)",
                     enumConstant(enumModel, enumModel.unrecognized));
@@ -447,15 +452,15 @@ final class JsonHelperEmitter {
             body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
         } else {
-            emitReadNonEnumMapValue(body, field, mapValue, valAdapter);
+            emitReadNonEnumMapValue(body, field, mapValue, valAdapter, ioMode);
             body.beginControlFlow("if (_map.put(_k, _v) != null)");
             body.addStatement("throw $T.decodeError($S)", PROTO_EXCEPTION, "duplicate map key");
             body.endControlFlow();
         }
         body.endControlFlow();
-        body.addStatement("reader.endObject()");
+        body.addStatement("$L", ioMode.spiCall("endObject"));
         body.addStatement("return _map");
-        MethodSpec.Builder method = MethodSpec.methodBuilder(JsonNames.mapRead(field))
+        MethodSpec.Builder method = MethodSpec.methodBuilder(ioMode.mapMethod(field))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(javaType(field))
             .addParameter(JSON_READER, "reader");
@@ -465,9 +470,9 @@ final class JsonHelperEmitter {
         return method.addCode(body.build()).build();
     }
 
-    private static CodeBlock readMapKeyExpr(ProtoType keyType) {
+    private static CodeBlock readMapKeyExpr(ProtoType keyType, JsonReadMode ioMode) {
         return switch (keyType) {
-            case STRING -> CodeBlock.of("reader.fieldName()");
+            case STRING -> ioMode.spiCall("fieldName");
             case BOOL -> CodeBlock.of("reader.fieldNameAsBool()");
             case INT32, SINT32, SFIXED32 -> CodeBlock.of("reader.fieldNameAsInt32()");
             case UINT32, FIXED32 -> CodeBlock.of("reader.fieldNameAsUInt32()");
@@ -478,16 +483,20 @@ final class JsonHelperEmitter {
     }
 
     private static void emitReadNonEnumMapValue(
-        CodeBlock.Builder body, FieldModel field, FieldModel mapValue, JsonAdapterRef valAdapter) {
+        CodeBlock.Builder body,
+        FieldModel field,
+        FieldModel mapValue,
+        JsonAdapterRef valAdapter,
+        JsonReadMode ioMode) {
         if (valAdapter != null) {
             emitJsonAdapterRead(body, valAdapter, "_v", "field " + field.name);
             return;
         }
         TypeName boxedVal = boxedType(mapValue);
         if (mapValue.kind == FieldKind.MESSAGE) {
-            body.addStatement("$T _v = $L.readFrom(reader)", boxedVal, jsonCodecInstance(mapValue));
+            body.addStatement("$T _v = $L", boxedVal, ioMode.readMessageExpr(mapValue));
         } else {
-            body.addStatement("$T _v = $L", boxedVal, readScalar(mapValue));
+            body.addStatement("$T _v = $L", boxedVal, readScalar(mapValue, ioMode));
         }
     }
 }

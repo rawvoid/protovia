@@ -26,6 +26,7 @@ import io.github.rawvoid.protovia.json.JsonTypeRegistry;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
+import io.github.rawvoid.protovia.json.runtime.GeneratedJsonCodec;
 import io.github.rawvoid.protovia.wire.CodedSize;
 import io.github.rawvoid.protovia.wire.ProtoReader;
 import io.github.rawvoid.protovia.wire.ProtoWriter;
@@ -1770,4 +1771,81 @@ class AnyJsonCodecTest {
             return new RepeatedInt32Msg(values);
         }
     };
+
+    @Test
+    void generatedDelegateDispatchesToSingleModeReadAndInterleavesUtf8AndString() {
+        java.util.concurrent.atomic.AtomicInteger utf8Calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger strCalls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger genericCalls = new java.util.concurrent.atomic.AtomicInteger();
+
+        GeneratedJsonCodec<SampleMsg> trackingGenCodec = new GeneratedJsonCodec<>() {
+            @Override
+            public Class<SampleMsg> type() {
+                return SampleMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return SAMPLE_FULL_NAME;
+            }
+
+            @Override
+            public void writeTo(JsonWriter w, SampleMsg v) {
+                SAMPLE_JSON_CODEC.writeTo(w, v);
+            }
+
+            @Override
+            public SampleMsg readFrom(JsonReader r) {
+                genericCalls.incrementAndGet();
+                return SAMPLE_JSON_CODEC.readFrom(r);
+            }
+
+            @Override
+            public SampleMsg readFromUtf8(JsonReader r) {
+                utf8Calls.incrementAndGet();
+                return SAMPLE_JSON_CODEC.readFrom(r);
+            }
+
+            @Override
+            public SampleMsg readFromStr(JsonReader r) {
+                strCalls.incrementAndGet();
+                return SAMPLE_JSON_CODEC.readFrom(r);
+            }
+        };
+
+        JsonTypeRegistry reg = JsonTypeRegistry.builder()
+            .add(SAMPLE_PROTO_CODEC, trackingGenCodec)
+            .build();
+        JsonCodec<ProtoAny> trackedAny = AnyJsonCodec.INSTANCE.withOptions(
+            JsonOptions.builder().typeRegistry(reg).build());
+
+        SampleMsg sample = new SampleMsg("interleaved", 77);
+        String typeUrl = ProtoAny.typeUrl(SAMPLE_FULL_NAME);
+        String fastJson = "{\"@type\":\"" + typeUrl + "\",\"name\":\"interleaved\",\"count\":77}";
+        String slowReordered = "{\"count\":77,\"@type\":\"" + typeUrl + "\",\"name\":\"interleaved\"}";
+        String slowEscapedKey = "{\"\\u0040type\":\"" + typeUrl + "\",\"name\":\"interleaved\",\"count\":77}";
+
+        for (String json : List.of(fastJson, slowReordered, slowEscapedKey)) {
+            assertEquals(sample, SAMPLE_PROTO_CODEC.unpack(
+                trackedAny.fromBytes(json.getBytes(StandardCharsets.UTF_8))));
+            assertEquals(sample, SAMPLE_PROTO_CODEC.unpack(trackedAny.fromJson(json)));
+        }
+        assertEquals(0, genericCalls.get());
+        assertEquals(3, utf8Calls.get());
+        assertEquals(3, strCalls.get());
+
+        // Interleave special-mapping WKTs (Timestamp, Duration, Wrapper) across UTF-8 & String.
+        Instant ts = Instant.parse("2026-06-07T08:09:10.123456789Z");
+        Duration dur = Duration.ofSeconds(-42, -500_000_000);
+        String tsJson = "{\"@type\":\"type.googleapis.com/google.protobuf.Timestamp\",\"value\":\"2026-06-07T08:09:10.123456789Z\"}";
+        String durJson = "{\"value\":\"-42.500s\",\"@type\":\"type.googleapis.com/google.protobuf.Duration\"}";
+        for (int i = 0; i < 4; i++) {
+            assertEquals(ts, TimestampProtoCodec.INSTANCE.unpack(
+                anyCodec.fromBytes(tsJson.getBytes(StandardCharsets.UTF_8))));
+            assertEquals(ts, TimestampProtoCodec.INSTANCE.unpack(anyCodec.fromJson(tsJson)));
+            assertEquals(dur, DurationProtoCodec.INSTANCE.unpack(
+                anyCodec.fromBytes(durJson.getBytes(StandardCharsets.UTF_8))));
+            assertEquals(dur, DurationProtoCodec.INSTANCE.unpack(anyCodec.fromJson(durJson)));
+        }
+    }
 }

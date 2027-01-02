@@ -23,6 +23,7 @@ import io.github.rawvoid.protovia.ProtoType;
 import io.github.rawvoid.protovia.processor.gen.json.JsonMessagePlan.Slot;
 import io.github.rawvoid.protovia.processor.model.FieldModel;
 
+import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 
 import static io.github.rawvoid.protovia.processor.gen.CommonGenTypes.PROTO_EXCEPTION;
@@ -148,26 +149,26 @@ final class JsonExprs {
         };
     }
 
-    static CodeBlock readScalarCall(FieldModel field) {
+    static CodeBlock readScalarCall(FieldModel field, JsonReadMode ioMode) {
         if (field.adapterType == null && field.byteBuffer) {
-            return CodeBlock.of("reader.readByteBuffer()");
+            return CodeBlock.of("$T.wrap($L)", ByteBuffer.class, ioMode.spiCall("readBytes"));
         }
         return switch (field.protoType) {
-            case INT32, SINT32, SFIXED32 -> CodeBlock.of("reader.readInt32()");
-            case UINT32, FIXED32 -> CodeBlock.of("reader.readUInt32()");
-            case INT64, SINT64, SFIXED64 -> CodeBlock.of("reader.readInt64()");
-            case UINT64, FIXED64 -> CodeBlock.of("reader.readUInt64()");
-            case FLOAT -> CodeBlock.of("reader.readFloat()");
-            case DOUBLE -> CodeBlock.of("reader.readDouble()");
-            case BOOL -> CodeBlock.of("reader.readBool()");
-            case STRING -> CodeBlock.of("reader.readString()");
-            case BYTES -> CodeBlock.of("reader.readBytes()");
+            case INT32, SINT32, SFIXED32 -> ioMode.spiCall("readInt32");
+            case UINT32, FIXED32 -> ioMode.spiCall("readUInt32");
+            case INT64, SINT64, SFIXED64 -> ioMode.spiCall("readInt64");
+            case UINT64, FIXED64 -> ioMode.spiCall("readUInt64");
+            case FLOAT -> ioMode.spiCall("readFloat");
+            case DOUBLE -> ioMode.spiCall("readDouble");
+            case BOOL -> ioMode.spiCall("readBool");
+            case STRING -> ioMode.spiCall("readString");
+            case BYTES -> ioMode.spiCall("readBytes");
             default -> throw new IllegalStateException("unsupported JSON scalar protoType: " + field.protoType);
         };
     }
 
-    static CodeBlock readScalar(FieldModel field) {
-        CodeBlock read = readScalarCall(field);
+    static CodeBlock readScalar(FieldModel field, JsonReadMode ioMode) {
+        CodeBlock read = readScalarCall(field, ioMode);
         if (field.adapterType != null) {
             return CodeBlock.of("$L.fromWire($L)", adapterInstance(field), read);
         }
@@ -222,7 +223,7 @@ final class JsonExprs {
         JsonAdapterRef adapter,
         TypeName targetType,
         String varName,
-        String valueExpr,
+        Object valueExpr,
         String contextLabel) {
         b.addStatement("$T $L = $T.INSTANCE.fromJsonString($L)",
             targetType, varName, ClassName.get(adapter.adapterType()), valueExpr);

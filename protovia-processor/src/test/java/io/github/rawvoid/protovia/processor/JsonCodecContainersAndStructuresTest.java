@@ -714,8 +714,10 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         String genSrc = bundle.generatedSource("demo.BytesMapsJsonCodec");
-        assertTrue(genSrc.contains("reader.readByteBuffer()"), genSrc);
-        assertTrue(genSrc.contains("reader.readBytes()"), genSrc);
+        assertTrue(genSrc.contains("ByteBuffer.wrap(JsonSpi.readBytesUtf8(reader))"), genSrc);
+        assertTrue(genSrc.contains("ByteBuffer.wrap(JsonSpi.readBytesStr(reader))"), genSrc);
+        assertTrue(genSrc.contains("JsonSpi.readBytesUtf8(reader)"), genSrc);
+        assertTrue(genSrc.contains("JsonSpi.readBytesStr(reader)"), genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.BytesMapsJsonCodec");
         JsonCodec<Object> sortedCodec = codec.withOptions(JsonOptions.builder().sortMapKeys(true).build());
@@ -1384,9 +1386,11 @@ class JsonCodecContainersAndStructuresTest {
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/WidePojoJsonCodec.class");
         String generatedSrc = bundle.generatedSource("demo.WidePojoJsonCodec");
         assertTrue(generatedSrc.contains("long[] _seen"));
-        assertTrue(generatedSrc.contains("_matchField_0("));
+        assertTrue(generatedSrc.contains("_matchField_0_utf8("));
+        assertTrue(generatedSrc.contains("_matchField_0_str("));
         assertTrue(generatedSrc.contains("_writeTo_0("));
-        assertTrue(generatedSrc.contains("_readChunk_0("));
+        assertTrue(generatedSrc.contains("_readChunk_0_utf8("));
+        assertTrue(generatedSrc.contains("_readChunk_0_str("));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.WidePojoJsonCodec");
         Object msg = bundle.newInstance("demo.WidePojo");
@@ -1493,8 +1497,10 @@ class JsonCodecContainersAndStructuresTest {
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/WideOneofsJsonCodec.class");
 
         String generatedSrc = bundle.generatedSource("demo.WideOneofsJsonCodec");
-        assertTrue(generatedSrc.contains("_oneofs = _readChunk_0("),
-            "expected split _readChunk returning _oneofs:\n" + generatedSrc);
+        assertTrue(generatedSrc.contains("_oneofs = _readChunk_0_utf8("),
+            "expected split _readChunk_0_utf8 returning _oneofs:\n" + generatedSrc);
+        assertTrue(generatedSrc.contains("_oneofs = _readChunk_0_str("),
+            "expected split _readChunk_0_str returning _oneofs:\n" + generatedSrc);
         assertTrue(generatedSrc.contains("return _oneofs;"));
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.WideOneofsJsonCodec");
@@ -1552,7 +1558,8 @@ class JsonCodecContainersAndStructuresTest {
         assertTrue(genSrc.contains("long[] _oneofs = new long[2]"), genSrc);
         assertTrue(genSrc.contains("int _ow = 1;"), genSrc);
         assertTrue(genSrc.contains("long _obit = 1L << 1;"), genSrc);
-        assertTrue(genSrc.contains("_readChunk_0(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_readChunk_0_utf8(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_readChunk_0_str(reader, _slot, msg, _oneofs);"), genSrc);
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.ManyOneofsJsonCodec");
         Object msg = bundle.newInstance("demo.ManyOneofs");
@@ -2130,6 +2137,8 @@ class JsonCodecContainersAndStructuresTest {
             assertMethodPresentAndUnderLimit(lengths, classPath, "estimateJsonSize(", HOTSPOT_HUGE_METHOD_LIMIT);
             assertMethodPresentAndUnderLimit(lengths, classPath, "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
             assertMethodPresentAndUnderLimit(lengths, classPath, "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFromUtf8(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFromStr(", HOTSPOT_HUGE_METHOD_LIMIT);
         }
 
         // Verify wide DTO where shouldSplitWrite == true keeps estimateJsonSize tiny (< 100 bytes).
@@ -2140,6 +2149,8 @@ class JsonCodecContainersAndStructuresTest {
         assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "estimateJsonSize(", 100);
         assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
         assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "readFromUtf8(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(splitLengths, "demo/SplitStringsJsonCodec.class", "readFromStr(", HOTSPOT_HUGE_METHOD_LIMIT);
 
         // Runtime round-trip sanity on all three codecs.
         JsonCodec<Object> eightyStrCodec = bundle.jsonCodec("demo.EightyStringsJsonCodec");
@@ -2578,6 +2589,8 @@ class JsonCodecContainersAndStructuresTest {
             assertMethodPresentAndUnderLimit(lengths, classPath, "estimateJsonSize(", HOTSPOT_HUGE_METHOD_LIMIT);
             assertMethodPresentAndUnderLimit(lengths, classPath, "writeTo(", HOTSPOT_HUGE_METHOD_LIMIT);
             assertMethodPresentAndUnderLimit(lengths, classPath, "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFromUtf8(", HOTSPOT_HUGE_METHOD_LIMIT);
+            assertMethodPresentAndUnderLimit(lengths, classPath, "readFromStr(", HOTSPOT_HUGE_METHOD_LIMIT);
         }
 
         Object subFirst = bundle.newInstance("demo.SubMessage");
@@ -2837,18 +2850,26 @@ class JsonCodecContainersAndStructuresTest {
 
         // Verify speculative path + outlined _readFallback + _readRepeated helpers + bytecode budgets.
         String specMsgSrc = bundle.generatedSource("demo.SpecMsgJsonCodec");
-        assertTrue(specMsgSrc.contains("JsonSpi.tryMatchField("), specMsgSrc);
-        assertTrue(specMsgSrc.contains("_readFallback("), specMsgSrc);
-        assertTrue(specMsgSrc.contains("_readRepeated_4("), specMsgSrc);
-        assertTrue(specMsgSrc.contains("JsonSpi.tryReadStringSlice(reader)"), specMsgSrc);
+        assertTrue(specMsgSrc.contains("JsonSpi.tryMatchFieldUtf8("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("JsonSpi.tryMatchFieldStr("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readFallbackUtf8("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readFallbackStr("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readRepeated_4_utf8("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("_readRepeated_4_str("), specMsgSrc);
+        assertTrue(specMsgSrc.contains("JsonSpi.tryReadStringSliceUtf8(reader)"), specMsgSrc);
+        assertTrue(specMsgSrc.contains("JsonSpi.tryReadStringSliceStr(reader)"), specMsgSrc);
 
         String sixtyFourSrc = bundle.generatedSource("demo.SixtyFourFieldsJsonCodec");
-        assertTrue(sixtyFourSrc.contains("tryMatchField("), sixtyFourSrc);
+        assertTrue(sixtyFourSrc.contains("tryMatchFieldUtf8("), sixtyFourSrc);
+        assertTrue(sixtyFourSrc.contains("tryMatchFieldStr("), sixtyFourSrc);
         assertTrue(sixtyFourSrc.contains("_seen |= 1L << 63;"), sixtyFourSrc);
         Map<String, Integer> sixtyFourLengths = assertAllMethodsUnderLimit(
             bundle.compilation(), "demo/SixtyFourFieldsJsonCodec.class");
         assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "readFrom(", HOTSPOT_HUGE_METHOD_LIMIT);
-        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "_readFallback(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "readFromUtf8(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "readFromStr(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "_readFallbackUtf8(", HOTSPOT_HUGE_METHOD_LIMIT);
+        assertMethodPresentAndUnderLimit(sixtyFourLengths, "demo/SixtyFourFieldsJsonCodec.class", "_readFallbackStr(", HOTSPOT_HUGE_METHOD_LIMIT);
 
         JsonCodec<Object> msgCodec = bundle.jsonCodec("demo.SpecMsgJsonCodec");
         JsonCodec<Object> msgIgnoreUnknown = msgCodec.withOptions(
@@ -3113,10 +3134,15 @@ class JsonCodecContainersAndStructuresTest {
                 """));
 
         // Verify speculative path generated for Record, Builder, and Any-bearing POJOs.
-        assertTrue(bundle.generatedSource("demo.SpecRecFullJsonCodec").contains("tryMatchField("));
-        assertTrue(bundle.generatedSource("demo.SpecBuilderMsgJsonCodec").contains("tryMatchField("));
-        assertTrue(bundle.generatedSource("demo.AnyHostJsonCodec").contains("tryMatchField("));
-        assertTrue(bundle.generatedSource("demo.AnyInnerJsonCodec").contains("tryMatchField("));
+        for (String fqcn : List.of(
+            "demo.SpecRecFullJsonCodec",
+            "demo.SpecBuilderMsgJsonCodec",
+            "demo.AnyHostJsonCodec",
+            "demo.AnyInnerJsonCodec")) {
+            String src = bundle.generatedSource(fqcn);
+            assertTrue(src.contains("tryMatchFieldUtf8("), fqcn);
+            assertTrue(src.contains("tryMatchFieldStr("), fqcn);
+        }
 
         JsonCodec<Object> recCodec = bundle.jsonCodec("demo.SpecRecFullJsonCodec");
         Class<?> strOptClass = bundle.loadClass("demo.SpecRecFull$StrOpt");

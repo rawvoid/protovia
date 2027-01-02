@@ -100,7 +100,9 @@ public final class DurationJsonCodec extends JsonCodec<Duration> {
 
     @Override
     public Duration readFrom(JsonReader reader) {
-        return JsonSpi.readStringSlice(reader, BYTE_PARSER, CHAR_PARSER);
+        return JsonSpi.isUtf8(reader)
+            ? JsonSpi.readStringSliceUtf8(reader, BYTE_PARSER)
+            : JsonSpi.readStringSliceStr(reader, CHAR_PARSER);
     }
 
     private static Duration parseBytes(byte[] buf, int start, int end) {

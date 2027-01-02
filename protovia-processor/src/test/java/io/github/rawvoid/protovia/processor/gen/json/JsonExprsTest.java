@@ -46,7 +46,8 @@ class JsonExprsTest {
             .build();
         assertThrows(IllegalStateException.class, () -> JsonExprs.writeScalar(ProtoType.AUTO, "x"));
         assertThrows(IllegalStateException.class, () -> JsonExprs.writeScalarDefault(ProtoType.AUTO));
-        assertThrows(IllegalStateException.class, () -> JsonExprs.readScalarCall(autoField));
+        assertThrows(IllegalStateException.class, () -> JsonExprs.readScalarCall(autoField, JsonReadMode.UTF8));
+        assertThrows(IllegalStateException.class, () -> JsonExprs.readScalarCall(autoField, JsonReadMode.STR));
         assertThrows(IllegalStateException.class, () -> JsonExprs.nonDefaultCondition(autoField, "x"));
     }
 

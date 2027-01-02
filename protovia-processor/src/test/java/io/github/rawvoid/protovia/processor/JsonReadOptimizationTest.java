@@ -29,6 +29,7 @@ import io.github.rawvoid.protovia.collect.LongArrayList;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.JsonTypeRegistry;
+import io.github.rawvoid.protovia.json.io.JsonReader;
 import org.junit.jupiter.api.Test;
 
 import javax.tools.JavaFileObject;
@@ -259,10 +260,14 @@ class JsonReadOptimizationTest {
         for (String model : List.of("OneofPojo", "OneofRecord", "OneofCreator", "OneofBuilder")) {
             String codecFqcn = "demo." + model + "JsonCodec";
             String genSrc = bundle.generatedSource(codecFqcn);
-            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_4_JSON, \"\\\"aMiddle\\\":\")) >= 0)"),
-                model + " must chain grouped oneof alternatives:\n" + genSrc);
-            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchField(reader, KEY_6_JSON, \"\\\"aLast\\\":\")) >= 0)"),
-                model + " must chain third oneof case:\n" + genSrc);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchFieldUtf8(reader, KEY_4_JSON)) >= 0)"),
+                model + " must chain grouped oneof UTF-8 alternatives:\n" + genSrc);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchFieldStr(reader, \"\\\"aMiddle\\\":\")) >= 0)"),
+                model + " must chain grouped oneof Str alternatives:\n" + genSrc);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchFieldUtf8(reader, KEY_6_JSON)) >= 0)"),
+                model + " must chain third oneof UTF-8 case:\n" + genSrc);
+            assertTrue(genSrc.contains("else if ((_m = JsonSpi.tryMatchFieldStr(reader, \"\\\"aLast\\\":\")) >= 0)"),
+                model + " must chain third oneof Str case:\n" + genSrc);
             assertTrue(genSrc.contains("_oneofs |= 1L;"), model + " must mark oneof 0 bit in _spec");
             assertTrue(genSrc.contains("_oneofs |= 1L << 1;"), model + " must mark oneof 1 bit in _spec");
 
@@ -611,18 +616,24 @@ class JsonReadOptimizationTest {
         assertTrue(reuseSrc.contains("_target.getClass() == LinkedHashSet.class && _target.isEmpty()"), reuseSrc);
         assertTrue(reuseSrc.contains("_target.getClass() == LinkedHashMap.class && _target.isEmpty()"), reuseSrc);
         assertTrue(reuseSrc.contains("_cur.getClass() == IntArrayList.class && _cur.isEmpty()"), reuseSrc);
-        assertTrue(reuseNorm.contains("_readMap_5(JsonReader reader, Map<String, Integer> _target)"), reuseSrc);
-        assertFalse(reuseNorm.contains("_readMap_5(JsonReader reader)"), reuseSrc);
-        assertTrue(reuseNorm.contains("_readMap_6(JsonReader reader, LinkedHashMap<String, Integer> _target)"), reuseSrc);
-        assertFalse(reuseNorm.contains("_readMap_6(JsonReader reader)"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_5_utf8(JsonReader reader, Map<String, Integer> _target)"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_5_str(JsonReader reader, Map<String, Integer> _target)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_5_utf8(JsonReader reader)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_5_str(JsonReader reader)"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_6_utf8(JsonReader reader, LinkedHashMap<String, Integer> _target)"), reuseSrc);
+        assertTrue(reuseNorm.contains("_readMap_6_str(JsonReader reader, LinkedHashMap<String, Integer> _target)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_6_utf8(JsonReader reader)"), reuseSrc);
+        assertFalse(reuseNorm.contains("_readMap_6_str(JsonReader reader)"), reuseSrc);
         assertFalse(reuseSrc.contains("instanceof ArrayList"), reuseSrc);
         assertFalse(reuseSrc.contains("instanceof LinkedHashSet"), reuseSrc);
         assertFalse(reuseSrc.contains("instanceof LinkedHashMap"), reuseSrc);
 
         String splitReuseSrc = bundle.generatedSource("demo.SplitReusePojoJsonCodec");
         String splitReuseNorm = splitReuseSrc.replaceAll("\\s+", " ");
-        assertTrue(splitReuseNorm.contains("_readMap_3(JsonReader reader, Map<String, Integer> _target)"), splitReuseSrc);
-        assertFalse(splitReuseNorm.contains("_readMap_3(JsonReader reader)"), splitReuseSrc);
+        assertTrue(splitReuseNorm.contains("_readMap_3_utf8(JsonReader reader, Map<String, Integer> _target)"), splitReuseSrc);
+        assertTrue(splitReuseNorm.contains("_readMap_3_str(JsonReader reader, Map<String, Integer> _target)"), splitReuseSrc);
+        assertFalse(splitReuseNorm.contains("_readMap_3_utf8(JsonReader reader)"), splitReuseSrc);
+        assertFalse(splitReuseNorm.contains("_readMap_3_str(JsonReader reader)"), splitReuseSrc);
 
         JsonCodec<Object> reuseCodec = bundle.jsonCodec("demo.ReusePojoJsonCodec");
         String fullReuseJson = """
@@ -1011,7 +1022,8 @@ class JsonReadOptimizationTest {
 
         for (String name : List.of("OptChild64Builder", "ScalarRec64", "EmptyOneof32Record")) {
             String src = bundle.generatedSource("demo." + name + "JsonCodec");
-            assertTrue(src.contains("JsonSpi.tryMatchField("), name + " should stay speculative at 64-unit cap");
+            assertTrue(src.contains("JsonSpi.tryMatchFieldUtf8("), name + " should stay speculative (UTF-8) at 64-unit cap");
+            assertTrue(src.contains("JsonSpi.tryMatchFieldStr("), name + " should stay speculative (Str) at 64-unit cap");
             assertAllMethodsUnderLimit(bundle.compilation(), "demo/" + name + "JsonCodec.class");
         }
 
@@ -1346,13 +1358,23 @@ class JsonReadOptimizationTest {
             String codecFqcn = "demo." + model + "JsonCodec";
             String genSrc = bundle.generatedSource(codecFqcn);
 
-            // Dual-arg SPI emission and zero new static String fields.
-            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_1_JSON, \"\\\"姓名\\\":\")"), genSrc);
-            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_2_JSON, \"\\\"a\\\\\\\"b\\\":\")"), genSrc);
-            assertTrue(genSrc.contains("JsonSpi.tryMatchField(reader, KEY_3_JSON, \"\\\"a\\\\\\\\b\\\":\")"), genSrc);
-            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_1_JSON, \"姓名\")"), genSrc);
-            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_2_JSON, \"a\\\"b\")"), genSrc);
-            assertTrue(genSrc.contains("JsonSpi.fieldNameEquals(reader, NAME_3_JSON, \"a\\\\b\")"), genSrc);
+            // Mode-specialized tryMatchField + fieldNameEqualsUtf8/fieldNameEqualsStr + _matchFieldUtf8/_matchFieldStr + UTF-8/Str enum matching,
+            // with zero additional static String fields.
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldUtf8(reader, KEY_1_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldUtf8(reader, KEY_2_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldUtf8(reader, KEY_3_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldStr(reader, \"\\\"姓名\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldStr(reader, \"\\\"a\\\\\\\"b\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.tryMatchFieldStr(reader, \"\\\"a\\\\\\\\b\\\":\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsUtf8(reader, NAME_1_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsUtf8(reader, NAME_2_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsUtf8(reader, NAME_3_JSON)"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsStr(reader, NAME_1_JSON, \"姓名\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsStr(reader, NAME_2_JSON, \"a\\\"b\")"), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.fieldNameEqualsStr(reader, NAME_3_JSON, \"a\\\\b\")"), genSrc);
+            assertTrue(genSrc.contains("_matchFieldUtf8("), genSrc);
+            assertTrue(genSrc.contains("_matchFieldStr("), genSrc);
+            assertTrue(genSrc.contains("JsonSpi.stringSliceEqualsQuoted(reader, ENUM_demo_ItemStatus_ACTIVE)"), genSrc);
             assertTrue(genSrc.contains("JsonSpi.stringSliceEquals(reader, ENUM_demo_ItemStatus_ACTIVE, \"ITEM_STATUS_ACTIVE\")"), genSrc);
             assertFalse(genSrc.contains("private static final String "),
                 model + " must not declare additional static String fields:\n" + genSrc);
@@ -1503,28 +1525,35 @@ class JsonReadOptimizationTest {
             src("demo.Slots25Pojo", pojo25.toString()),
             src("demo.MinScalar25Pojo", minScalar25.toString()));
 
-        // Exact threshold: 24 slots keeps switch inline in _readFallback; 25 slots outlines _readSlot.
+        // Exact threshold: 24 slots keeps switch inline in _readFallback{Utf8,Str}; 25 slots outlines _readSlot{Utf8,Str}.
         String src24 = bundle.generatedSource("demo.Slots24PojoJsonCodec");
-        assertTrue(src24.contains("_readFallback("), src24);
-        assertFalse(src24.contains("_readSlot("), "24-slot POJO must not outline _readSlot:\n" + src24);
-        assertFalse(src24.contains("_readChunk_0("), src24);
+        assertTrue(src24.contains("_readFallbackUtf8("), src24);
+        assertTrue(src24.contains("_readFallbackStr("), src24);
+        assertFalse(src24.contains("_readSlot"), "24-slot POJO must not outline _readSlot:\n" + src24);
+        assertFalse(src24.contains("_readChunk_0"), src24);
 
         for (String name : List.of("Slots25Pojo", "MinScalar25Pojo")) {
             String genSrc = bundle.generatedSource("demo." + name + "JsonCodec");
             String norm = genSrc.replaceAll("\\s+", " ");
-            assertTrue(genSrc.contains("_readFallback("), name + " must keep _readFallback");
-            assertTrue(norm.contains("private static void _readSlot(JsonReader reader, int _slot, " + name + " msg)"),
-                name + " must emit void _readSlot:\n" + genSrc);
-            assertTrue(genSrc.contains("_readSlot(reader, _slot, msg);"), name + " must call _readSlot");
-            assertFalse(genSrc.contains("_readChunk_0("), name + " must not emit _readChunk_0");
+            assertTrue(genSrc.contains("_readFallbackUtf8("), name + " must keep _readFallbackUtf8");
+            assertTrue(genSrc.contains("_readFallbackStr("), name + " must keep _readFallbackStr");
+            assertTrue(norm.contains("private static void _readSlotUtf8(JsonReader reader, int _slot, " + name + " msg)"),
+                name + " must emit void _readSlotUtf8:\n" + genSrc);
+            assertTrue(norm.contains("private static void _readSlotStr(JsonReader reader, int _slot, " + name + " msg)"),
+                name + " must emit void _readSlotStr:\n" + genSrc);
+            assertTrue(genSrc.contains("_readSlotUtf8(reader, _slot, msg);"), name + " must call _readSlotUtf8");
+            assertTrue(genSrc.contains("_readSlotStr(reader, _slot, msg);"), name + " must call _readSlotStr");
+            assertFalse(genSrc.contains("_readChunk_0"), name + " must not emit _readChunk_0");
 
             Map<String, Integer> lengths = methodCodeLengths(bundle.compilation(), "demo/" + name + "JsonCodec.class");
-            int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback");
-            int slotBytes = singleMethodCodeLength(lengths, "_readSlot");
-            assertTrue(fallbackBytes > 0 && fallbackBytes < 200,
-                name + "._readFallback bytecode expected < 200 B, got " + fallbackBytes);
-            assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT,
-                name + "._readSlot bytecode expected in (325, 8000), got " + slotBytes);
+            for (String suffix : List.of("Utf8", "Str")) {
+                int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback" + suffix);
+                int slotBytes = singleMethodCodeLength(lengths, "_readSlot" + suffix);
+                assertTrue(fallbackBytes > 0 && fallbackBytes < 200,
+                    name + "._readFallback" + suffix + " bytecode expected < 200 B, got " + fallbackBytes);
+                assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT,
+                    name + "._readSlot" + suffix + " bytecode expected in (325, 8000), got " + slotBytes);
+            }
             assertAllMethodsUnderLimit(bundle.compilation(), "demo/" + name + "JsonCodec.class");
         }
 
@@ -1650,19 +1679,29 @@ class JsonReadOptimizationTest {
 
         String genSrc = bundle.generatedSource("demo.WideOneofPojoJsonCodec");
         String norm = genSrc.replaceAll("\\s+", " ");
-        assertTrue(genSrc.contains("JsonSpi.tryMatchField("), "must stay speculative");
-        assertTrue(genSrc.contains("_readFallback("), "must emit _readFallback");
-        assertTrue(norm.contains("private static long _readSlot(JsonReader reader, int _slot, WideOneofPojo msg, long _oneofs)"),
-            "1..64 oneofs must emit long _readSlot(..., long _oneofs):\n" + genSrc);
-        assertTrue(genSrc.contains("_oneofs = _readSlot(reader, _slot, msg, _oneofs);"), genSrc);
-        assertTrue(genSrc.contains("_readRepeated_25("), "speculative POJO must reuse _readRepeated helpers");
-        assertFalse(genSrc.contains("_readChunk_0("), genSrc);
+        assertTrue(genSrc.contains("JsonSpi.tryMatchFieldUtf8("), "must stay speculative (UTF-8)");
+        assertTrue(genSrc.contains("JsonSpi.tryMatchFieldStr("), "must stay speculative (Str)");
+        assertTrue(genSrc.contains("_readFallbackUtf8("), "must emit _readFallbackUtf8");
+        assertTrue(genSrc.contains("_readFallbackStr("), "must emit _readFallbackStr");
+        assertTrue(norm.contains("private static long _readSlotUtf8(JsonReader reader, int _slot, WideOneofPojo msg, long _oneofs)"),
+            "1..64 oneofs must emit long _readSlotUtf8(..., long _oneofs):\n" + genSrc);
+        assertTrue(norm.contains("private static long _readSlotStr(JsonReader reader, int _slot, WideOneofPojo msg, long _oneofs)"),
+            "1..64 oneofs must emit long _readSlotStr(..., long _oneofs):\n" + genSrc);
+        assertTrue(genSrc.contains("_oneofs = _readSlotUtf8(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_oneofs = _readSlotStr(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_readRepeated_25_utf8("), "speculative POJO must reuse _readRepeated UTF-8 helpers");
+        assertTrue(genSrc.contains("_readRepeated_25_str("), "speculative POJO must reuse _readRepeated Str helpers");
+        assertFalse(genSrc.contains("_readChunk_0"), genSrc);
 
         Map<String, Integer> lengths = methodCodeLengths(bundle.compilation(), "demo/WideOneofPojoJsonCodec.class");
-        int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback");
-        int slotBytes = singleMethodCodeLength(lengths, "_readSlot");
-        assertTrue(fallbackBytes > 0 && fallbackBytes < 200, "_readFallback expected < 200 B, got " + fallbackBytes);
-        assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT, "_readSlot expected in (325, 8000), got " + slotBytes);
+        for (String suffix : List.of("Utf8", "Str")) {
+            int fallbackBytes = singleMethodCodeLength(lengths, "_readFallback" + suffix);
+            int slotBytes = singleMethodCodeLength(lengths, "_readSlot" + suffix);
+            assertTrue(fallbackBytes > 0 && fallbackBytes < 200,
+                "_readFallback" + suffix + " expected < 200 B, got " + fallbackBytes);
+            assertTrue(slotBytes > 325 && slotBytes < HOTSPOT_HUGE_METHOD_LIMIT,
+                "_readSlot" + suffix + " expected in (325, 8000), got " + slotBytes);
+        }
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/WideOneofPojoJsonCodec.class");
 
         Object red = bundle.enumConstant("demo.WideColor", "RED");
@@ -1834,27 +1873,35 @@ class JsonReadOptimizationTest {
 
         String src66 = bundle.generatedSource("demo.NonSpec66PojoJsonCodec");
         String norm66 = src66.replaceAll("\\s+", " ");
-        assertFalse(src66.contains("tryMatchField("), "66-slot POJO must not be speculative:\n" + src66);
-        assertFalse(src66.contains("_readFallback("), "non-speculative POJO must not emit _readFallback");
-        assertFalse(src66.contains("_readChunk_0("), "66-slot POJO must not split chunks");
+        assertFalse(src66.contains("tryMatchField"), "66-slot POJO must not be speculative:\n" + src66);
+        assertFalse(src66.contains("_readFallback"), "non-speculative POJO must not emit _readFallback");
+        assertFalse(src66.contains("_readChunk_0"), "66-slot POJO must not split chunks");
         assertFalse(src66.contains("_readRepeated_"), "non-speculative POJO must inline repeated decoding");
-        assertTrue(norm66.contains("private static void _readSlot(JsonReader reader, int _slot, NonSpec66Pojo msg)"),
-            "non-speculative 66-slot POJO must emit void _readSlot:\n" + src66);
-        assertTrue(src66.contains("_readSlot(reader, _slot, msg);"), src66);
+        assertTrue(norm66.contains("private static void _readSlotUtf8(JsonReader reader, int _slot, NonSpec66Pojo msg)"),
+            "non-speculative 66-slot POJO must emit void _readSlotUtf8:\n" + src66);
+        assertTrue(norm66.contains("private static void _readSlotStr(JsonReader reader, int _slot, NonSpec66Pojo msg)"),
+            "non-speculative 66-slot POJO must emit void _readSlotStr:\n" + src66);
+        assertTrue(src66.contains("_readSlotUtf8(reader, _slot, msg);"), src66);
+        assertTrue(src66.contains("_readSlotStr(reader, _slot, msg);"), src66);
 
         Map<String, Integer> lengths66 = methodCodeLengths(bundle.compilation(), "demo/NonSpec66PojoJsonCodec.class");
-        assertTrue(singleMethodCodeLength(lengths66, "_readSlot") > 325);
+        assertTrue(singleMethodCodeLength(lengths66, "_readSlotUtf8") > 325);
+        assertTrue(singleMethodCodeLength(lengths66, "_readSlotStr") > 325);
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/NonSpec66PojoJsonCodec.class");
 
         String src66Oneof = bundle.generatedSource("demo.NonSpec66OneofPojoJsonCodec");
         String norm66Oneof = src66Oneof.replaceAll("\\s+", " ");
-        assertFalse(src66Oneof.contains("tryMatchField("));
-        assertFalse(src66Oneof.contains("_readFallback("));
-        assertFalse(src66Oneof.contains("_readChunk_0("));
+        assertFalse(src66Oneof.contains("tryMatchField"));
+        assertFalse(src66Oneof.contains("_readFallback"));
+        assertFalse(src66Oneof.contains("_readChunk_0"));
         assertTrue(norm66Oneof.contains(
-            "private static long _readSlot(JsonReader reader, int _slot, NonSpec66OneofPojo msg, long _oneofs)"),
+            "private static long _readSlotUtf8(JsonReader reader, int _slot, NonSpec66OneofPojo msg, long _oneofs)"),
             src66Oneof);
-        assertTrue(src66Oneof.contains("_oneofs = _readSlot(reader, _slot, msg, _oneofs);"), src66Oneof);
+        assertTrue(norm66Oneof.contains(
+            "private static long _readSlotStr(JsonReader reader, int _slot, NonSpec66OneofPojo msg, long _oneofs)"),
+            src66Oneof);
+        assertTrue(src66Oneof.contains("_oneofs = _readSlotUtf8(reader, _slot, msg, _oneofs);"), src66Oneof);
+        assertTrue(src66Oneof.contains("_oneofs = _readSlotStr(reader, _slot, msg, _oneofs);"), src66Oneof);
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/NonSpec66OneofPojoJsonCodec.class");
 
         // Build independent full 66-field JSON payload covering every slot (including word-0/word-1 boundary).
@@ -1954,13 +2001,17 @@ class JsonReadOptimizationTest {
 
         String genSrc = bundle.generatedSource("demo.Oneof66PojoJsonCodec");
         String norm = genSrc.replaceAll("\\s+", " ");
-        assertFalse(genSrc.contains("tryMatchField("), "66-oneof POJO must not be speculative");
-        assertFalse(genSrc.contains("_readFallback("), "non-speculative POJO must not emit _readFallback");
-        assertFalse(genSrc.contains("_readChunk_0("), "68-slot/68-unit POJO must not split chunks");
+        assertFalse(genSrc.contains("tryMatchField"), "66-oneof POJO must not be speculative");
+        assertFalse(genSrc.contains("_readFallback"), "non-speculative POJO must not emit _readFallback");
+        assertFalse(genSrc.contains("_readChunk_0"), "68-slot/68-unit POJO must not split chunks");
         assertTrue(norm.contains(
-            "private static void _readSlot(JsonReader reader, int _slot, Oneof66Pojo msg, long[] _oneofs)"),
-            "oneofCount > 64 must emit void _readSlot(..., long[] _oneofs):\n" + genSrc);
-        assertTrue(genSrc.contains("_readSlot(reader, _slot, msg, _oneofs);"), genSrc);
+            "private static void _readSlotUtf8(JsonReader reader, int _slot, Oneof66Pojo msg, long[] _oneofs)"),
+            "oneofCount > 64 must emit void _readSlotUtf8(..., long[] _oneofs):\n" + genSrc);
+        assertTrue(norm.contains(
+            "private static void _readSlotStr(JsonReader reader, int _slot, Oneof66Pojo msg, long[] _oneofs)"),
+            "oneofCount > 64 must emit void _readSlotStr(..., long[] _oneofs):\n" + genSrc);
+        assertTrue(genSrc.contains("_readSlotUtf8(reader, _slot, msg, _oneofs);"), genSrc);
+        assertTrue(genSrc.contains("_readSlotStr(reader, _slot, msg, _oneofs);"), genSrc);
         assertAllMethodsUnderLimit(bundle.compilation(), "demo/Oneof66PojoJsonCodec.class");
 
         JsonCodec<Object> codec = bundle.jsonCodec("demo.Oneof66PojoJsonCodec");
@@ -1991,6 +2042,231 @@ class JsonReadOptimizationTest {
                 () -> dec.apply("{\"c1A\":1,\"c1A\":2}"));
             assertProtoError(ProtoException.Kind.DECODE_ERROR,
                 () -> dec.apply("{\"c66B\":\"a\",\"c66B\":\"b\"}"));
+        }
+    }
+
+    @Test
+    void modeSpecializedReadPathsCrossPackageRecursiveEscapedStrAndZeroLeakedDispatchers() throws Exception {
+        LoadedBundle bundle = compileAndLoad(
+            STRICT_UNCHECKED,
+            src("pkgb.RemoteChild", """
+                package pkgb;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                @ProtoMessage
+                public class RemoteChild {
+                  @ProtoField(number = 1) public int code;
+                  @ProtoField(number = 2) public String title;
+                }
+                """),
+            src("pkga.Kind", """
+                package pkga;
+                import io.github.rawvoid.protovia.annotation.ProtoEnum;
+                import io.github.rawvoid.protovia.annotation.ProtoEnumValue;
+                import io.github.rawvoid.protovia.annotation.ProtoUnrecognized;
+                @ProtoEnum
+                public enum Kind {
+                  @ProtoEnumValue(0) UNKNOWN,
+                  @ProtoEnumValue(1) ACTIVE,
+                  @ProtoEnumValue(2) PAUSED,
+                  @ProtoUnrecognized UNRECOGNIZED
+                }
+                """),
+            src("pkga.Choice", """
+                package pkga;
+                public sealed interface Choice permits EmptyOpt, RemoteOpt {}
+                """),
+            src("pkga.EmptyOpt", """
+                package pkga;
+                public record EmptyOpt() implements Choice {}
+                """),
+            src("pkga.RemoteOpt", """
+                package pkga;
+                import pkgb.RemoteChild;
+                public record RemoteOpt(RemoteChild child) implements Choice {}
+                """),
+            src("pkga.TreeNode", """
+                package pkga;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import java.util.List;
+                @ProtoMessage
+                public class TreeNode {
+                  @ProtoField(number = 1) public String label;
+                  @ProtoField(number = 2) public TreeNode next;
+                  @ProtoField(number = 3) public List<TreeNode> children;
+                }
+                """),
+            src("pkga.Parent", """
+                package pkga;
+                import io.github.rawvoid.protovia.annotation.ProtoField;
+                import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                import io.github.rawvoid.protovia.annotation.ProtoOneof;
+                import io.github.rawvoid.protovia.json.annotation.JsonField;
+                import io.github.rawvoid.protovia.wkt.Int32Value;
+                import pkgb.RemoteChild;
+                import java.time.Duration;
+                import java.time.Instant;
+                import java.util.List;
+                import java.util.Map;
+                @ProtoMessage
+                public class Parent {
+                  @ProtoField(number = 1) @JsonField(name = "姓名") public String displayName;
+                  @ProtoField(number = 2) public Kind kind;
+                  @ProtoField(number = 3) public RemoteChild primary;
+                  @ProtoField(number = 4) public List<RemoteChild> extras;
+                  @ProtoField(number = 5) public Map<String, RemoteChild> byKey;
+                  @ProtoField(number = 6) public TreeNode tree;
+                  @ProtoField(number = 7) public Instant createdAt;
+                  @ProtoField(number = 8) public Duration ttl;
+                  @ProtoField(number = 9) public Int32Value limit;
+                  @ProtoOneof({
+                    @ProtoOneof.Case(number = 10, name = "empty_opt", of = EmptyOpt.class),
+                    @ProtoOneof.Case(number = 11, name = "remote_opt", of = RemoteOpt.class)
+                  })
+                  public Choice choice;
+                }
+                """));
+
+        List<String> leakedDualDispatchers = List.of(
+            "reader.beginObject(",
+            "reader.endObject(",
+            "reader.nextField(",
+            "reader.beginArray(",
+            "reader.nextElement(",
+            "reader.endArray(",
+            "reader.tryConsumeNull(",
+            "reader.peek(",
+            "reader.readInt32(",
+            "reader.readUInt32(",
+            "reader.readInt64(",
+            "reader.readUInt64(",
+            "reader.readFloat(",
+            "reader.readDouble(",
+            "reader.readBool(",
+            "reader.readString(",
+            "reader.readBytes(",
+            "reader.readByteBuffer(",
+            "reader.fieldName(",
+            "JsonSpi.tryMatchField(",
+            "JsonSpi.tryEndObject(",
+            "JsonSpi.tryReadStringSlice(",
+            "JsonSpi.fieldNameEquals(");
+
+        for (String fqcn : List.of("pkgb.RemoteChildJsonCodec", "pkga.TreeNodeJsonCodec", "pkga.ParentJsonCodec")) {
+            String genSrc = bundle.generatedSource(fqcn);
+            String classPath = fqcn.replace('.', '/') + ".class";
+
+            assertTrue(genSrc.contains("return JsonSpi.isUtf8(reader) ? readFromUtf8(reader) : readFromStr(reader);"),
+                fqcn + " must emit monomorphic readFrom dispatch:\n" + genSrc);
+            assertTrue(genSrc.contains("public " + fqcn.substring(fqcn.lastIndexOf('.') + 1, fqcn.length() - "JsonCodec".length()) + " readFromUtf8(JsonReader reader)"),
+                fqcn + " must emit readFromUtf8");
+            assertTrue(genSrc.contains("public " + fqcn.substring(fqcn.lastIndexOf('.') + 1, fqcn.length() - "JsonCodec".length()) + " readFromStr(JsonReader reader)"),
+                fqcn + " must emit readFromStr");
+            for (String leaked : leakedDualDispatchers) {
+                assertFalse(genSrc.contains(leaked), fqcn + " leaked dual-mode call " + leaked + ":\n" + genSrc);
+            }
+            String modelBinary = fqcn.substring(0, fqcn.length() - "JsonCodec".length()).replace('.', '/');
+            Map<String, Integer> lengths = methodCodeLengths(bundle.compilation(), classPath);
+            int readFromLen = lengths.get("readFrom(Lio/github/rawvoid/protovia/json/io/JsonReader;)L" + modelBinary + ";");
+            int utf8Len = lengths.get("readFromUtf8(Lio/github/rawvoid/protovia/json/io/JsonReader;)L" + modelBinary + ";");
+            int strLen = lengths.get("readFromStr(Lio/github/rawvoid/protovia/json/io/JsonReader;)L" + modelBinary + ";");
+            assertTrue(readFromLen > 0 && readFromLen < 40, fqcn + ".readFrom expected tiny dispatcher, got " + readFromLen);
+            assertTrue(utf8Len > 0 && utf8Len < HOTSPOT_HUGE_METHOD_LIMIT, fqcn + ".readFromUtf8=" + utf8Len);
+            assertTrue(strLen > 0 && strLen < HOTSPOT_HUGE_METHOD_LIMIT, fqcn + ".readFromStr=" + strLen);
+            int matchUtf8Len = singleMethodCodeLength(lengths, "_matchFieldUtf8");
+            int matchStrLen = singleMethodCodeLength(lengths, "_matchFieldStr");
+            assertTrue(matchUtf8Len > 0 && matchUtf8Len < HOTSPOT_HUGE_METHOD_LIMIT, fqcn + "._matchFieldUtf8=" + matchUtf8Len);
+            assertTrue(matchStrLen > 0 && matchStrLen < HOTSPOT_HUGE_METHOD_LIMIT, fqcn + "._matchFieldStr=" + matchStrLen);
+            assertAllMethodsUnderLimit(bundle.compilation(), classPath);
+        }
+
+        // Cross-package & recursive nested non-WKT codecs use GeneratedJsonCodec.readFrom{Utf8,Str};
+        // WKT codecs retain .readFrom(reader).
+        String parentSrc = bundle.generatedSource("pkga.ParentJsonCodec");
+        assertTrue(parentSrc.contains("((GeneratedJsonCodec<RemoteChild>) RemoteChildJsonCodec.INSTANCE).readFromUtf8(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("((GeneratedJsonCodec<RemoteChild>) RemoteChildJsonCodec.INSTANCE).readFromStr(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("((GeneratedJsonCodec<TreeNode>) TreeNodeJsonCodec.INSTANCE).readFromUtf8(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("((GeneratedJsonCodec<TreeNode>) TreeNodeJsonCodec.INSTANCE).readFromStr(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("TimestampJsonCodec.INSTANCE.readFrom(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("DurationJsonCodec.INSTANCE.readFrom(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("WrapperJsonCodecs.INT32.readFrom(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.stringSliceEqualsQuoted(reader, ENUM_pkga_Kind_ACTIVE)"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.stringSliceEquals(reader, ENUM_pkga_Kind_ACTIVE, \"KIND_ACTIVE\")"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.fieldNameUtf8(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.fieldNameStr(reader)"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.fieldNameEqualsUtf8(reader, NAME_1_JSON)"), parentSrc);
+        assertTrue(parentSrc.contains("JsonSpi.fieldNameEqualsStr(reader, NAME_1_JSON, \"姓名\")"), parentSrc);
+
+        String treeSrc = bundle.generatedSource("pkga.TreeNodeJsonCodec");
+        assertTrue(treeSrc.contains("((GeneratedJsonCodec<TreeNode>) TreeNodeJsonCodec.INSTANCE).readFromUtf8(reader)"), treeSrc);
+        assertTrue(treeSrc.contains("((GeneratedJsonCodec<TreeNode>) TreeNodeJsonCodec.INSTANCE).readFromStr(reader)"), treeSrc);
+
+        // Runtime verification: interleaved UTF-8 & String modes, direct readFrom(JsonReader),
+        // cross-package + recursive nesting, empty oneof, WKT, AND unicode-escaped non-ASCII keys & enum values in String mode.
+        JsonCodec<Object> parentCodec = bundle.jsonCodec("pkga.ParentJsonCodec");
+        Object kindActive = bundle.enumConstant("pkga.Kind", "ACTIVE");
+        Object kindPaused = bundle.enumConstant("pkga.Kind", "PAUSED");
+
+        String canonical = """
+            {"姓名":"Alice","kind":"KIND_ACTIVE","primary":{"code":1,"title":"p1"},\
+            "extras":[{"code":2,"title":"e2"}],"byKey":{"k":{"code":3,"title":"m3"}},\
+            "tree":{"label":"root","next":{"label":"n1"},"children":[{"label":"c1"}]},\
+            "createdAt":"2026-04-05T06:07:08Z","ttl":"9.500s","limit":42,"emptyOpt":{}}""";
+
+        // Pitfall 1 regression: String mode with unicode-escaped non-ASCII field name ("姓名"),
+        // escaped ASCII field name ("kind"), escaped enum string ("KIND_PAUSED"), and escaped/non-ASCII map keys.
+        String escapedStrJson = """
+            {"\\u006bind":"\\u004bIND_PAUSED","\\u59d3\\u540d":"Bob","primary":{"\\u0063ode":7,"title":"esc"},\
+            "byKey":{"\\u006b1":{"code":9,"title":"ek"},"中文键":{"code":10,"title":"ck"}},\
+            "remoteOpt":{"code":8,"title":"ro"},"createdAt":"\\u0032026-04-05T06:07:08Z","ttl":"9.500\\u0073"}""";
+
+        for (int iter = 0; iter < 4; iter++) {
+            for (Object decoded : List.of(
+                parentCodec.fromBytes(canonical.getBytes(StandardCharsets.UTF_8)),
+                parentCodec.fromJson(canonical),
+                parentCodec.readFrom(JsonReader.of(canonical.getBytes(StandardCharsets.UTF_8))),
+                parentCodec.readFrom(JsonReader.of(canonical)))) {
+                assertEquals("Alice", getField(decoded, "displayName"));
+                assertEquals(kindActive, getField(decoded, "kind"));
+                assertEquals(1, getField(getField(decoded, "primary"), "code"));
+                assertEquals("p1", getField(getField(decoded, "primary"), "title"));
+                List<?> extras = (List<?>) getField(decoded, "extras");
+                assertEquals(1, extras.size());
+                assertEquals(2, getField(extras.getFirst(), "code"));
+                Map<?, ?> byKey = (Map<?, ?>) getField(decoded, "byKey");
+                assertEquals(3, getField(byKey.get("k"), "code"));
+                Object tree = getField(decoded, "tree");
+                assertEquals("root", getField(tree, "label"));
+                assertEquals("n1", getField(getField(tree, "next"), "label"));
+                assertEquals("c1", getField(((List<?>) getField(tree, "children")).getFirst(), "label"));
+                assertEquals(java.time.Instant.parse("2026-04-05T06:07:08Z"), getField(decoded, "createdAt"));
+                assertEquals(java.time.Duration.ofSeconds(9, 500_000_000), getField(decoded, "ttl"));
+                assertEquals(new io.github.rawvoid.protovia.wkt.Int32Value(42), getField(decoded, "limit"));
+                assertEquals("pkga.EmptyOpt", getField(decoded, "choice").getClass().getName());
+            }
+
+            for (Object escapedDecoded : List.of(
+                parentCodec.fromJson(escapedStrJson),
+                parentCodec.fromBytes(escapedStrJson.getBytes(StandardCharsets.UTF_8)))) {
+                assertEquals("Bob", getField(escapedDecoded, "displayName"));
+                assertEquals(kindPaused, getField(escapedDecoded, "kind"));
+                assertEquals(7, getField(getField(escapedDecoded, "primary"), "code"));
+                assertEquals("esc", getField(getField(escapedDecoded, "primary"), "title"));
+                Map<?, ?> escapedMap = (Map<?, ?>) getField(escapedDecoded, "byKey");
+                assertEquals(2, escapedMap.size());
+                assertEquals(9, getField(escapedMap.get("k1"), "code"));
+                assertEquals("ek", getField(escapedMap.get("k1"), "title"));
+                assertEquals(10, getField(escapedMap.get("中文键"), "code"));
+                assertEquals("ck", getField(escapedMap.get("中文键"), "title"));
+                Object choice = getField(escapedDecoded, "choice");
+                assertEquals("pkga.RemoteOpt", choice.getClass().getName());
+                Object optChild = invoke(choice, "child");
+                assertEquals(8, getField(optChild, "code"));
+                assertEquals("ro", getField(optChild, "title"));
+                assertEquals(java.time.Instant.parse("2026-04-05T06:07:08Z"), getField(escapedDecoded, "createdAt"));
+                assertEquals(java.time.Duration.ofSeconds(9, 500_000_000), getField(escapedDecoded, "ttl"));
+            }
         }
     }
 }

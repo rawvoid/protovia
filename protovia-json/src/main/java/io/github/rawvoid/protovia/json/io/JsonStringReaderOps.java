@@ -18,6 +18,8 @@ package io.github.rawvoid.protovia.json.io;
 
 import io.github.rawvoid.protovia.ProtoException;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * Package-private helper hosting {@link JsonReader}'s String-mode slow paths, iterative
  * {@code skipValue}, and RFC 8259 unescaping so {@link JsonReader}'s hot methods stay well below
@@ -35,6 +37,9 @@ final class JsonStringReaderOps {
     }
 
     static JsonToken peekStr(JsonReader r) {
+        if (r.state < 0 && (r.state & 0x7F) == JsonReader.STATE_OBJECT_PENDING_ANY) {
+            return JsonToken.BEGIN_OBJECT;
+        }
         String s = r.str;
         int lim = r.limit;
         int p = r.pos;
@@ -353,7 +358,8 @@ final class JsonStringReaderOps {
             throw ProtoException.decodeError("unterminated JSON string at byte " + errByte(r, p));
         }
         int prefixLen = p - start;
-        r.ensureCharScratch(0, prefixLen);
+        int initCap = prefixLen <= JsonReader.MAX_ARRAY_SIZE - 2 ? prefixLen + 2 : prefixLen;
+        r.ensureCharScratchFresh(initCap);
         char[] out = r.charScratch;
         if (prefixLen > 0) {
             s.getChars(start, p, out, 0);
@@ -873,6 +879,48 @@ final class JsonStringReaderOps {
             : JsonBase64.decode(r.str, r.sliceStart, r.sliceEnd, errPos);
         r.finishValue();
         return decoded;
+    }
+
+    static <T> T readStringSliceStr(
+        JsonReader r,
+        JsonSpi.ByteSliceParser<T> byteParser,
+        JsonSpi.CharSliceParser<T> charParser) {
+        r.ensureValuePosition();
+        r.hasActiveField = false;
+        skipWhitespaceStr(r);
+        if (r.pos >= r.limit || r.str.charAt(r.pos) != '"') {
+            throw ProtoException.decodeError(
+                "expected JSON string at byte " + errByte(r, r.pos));
+        }
+        readQuotedSliceStr(r);
+        r.finishValue();
+        if (r.sliceBuf != null) {
+            return byteParser.parse(r.sliceBuf, r.sliceStart, r.sliceEnd);
+        }
+        return charParser.parse(r.str, r.sliceStart, r.sliceEnd);
+    }
+
+    static <T> T readStringSliceStr(JsonReader r, JsonSpi.CharSliceParser<T> charParser) {
+        r.ensureValuePosition();
+        r.hasActiveField = false;
+        skipWhitespaceStr(r);
+        if (r.pos >= r.limit || r.str.charAt(r.pos) != '"') {
+            throw ProtoException.decodeError(
+                "expected JSON string at byte " + errByte(r, r.pos));
+        }
+        readQuotedSliceStr(r);
+        r.finishValue();
+        if (r.sliceBuf != null) {
+            return parseEscapedStringSliceStr(r, charParser);
+        }
+        return charParser.parse(r.str, r.sliceStart, r.sliceEnd);
+    }
+
+    private static <T> T parseEscapedStringSliceStr(
+        JsonReader r, JsonSpi.CharSliceParser<T> charParser) {
+        String decoded = new String(
+            r.sliceBuf, r.sliceStart, r.sliceEnd - r.sliceStart, StandardCharsets.UTF_8);
+        return charParser.parse(decoded, 0, decoded.length());
     }
 
     static void skipValueStr(JsonReader r) {

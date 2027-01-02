@@ -126,7 +126,9 @@ public final class TimestampJsonCodec extends JsonCodec<Instant> {
 
     @Override
     public Instant readFrom(JsonReader reader) {
-        return JsonSpi.readStringSlice(reader, BYTE_PARSER, CHAR_PARSER);
+        return JsonSpi.isUtf8(reader)
+            ? JsonSpi.readStringSliceUtf8(reader, BYTE_PARSER)
+            : JsonSpi.readStringSliceStr(reader, CHAR_PARSER);
     }
 
     private static Instant parseBytes(byte[] buf, int start, int end) {

@@ -114,11 +114,15 @@ class GeneratedCodecInvariantsTest {
         }
 
         String mediumWideJsonSrc = generated(compilation, "demo.MediumWidePojoJsonCodec");
-        assertTrue(mediumWideJsonSrc.contains("_readFallback("),
-            "MediumWidePojoJsonCodec must emit _readFallback");
-        assertTrue(mediumWideJsonSrc.contains("_readSlot("),
-            "MediumWidePojoJsonCodec (>24 slots, <=80 units) must emit _readSlot");
-        assertFalse(mediumWideJsonSrc.contains("_readChunk_0("),
+        assertTrue(mediumWideJsonSrc.contains("_readFallbackUtf8("),
+            "MediumWidePojoJsonCodec must emit _readFallbackUtf8");
+        assertTrue(mediumWideJsonSrc.contains("_readFallbackStr("),
+            "MediumWidePojoJsonCodec must emit _readFallbackStr");
+        assertTrue(mediumWideJsonSrc.contains("_readSlotUtf8("),
+            "MediumWidePojoJsonCodec (>24 slots, <=80 units) must emit _readSlotUtf8");
+        assertTrue(mediumWideJsonSrc.contains("_readSlotStr("),
+            "MediumWidePojoJsonCodec (>24 slots, <=80 units) must emit _readSlotStr");
+        assertFalse(mediumWideJsonSrc.contains("_readChunk_0"),
             "MediumWidePojoJsonCodec must not emit _readChunk_0");
 
         assertTrue(generated(compilation, "demo.WideRecordProtoCodec").contains("class _ReadState"));

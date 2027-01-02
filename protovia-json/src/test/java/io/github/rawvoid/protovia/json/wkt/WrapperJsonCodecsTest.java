@@ -226,4 +226,45 @@ class WrapperJsonCodecsTest {
             assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> configured.fromJson("null"));
         }
     }
+
+    @Test
+    void allWrappersTimestampAndDurationInterleavedUtf8AndStringRoundTrip() {
+        byte[] sampleBytes = {1, 2, 3, 4};
+        java.time.Instant ts = java.time.Instant.parse("2026-03-04T05:06:07.123456789Z");
+        java.time.Duration dur = java.time.Duration.ofSeconds(12, 500_000_000);
+
+        for (int i = 0; i < 4; i++) {
+            assertEquals(new DoubleValue(3.25), WrapperJsonCodecs.DOUBLE.fromBytes("3.25".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new DoubleValue(3.25), WrapperJsonCodecs.DOUBLE.fromJson("3.25"));
+            assertEquals(new FloatValue(-1.5f), WrapperJsonCodecs.FLOAT.fromBytes("-1.5".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new FloatValue(-1.5f), WrapperJsonCodecs.FLOAT.fromJson("-1.5"));
+            assertEquals(new Int64Value(Long.MAX_VALUE), WrapperJsonCodecs.INT64.fromBytes(("\"" + Long.MAX_VALUE + "\"").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new Int64Value(Long.MAX_VALUE), WrapperJsonCodecs.INT64.fromJson("\"" + Long.MAX_VALUE + "\""));
+            assertEquals(new UInt64Value(-1L), WrapperJsonCodecs.UINT64.fromBytes("\"18446744073709551615\"".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new UInt64Value(-1L), WrapperJsonCodecs.UINT64.fromJson("\"18446744073709551615\""));
+            assertEquals(new Int32Value(-99), WrapperJsonCodecs.INT32.fromBytes("-99".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new Int32Value(-99), WrapperJsonCodecs.INT32.fromJson("-99"));
+            assertEquals(new UInt32Value(-1), WrapperJsonCodecs.UINT32.fromBytes("4294967295".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new UInt32Value(-1), WrapperJsonCodecs.UINT32.fromJson("4294967295"));
+            assertEquals(new BoolValue(true), WrapperJsonCodecs.BOOL.fromBytes("true".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new BoolValue(false), WrapperJsonCodecs.BOOL.fromJson("false"));
+            assertEquals(new StringValue("中文"), WrapperJsonCodecs.STRING.fromBytes("\"中文\"".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(new StringValue("中文"), WrapperJsonCodecs.STRING.fromJson("\"中文\""));
+            assertArrayEquals(sampleBytes, WrapperJsonCodecs.BYTES.fromBytes("\"AQIDBA==\"".getBytes(java.nio.charset.StandardCharsets.UTF_8)).value());
+            assertArrayEquals(sampleBytes, WrapperJsonCodecs.BYTES.fromJson("\"AQIDBA==\"").value());
+
+            // Timestamp & Duration in UTF-8 and String modes including escaped unicode strings in String mode.
+            assertEquals(ts, TimestampJsonCodec.INSTANCE.fromBytes("\"2026-03-04T05:06:07.123456789Z\"".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(ts, TimestampJsonCodec.INSTANCE.fromJson("\"2026-03-04T05:06:07.123456789Z\""));
+            assertEquals(ts, TimestampJsonCodec.INSTANCE.fromJson("\"\\u0032026-03-04T05:06:07.123456789Z\""));
+            assertEquals(dur, DurationJsonCodec.INSTANCE.fromBytes("\"12.500s\"".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(dur, DurationJsonCodec.INSTANCE.fromJson("\"12.500s\""));
+            assertEquals(dur, DurationJsonCodec.INSTANCE.fromJson("\"12.500\\u0073\""));
+        }
+        // Invalid escaped Timestamp / Duration still report decoded content symmetrically.
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+            () -> TimestampJsonCodec.INSTANCE.fromJson("\"\\u0062ad-ts\""));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+            () -> DurationJsonCodec.INSTANCE.fromJson("\"\\u0062ad-dur\""));
+    }
 }

@@ -18,6 +18,7 @@ package io.github.rawvoid.protovia.json;
 
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.json.io.JsonReader;
+import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
 
 import java.util.Objects;
@@ -82,7 +83,10 @@ public interface JsonStringAdapter<T> extends JsonAdapter<T> {
     @Override
     default T readFrom(JsonReader reader) {
         Objects.requireNonNull(reader, "reader");
-        T decoded = fromJsonString(reader.readString());
+        String raw = JsonSpi.isUtf8(reader)
+            ? JsonSpi.readStringUtf8(reader)
+            : JsonSpi.readStringStr(reader);
+        T decoded = fromJsonString(raw);
         if (decoded == null) {
             throw ProtoException.decodeError(getClass().getName() + ".fromJsonString returned null");
         }

@@ -118,8 +118,10 @@ public final class JsonSpi {
     }
 
     /**
-     * Parser receiving a validated ASCII {@link String} slice of a JSON string token without
-     * intermediate substring allocation.
+     * Parser receiving a validated {@link String} slice of a JSON string token. Plain unescaped
+     * ASCII tokens are passed directly as a zero-copy slice of the source JSON string, while
+     * escaped or non-ASCII tokens in {@link #readStringSliceStr(JsonReader, CharSliceParser)} are
+     * unescaped via the cold path and passed as a decoded {@link String}.
      *
      * @param <T> parsed value type
      * @implNote Internal runtime SPI used by well-known-type JSON codecs.
@@ -177,6 +179,21 @@ public final class JsonSpi {
     }
 
     // ---- Reader SPI ----
+
+    /**
+     * Returns whether {@code reader} is backed by UTF-8 {@code byte[]} input ({@code true}) or a
+     * UTF-16 {@link String} ({@code false}).
+     *
+     * <p>Generated codecs and well-known-type codecs use this discriminator once at entry to route
+     * into mode-specialized {@code *Utf8} or {@code *Str} SPI calls.
+     *
+     * @param reader source reader
+     * @return {@code true} for UTF-8 {@code byte[]}-backed readers, {@code false} for
+     *         {@link String}-backed readers
+     */
+    public static boolean isUtf8(JsonReader reader) {
+        return reader.buf != null;
+    }
 
     /** Return value of {@link #tryMatchField(JsonReader, byte[])}: matched a non-null value. */
     public static final int MATCH_VALUE = 1;
@@ -400,6 +417,617 @@ public final class JsonSpi {
      */
     public static void popIgnoreAtType(JsonReader reader, int token) {
         reader.popIgnoreAtType(token);
+    }
+
+    // ---- Mode-specialized Reader SPI (UTF-8 / String) ----
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#peek()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return next token kind, or {@link JsonToken#EOF} at end of input
+     */
+    public static JsonToken peekUtf8(JsonReader reader) {
+        return reader.peekUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#peek()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return next token kind, or {@link JsonToken#EOF} at end of input
+     */
+    public static JsonToken peekStr(JsonReader reader) {
+        return JsonStringReaderOps.peekStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#beginObject()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     */
+    public static void beginObjectUtf8(JsonReader reader) {
+        reader.beginObjectUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#beginObject()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     */
+    public static void beginObjectStr(JsonReader reader) {
+        JsonStringReaderOps.beginObjectStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#endObject()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     */
+    public static void endObjectUtf8(JsonReader reader) {
+        reader.endObjectUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#endObject()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     */
+    public static void endObjectStr(JsonReader reader) {
+        JsonStringReaderOps.endObjectStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#nextField()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return {@code true} if another field is present, {@code false} at closing object brace
+     */
+    public static boolean nextFieldUtf8(JsonReader reader) {
+        return reader.nextFieldUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#nextField()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return {@code true} if another field is present, {@code false} at closing object brace
+     */
+    public static boolean nextFieldStr(JsonReader reader) {
+        return reader.nextFieldStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#beginArray()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     */
+    public static void beginArrayUtf8(JsonReader reader) {
+        reader.beginArrayUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#beginArray()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     */
+    public static void beginArrayStr(JsonReader reader) {
+        JsonStringReaderOps.beginArrayStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#nextElement()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return {@code true} if another element is present, {@code false} at {@code ']'}
+     */
+    public static boolean nextElementUtf8(JsonReader reader) {
+        return reader.nextElementUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#nextElement()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return {@code true} if another element is present, {@code false} at {@code ']'}
+     */
+    public static boolean nextElementStr(JsonReader reader) {
+        return JsonStringReaderOps.nextElementStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#endArray()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     */
+    public static void endArrayUtf8(JsonReader reader) {
+        reader.endArrayUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#endArray()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     */
+    public static void endArrayStr(JsonReader reader) {
+        JsonStringReaderOps.endArrayStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#tryConsumeNull()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return {@code true} if {@code null} was consumed
+     */
+    public static boolean tryConsumeNullUtf8(JsonReader reader) {
+        return reader.tryConsumeNullUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#tryConsumeNull()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return {@code true} if {@code null} was consumed
+     */
+    public static boolean tryConsumeNullStr(JsonReader reader) {
+        return reader.tryConsumeNullStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link #tryEndObject(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return {@code true} if the closing object brace was consumed and the frame popped
+     */
+    public static boolean tryEndObjectUtf8(JsonReader reader) {
+        return reader.tryEndObjectUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link #tryEndObject(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return {@code true} if the closing object brace was consumed and the frame popped
+     */
+    public static boolean tryEndObjectStr(JsonReader reader) {
+        return reader.tryEndObjectStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link #tryMatchField(JsonReader, byte[])}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader  UTF-8-backed source reader
+     * @param keyUtf8 non-null pre-encoded UTF-8 bytes of {@code "\"name\":"}
+     * @return {@link #MATCH_VALUE}, {@link #MATCH_NULL}, {@link #MATCH_MISS}, or {@link #MATCH_EXIT}
+     */
+    public static int tryMatchFieldUtf8(JsonReader reader, byte[] keyUtf8) {
+        return reader.tryMatchFieldUtf8(keyUtf8);
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link #tryMatchField(JsonReader, byte[], String)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @param keyStr non-null pre-encoded JSON literal {@code "\"name\":"}
+     * @return {@link #MATCH_VALUE}, {@link #MATCH_NULL}, {@link #MATCH_MISS}, or {@link #MATCH_EXIT}
+     */
+    public static int tryMatchFieldStr(JsonReader reader, String keyStr) {
+        return reader.tryMatchFieldStr(keyStr);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link #tryReadStringSlice(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return {@code true} if a JSON string value was consumed into the active slice
+     */
+    public static boolean tryReadStringSliceUtf8(JsonReader reader) {
+        return reader.tryReadStringSliceUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link #tryReadStringSlice(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return {@code true} if a JSON string value was consumed into the active slice
+     */
+    public static boolean tryReadStringSliceStr(JsonReader reader) {
+        return reader.tryReadStringSliceStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readInt32()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed int32 value
+     */
+    public static int readInt32Utf8(JsonReader reader) {
+        return reader.readInt32Utf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readInt32()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed int32 value
+     */
+    public static int readInt32Str(JsonReader reader) {
+        return reader.readInt32Str();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readUInt32()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed uint32 value
+     */
+    public static int readUInt32Utf8(JsonReader reader) {
+        return reader.readUInt32Utf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readUInt32()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed uint32 value
+     */
+    public static int readUInt32Str(JsonReader reader) {
+        return reader.readUInt32Str();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readInt64()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed int64 value
+     */
+    public static long readInt64Utf8(JsonReader reader) {
+        return reader.readInt64Utf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readInt64()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed int64 value
+     */
+    public static long readInt64Str(JsonReader reader) {
+        return reader.readInt64Str();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readUInt64()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed uint64 value
+     */
+    public static long readUInt64Utf8(JsonReader reader) {
+        return reader.readUInt64Utf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readUInt64()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed uint64 value
+     */
+    public static long readUInt64Str(JsonReader reader) {
+        return reader.readUInt64Str();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readFloat()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed float value
+     */
+    public static float readFloatUtf8(JsonReader reader) {
+        return reader.readFloatUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readFloat()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed float value
+     */
+    public static float readFloatStr(JsonReader reader) {
+        return reader.readFloatStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readDouble()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed double value
+     */
+    public static double readDoubleUtf8(JsonReader reader) {
+        return reader.readDoubleUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readDouble()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed double value
+     */
+    public static double readDoubleStr(JsonReader reader) {
+        return reader.readDoubleStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readBool()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return parsed boolean value
+     */
+    public static boolean readBoolUtf8(JsonReader reader) {
+        return reader.readBoolUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readBool()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return parsed boolean value
+     */
+    public static boolean readBoolStr(JsonReader reader) {
+        return reader.readBoolStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readString()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return decoded string
+     */
+    public static String readStringUtf8(JsonReader reader) {
+        return reader.readStringUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readString()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return decoded string
+     */
+    public static String readStringStr(JsonReader reader) {
+        return reader.readStringStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#readBytes()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     * @return decoded bytes
+     */
+    public static byte[] readBytesUtf8(JsonReader reader) {
+        return reader.readBytesUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#readBytes()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     * @return decoded bytes
+     */
+    public static byte[] readBytesStr(JsonReader reader) {
+        return JsonStringReaderOps.readBytesStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#ensureEnd()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader
+     */
+    public static void ensureEndUtf8(JsonReader reader) {
+        reader.ensureEndUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#ensureEnd()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader
+     */
+    public static void ensureEndStr(JsonReader reader) {
+        JsonStringReaderOps.ensureEndStr(reader);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link #tryBeginAnyAtType(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader positioned at an {@code Any} JSON object value
+     * @return {@code ""} for empty object, non-empty type URL when {@code "@type"} is first, or
+     *         {@code null} to fall back to two-pass scanning
+     */
+    public static String tryBeginAnyAtTypeUtf8(JsonReader reader) {
+        return reader.tryBeginAnyAtTypeUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link #tryBeginAnyAtType(JsonReader)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader positioned at an {@code Any} JSON object
+     *               value
+     * @return {@code ""} for empty object, non-empty type URL when {@code "@type"} is first, or
+     *         {@code null} to fall back to two-pass scanning
+     */
+    public static String tryBeginAnyAtTypeStr(JsonReader reader) {
+        return reader.tryBeginAnyAtTypeStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of
+     * {@link #readStringSlice(JsonReader, ByteSliceParser, CharSliceParser)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader     UTF-8-backed source reader
+     * @param byteParser non-null UTF-8 byte-slice parser
+     * @param <T>        parsed value type
+     * @return parsed value
+     */
+    public static <T> T readStringSliceUtf8(JsonReader reader, ByteSliceParser<T> byteParser) {
+        return reader.readStringSliceUtf8(byteParser);
+    }
+
+    /**
+     * {@link String} single-mode equivalent of
+     * {@link #readStringSlice(JsonReader, ByteSliceParser, CharSliceParser)}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader     {@link String}-backed source reader
+     * @param charParser non-null char-slice parser
+     * @param <T>        parsed value type
+     * @return parsed value
+     */
+    public static <T> T readStringSliceStr(JsonReader reader, CharSliceParser<T> charParser) {
+        return JsonStringReaderOps.readStringSliceStr(reader, charParser);
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link JsonReader#fieldName()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader UTF-8-backed source reader positioned on an active JSON object field
+     * @return materialized field name string
+     */
+    public static String fieldNameUtf8(JsonReader reader) {
+        return reader.fieldNameUtf8();
+    }
+
+    /**
+     * {@link String} single-mode equivalent of {@link JsonReader#fieldName()}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader {@link String}-backed source reader positioned on an active JSON object field
+     * @return materialized field name string
+     */
+    public static String fieldNameStr(JsonReader reader) {
+        return reader.fieldNameStr();
+    }
+
+    /**
+     * UTF-8 single-mode equivalent of {@link #fieldNameEquals(JsonReader, byte[])}.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code true}.
+     *
+     * @param reader       UTF-8-backed source reader positioned on an active JSON object field
+     * @param expectedUtf8 non-null expected UTF-8 field name bytes
+     * @return {@code true} if equal
+     */
+    public static boolean fieldNameEqualsUtf8(JsonReader reader, byte[] expectedUtf8) {
+        return reader.fieldNameEqualsUtf8(expectedUtf8);
+    }
+
+    /**
+     * {@link String} single-mode equivalent of
+     * {@link #fieldNameEquals(JsonReader, byte[], String)}. Compares against {@code expectedStr}
+     * for plain ASCII {@link String}-backed keys and against {@code expectedUtf8} when an escaped
+     * or non-ASCII key was decoded into {@code reader}'s UTF-8 scratch buffer.
+     *
+     * <p>Precondition: {@link #isUtf8(JsonReader) isUtf8(reader)} must be {@code false}.
+     *
+     * @param reader       {@link String}-backed source reader positioned on an active JSON object
+     *                     field
+     * @param expectedUtf8 non-null expected UTF-8 field name bytes
+     * @param expectedStr  non-null expected field name string
+     * @return {@code true} if equal
+     */
+    public static boolean fieldNameEqualsStr(
+        JsonReader reader, byte[] expectedUtf8, String expectedStr) {
+        return reader.fieldNameEqualsStr(expectedUtf8, expectedStr);
     }
 
     // ---- Writer SPI ----

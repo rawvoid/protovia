@@ -81,29 +81,31 @@ final class JsonImmutableReadEmitter {
         int oneofCount = plan.oneofCount();
         boolean speculate = plan.speculative();
 
-        CodeBlock.Builder b = CodeBlock.builder();
-        if (speculate) {
-            b.addStatement("int _m");
-            b.addStatement("long _seen = 0L");
-            if (oneofCount > 0) {
-                b.addStatement("long _oneofs = 0L");
+        for (JsonReadMode ioMode : JsonReadMode.values()) {
+            CodeBlock.Builder b = CodeBlock.builder();
+            if (speculate) {
+                b.addStatement("int _m");
+                b.addStatement("long _seen = 0L");
+                if (oneofCount > 0) {
+                    b.addStatement("long _oneofs = 0L");
+                }
+                emitImmutableLocalInits(b, model);
+                emitSpeculativeBody(b, plan, ReadMode.LOCALS, ioMode);
+            } else {
+                emitReadPrologue(b, slotCount, oneofCount, true);
+                emitImmutableLocalInits(b, model);
+                emitReadLoop(b, plan, ReadMode.LOCALS, ioMode);
             }
-            emitImmutableLocalInits(b, model);
-            emitSpeculativeBody(b, plan, ReadMode.LOCALS);
-        } else {
-            emitReadPrologue(b, slotCount, oneofCount, true);
-            emitImmutableLocalInits(b, model);
-            emitReadLoop(b, plan, ReadMode.LOCALS);
-        }
-        for (FieldModel field : plan.collectionFields()) {
-            b.beginControlFlow("if ($L == null)", field.localName);
-            b.addStatement("$L = $L", field.localName, newImpl(field));
-            b.endControlFlow();
-        }
-        instantiate(b, model, false);
-        type.addMethod(readFromSpec(msgType, b.build()));
-        if (speculate) {
-            emitRepeatedReadHelpers(type, plan, false);
+            for (FieldModel field : plan.collectionFields()) {
+                b.beginControlFlow("if ($L == null)", field.localName);
+                b.addStatement("$L = $L", field.localName, newImpl(field));
+                b.endControlFlow();
+            }
+            instantiate(b, model, false);
+            type.addMethod(readFromSpec(msgType, ioMode, b.build()));
+            if (speculate) {
+                emitRepeatedReadHelpers(type, plan, false, ioMode);
+            }
         }
     }
 
@@ -119,27 +121,29 @@ final class JsonImmutableReadEmitter {
         List<List<Slot>> chunks = plan.readChunks();
         List<List<FieldModel>> collectionChunks = chunkCollections(plan);
 
-        CodeBlock.Builder b = CodeBlock.builder();
-        emitReadPrologue(b, slotCount, oneofCount, false);
-        b.addStatement("$T _s = new $T()", stateType, stateType);
-        if (oneofCount > 64) {
-            b.addStatement("_s._oneofs = new long[$L]", bitsetWords(oneofCount));
-        }
-        for (int i = 0; i < optionalInitChunks.size(); i++) {
-            b.addStatement("_initState_$L(_s)", i);
-        }
-        emitReadLoop(b, plan, ReadMode.LOCALS_SPLIT);
-        for (int i = 0; i < collectionChunks.size(); i++) {
-            b.addStatement("_fillAbsent_$L(_s)", i);
-        }
-        instantiate(b, model, true);
-        type.addMethod(readFromSpec(msgType, b.build()));
+        for (JsonReadMode ioMode : JsonReadMode.values()) {
+            CodeBlock.Builder b = CodeBlock.builder();
+            emitReadPrologue(b, slotCount, oneofCount, false);
+            b.addStatement("$T _s = new $T()", stateType, stateType);
+            if (oneofCount > 64) {
+                b.addStatement("_s._oneofs = new long[$L]", bitsetWords(oneofCount));
+            }
+            for (int i = 0; i < optionalInitChunks.size(); i++) {
+                b.addStatement("_initState_$L(_s)", i);
+            }
+            emitReadLoop(b, plan, ReadMode.LOCALS_SPLIT, ioMode);
+            for (int i = 0; i < collectionChunks.size(); i++) {
+                b.addStatement("_fillAbsent_$L(_s)", i);
+            }
+            instantiate(b, model, true);
+            type.addMethod(readFromSpec(msgType, ioMode, b.build()));
 
+            for (int i = 0; i < chunks.size(); i++) {
+                type.addMethod(immutableReadChunk(i, chunks.get(i), plan, stateType, ioMode));
+            }
+        }
         for (int i = 0; i < optionalInitChunks.size(); i++) {
             type.addMethod(immutableInitStateChunk(i, optionalInitChunks.get(i), stateType));
-        }
-        for (int i = 0; i < chunks.size(); i++) {
-            type.addMethod(immutableReadChunk(i, chunks.get(i), plan, stateType));
         }
         for (int i = 0; i < collectionChunks.size(); i++) {
             type.addMethod(immutableFillAbsentChunk(i, collectionChunks.get(i), stateType));
@@ -212,10 +216,10 @@ final class JsonImmutableReadEmitter {
     }
 
     private static MethodSpec immutableReadChunk(
-        int index, List<Slot> chunk, JsonMessagePlan plan, ClassName stateType) {
+        int index, List<Slot> chunk, JsonMessagePlan plan, ClassName stateType, JsonReadMode ioMode) {
         CodeBlock.Builder b = CodeBlock.builder();
-        emitSlotSwitch(b, chunk, plan, ReadMode.LOCALS_SPLIT, false);
-        return MethodSpec.methodBuilder("_readChunk_" + index)
+        emitSlotSwitch(b, chunk, plan, ReadMode.LOCALS_SPLIT, false, ioMode);
+        return MethodSpec.methodBuilder(ioMode.chunkMethod(index))
             .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
             .returns(TypeName.VOID)
             .addParameter(JSON_READER, "reader")

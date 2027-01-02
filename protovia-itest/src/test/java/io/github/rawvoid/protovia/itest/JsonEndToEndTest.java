@@ -49,8 +49,10 @@ import io.github.rawvoid.protovia.itest.model.json.TagKeyProtoAdapter;
 import io.github.rawvoid.protovia.json.JsonCodec;
 import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.ProtoviaJson;
+import io.github.rawvoid.protovia.json.io.JsonReader;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Arrays;
@@ -241,11 +243,23 @@ class JsonEndToEndTest {
     @Test
     void wideSplitPojoAndRecordJsonRoundTripAndSplitHelpers() {
         assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_writeTo_0"));
-        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_matchField_0"));
-        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_readChunk_0"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_matchFieldUtf8"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_matchFieldStr"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_matchField_0_utf8"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_matchField_0_str"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_readChunk_0_utf8"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "_readChunk_0_str"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "readFromUtf8"));
+        assertTrue(hasDeclaredMethod(WideSplitPojoJsonCodec.class, "readFromStr"));
         assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_writeTo_0"));
-        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_matchField_0"));
-        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_readChunk_0"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_matchFieldUtf8"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_matchFieldStr"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_matchField_0_utf8"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_matchField_0_str"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_readChunk_0_utf8"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "_readChunk_0_str"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "readFromUtf8"));
+        assertTrue(hasDeclaredMethod(WideSplitRecordJsonCodec.class, "readFromStr"));
 
         WideSplitPojo pojo = new WideSplitPojo();
         pojo.f1 = 101;
@@ -511,6 +525,80 @@ class JsonEndToEndTest {
         PackagePrivateRoundTripTest.LocalImmutable imm = new PackagePrivateRoundTripTest.LocalImmutable(42, "direct");
         String immJson = PackagePrivateRoundTripTest$LocalImmutableJsonCodec.INSTANCE.toJson(imm);
         assertEquals(imm, PackagePrivateRoundTripTest$LocalImmutableJsonCodec.INSTANCE.fromJson(immJson));
+    }
+
+    @Test
+    void interleavedUtf8AndStringRoundTripAcrossTopologies() {
+        UserRecord rec = new UserRecord(
+            "Interleave-中文", 41, new Address("Tokyo", "Shibuya"),
+            List.of("alpha", "beta"), Map.of("k1", 1, "k2", 2), Status.ACTIVE, Optional.of(9));
+        String recJson = ProtoviaJson.toJson(rec);
+        byte[] recUtf8 = ProtoviaJson.toBytes(rec);
+
+        SelfMapNode leaf = new SelfMapNode();
+        leaf.tail = 99;
+        SelfMapNode root = new SelfMapNode();
+        root.children = Map.of("leaf", leaf);
+        String selfJson = ProtoviaJson.toJson(root);
+        byte[] selfUtf8 = ProtoviaJson.toBytes(root);
+
+        WideSplitPojo splitPojo = new WideSplitPojo();
+        splitPojo.f1 = 7;
+        splitPojo.f2 = "split-中文";
+        splitPojo.f3 = Status.BANNED;
+        splitPojo.f4 = List.of(10, 20);
+        splitPojo.f6 = Map.of("a", 1);
+        splitPojo.f8 = new Address("Rome", "Via Veneto");
+        splitPojo.f85 = "tail-85";
+        String splitJson = ProtoviaJson.toJson(splitPojo);
+        byte[] splitUtf8 = ProtoviaJson.toBytes(splitPojo);
+
+        WideSplitRecord splitRec = new WideSplitRecord(
+            5, "split-rec", Status.ACTIVE, List.of(3, 4), new int[]{8, 9},
+            Map.of("m", 2), Optional.of("opt"), new Address("OSL", "Karl Johan"),
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            null, null, null, null, null, null, null, null, null, null,
+            true, false, false, false, false,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0,
+            null, null, null, null, "mid-50",
+            0, 0, 0, 0, 0,
+            Status.BANNED, List.of("z"), new int[]{1}, Map.of("x", 9), "end-60",
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0L, 0L, 0L, 0L, 75L,
+            false, false, false, false, false,
+            null, null, null, null, "tail-rec",
+            null, null);
+        String splitRecJson = ProtoviaJson.toJson(splitRec);
+        byte[] splitRecUtf8 = ProtoviaJson.toBytes(splitRec);
+
+        JsonCodec<UserRecord> recCodec = ProtoviaJson.codec(UserRecord.class);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(rec, recCodec.fromBytes(recUtf8));
+            assertEquals(rec, recCodec.fromJson(recJson));
+            assertEquals(rec, recCodec.fromByteBuffer(ByteBuffer.wrap(recUtf8)));
+            assertEquals(rec, recCodec.readFrom(JsonReader.of(recUtf8)));
+            assertEquals(rec, recCodec.readFrom(JsonReader.of(recJson)));
+
+            assertEquals(99, SelfMapNodeJsonCodec.INSTANCE.fromBytes(selfUtf8).children.get("leaf").tail);
+            assertEquals(99, SelfMapNodeJsonCodec.INSTANCE.fromJson(selfJson).children.get("leaf").tail);
+
+            WideSplitPojo pUtf8 = WideSplitPojoJsonCodec.INSTANCE.fromBytes(splitUtf8);
+            WideSplitPojo pStr = WideSplitPojoJsonCodec.INSTANCE.fromJson(splitJson);
+            assertEquals("split-中文", pUtf8.f2);
+            assertEquals("split-中文", pStr.f2);
+            assertEquals(Status.BANNED, pUtf8.f3);
+            assertEquals(Status.BANNED, pStr.f3);
+            assertEquals("tail-85", pUtf8.f85);
+            assertEquals("tail-85", pStr.f85);
+
+            WideSplitRecord rUtf8 = WideSplitRecordJsonCodec.INSTANCE.fromBytes(splitRecUtf8);
+            WideSplitRecord rStr = WideSplitRecordJsonCodec.INSTANCE.fromJson(splitRecJson);
+            assertEquals("split-rec", rUtf8.f2());
+            assertEquals("split-rec", rStr.f2());
+            assertEquals("tail-rec", rUtf8.f85());
+            assertEquals("tail-rec", rStr.f85());
+        }
     }
 
     private static boolean hasDeclaredMethod(Class<?> type, String name) {
