@@ -80,6 +80,7 @@ class GeneratedCodecInvariantsTest {
 
             assertAllPrivateMethodsUnderscorePrefixed(
                 "demo." + model + "ProtoCodec", protoSrc, !"Nested".equals(model));
+            assertNoOverloadedOrUnusedPrivateHelpers("demo." + model + "ProtoCodec", protoSrc);
             assertAllPrivateMethodsUnderscorePrefixed("demo." + model + "JsonCodec", jsonSrc, true);
             assertNoOverloadedOrUnusedPrivateHelpers("demo." + model + "JsonCodec", jsonSrc);
 

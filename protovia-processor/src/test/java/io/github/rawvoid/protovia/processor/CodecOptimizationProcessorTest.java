@@ -18,6 +18,9 @@ package io.github.rawvoid.protovia.processor;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
+import io.github.rawvoid.protovia.ProtoCodec;
+import io.github.rawvoid.protovia.wire.ProtoReader;
+import io.github.rawvoid.protovia.wire.ProtoWriter;
 import org.junit.jupiter.api.Test;
 
 import javax.tools.JavaFileObject;
@@ -27,8 +30,13 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
@@ -2116,6 +2124,295 @@ class CodecOptimizationProcessorTest {
         assertTrue(code.contains("writer.writeBoolNoTag(_wire_24);"), code);
         assertTrue(code.contains("writer.writeBoolNoTag(_item);"), code);
         assertTrue(code.contains("writer.writeBoolNoTag(_c.b());"), code);
+    }
+
+    @Test
+    void multiCollectionPojoOutlinesAbsentCollectionsWhileSingleCollectionStaysInline() throws Exception {
+        Compilation compilation = javac()
+            .withOptions("--release", "21", "-Xlint:unchecked", "-Werror")
+            .withProcessors(new ProtoviaProcessor())
+            .compile(
+                src("demo.Addr", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class Addr {
+                      @ProtoField(number = 1) private String city;
+                      @ProtoField(number = 2) private String street;
+                      public String getCity() { return city; }
+                      public void setCity(String city) { this.city = city; }
+                      public String getStreet() { return street; }
+                      public void setStreet(String street) { this.street = street; }
+                    }
+                    """),
+                src("demo.ZeroColPojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    @ProtoMessage
+                    public class ZeroColPojo {
+                      @ProtoField(number = 1) public int id;
+                    }
+                    """),
+                src("demo.SingleColPojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.List;
+                    @ProtoMessage
+                    public class SingleColPojo {
+                      @ProtoField(number = 1) public List<String> tags;
+                    }
+                    """),
+                src("demo.UserLikePojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.List;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class UserLikePojo {
+                      @ProtoField(number = 1) private String name;
+                      @ProtoField(number = 2) private int age;
+                      @ProtoField(number = 3) private List<String> tags;
+                      @ProtoField(number = 4) private Addr address;
+                      @ProtoField(number = 5) private Map<String, Integer> scores;
+                      @ProtoField(number = 6) private List<Integer> ranks;
+                      @ProtoField(number = 7) private String bio;
+                      public String getName() { return name; }
+                      public void setName(String name) { this.name = name; }
+                      public int getAge() { return age; }
+                      public void setAge(int age) { this.age = age; }
+                      public List<String> getTags() { return tags; }
+                      public void setTags(List<String> tags) { this.tags = tags; }
+                      public Addr getAddress() { return address; }
+                      public void setAddress(Addr address) { this.address = address; }
+                      public Map<String, Integer> getScores() { return scores; }
+                      public void setScores(Map<String, Integer> scores) { this.scores = scores; }
+                      public List<Integer> getRanks() { return ranks; }
+                      public void setRanks(List<Integer> ranks) { this.ranks = ranks; }
+                      public String getBio() { return bio; }
+                      public void setBio(String bio) { this.bio = bio; }
+                    }
+                    """),
+                src("demo.NonSpecMultiColPojo", """
+                    package demo;
+                    import io.github.rawvoid.protovia.annotation.ProtoField;
+                    import io.github.rawvoid.protovia.annotation.ProtoMessage;
+                    import java.util.List;
+                    import java.util.Map;
+                    @ProtoMessage
+                    public class NonSpecMultiColPojo {
+                      @ProtoField(number = 1) public int[] arr;
+                      @ProtoField(number = 2) public List<String> tags;
+                      @ProtoField(number = 3) public Map<String, Integer> scores;
+                    }
+                    """));
+        assertThat(compilation).succeededWithoutWarnings();
+
+        // 0-collection and 1-collection POJOs do not emit _fillAbsentCollections.
+        String zeroSrc = generated(compilation, "demo.ZeroColPojoProtoCodec");
+        assertNoOverloadedOrUnusedPrivateHelpers("demo.ZeroColPojoProtoCodec", zeroSrc);
+        assertFalse(zeroSrc.contains("_fillAbsentCollections"));
+        String singleSrc = generated(compilation, "demo.SingleColPojoProtoCodec");
+        assertNoOverloadedOrUnusedPrivateHelpers("demo.SingleColPojoProtoCodec", singleSrc);
+        assertFalse(singleSrc.contains("_fillAbsentCollections"), singleSrc);
+        assertTrue(singleSrc.contains("if (_col_1 == null && msg.tags == null)"), singleSrc);
+
+        // Multi-collection speculative POJO outlines _fillAbsentCollections so mergeFrom fits <= 325 B
+        // while keeping small-message computeSize/writeTo > 325 B to avoid double-pass SizeCache EA regression.
+        String userSrc = generated(compilation, "demo.UserLikePojoProtoCodec");
+        assertNoOverloadedOrUnusedPrivateHelpers("demo.UserLikePojoProtoCodec", userSrc);
+        String userMerge = methodBodyFromHeader(userSrc, "public UserLikePojo mergeFrom(");
+        assertTrue(userMerge.contains("if (_col_3 == null || _col_5 == null || _col_6 == null) {"), userMerge);
+        assertTrue(userMerge.contains("_fillAbsentCollections(msg);"), userMerge);
+        assertFalse(userMerge.contains("new ArrayList<>()"), userMerge);
+        assertFalse(userMerge.contains("new LinkedHashMap<>()"), userMerge);
+        assertFalse(userMerge.contains("new IntArrayList()"), userMerge);
+        String userFill = methodBodyFromHeader(userSrc, "private static void _fillAbsentCollections(UserLikePojo msg)");
+        assertTrue(userFill.contains("if (msg.getTags() == null)"), userFill);
+        assertTrue(userFill.contains("if (msg.getScores() == null)"), userFill);
+        assertTrue(userFill.contains("if (msg.getRanks() == null)"), userFill);
+
+        // Verify FreqInlineSize (325 B) invariant: mergeFrom <= 325 B while computeSize/writeTo remain > 325 B.
+        Map<String, Integer> userLengths = parseClassCodeLengths(compilation, "demo/UserLikePojoProtoCodec.class");
+        int computeSizeLen = userLengths.get("computeSize(Ldemo/UserLikePojo;Lio/github/rawvoid/protovia/wire/SizeCache;)I");
+        int writeToLen = userLengths.get("writeTo(Lio/github/rawvoid/protovia/wire/ProtoWriter;Ldemo/UserLikePojo;)V");
+        int mergeFromLen = userLengths.get("mergeFrom(Lio/github/rawvoid/protovia/wire/ProtoReader;Ldemo/UserLikePojo;)Ldemo/UserLikePojo;");
+        assertTrue(computeSizeLen > 325, "UserLikePojoProtoCodec.computeSize unexpectedly dropped <= 325 B: " + computeSizeLen);
+        assertTrue(writeToLen > 325, "UserLikePojoProtoCodec.writeTo unexpectedly dropped <= 325 B: " + writeToLen);
+        assertTrue(mergeFromLen <= 325, "UserLikePojoProtoCodec.mergeFrom exceeded 325 B: " + mergeFromLen);
+
+        // Non-speculative unsplit multi-collection POJO also outlines _fillAbsentCollections.
+        String nonSpecSrc = generated(compilation, "demo.NonSpecMultiColPojoProtoCodec");
+        assertNoOverloadedOrUnusedPrivateHelpers("demo.NonSpecMultiColPojoProtoCodec", nonSpecSrc);
+        String nonSpecMerge = methodBodyFromHeader(nonSpecSrc, "public NonSpecMultiColPojo mergeFrom(");
+        assertTrue(nonSpecMerge.contains("if (_col_2 == null || _col_3 == null)"), nonSpecMerge);
+        assertTrue(nonSpecMerge.contains("_fillAbsentCollections(msg);"), nonSpecMerge);
+
+        // Runtime verification: empty, full canonical (short-circuit), out-of-order (_mergeFallback),
+        // merge-into-existing, and non-speculative empty + partial decode / merge-into-existing payloads.
+        ClassLoader loader = loadGenerated(compilation);
+        Class<?> addrClass = loader.loadClass("demo.Addr");
+        Class<?> userClass = loader.loadClass("demo.UserLikePojo");
+        @SuppressWarnings("unchecked")
+        ProtoCodec<Object> userCodec = (ProtoCodec<Object>) loader
+            .loadClass("demo.UserLikePojoProtoCodec").getField("INSTANCE").get(null);
+
+        // 1. Empty payload -> all collections initialized to non-null mutable empty collections.
+        Object empty = userCodec.fromBytes(new byte[0]);
+        @SuppressWarnings("unchecked")
+        List<String> emptyTags = (List<String>) userClass.getMethod("getTags").invoke(empty);
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> emptyScores = (Map<String, Integer>) userClass.getMethod("getScores").invoke(empty);
+        @SuppressWarnings("unchecked")
+        List<Integer> emptyRanks = (List<Integer>) userClass.getMethod("getRanks").invoke(empty);
+        assertTrue(emptyTags.isEmpty());
+        assertTrue(emptyScores.isEmpty());
+        assertTrue(emptyRanks.isEmpty());
+        emptyTags.add("mutable");
+        emptyScores.put("k", 1);
+        emptyRanks.add(42);
+        assertEquals(List.of("mutable"), emptyTags);
+        assertEquals(Map.of("k", 1), emptyScores);
+        assertEquals(List.of(42), emptyRanks);
+
+        // 2. Full canonical payload -> all 3 collections populated on wire (short-circuit skips _fillAbsentCollections).
+        Object full = userClass.getConstructor().newInstance();
+        Object addr = addrClass.getConstructor().newInstance();
+        addrClass.getMethod("setCity", String.class).invoke(addr, "NYC");
+        addrClass.getMethod("setStreet", String.class).invoke(addr, "5th");
+        userClass.getMethod("setName", String.class).invoke(full, "Grace");
+        userClass.getMethod("setAge", int.class).invoke(full, 31);
+        userClass.getMethod("setTags", List.class).invoke(full, List.of("core", "wire"));
+        userClass.getMethod("setAddress", addrClass).invoke(full, addr);
+        Map<String, Integer> fullScores = new LinkedHashMap<>();
+        fullScores.put("perf", 10);
+        userClass.getMethod("setScores", Map.class).invoke(full, fullScores);
+        userClass.getMethod("setRanks", List.class).invoke(full, List.of(1, 2, 3));
+        userClass.getMethod("setBio", String.class).invoke(full, "systems");
+        Object roundTripped = userCodec.fromBytes(userCodec.toBytes(full));
+        assertEquals("Grace", userClass.getMethod("getName").invoke(roundTripped));
+        assertEquals(31, userClass.getMethod("getAge").invoke(roundTripped));
+        assertEquals(List.of("core", "wire"), userClass.getMethod("getTags").invoke(roundTripped));
+        Object decodedAddr = userClass.getMethod("getAddress").invoke(roundTripped);
+        assertEquals("NYC", addrClass.getMethod("getCity").invoke(decodedAddr));
+        assertEquals("5th", addrClass.getMethod("getStreet").invoke(decodedAddr));
+        assertEquals(Map.of("perf", 10), userClass.getMethod("getScores").invoke(roundTripped));
+        assertEquals(List.of(1, 2, 3), userClass.getMethod("getRanks").invoke(roundTripped));
+        assertEquals("systems", userClass.getMethod("getBio").invoke(roundTripped));
+
+        // 3. Out-of-order wire payload (bio tag 7 before tags tag 3 -> triggers _mergeFallback) preserves tags and fills absent scores/ranks.
+        ProtoWriter ooo = ProtoWriter.of(64);
+        ooo.writeRawByte((7 << 3) | 2);
+        ooo.writeStringNoTag("late-bio");
+        ooo.writeRawByte((3 << 3) | 2);
+        ooo.writeStringNoTag("fallback-tag");
+        byte[] oooBytes = ooo.toByteArray();
+        Object fromFallback = userCodec.fromBytes(oooBytes);
+        assertEquals("late-bio", userClass.getMethod("getBio").invoke(fromFallback));
+        assertEquals(List.of("fallback-tag"), userClass.getMethod("getTags").invoke(fromFallback));
+        assertEquals(Map.of(), userClass.getMethod("getScores").invoke(fromFallback));
+        assertEquals(List.of(), userClass.getMethod("getRanks").invoke(fromFallback));
+
+        // 4. mergeFrom(reader, existing) preserves pre-populated collections omitted on the wire.
+        Object existing = userClass.getConstructor().newInstance();
+        Map<String, Integer> existingScores = new LinkedHashMap<>();
+        existingScores.put("keep", 99);
+        userClass.getMethod("setScores", Map.class).invoke(existing, existingScores);
+        ProtoWriter partial = ProtoWriter.of(32);
+        partial.writeRawByte((1 << 3) | 2);
+        partial.writeStringNoTag("Ada");
+        byte[] partialBytes = partial.toByteArray();
+        Object merged = userCodec.mergeFrom(ProtoReader.of(partialBytes), existing);
+        assertEquals("Ada", userClass.getMethod("getName").invoke(merged));
+        assertEquals(Map.of("keep", 99), userClass.getMethod("getScores").invoke(merged));
+        assertEquals(List.of(), userClass.getMethod("getTags").invoke(merged));
+        assertEquals(List.of(), userClass.getMethod("getRanks").invoke(merged));
+
+        // 5. Non-speculative multi-collection POJO: empty payload, partial decode, and merge-into-existing.
+        Class<?> nonSpecClass = loader.loadClass("demo.NonSpecMultiColPojo");
+        @SuppressWarnings("unchecked")
+        ProtoCodec<Object> nonSpecCodec = (ProtoCodec<Object>) loader
+            .loadClass("demo.NonSpecMultiColPojoProtoCodec").getField("INSTANCE").get(null);
+        Object nonSpecEmpty = nonSpecCodec.fromBytes(new byte[0]);
+        assertEquals(List.of(), nonSpecClass.getField("tags").get(nonSpecEmpty));
+        assertEquals(Map.of(), nonSpecClass.getField("scores").get(nonSpecEmpty));
+
+        ProtoWriter nonSpecPartial = ProtoWriter.of(32);
+        nonSpecPartial.writeRawByte((2 << 3) | 2);
+        nonSpecPartial.writeStringNoTag("ns-tag");
+        byte[] nonSpecPartialBytes = nonSpecPartial.toByteArray();
+        Object nonSpecDecoded = nonSpecCodec.fromBytes(nonSpecPartialBytes);
+        assertEquals(List.of("ns-tag"), nonSpecClass.getField("tags").get(nonSpecDecoded));
+        assertEquals(Map.of(), nonSpecClass.getField("scores").get(nonSpecDecoded));
+
+        Object nonSpecExisting = nonSpecClass.getConstructor().newInstance();
+        Map<String, Integer> preScores = new LinkedHashMap<>();
+        preScores.put("pre", 7);
+        nonSpecClass.getField("scores").set(nonSpecExisting, preScores);
+        Object nonSpecMerged = nonSpecCodec.mergeFrom(ProtoReader.of(nonSpecPartialBytes), nonSpecExisting);
+        assertEquals(List.of("ns-tag"), nonSpecClass.getField("tags").get(nonSpecMerged));
+        assertEquals(Map.of("pre", 7), nonSpecClass.getField("scores").get(nonSpecMerged));
+    }
+
+    private static final Pattern PRIVATE_HELPER_METHOD = Pattern.compile(
+        "(?m)^\\s*private\\s+(?:static\\s+)?(?:final\\s+)?(?:<[^>]+>\\s+)?[\\w.<>\\[\\], ?]+?\\s+"
+            + "([a-zA-Z_$][a-zA-Z0-9_$]*)\\s*\\(");
+
+    private static void assertNoOverloadedOrUnusedPrivateHelpers(String codecName, String source) {
+        Matcher matcher = PRIVATE_HELPER_METHOD.matcher(source);
+        Set<String> declared = new HashSet<>();
+        while (matcher.find()) {
+            String methodName = matcher.group(1);
+            assertTrue(methodName.startsWith("_"), codecName + " unprefixed private helper: " + methodName);
+            assertTrue(declared.add(methodName), codecName + " overloaded private helper: " + methodName);
+            Matcher refs = Pattern.compile("\\b" + Pattern.quote(methodName) + "\\s*\\(").matcher(source);
+            int count = 0;
+            while (refs.find()) {
+                count++;
+            }
+            assertTrue(count >= 2, codecName + " unused private helper: " + methodName);
+        }
+    }
+
+    private static Map<String, Integer> parseClassCodeLengths(Compilation compilation, String classPath)
+        throws IOException {
+        JavaFileObject classFile = compilation.generatedFile(StandardLocation.CLASS_OUTPUT, classPath)
+            .orElseThrow(() -> new AssertionError("missing generated class file: " + classPath));
+        try (InputStream in = classFile.openInputStream()) {
+            return parseMethodCodeLengths(in.readAllBytes());
+        }
+    }
+
+    private static ClassLoader loadGenerated(Compilation compilation) throws IOException {
+        Map<String, byte[]> classes = new LinkedHashMap<>();
+        for (JavaFileObject file : compilation.generatedFiles()) {
+            if (file.getKind() != JavaFileObject.Kind.CLASS) {
+                continue;
+            }
+            String path = file.toUri().getPath();
+            int marker = path.indexOf("/CLASS_OUTPUT/");
+            String relative = marker >= 0 ? path.substring(marker + "/CLASS_OUTPUT/".length()) : path;
+            if (relative.startsWith("/")) {
+                relative = relative.substring(1);
+            }
+            String binaryName = relative.substring(0, relative.length() - ".class".length()).replace('/', '.');
+            try (InputStream in = file.openInputStream()) {
+                classes.put(binaryName, in.readAllBytes());
+            }
+        }
+        return new ClassLoader(CodecOptimizationProcessorTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] bytes = classes.get(name);
+                if (bytes != null) {
+                    return defineClass(name, bytes, 0, bytes.length);
+                }
+                return super.findClass(name);
+            }
+        };
     }
 
     private static JavaFileObject src(String fqcn, String source) {

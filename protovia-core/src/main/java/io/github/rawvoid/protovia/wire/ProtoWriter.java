@@ -212,37 +212,45 @@ public final class ProtoWriter {
 
     private static int writeShortNonAsciiString(byte[] buf, int oldPos, String value, int asciiPrefixLen) {
         int startPos = oldPos + 1;
+        // <= 31 UTF-16 chars produce at most 93 UTF-8 bytes, so the length varint is always 1 byte.
         int newPos = Utf8.encodeNonAscii(
             value, asciiPrefixLen, buf, startPos + asciiPrefixLen, buf.length);
-        int actualLen = newPos - startPos;
-        if (actualLen <= 127) {
-            buf[oldPos] = (byte) actualLen;
-            return newPos;
-        }
-        // 128..381 UTF-8 bytes need a 2-byte length varint: shift payload right by 1 byte.
-        if (actualLen > buf.length - oldPos - 2) {
-            throw overflow(buf, oldPos, 2 + actualLen);
-        }
-        System.arraycopy(buf, startPos, buf, oldPos + 2, actualLen);
-        SHORT_LE.set(buf, oldPos,
-            (short) (((actualLen & 0x7F) | 0x80) | ((actualLen >>> 7) << 8)));
-        return oldPos + 2 + actualLen;
+        buf[oldPos] = (byte) (newPos - startPos);
+        return newPos;
     }
 
     private static int writeLongStringNoTag(byte[] buf, int oldPos, String value) {
         int utf16Len = value.length();
         // Single-pass 1B length-placeholder path for 32..127-char strings using SWAR8 verification
-        // + bulk ASCII copy (kept in this static helper so writeStringNoTag stays compact).
+        // + bulk ASCII copy, with its 32..127 non-ASCII backfill and 2B varint shift kept inline.
+        // Keeping this static helper self-contained (> HotSpot FreqInlineSize 325 B) prevents C2
+        // from hot-inlining it into writeStringNoTag and blowing writeStringNoTag past
+        // InlineSmallCode (2500 B).
         if (utf16Len <= 127) {
             if (buf.length - oldPos <= utf16Len) {
                 throw overflow(buf, oldPos, 1 + utf16Len);
             }
-            int copied = Utf8.encodeAsciiPrefixLong(value, 0, utf16Len, buf, oldPos + 1);
+            int startPos = oldPos + 1;
+            int copied = Utf8.encodeAsciiPrefixLong(value, 0, utf16Len, buf, startPos);
             if (copied == utf16Len) {
                 buf[oldPos] = (byte) utf16Len;
-                return oldPos + 1 + utf16Len;
+                return startPos + utf16Len;
             }
-            return writeShortNonAsciiString(buf, oldPos, value, copied);
+            int newPos = Utf8.encodeNonAscii(
+                value, copied, buf, startPos + copied, buf.length);
+            int actualLen = newPos - startPos;
+            if (actualLen <= 127) {
+                buf[oldPos] = (byte) actualLen;
+                return newPos;
+            }
+            // 128..381 UTF-8 bytes need a 2-byte length varint: shift payload right by 1 byte.
+            if (actualLen > buf.length - oldPos - 2) {
+                throw overflow(buf, oldPos, 2 + actualLen);
+            }
+            System.arraycopy(buf, startPos, buf, oldPos + 2, actualLen);
+            SHORT_LE.set(buf, oldPos,
+                (short) (((actualLen & 0x7F) | 0x80) | ((actualLen >>> 7) << 8)));
+            return oldPos + 2 + actualLen;
         }
         if (utf16Len <= Integer.MAX_VALUE / Utf8.MAX_BYTES_PER_CHAR) {
             int minVarInt = CodedSize.uint32NoTag(utf16Len);

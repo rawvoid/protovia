@@ -62,26 +62,68 @@ final class Utf8 {
         return encodedLengthLong(value, n);
     }
 
-    // Intentionally self-contained (not delegated to scanAsciiPrefixSwar8): a thin wrapper falls
-    // under HotSpot MaxInlineSize (35 B), causing cascading inlining into encodedLength that blows
-    // past InlineSmallCode (2500 B) and blocks computeSize call-site inlining.
+    // Intentionally self-contained and > HotSpot FreqInlineSize (325 B): handles the 8-char SWAR
+    // ASCII prefix scan and the non-ASCII length accumulator (with 8-char SWAR re-entry on
+    // subsequent ASCII runs, mirroring decodeNonAscii) in one out-of-line method. Prevents C2 from
+    // hot-inlining the 8-char dual-coder scan into encodedLength and blowing computeSize callers
+    // past InlineSmallCode (2500 B).
     private static int encodedLengthLong(String value, int n) {
         int i = 0;
         int limit8 = n - 7;
-        while (i < limit8) {
-            int or = value.charAt(i) | value.charAt(i + 1) | value.charAt(i + 2) | value.charAt(i + 3)
-                | value.charAt(i + 4) | value.charAt(i + 5) | value.charAt(i + 6) | value.charAt(i + 7);
-            if ((or & ~0x7F) != 0) {
-                break;
+        if (value.charAt(0) <= 0x7F) {
+            while (i < limit8) {
+                int or = value.charAt(i) | value.charAt(i + 1) | value.charAt(i + 2) | value.charAt(i + 3)
+                    | value.charAt(i + 4) | value.charAt(i + 5) | value.charAt(i + 6) | value.charAt(i + 7);
+                if ((or & ~0x7F) != 0) {
+                    break;
+                }
+                i += 8;
             }
-            i += 8;
-        }
-        for (; i < n; i++) {
-            if (value.charAt(i) > 0x7F) {
-                return encodedLengthNonAscii(value, i, n);
+            while (i < n && value.charAt(i) <= 0x7F) {
+                i++;
+            }
+            if (i == n) {
+                return n;
             }
         }
-        return n;
+        long extra = 0L;
+        while (i < n) {
+            char c = value.charAt(i);
+            if (c < 0x800) {
+                if (c <= 0x7F) {
+                    i++;
+                    if (i < n && value.charAt(i) <= 0x7F) {
+                        i++;
+                        while (i < limit8) {
+                            int or = value.charAt(i) | value.charAt(i + 1) | value.charAt(i + 2) | value.charAt(i + 3)
+                                | value.charAt(i + 4) | value.charAt(i + 5) | value.charAt(i + 6) | value.charAt(i + 7);
+                            if ((or & ~0x7F) != 0) {
+                                break;
+                            }
+                            i += 8;
+                        }
+                        while (i < n && value.charAt(i) <= 0x7F) {
+                            i++;
+                        }
+                    }
+                    continue;
+                }
+                extra += 1L;
+            } else if ((c & 0xF800) != 0xD800) {
+                extra += 2L;
+            } else if (Character.isHighSurrogate(c)
+                && i + 1 < n
+                && Character.isLowSurrogate(value.charAt(i + 1))) {
+                extra += 2L;
+                i++;
+            }
+            i++;
+        }
+        long total = (long) n + extra;
+        if (total > Integer.MAX_VALUE) {
+            throw ProtoException.encodeError("UTF-8 length does not fit in int: " + total);
+        }
+        return (int) total;
     }
 
     /**

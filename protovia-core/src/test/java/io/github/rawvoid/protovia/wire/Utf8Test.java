@@ -832,6 +832,89 @@ class Utf8Test {
         assertEquals(1, Utf8.scanAsciiPrefixSwar8("", 1, 0));
     }
 
+    @Test
+    void encodedLengthLongNonAsciiAndAsciiReentryRunsMatrix() {
+        // Exercises encodedLengthLong (>= 32 chars) across non-ASCII-leading and ASCII-leading
+        // strings with subsequent ASCII runs of lengths spanning scalar and 8-char SWAR re-entry
+        // boundaries, interleaved with 2B, 3B, valid 4B surrogate pairs, and unpaired surrogates.
+        int[] asciiRunLengths = {1, 2, 3, 7, 8, 9, 10, 15, 16, 17, 32};
+        String[] markers = {
+            "\u0080",             // 2B min
+            "\u07FF",             // 2B max
+            "\u0800",             // 3B min
+            "\u4E2D",             // 3B CJK
+            "\uD7FF",             // 3B pre-surrogate
+            "\uE000",             // 3B post-surrogate
+            "\uFFFD",             // 3B replacement char
+            "\uFFFF",             // 3B max
+            "\uD83D\uDE00",       // 4B valid surrogate pair
+            "\uD800",             // 1B unpaired high surrogate
+            "\uDFFF",             // 1B unpaired low surrogate
+            "\uDC00\uD800",       // 2B reversed surrogates
+            "\uD800\uD83D\uDE00"  // 1B unpaired high immediately followed by 4B valid pair
+        };
+
+        for (int run : asciiRunLengths) {
+            String asciiRun = asciiOfLength(run);
+            for (String m : markers) {
+                // Non-ASCII leading + ASCII run + marker + trailing ASCII padded to >= 32 chars
+                String nonAsciiLead = m + asciiRun + m + asciiOfLength(Math.max(1, 32 - run));
+                verifyEncodeAndWire("reentry/nonAsciiLead/run=" + run, nonAsciiLead);
+
+                // ASCII leading (< 8 and >= 8) + marker + ASCII run + marker at tail
+                String shortAsciiLead = asciiOfLength(5) + m + asciiRun + asciiOfLength(28) + m;
+                verifyEncodeAndWire("reentry/shortAsciiLead/run=" + run, shortAsciiLead);
+
+                String swarAsciiLead = asciiOfLength(16) + m + asciiRun + m + asciiRun;
+                if (swarAsciiLead.length() < 32) {
+                    swarAsciiLead = swarAsciiLead + asciiOfLength(32 - swarAsciiLead.length());
+                }
+                verifyEncodeAndWire("reentry/swarAsciiLead/run=" + run, swarAsciiLead);
+            }
+        }
+
+        // Alternating single ASCII / non-ASCII (must not miscount on 1-char ASCII runs)
+        StringBuilder alt = new StringBuilder();
+        for (int i = 0; i < 20; i++) {
+            alt.append('\u4E2D').append((char) ('a' + (i % 26)));
+        }
+        verifyEncodeAndWire("reentry/alternatingCjkAscii", alt.toString());
+        verifyEncodeAndWire("reentry/alternatingAsciiCjk", "a" + alt);
+
+        // Trailing 1- and 2-char ASCII after non-ASCII right at the 32-char threshold
+        verifyEncodeAndWire("reentry/len32/nonAscii30-ascii31", asciiOfLength(30) + "\u4E2Da");
+        verifyEncodeAndWire("reentry/len32/nonAscii29-ascii30-31", asciiOfLength(29) + "\u4E2Dab");
+        verifyEncodeAndWire("reentry/len32/nonAscii0-ascii31", "\u4E2D" + asciiOfLength(31));
+        verifyEncodeAndWire("reentry/len32/unpairedHigh31", asciiOfLength(31) + "\uD800");
+        verifyEncodeAndWire("reentry/len32/pair30-31", asciiOfLength(30) + "\uD83D\uDE00");
+    }
+
+    @Test
+    void writeStringNoTagShort31AndMedium32To127NonAsciiShiftBoundaries() {
+        String[] samples = {
+            // <= 31 inline non-ASCII path (always 1-byte varint, max 31 * 3 = 93 bytes)
+            "\u4E2D".repeat(31),                                 // 31 chars -> 93B
+            asciiOfLength(30) + "\u4E2D",                        // 31 chars -> 33B
+            "\u00E9".repeat(31),                                 // 31 chars -> 62B
+            "\uD83D\uDE00".repeat(15) + "\u4E2D",                // 31 chars -> 63B
+            asciiOfLength(15) + "\uD800" + asciiOfLength(15),    // 31 chars -> 31B (unpaired '?')
+            // 32..127 writeLongStringNoTag non-ASCII without 2B shift (actualLen <= 127)
+            "\u4E2D".repeat(32),                                 // 32 chars -> 96B (1B varint)
+            "\u4E2D".repeat(42),                                 // 42 chars -> 126B (1B varint)
+            "\u4E2D".repeat(42) + "a",                           // 43 chars -> 127B (1B varint max!)
+            asciiOfLength(125) + "\u00E9",                       // 126 chars -> 127B (1B varint max!)
+            // 32..127 writeLongStringNoTag non-ASCII crossing 127->128 2B shift
+            "\u4E2D".repeat(42) + "ab",                          // 44 chars -> 128B (2B shift min!)
+            "\u4E2D".repeat(43),                                 // 43 chars -> 129B (2B shift)
+            asciiOfLength(126) + "\u00E9",                       // 127 chars -> 128B (2B shift)
+            asciiOfLength(40) + "\u4E2D".repeat(40),             // 80 chars -> 160B (SWAR8 prefix + 2B shift)
+            "\u4E2D".repeat(127)                                 // 127 chars -> 381B (2B shift max!)
+        };
+        for (int i = 0; i < samples.length; i++) {
+            verifyStringBoundaryCase("shortMedBoundary[" + i + "]/len=" + samples[i].length(), samples[i]);
+        }
+    }
+
     private static void verifySlice(String full, int srcBegin, int srcEnd, byte sentinel) {
         // Independent scalar reference for maximal ASCII prefix end index
         int expectedAsciiEnd = srcBegin;
