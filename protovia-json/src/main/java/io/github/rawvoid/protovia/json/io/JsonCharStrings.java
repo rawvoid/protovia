@@ -28,8 +28,6 @@ import java.util.Arrays;
  */
 final class JsonCharStrings {
 
-    static final int VALIDATION_CHUNK_SIZE = 512;
-
     /**
      * Plain-JSON lookup table for ASCII code points {@code 0x00..0x7F}:
      * {@code 0} means safe unescaped JSON text; {@code -1} means escaping is required.
@@ -177,31 +175,39 @@ final class JsonCharStrings {
     }
 
     /**
-     * Branchless single-pass validator over {@code a[start..end)} assuming {@code '"'} is absent
-     * (e.g. after {@link String#indexOf(int, int)}), verifying that every character is
-     * {@code >= 0x20}, not {@code '\\'}, and that all UTF-16 surrogates are validly paired.
+     * Single-pass validator directly over {@code s[start..end)} assuming the caller has already
+     * excluded {@code '"'} (e.g. via {@link String#indexOf(int, int)}), verifying that every
+     * character is {@code >= 0x20}, not {@code '\\'}, and that all UTF-16 surrogates are validly
+     * paired within the range.
      *
-     * @return non-negative if completely valid and escape-free, or negative ({@code < 0}) if any
-     *     character is {@code < 0x20}, {@code '\\'}, or an unpaired surrogate
+     * <p>The inner {@code for} loop keeps a constant {@code +1} stride so C2 recognizes it as a
+     * {@code CountedLoop} on both Latin-1 and UTF-16 inputs; valid surrogate pairs advance by
+     * {@code 2} in the outer loop and immediately resume the fast inner loop.
+     *
+     * @return {@code true} if the range is empty ({@code start >= end}) or completely valid and
+     *     escape-free; {@code false} if any character is {@code < 0x20}, {@code '\\'}, or an
+     *     unpaired surrogate
      */
-    static int validateNoBackslashCtrlSurrogate(char[] a, int start, int end) {
-        if (start >= end) {
-            return 0;
+    static boolean validateNoBackslashCtrlSurrogate(String s, int start, int end) {
+        int i = start;
+        while (i < end) {
+            for (; i < end; i++) {
+                char c = s.charAt(i);
+                if (c < 0x20 || c == '\\' || (char) (c - 0xD800) < 0x800) {
+                    break;
+                }
+            }
+            if (i >= end) {
+                return true;
+            }
+            char c = s.charAt(i);
+            if ((c & 0xFC00) == 0xD800 && i + 1 < end && (s.charAt(i + 1) & 0xFC00) == 0xDC00) {
+                i += 2;
+            } else {
+                return false;
+            }
         }
-        int first = a[start];
-        int last = a[end - 1];
-        int bad = (first - 0x20)
-            | ((first ^ '\\') - 1)
-            | (((first & 0xFC00) ^ 0xDC00) - 1)
-            | (((last & 0xFC00) ^ 0xD800) - 1);
-        for (int i = start + 1; i < end; i++) {
-            int c = a[i];
-            int prev = a[i - 1];
-            int surMismatch = (((prev & 0xFC00) ^ 0xD800) - 1)
-                ^ (((c & 0xFC00) ^ 0xDC00) - 1);
-            bad |= (c - 0x20) | ((c ^ '\\') - 1) | surMismatch;
-        }
-        return bad;
+        return true;
     }
 
     /**

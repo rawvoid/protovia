@@ -2351,7 +2351,7 @@ public final class JsonReader {
             }
             if (c != '\\' && c >= 0x20) {
                 int end = s.indexOf('"', p);
-                if (end >= 0 && JsonStringReaderOps.validateChunkedStr(this, s, p, end)) {
+                if (end >= 0 && JsonCharStrings.validateNoBackslashCtrlSurrogate(s, p, end)) {
                     this.pos = end + 1;
                     finishValue();
                     return s.substring(start, end);
@@ -3070,15 +3070,6 @@ public final class JsonReader {
             }
         }
         this.charScratch = new char[(int) newCap];
-    }
-
-    char[] ensureCharScratchForValidation(int minLen) {
-        char[] cs = this.charScratch;
-        if (cs == null || cs.length < minLen) {
-            cs = new char[Math.max(256, minLen)];
-            this.charScratch = cs;
-        }
-        return cs;
     }
 
     void ensureCharScratch(int currentLen, int extra) {

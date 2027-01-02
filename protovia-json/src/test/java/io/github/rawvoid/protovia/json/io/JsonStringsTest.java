@@ -355,20 +355,20 @@ class JsonStringsTest {
     void jsonCharStringsValidationAndOffsets() {
         // Empty / inverted slice guards
         assertEquals(0, JsonCharStrings.validatePlainJsonChars(new char[0], 0, 0));
-        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[0], 0, 0));
-        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[]{'a'}, 1, 1));
-        assertEquals(0, JsonCharStrings.validateNoBackslashCtrlSurrogate(new char[]{'a'}, 1, 0));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("", 0, 0));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("a", 1, 1));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("a", 1, 0));
 
-        // Valid plain JSON chars: ASCII, Latin-1, CJK, surrogate pairs (non-negative means valid)
-        String valid = "abcé中€😀hello😀";
+        // Valid plain JSON chars: ASCII, Latin-1, CJK, fullwidth/BMP >= 0xE000, surrogate pairs
+        String valid = "abcé中，€\uE000\uFFFD\uFFFF🚀✨😀hello🚀中😀";
         char[] validChars = valid.toCharArray();
         assertTrue(JsonCharStrings.validatePlainJsonChars(validChars, 0, validChars.length) >= 0);
-        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(validChars, 0, validChars.length) >= 0);
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(valid, 0, valid.length()));
 
-        // Rejects quote, backslash, control chars, lone surrogates (< 0 means invalid)
+        // Rejects quote, backslash, control chars, lone/reversed/trailing surrogates
         String[] invalidPlain = {
             "a\"b", "a\\b", "a\nb", "a\u0000b", "a\u001Fb",
-            "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da", "😀\uD83D"
+            "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da", "\uD83D\uD800", "😀\uD83D"
         };
         for (String s : invalidPlain) {
             char[] cs = s.toCharArray();
@@ -376,14 +376,14 @@ class JsonStringsTest {
         }
 
         // validateNoBackslashCtrlSurrogate allows '"' (caller already excluded it via indexOf('"'))
-        // while still rejecting backslash, control chars, and lone surrogates.
-        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("ab\"cd".toCharArray(), 0, 5) >= 0);
+        // while still rejecting backslash, control chars, and lone/reversed/trailing surrogates.
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate("ab\"cd", 0, 5));
         String[] invalidNoBackslash = {
-            "a\\b", "a\u0000b", "a\u001Fb", "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da"
+            "a\\b", "a\nb", "a\u0000b", "a\u001Fb",
+            "\uD800", "\uDC00", "\uDC00\uD800", "a\uD83D", "\uD83Da", "\uD83D\uD800", "😀\uD83D"
         };
         for (String s : invalidNoBackslash) {
-            char[] cs = s.toCharArray();
-            assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(cs, 0, cs.length) < 0, "noback: " + s);
+            assertFalse(JsonCharStrings.validateNoBackslashCtrlSurrogate(s, 0, s.length()), "noback: " + s);
         }
 
         // countUtf8ExtraBytes parity across char[]
@@ -640,6 +640,323 @@ class JsonStringsTest {
         char[] poisoned = {'"', '\\', '\u0000', '\uD800', '\uDC00'};
         assertEquals(0, JsonCharStrings.validatePlainJsonChars(poisoned, 2, 2));
         assertEquals(0, JsonCharStrings.validatePlainJsonChars(poisoned, 4, 2));
+    }
+
+    @Test
+    void validateNoBackslashCtrlSurrogateStringOracleAndSliceBoundaries() {
+        // 1. Exhaustive single-char oracle over all 65,536 UTF-16 code units (full & embedded slice).
+        //    Contract: caller has already excluded '"' (via indexOf('"')); validator checks
+        //    c >= 0x20, c != '\\', and valid UTF-16 surrogate pairing within [start, end).
+        for (int code = 0; code <= 0xFFFF; code++) {
+            char c = (char) code;
+            boolean expected = code >= 0x20
+                && code != '\\'
+                && (code < 0xD800 || code > 0xDFFF);
+            String single = String.valueOf(c);
+            assertEquals(
+                expected,
+                JsonCharStrings.validateNoBackslashCtrlSurrogate(single, 0, 1),
+                () -> String.format("single U+%04X", (int) c));
+            // Embedded between poison high/low surrogates so out-of-range reads would corrupt pairing
+            String framed = "\uD800" + c + "\uDC00";
+            assertEquals(
+                expected,
+                JsonCharStrings.validateNoBackslashCtrlSurrogate(framed, 1, 2),
+                () -> String.format("framed U+%04X", (int) c));
+        }
+
+        // 2. Empty and inverted slices surrounded by poison characters must return true
+        String poisoned = "\"\\\u0000\uD800\uDC00";
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(poisoned, 0, 0));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(poisoned, 2, 2));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(poisoned, 5, 5));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(poisoned, 4, 2));
+        assertTrue(JsonCharStrings.validateNoBackslashCtrlSurrogate(poisoned, 5, 0));
+
+        // 3. Slice boundary isolation across fullwidth punctuation (U+FF0C etc.), consecutive &
+        //    interleaved surrogate pairs (re-entering inner CountedLoop), and lone surrogates.
+        char[] poisons = {'\u0000', '"', '\\', '\uD800', '\uDC00'};
+        String[] slices = {
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abcde",
+            "abcdefg",
+            "abcdefgh",
+            "a\u0020\u007Fb",
+            "\u0080\u00E9\u00FF\u00A2\u00F1",
+            "中文测试，全角标点：！（结束）",
+            "\uE000\uFF0C\uFFFD\uFFFF\uE001",
+            "\uD800\uDC00",
+            "\uDBFF\uDFFF",
+            "🚀✨😀",
+            "🚀a✨中，😀end",
+            "abc🚀def，中文✨ghi😀jkl",
+            "a😀b",
+            "abc😀def",
+            "abcd😀efgh",
+            "中中中😀中",
+            "abcd中文returning-ascii-0123",
+            "abc\"def",       // allowed by contract (caller excludes '"' via indexOf('"'))
+            "abcd\"efgh",
+            "abc\\def",
+            "abcd\\efgh",
+            "中中中\\中",
+            "🚀abc\\def",
+            "🚀中，\u001F✨",
+            "abc\u0000def",
+            "abcd\ndef",
+            "中中中\u001F中",
+            "\uD800",        // lone high at slice end even when s.charAt(end) == '\uDC00'
+            "\uDC00",        // lone low at slice start even when s.charAt(start - 1) == '\uD800'
+            "abc\uD800",
+            "abcd\uD83D",
+            "\uDC00abc",
+            "\uDC00abcd",
+            "中中中\uD800",
+            "\uDC00中中中",
+            "\uDC00\uD800",
+            "🚀\uD83D",
+            "🚀\uDC00",
+            "🚀中，✨\uD800",
+            "🚀中，✨\uDC00abc",
+            "🚀abc\uDC00\uD800xyz",
+            "abcd\uDC00\uD800ef",
+            "abcd\uD83D\uD800ef",
+            "abcd\uD83Daef"
+        };
+        int[] starts = {0, 1, 2, 3, 4, 5, 7};
+        int[] trailing = {0, 1, 2, 3, 4};
+
+        for (String slice : slices) {
+            boolean expected = referenceValidateNoBackslashCtrlSurrogate(slice);
+            for (int start : starts) {
+                for (int tail : trailing) {
+                    for (char leftPoison : poisons) {
+                        for (char rightPoison : poisons) {
+                            String full = String.valueOf(leftPoison).repeat(start)
+                                + slice
+                                + String.valueOf(rightPoison).repeat(tail);
+                            boolean actual = JsonCharStrings.validateNoBackslashCtrlSurrogate(
+                                full, start, start + slice.length());
+                            assertEquals(
+                                expected,
+                                actual,
+                                () -> String.format(
+                                    "slice=%s start=%d tail=%d left=U+%04X right=U+%04X",
+                                    describe(slice), start, tail, (int) leftPoison, (int) rightPoison));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean referenceValidateNoBackslashCtrlSurrogate(String s) {
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == '\\') {
+                return false;
+            }
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= len || !Character.isLowSurrogate(s.charAt(i + 1))) {
+                    return false;
+                }
+                i++;
+            } else if (Character.isLowSurrogate(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Test
+    void stringModeLongStringsReadSkipAndZeroCharScratch() {
+        int[] lengthBoundaries = {23, 24, 25, 256, 511, 512, 513, 1025};
+
+        // 1. Valid strings across all character classes and length boundaries: read, skip, and charScratch == null
+        for (int len : lengthBoundaries) {
+            String[] validPayloads = {
+                buildPattern("abcdef0123456789 \u007F", len),                      // pure ASCII incl. 0x20 & 0x7F
+                buildPattern("\u0080é\u00FFcafé", len),                              // Latin-1
+                buildPattern("中文测试数据吞吐", len),                                // CJK
+                buildPattern("\uE000\uFF0C\uFFFD\uFFFF", len),                       // BMP 0xE000..0xFFFF
+                "a".repeat(len - 2) + "\uD83D\uDE00",                                // surrogate pair at end-2
+                "\uD800\uDC00" + "a".repeat(len - 4) + "\uDBFF\uDFFF"                // surrogate pairs at 0 & end-2
+            };
+            for (String payload : validPayloads) {
+                assertEquals(len, payload.length());
+                String json = "\"" + payload + "\"";
+
+                JsonReader readR = JsonReader.of(json);
+                assertEquals(payload, readR.readString(), "read len=" + len);
+                readR.ensureEnd();
+                assertNull(readR.charScratch, "readString must not allocate charScratch len=" + len);
+
+                JsonReader skipR = JsonReader.of(json);
+                skipR.skipValue();
+                skipR.ensureEnd();
+                assertNull(skipR.charScratch, "skipValue must not allocate charScratch len=" + len);
+
+                // Object unknown-field skip + subsequent read on same reader
+                String objJson = "{\"skip\":" + json + ",\"keep\":" + json + ",\"n\":42}";
+                JsonReader objR = JsonReader.of(objJson);
+                objR.beginObject();
+                assertTrue(objR.nextField());
+                assertEquals("skip", objR.fieldName());
+                objR.skipValue();
+                assertTrue(objR.nextField());
+                assertEquals("keep", objR.fieldName());
+                assertEquals(payload, objR.readString(), "obj read len=" + len);
+                assertTrue(objR.nextField());
+                assertEquals("n", objR.fieldName());
+                assertEquals(42, objR.readInt32());
+                assertFalse(objR.nextField());
+                objR.endObject();
+                objR.ensureEnd();
+                assertNull(objR.charScratch, "object skip+read must not allocate charScratch len=" + len);
+            }
+        }
+
+        // 2. Valid surrogate pairs placed explicitly at p=0, 23, 24, 25, 255, 256, 511, 512, and end-2
+        int[] pairOffsets = {0, 23, 24, 25, 255, 256, 511, 512};
+        for (int off : pairOffsets) {
+            for (int tailLen : new int[]{0, 1, 2, 17, 513}) {
+                String payload = "a".repeat(off) + "😀" + "b".repeat(tailLen);
+                String json = "\"" + payload + "\"";
+
+                JsonReader readR = JsonReader.of(json);
+                assertEquals(payload, readR.readString(), "surrogate off=" + off + " tail=" + tailLen);
+                readR.ensureEnd();
+                assertNull(readR.charScratch, "surrogate read charScratch off=" + off);
+
+                JsonReader skipR = JsonReader.of(json);
+                skipR.skipValue();
+                skipR.ensureEnd();
+                assertNull(skipR.charScratch, "surrogate skip charScratch off=" + off);
+            }
+        }
+
+        // 2b. Interleaved/consecutive surrogate pairs with CJK, fullwidth punctuation U+FF0C, and ASCII
+        //     (verifies repeated re-entry into inner CountedLoop and zero charScratch allocation)
+        String[] interleavedPayloads = {
+            "中文全角逗号，继续扫描🚀✨再接ASCII-0123456789，再接中文🚀最后结束！",
+            "🚀✨😀".repeat(20),
+            "prefix-24-chars-01234567" + "中文，ASCII，🚀✨café，".repeat(16) + "tail-ascii-ok",
+            "a".repeat(20) + "，中文🚀" + "b".repeat(100) + "✨中，" + "c".repeat(200) + "😀"
+        };
+        for (String payload : interleavedPayloads) {
+            String json = "\"" + payload + "\"";
+            JsonReader readR = JsonReader.of(json);
+            assertEquals(payload, readR.readString());
+            readR.ensureEnd();
+            assertNull(readR.charScratch);
+
+            JsonReader skipR = JsonReader.of(json);
+            skipR.skipValue();
+            skipR.ensureEnd();
+            assertNull(skipR.charScratch);
+
+            // Inject invalid char after multiple valid surrogate re-entries
+            for (String badTail : new String[]{"\uD83D", "\uDC00", "\uDC00\uD800", "\u001F"}) {
+                String badJson = "\"" + payload + badTail + "tail\"";
+                assertWireFormat(() -> JsonReader.of(badJson).readString(), "reentry bad read");
+                assertWireFormat(() -> JsonReader.of(badJson).skipValue(), "reentry bad skip");
+            }
+        }
+
+        // 3. Invalid characters (control chars, lone high/low surrogates, reversed pairs) at critical positions
+        int[] probePositions = {0, 23, 24, 25, 256, 511, 512, 1024};
+        record InvalidCase(String label, String badSeq) {
+        }
+        InvalidCase[] invalidCases = {
+            new InvalidCase("ctrl-0x00", "\u0000"),
+            new InvalidCase("ctrl-LF", "\n"),
+            new InvalidCase("ctrl-0x1F", "\u001F"),
+            new InvalidCase("lone-high-D800", "\uD800"),
+            new InvalidCase("lone-high-D83D-ascii", "\uD83Da"),
+            new InvalidCase("lone-high-D83D-cjk", "\uD83D中"),
+            new InvalidCase("high-high", "\uD83D\uD800"),
+            new InvalidCase("lone-low-DC00", "\uDC00"),
+            new InvalidCase("reversed-pair", "\uDC00\uD800")
+        };
+        for (int pos : probePositions) {
+            String prefix = "a".repeat(pos);
+            for (InvalidCase tc : invalidCases) {
+                for (String suffix : new String[]{"", "z", "b".repeat(32)}) {
+                    String json = "\"" + prefix + tc.badSeq + suffix + "\"";
+                    String label = tc.label + " @" + pos + " suf=" + suffix.length();
+                    assertWireFormat(() -> JsonReader.of(json).readString(), "read " + label);
+                    assertWireFormat(() -> JsonReader.of(json).skipValue(), "skip " + label);
+                    String objJson = "{\"skip\":" + json + ",\"ok\":1}";
+                    assertWireFormat(() -> {
+                        JsonReader r = JsonReader.of(objJson);
+                        r.beginObject();
+                        assertTrue(r.nextField());
+                        r.skipValue();
+                    }, "obj skip " + label);
+                }
+            }
+        }
+
+        // 4. Long escaped strings (> 24 and > 512): valid escapes & invalid escapes + unterminated
+        int[] escapeOffsets = {24, 25, 256, 511, 512, 513, 1025};
+        for (int off : escapeOffsets) {
+            String prefix = "a".repeat(off);
+            String escapedJson = "\"" + prefix + "\\\"\\\\\\n\\u0041\\u4E2D\\uD83D\\uDE00" + "end\"";
+            String expected = prefix + "\"\\\nA中😀end";
+
+            JsonReader readEsc = JsonReader.of(escapedJson);
+            assertEquals(expected, readEsc.readString(), "esc read @" + off);
+            readEsc.ensureEnd();
+
+            JsonReader skipEsc = JsonReader.of(escapedJson);
+            skipEsc.skipValue();
+            skipEsc.ensureEnd();
+            assertNull(skipEsc.charScratch, "skipStringStrSlow must not allocate charScratch @" + off);
+
+            String objEsc = "{\"skip\":" + escapedJson + ",\"ok\":true}";
+            JsonReader objEscR = JsonReader.of(objEsc);
+            objEscR.beginObject();
+            assertTrue(objEscR.nextField());
+            objEscR.skipValue();
+            assertTrue(objEscR.nextField());
+            assertTrue(objEscR.readBool());
+            assertFalse(objEscR.nextField());
+            objEscR.endObject();
+            objEscR.ensureEnd();
+            assertNull(objEscR.charScratch);
+
+            // Invalid escapes & unterminated long strings
+            String[] badEscapes = {
+                "\"" + prefix + "\\uD83D\"",
+                "\"" + prefix + "\\uDC00\"",
+                "\"" + prefix + "\\uD83D\\u0041\"",
+                "\"" + prefix + '\uD83D' + "\\uDE00\"",
+                "\"" + prefix + "\\uD83D" + '\uDE00' + "\"",
+                "\"" + prefix + "\\x\"",
+                "\"" + prefix + "\\u12\"",
+                "\"" + prefix + "unterminated"
+            };
+            for (String bad : badEscapes) {
+                assertWireFormat(() -> JsonReader.of(bad).readString(), "bad esc read @" + off);
+                assertWireFormat(() -> JsonReader.of(bad).skipValue(), "bad esc skip @" + off);
+            }
+        }
+    }
+
+    private static String buildPattern(String unit, int exactLen) {
+        StringBuilder sb = new StringBuilder(exactLen);
+        while (sb.length() + unit.length() <= exactLen) {
+            sb.append(unit);
+        }
+        if (sb.length() < exactLen) {
+            sb.append(unit, 0, exactLen - sb.length());
+        }
+        return sb.toString();
     }
 
     private static void assertValidatePlainMatchesOracle(String s) {
