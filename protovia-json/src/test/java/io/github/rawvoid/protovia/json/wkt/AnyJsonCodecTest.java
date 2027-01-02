@@ -49,8 +49,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -801,6 +804,392 @@ class AnyJsonCodecTest {
         assertEquals(EMPTY_PROTO_CODEC.pack(EmptyMsg.INSTANCE), nullableSpecialAny.fromJson(nullValJson));
         assertEquals(EMPTY_PROTO_CODEC.pack(EmptyMsg.INSTANCE),
             nullableSpecialAny.fromBytes(nullValJson.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void handWrittenSixHookProtoCodecEquivalenceAndLimitsAtZeroAndNestedDepth() {
+        record CustomHookMsg(String tag, CustomHookMsg child, List<Integer> codes) {
+        }
+
+        final String fullName = "test.CustomHookMsg";
+        final String typeUrl = ProtoAny.typeUrl(fullName);
+        AtomicReference<ProtoLimits> lastReadLimits = new AtomicReference<>();
+
+        // Hand-written ProtoCodec overriding only the 6 overridable hooks.
+        ProtoCodec<CustomHookMsg> customProtoCodec = new ProtoCodec<>() {
+            @Override
+            public Class<CustomHookMsg> type() {
+                return CustomHookMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return fullName;
+            }
+
+            @Override
+            public int computeSize(CustomHookMsg v) {
+                int size = 0;
+                if (!v.tag().isEmpty()) {
+                    size += CodedSize.string(1, v.tag());
+                }
+                if (v.child() != null) {
+                    size += CodedSize.message(2, this, v.child());
+                }
+                if (!v.codes().isEmpty()) {
+                    int payload = 0;
+                    for (int code : v.codes()) {
+                        payload += CodedSize.int32NoTag(code);
+                    }
+                    size += CodedSize.lengthDelimited(3, payload);
+                }
+                return size;
+            }
+
+            @Override
+            public void writeTo(ProtoWriter w, CustomHookMsg v) {
+                if (!v.tag().isEmpty()) {
+                    w.writeString(1, v.tag());
+                }
+                if (v.child() != null) {
+                    w.writeMessage(2, this, v.child());
+                }
+                if (!v.codes().isEmpty()) {
+                    int payload = 0;
+                    for (int code : v.codes()) {
+                        payload += CodedSize.int32NoTag(code);
+                    }
+                    w.writeUInt32NoTag((3 << 3) | 2);
+                    w.writeUInt32NoTag(payload);
+                    for (int code : v.codes()) {
+                        w.writeInt32NoTag(code);
+                    }
+                }
+            }
+
+            @Override
+            public CustomHookMsg readFrom(ProtoReader r) {
+                lastReadLimits.set(r.limits());
+                String tag = "";
+                CustomHookMsg child = null;
+                List<Integer> codes = new ArrayList<>();
+                while (r.readTag() != 0) {
+                    switch (r.fieldNumber()) {
+                        case 1 -> tag = r.readString();
+                        case 2 -> child = r.readMessage(this);
+                        case 3 -> {
+                            int oldLimit = r.pushLengthDelimited();
+                            while (r.remaining() > 0) {
+                                codes.add(r.readInt32());
+                            }
+                            r.popLimit(oldLimit);
+                        }
+                        default -> r.skipField();
+                    }
+                }
+                return new CustomHookMsg(tag, child, List.copyOf(codes));
+            }
+
+            @Override
+            public CustomHookMsg mergeFrom(ProtoReader r, CustomHookMsg existing) {
+                CustomHookMsg patch = readFrom(r);
+                if (existing == null) {
+                    return patch;
+                }
+                String mergedTag = patch.tag().isEmpty() ? existing.tag() : patch.tag();
+                CustomHookMsg mergedChild = patch.child() != null ? patch.child() : existing.child();
+                List<Integer> mergedCodes = new ArrayList<>(existing.codes());
+                mergedCodes.addAll(patch.codes());
+                return new CustomHookMsg(mergedTag, mergedChild, List.copyOf(mergedCodes));
+            }
+        };
+
+        byte[] keyTag = "\"tag\":".getBytes(StandardCharsets.UTF_8);
+        byte[] keyCodes = "\"codes\":".getBytes(StandardCharsets.UTF_8);
+        JsonCodec<CustomHookMsg> customJsonCodec = new JsonCodec<>() {
+            @Override
+            public Class<CustomHookMsg> type() {
+                return CustomHookMsg.class;
+            }
+
+            @Override
+            public String protoFullName() {
+                return fullName;
+            }
+
+            @Override
+            public void writeTo(JsonWriter w, CustomHookMsg v) {
+                w.beginObject();
+                if (!v.tag().isEmpty()) {
+                    JsonSpi.writeRawFieldName(w, keyTag);
+                    w.writeString(v.tag());
+                }
+                if (v.child() != null) {
+                    JsonSpi.writeRawFieldName(w, KEY_CHILD);
+                    writeTo(w, v.child());
+                }
+                if (!v.codes().isEmpty()) {
+                    JsonSpi.writeRawFieldName(w, keyCodes);
+                    w.beginArray();
+                    for (int code : v.codes()) {
+                        w.writeInt32(code);
+                    }
+                    w.endArray();
+                }
+                w.endObject();
+            }
+
+            @Override
+            public CustomHookMsg readFrom(JsonReader r) {
+                String tag = "";
+                CustomHookMsg child = null;
+                List<Integer> codes = new ArrayList<>();
+                r.beginObject();
+                while (r.nextField()) {
+                    switch (r.fieldName()) {
+                        case "tag" -> tag = r.readString();
+                        case "child" -> child = readFrom(r);
+                        case "codes" -> {
+                            r.beginArray();
+                            while (r.nextElement()) {
+                                codes.add(r.readInt32());
+                            }
+                            r.endArray();
+                        }
+                        default -> {
+                            if (r.options().ignoreUnknownFields()) {
+                                r.skipValue();
+                            } else {
+                                throw ProtoException.decodeError("unknown field: " + r.fieldName());
+                            }
+                        }
+                    }
+                }
+                r.endObject();
+                return new CustomHookMsg(tag, child, List.copyOf(codes));
+            }
+        };
+
+        // Register via a bounded view to verify registry unwrapping still preserves dynamic limits.
+        JsonTypeRegistry customRegistry = JsonTypeRegistry.builder()
+            .add(customProtoCodec.withLimits(128, 4), customJsonCodec)
+            .build();
+        JsonOptions defaultOpts = JsonOptions.builder().typeRegistry(customRegistry).build();
+        JsonCodec<ProtoAny> defaultAnyCodec = AnyJsonCodec.INSTANCE.withOptions(defaultOpts);
+
+        CustomHookMsg twoLevel = new CustomHookMsg(
+            "root",
+            new CustomHookMsg("leaf", null, List.of(1, 2)),
+            List.of(7));
+        ProtoAny packedTwoLevel = customProtoCodec.pack(twoLevel);
+
+        // Sanity-check mergeFrom hook on custom codec as well
+        CustomHookMsg merged = customProtoCodec.mergeFrom(
+            customProtoCodec.toBytes(new CustomHookMsg("patched", null, List.of(9))),
+            new CustomHookMsg("orig", null, List.of(1)));
+        assertEquals(new CustomHookMsg("patched", null, List.of(1, 9)), merged);
+
+        // 1. depth == 0 with default limits: reuses ProtoLimits.DEFAULT, matches direct fromBytes, round-trips cleanly.
+        lastReadLimits.set(null);
+        String topJson = defaultAnyCodec.toJson(packedTwoLevel);
+        assertSame(ProtoLimits.DEFAULT, lastReadLimits.get());
+        assertEquals(
+            "{\"@type\":\"" + typeUrl + "\",\"tag\":\"root\",\"child\":{\"tag\":\"leaf\",\"codes\":[1,2]},\"codes\":[7]}",
+            topJson);
+        assertEquals(twoLevel, customProtoCodec.withLimits(ProtoLimits.DEFAULT).fromBytes(packedTwoLevel.value()));
+        assertEquals(twoLevel, customProtoCodec.unpack(defaultAnyCodec.fromJson(topJson)));
+        assertEquals(twoLevel, customProtoCodec.unpack(defaultAnyCodec.fromBytes(topJson.getBytes(StandardCharsets.UTF_8))));
+
+        // depth == 0 empty payload
+        ProtoAny emptyCustom = new ProtoAny(typeUrl, new byte[0]);
+        lastReadLimits.set(null);
+        assertEquals("{\"@type\":\"" + typeUrl + "\"}", defaultAnyCodec.toJson(emptyCustom));
+        assertSame(ProtoLimits.DEFAULT, lastReadLimits.get());
+        assertEquals(new CustomHookMsg("", null, List.of()),
+            customProtoCodec.unpack(defaultAnyCodec.fromJson("{\"@type\":\"" + typeUrl + "\"}")));
+
+        // depth == 0 with custom limits: reuses exact limits instance directly
+        ProtoLimits customTopLimits = ProtoLimits.of(4096, 4);
+        JsonOptions customTopOpts = JsonOptions.builder()
+            .limits(customTopLimits)
+            .typeRegistry(customRegistry)
+            .build();
+        lastReadLimits.set(null);
+        assertEquals(topJson, AnyJsonCodec.INSTANCE.withOptions(customTopOpts).toJson(packedTwoLevel));
+        assertSame(customTopLimits, lastReadLimits.get());
+        assertEquals(twoLevel,
+            customProtoCodec.unpack(AnyJsonCodec.INSTANCE.withOptions(customTopOpts).fromJson(topJson)));
+
+        // depth == 0 limit & invalid binary checks
+        JsonOptions tinySizeOpts = JsonOptions.builder()
+            .limits(ProtoLimits.of(8, 10))
+            .typeRegistry(customRegistry)
+            .build();
+        assertTrue(packedTwoLevel.value().length > 8);
+        lastReadLimits.set(null);
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.withOptions(tinySizeOpts).toJson(packedTwoLevel));
+        assertNull(lastReadLimits.get());
+
+        CustomHookMsg fourLevel = new CustomHookMsg(
+            "l0",
+            new CustomHookMsg("l1",
+                new CustomHookMsg("l2",
+                    new CustomHookMsg("l3", null, List.of()), List.of()), List.of()),
+            List.of());
+        ProtoAny packedFourLevel = customProtoCodec.pack(fourLevel);
+        JsonOptions depth2Opts = JsonOptions.builder()
+            .limits(ProtoLimits.of(4096, 2))
+            .typeRegistry(customRegistry)
+            .build();
+        ProtoException topDepthEx = assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.withOptions(depth2Opts).toJson(packedFourLevel));
+        assertTrue(topDepthEx.getMessage().contains("message nesting exceeds max depth 2"),
+            () -> "Unexpected depth error: " + topDepthEx.getMessage());
+
+        ProtoAny corruptedVarint = new ProtoAny(typeUrl, new byte[]{0x08});
+        ProtoAny invalidWireType = new ProtoAny(typeUrl, new byte[]{0x0F});
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> defaultAnyCodec.toJson(corruptedVarint));
+        assertProtoFailure(ProtoException.Kind.DECODE_ERROR, () -> defaultAnyCodec.toJson(invalidWireType));
+
+        // depth == 0 fromJson re-encoding exceeds maxMessageSize while JSON input fits
+        String expandingCustomJson = "{\"@type\":\"" + typeUrl
+            + "\",\"codes\":[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]}";
+        byte[] expandingBinary = customProtoCodec.toBytes(
+            new CustomHookMsg("", null, List.of(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1)));
+        int expandCap = 110;
+        assertTrue(expandingCustomJson.getBytes(StandardCharsets.UTF_8).length <= expandCap);
+        assertTrue(expandingBinary.length > expandCap);
+        JsonOptions expandCapOpts = JsonOptions.builder()
+            .limits(ProtoLimits.of(expandCap, 10))
+            .typeRegistry(customRegistry)
+            .build();
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.withOptions(expandCapOpts).fromJson(expandingCustomJson));
+
+        // 2. depth > 0 with default limits: hits cached ProtoLimits table and round-trips cleanly.
+        for (int nesting : new int[]{1, 3}) {
+            JsonWriter nestedWriter = JsonWriter.of(defaultOpts);
+            for (int i = 0; i < nesting; i++) {
+                nestedWriter.beginObject();
+                nestedWriter.writeFieldName("n" + i);
+            }
+            lastReadLimits.set(null);
+            AnyJsonCodec.INSTANCE.writeTo(nestedWriter, packedTwoLevel);
+            ProtoLimits expectedCached = ProtoLimits.of(
+                ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH - nesting);
+            assertSame(expectedCached, lastReadLimits.get());
+            for (int i = 0; i < nesting; i++) {
+                nestedWriter.endObject();
+            }
+            String nestedJson = nestedWriter.toJsonString();
+
+            JsonReader nestedReader = JsonReader.of(nestedJson, defaultOpts);
+            for (int i = 0; i < nesting; i++) {
+                nestedReader.beginObject();
+                assertTrue(nestedReader.nextField());
+            }
+            ProtoAny nestedDecoded = AnyJsonCodec.INSTANCE.readFrom(nestedReader);
+            for (int i = 0; i < nesting; i++) {
+                nestedReader.endObject();
+            }
+            assertEquals(twoLevel, customProtoCodec.unpack(nestedDecoded));
+        }
+
+        // depth > 0 empty payload
+        JsonWriter emptyNestedWriter = JsonWriter.of(defaultOpts);
+        emptyNestedWriter.beginObject();
+        emptyNestedWriter.writeFieldName("any");
+        lastReadLimits.set(null);
+        AnyJsonCodec.INSTANCE.writeTo(emptyNestedWriter, emptyCustom);
+        assertSame(
+            ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH - 1),
+            lastReadLimits.get());
+        emptyNestedWriter.endObject();
+        assertEquals("{\"any\":{\"@type\":\"" + typeUrl + "\"}}", emptyNestedWriter.toJsonString());
+
+        // depth > 0 with custom limits: remaining depth == maxDepth - writer.depth()
+        JsonOptions depth3Opts = JsonOptions.builder()
+            .limits(ProtoLimits.of(4096, 3))
+            .typeRegistry(customRegistry)
+            .build();
+        CustomHookMsg threeLevel = new CustomHookMsg(
+            "l0",
+            new CustomHookMsg("l1",
+                new CustomHookMsg("l2", null, List.of()), List.of()),
+            List.of());
+        ProtoAny packedThreeLevel = customProtoCodec.pack(threeLevel);
+
+        // At depth == 1 with maxDepth == 3 -> remaining depth == 2:
+        // nestedShallow (1 nested binary message, total JSON depth 3) succeeds;
+        // fourLevel (3 nested binary messages) fails binary decoding at max depth 2.
+        CustomHookMsg nestedShallow = new CustomHookMsg(
+            "root", new CustomHookMsg("leaf", null, List.of()), List.of(7));
+        ProtoAny packedNestedShallow = customProtoCodec.pack(nestedShallow);
+        JsonWriter okNestedWriter = JsonWriter.of(depth3Opts);
+        okNestedWriter.beginObject();
+        okNestedWriter.writeFieldName("any");
+        lastReadLimits.set(null);
+        AnyJsonCodec.INSTANCE.writeTo(okNestedWriter, packedNestedShallow);
+        assertEquals(ProtoLimits.of(4096, 2), lastReadLimits.get());
+        okNestedWriter.endObject();
+        String expectedShallowNestedJson =
+            "{\"any\":{\"@type\":\"" + typeUrl + "\",\"tag\":\"root\",\"child\":{\"tag\":\"leaf\"},\"codes\":[7]}}";
+        assertEquals(expectedShallowNestedJson, okNestedWriter.toJsonString());
+        JsonReader okNestedReader = JsonReader.of(expectedShallowNestedJson, depth3Opts);
+        okNestedReader.beginObject();
+        assertTrue(okNestedReader.nextField());
+        assertEquals(nestedShallow, customProtoCodec.unpack(AnyJsonCodec.INSTANCE.readFrom(okNestedReader)));
+        okNestedReader.endObject();
+
+        JsonWriter deepNestedWriter = JsonWriter.of(depth3Opts);
+        deepNestedWriter.beginObject();
+        deepNestedWriter.writeFieldName("any");
+        ProtoException nestedDepthEx = assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.writeTo(deepNestedWriter, packedFourLevel));
+        assertTrue(nestedDepthEx.getMessage().contains("message nesting exceeds max depth 2"),
+            () -> "Unexpected nested depth error: " + nestedDepthEx.getMessage());
+
+        // At depth == maxDepth (3): rejected immediately before invoking readFrom.
+        JsonWriter atLimitWriter = JsonWriter.of(depth3Opts);
+        atLimitWriter.beginObject();
+        atLimitWriter.writeFieldName("a");
+        atLimitWriter.beginObject();
+        atLimitWriter.writeFieldName("b");
+        atLimitWriter.beginObject();
+        atLimitWriter.writeFieldName("c");
+        lastReadLimits.set(null);
+        ProtoException atLimitEx = assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.writeTo(atLimitWriter, packedThreeLevel));
+        assertEquals("max nesting depth exceeded: 3", atLimitEx.getMessage());
+        assertNull(lastReadLimits.get());
+
+        // depth > 0 maxMessageSize exceeded on writeTo (before readFrom) and readFrom (on re-encode)
+        JsonWriter tinyNestedWriter = JsonWriter.of(tinySizeOpts);
+        tinyNestedWriter.beginObject();
+        tinyNestedWriter.writeFieldName("any");
+        lastReadLimits.set(null);
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.writeTo(tinyNestedWriter, packedTwoLevel));
+        assertNull(lastReadLimits.get());
+
+        String nestedExpandingJson = "{\"a\":" + expandingCustomJson + "}";
+        assertTrue(nestedExpandingJson.getBytes(StandardCharsets.UTF_8).length <= expandCap);
+        JsonReader expandNestedReader = JsonReader.of(nestedExpandingJson, expandCapOpts);
+        expandNestedReader.beginObject();
+        assertTrue(expandNestedReader.nextField());
+        assertProtoFailure(ProtoException.Kind.LIMIT_EXCEEDED,
+            () -> AnyJsonCodec.INSTANCE.readFrom(expandNestedReader));
+
+        // depth > 0 invalid binary payload -> DECODE_ERROR
+        ProtoAny truncatedNestedMsg = new ProtoAny(typeUrl, new byte[]{0x12, 0x05, 0x08});
+        for (ProtoAny bad : List.of(corruptedVarint, invalidWireType, truncatedNestedMsg)) {
+            JsonWriter badNestedWriter = JsonWriter.of(defaultOpts);
+            badNestedWriter.beginObject();
+            badNestedWriter.writeFieldName("any");
+            assertProtoFailure(ProtoException.Kind.DECODE_ERROR,
+                () -> AnyJsonCodec.INSTANCE.writeTo(badNestedWriter, bad));
+        }
     }
 
     // ---- Hand-written test fixtures ----

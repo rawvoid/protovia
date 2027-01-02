@@ -380,6 +380,60 @@ class ProtoviaTest {
     }
 
     @Test
+    void protoLimitsDefaultSizeDepthCache() {
+        for (int d = 1; d <= ProtoLimits.DEFAULT_MAX_DEPTH; d++) {
+            ProtoLimits first = ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, d);
+            ProtoLimits second = ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, d);
+            assertSame(first, second);
+            assertEquals(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, first.maxMessageSize());
+            assertEquals(d, first.maxDepth());
+            assertSame(first, ProtoLimits.DEFAULT.withMaxDepth(d));
+            assertSame(first, ProtoLimits.of(1024, d).withMaxMessageSize(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE));
+            if (d == ProtoLimits.DEFAULT_MAX_DEPTH) {
+                assertSame(ProtoLimits.DEFAULT, first);
+            } else {
+                assertNotSame(ProtoLimits.DEFAULT, first);
+            }
+        }
+
+        // Invalid boundaries still throw IllegalArgumentException
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, 0));
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, -1));
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, Integer.MIN_VALUE));
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(0, ProtoLimits.DEFAULT_MAX_DEPTH));
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(-1, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> ProtoLimits.of(Integer.MIN_VALUE, 1));
+
+        // Depths above DEFAULT_MAX_DEPTH with default maxMessageSize still create equal instances
+        ProtoLimits aboveDefault = ProtoLimits.of(
+            ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH + 1);
+        assertEquals(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, aboveDefault.maxMessageSize());
+        assertEquals(ProtoLimits.DEFAULT_MAX_DEPTH + 1, aboveDefault.maxDepth());
+        assertEquals(aboveDefault,
+            ProtoLimits.of(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE, ProtoLimits.DEFAULT_MAX_DEPTH + 1));
+
+        // Non-default maxMessageSize behavior is unchanged
+        ProtoLimits customA = ProtoLimits.of(1024, 16);
+        ProtoLimits customB = ProtoLimits.of(1024, 16);
+        assertEquals(1024, customA.maxMessageSize());
+        assertEquals(16, customA.maxDepth());
+        assertEquals(customA, customB);
+        assertNotSame(customA, customB);
+
+        ProtoLimits nearDefault = ProtoLimits.of(
+            ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE - 1, ProtoLimits.DEFAULT_MAX_DEPTH);
+        assertEquals(ProtoLimits.DEFAULT_MAX_MESSAGE_SIZE - 1, nearDefault.maxMessageSize());
+        assertEquals(ProtoLimits.DEFAULT_MAX_DEPTH, nearDefault.maxDepth());
+        assertNotSame(ProtoLimits.DEFAULT, nearDefault);
+    }
+
+    @Test
     void boundedProtoCodecForwardsProtoFullNameSizeCacheAndUnpack() {
         class CustomMeta {
             final int v;

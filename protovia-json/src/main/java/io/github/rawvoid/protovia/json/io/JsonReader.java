@@ -725,18 +725,13 @@ public final class JsonReader {
         } else if (st != STATE_OBJECT_START) {
             return JsonSpi.MATCH_EXIT;
         }
-        int rem = lim - p;
         int len = key.length;
-        if (rem < 3 || b[p] != '"' || len < 3) {
+        if (!isValidKeyUtf8(key, len)) {
             return JsonSpi.MATCH_EXIT;
         }
-        if (len > rem
-            || b[p + 1] != key[1]
-            || b[p + len - 1] != ':'
-            || b[p + len - 2] != '"'
-            || b[p + len - 3] != key[len - 3]
-            || !Arrays.equals(b, p, p + len, key, 0, len)) {
-            return classifyMissUtf8(b, p, rem, key);
+        int rem = lim - p;
+        if (len > rem || !Arrays.equals(b, p, p + len, key, 0, len)) {
+            return classifyMissUtf8(b, p, rem, key, len);
         }
         p += len;
         if (p < lim) {
@@ -752,9 +747,15 @@ public final class JsonReader {
         return JsonSpi.MATCH_VALUE;
     }
 
-    private static int classifyMissUtf8(byte[] b, int p, int rem, byte[] key) {
-        int len = key.length;
-        if (key[0] != '"' || key[len - 1] != ':' || key[len - 2] != '"') {
+    private static boolean isValidKeyUtf8(byte[] key, int len) {
+        return len >= 3
+            && key[0] == '"'
+            && key[len - 2] == '"'
+            && key[len - 1] == ':';
+    }
+
+    private static int classifyMissUtf8(byte[] b, int p, int rem, byte[] key, int len) {
+        if (rem < 3 || b[p] != '"') {
             return JsonSpi.MATCH_EXIT;
         }
         if (b[p + 1] == '\\' && key[1] != '\\') {
@@ -1583,56 +1584,57 @@ public final class JsonReader {
         byte[] buf = this.buf;
         int limit = this.limit;
         int p = this.pos;
-        if (p >= limit) {
-            return readInt64Slow();
-        }
-        byte b = buf[p];
-        boolean quoted = false;
-        if (b == '"') {
-            quoted = true;
-            if (++p >= limit) {
-                return readInt64Slow();
-            }
-            b = buf[p];
-        }
-        boolean neg = false;
-        if (b == '-') {
-            neg = true;
-            if (++p >= limit) {
-                return readInt64Slow();
-            }
-            b = buf[p];
-        }
-        long val;
-        if (b == '0') {
-            p++;
-            val = 0L;
-        } else if (b >= '1' && b <= '9') {
-            val = b - '0';
-            p++;
-            int maxEnd = (limit - p > 17) ? (p + 17) : limit;
-            while (p < maxEnd) {
-                int d = buf[p] - '0';
-                if (d < 0 || d > 9) {
-                    break;
+        fast:
+        if (p < limit) {
+            byte b = buf[p];
+            boolean quoted = false;
+            if (b == '"') {
+                quoted = true;
+                if (++p >= limit) {
+                    break fast;
                 }
-                val = val * 10L + d;
+                b = buf[p];
+            }
+            boolean neg = false;
+            if (b == '-') {
+                neg = true;
+                if (++p >= limit) {
+                    break fast;
+                }
+                b = buf[p];
+            }
+            long val;
+            if (b == '0') {
                 p++;
+                val = 0L;
+            } else if (b >= '1' && b <= '9') {
+                val = b - '0';
+                p++;
+                int maxEnd = (limit - p > 17) ? (p + 17) : limit;
+                while (p < maxEnd) {
+                    int d = buf[p] - '0';
+                    if (d < 0 || d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+            } else {
+                break fast;
             }
-        } else {
-            return readInt64Slow();
-        }
-        if (quoted) {
-            if (p >= limit || buf[p] != '"') {
-                return readInt64Slow();
+            if (quoted) {
+                if (p >= limit || buf[p] != '"') {
+                    break fast;
+                }
+                p++;
+            } else if (p < limit && !JsonNumbers.isTokenDelimiter(buf[p])) {
+                break fast;
             }
-            p++;
-        } else if (p < limit && !JsonNumbers.isTokenDelimiter(buf[p])) {
-            return readInt64Slow();
+            this.pos = p;
+            finishValue();
+            return neg ? -val : val;
         }
-        this.pos = p;
-        finishValue();
-        return neg ? -val : val;
+        return readInt64Slow();
     }
 
     private long readInt64Str() {
@@ -1642,56 +1644,57 @@ public final class JsonReader {
         String s = this.str;
         int lim = this.limit;
         int p = this.pos;
-        if (p >= lim) {
-            return JsonStringReaderOps.readInt64StrSlow(this);
-        }
-        char c = s.charAt(p);
-        boolean quoted = false;
-        if (c == '"') {
-            quoted = true;
-            if (++p >= lim) {
-                return JsonStringReaderOps.readInt64StrSlow(this);
-            }
-            c = s.charAt(p);
-        }
-        boolean neg = false;
-        if (c == '-') {
-            neg = true;
-            if (++p >= lim) {
-                return JsonStringReaderOps.readInt64StrSlow(this);
-            }
-            c = s.charAt(p);
-        }
-        long val;
-        if (c == '0') {
-            p++;
-            val = 0L;
-        } else if (c >= '1' && c <= '9') {
-            val = c - '0';
-            p++;
-            int maxEnd = (lim - p > 17) ? (p + 17) : lim;
-            while (p < maxEnd) {
-                int d = s.charAt(p) - '0';
-                if (d < 0 || d > 9) {
-                    break;
+        fast:
+        if (p < lim) {
+            char c = s.charAt(p);
+            boolean quoted = false;
+            if (c == '"') {
+                quoted = true;
+                if (++p >= lim) {
+                    break fast;
                 }
-                val = val * 10L + d;
+                c = s.charAt(p);
+            }
+            boolean neg = false;
+            if (c == '-') {
+                neg = true;
+                if (++p >= lim) {
+                    break fast;
+                }
+                c = s.charAt(p);
+            }
+            long val;
+            if (c == '0') {
                 p++;
+                val = 0L;
+            } else if (c >= '1' && c <= '9') {
+                val = c - '0';
+                p++;
+                int maxEnd = (lim - p > 17) ? (p + 17) : lim;
+                while (p < maxEnd) {
+                    int d = s.charAt(p) - '0';
+                    if (d < 0 || d > 9) {
+                        break;
+                    }
+                    val = val * 10L + d;
+                    p++;
+                }
+            } else {
+                break fast;
             }
-        } else {
-            return JsonStringReaderOps.readInt64StrSlow(this);
-        }
-        if (quoted) {
-            if (p >= lim || s.charAt(p) != '"') {
-                return JsonStringReaderOps.readInt64StrSlow(this);
+            if (quoted) {
+                if (p >= lim || s.charAt(p) != '"') {
+                    break fast;
+                }
+                p++;
+            } else if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
+                break fast;
             }
-            p++;
-        } else if (p < lim && !JsonNumbers.isTokenDelimiter(s.charAt(p))) {
-            return JsonStringReaderOps.readInt64StrSlow(this);
+            this.pos = p;
+            finishValue();
+            return neg ? -val : val;
         }
-        this.pos = p;
-        finishValue();
-        return neg ? -val : val;
+        return JsonStringReaderOps.readInt64StrSlow(this);
     }
 
     private long readInt64Slow() {
@@ -1865,58 +1868,42 @@ public final class JsonReader {
             boolean neg = false;
             if (b[p] == '-') {
                 neg = true;
-                if (++p >= lim) {
-                    break fast;
-                }
+                p++;
             }
-            int d = (char) (b[p] - '0');
-            if (d > 9) {
-                break fast;
-            }
-            p++;
-            long sig = d;
-            int dotPos = -1;
-            if (d == 0 && p < lim && b[p] == '.') {
-                dotPos = p++;
-            }
-            if (d != 0 || dotPos >= 0) {
-                while (p < lim) {
-                    byte ch = b[p];
-                    int dig = (char) (ch - '0');
+            int d;
+            if (p < lim && (d = (char) (b[p] - '0')) <= 9) {
+                p++;
+                long sig = d;
+                int dotPos = d == 0 ? -1 : 0;
+                byte c = 0;
+                for (; p < lim; p++) {
+                    int dig = (char) ((c = b[p]) - '0');
                     if (dig <= 9) {
-                        if (sig >= MAX_FAST_SIG) {
+                        if (sig >= MAX_FAST_SIG || dotPos < 0) {
                             break fast;
                         }
                         sig = sig * 10L + dig;
-                        p++;
-                    } else if (ch == '.' && dotPos < 0) {
-                        dotPos = p++;
+                    } else if (c == '.' && dotPos <= 0) {
+                        dotPos = p + 1;
                     } else {
                         break;
                     }
                 }
-            }
-            int fracDigits = 0;
-            if (dotPos >= 0) {
-                fracDigits = p - dotPos - 1;
-                if (fracDigits == 0 || fracDigits > 350) {
-                    break fast;
-                }
-            }
-            if (p < lim) {
-                byte next = b[p];
-                if (!JsonNumbers.isTokenDelimiter(next)) {
-                    if ((next | 0x20) == 'e') {
-                        return readFloatWithExp(p, neg, sig, fracDigits);
+                int fracDigits = 0;
+                if (dotPos <= 0 || (fracDigits = p - dotPos) != 0) {
+                    if (p < lim && !JsonNumbers.isTokenDelimiter(c)) {
+                        if ((c | 0x20) == 'e') {
+                            return readFloatWithExp(p, neg, sig, fracDigits);
+                        }
+                        break fast;
                     }
-                    break fast;
+                    float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
+                    if (Float.isFinite(v)) {
+                        this.pos = p;
+                        finishValue();
+                        return v;
+                    }
                 }
-            }
-            float v = JsonDoubles.tryParseFloat(neg, sig, -fracDigits);
-            if (Float.isFinite(v)) {
-                this.pos = p;
-                finishValue();
-                return v;
             }
         }
         return readFloatSlow();
@@ -2056,58 +2043,42 @@ public final class JsonReader {
             boolean neg = false;
             if (b[p] == '-') {
                 neg = true;
-                if (++p >= lim) {
-                    break fast;
-                }
+                p++;
             }
-            int d = (char) (b[p] - '0');
-            if (d > 9) {
-                break fast;
-            }
-            p++;
-            long sig = d;
-            int dotPos = -1;
-            if (d == 0 && p < lim && b[p] == '.') {
-                dotPos = p++;
-            }
-            if (d != 0 || dotPos >= 0) {
-                while (p < lim) {
-                    byte ch = b[p];
-                    int dig = (char) (ch - '0');
+            int d;
+            if (p < lim && (d = (char) (b[p] - '0')) <= 9) {
+                p++;
+                long sig = d;
+                int dotPos = d == 0 ? -1 : 0;
+                byte c = 0;
+                for (; p < lim; p++) {
+                    int dig = (char) ((c = b[p]) - '0');
                     if (dig <= 9) {
-                        if (sig >= MAX_FAST_SIG) {
+                        if (sig >= MAX_FAST_SIG || dotPos < 0) {
                             break fast;
                         }
                         sig = sig * 10L + dig;
-                        p++;
-                    } else if (ch == '.' && dotPos < 0) {
-                        dotPos = p++;
+                    } else if (c == '.' && dotPos <= 0) {
+                        dotPos = p + 1;
                     } else {
                         break;
                     }
                 }
-            }
-            int fracDigits = 0;
-            if (dotPos >= 0) {
-                fracDigits = p - dotPos - 1;
-                if (fracDigits == 0 || fracDigits > 350) {
-                    break fast;
-                }
-            }
-            if (p < lim) {
-                byte next = b[p];
-                if (!JsonNumbers.isTokenDelimiter(next)) {
-                    if ((next | 0x20) == 'e') {
-                        return readDoubleWithExp(p, neg, sig, fracDigits);
+                int fracDigits = 0;
+                if (dotPos <= 0 || (fracDigits = p - dotPos) != 0) {
+                    if (p < lim && !JsonNumbers.isTokenDelimiter(c)) {
+                        if ((c | 0x20) == 'e') {
+                            return readDoubleWithExp(p, neg, sig, fracDigits);
+                        }
+                        break fast;
                     }
-                    break fast;
+                    double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
+                    if (Double.isFinite(v)) {
+                        this.pos = p;
+                        finishValue();
+                        return v;
+                    }
                 }
-            }
-            double v = JsonDoubles.tryParseDouble(neg, sig, -fracDigits);
-            if (Double.isFinite(v)) {
-                this.pos = p;
-                finishValue();
-                return v;
             }
         }
         return readDoubleSlow();
@@ -2351,7 +2322,7 @@ public final class JsonReader {
             }
             if (c != '\\' && c >= 0x20) {
                 int end = s.indexOf('"', p);
-                if (end >= 0 && JsonStringReaderOps.validateChunkedStr(this, s, p, end)) {
+                if (end >= 0 && JsonCharStrings.validateNoBackslashCtrlSurrogate(s, p, end)) {
                     this.pos = end + 1;
                     finishValue();
                     return s.substring(start, end);
@@ -3070,15 +3041,6 @@ public final class JsonReader {
             }
         }
         this.charScratch = new char[(int) newCap];
-    }
-
-    char[] ensureCharScratchForValidation(int minLen) {
-        char[] cs = this.charScratch;
-        if (cs == null || cs.length < minLen) {
-            cs = new char[Math.max(256, minLen)];
-            this.charScratch = cs;
-        }
-        return cs;
     }
 
     void ensureCharScratch(int currentLen, int extra) {

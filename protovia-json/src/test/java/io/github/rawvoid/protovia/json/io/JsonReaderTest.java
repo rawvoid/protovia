@@ -2063,6 +2063,279 @@ class JsonReaderTest {
     }
 
     @Test
+    void tryMatchFieldUtf8AndStrBoundarySymmetry() {
+        // 1. Invalid expected keys MUST return MATCH_EXIT even when input bytes match expected verbatim.
+        String[][] matchingInvalidPairs = {
+            // {jsonInput, invalidExpectedKey}
+            {"{\"a\":1}", ""},
+            {"{\"\":1}", ""},
+            {"{\"a\":1}", "\""},
+            {"{\"a\":1}", "\"a"},
+            {"{\"\":1}", "\"\""},
+            {"{a:1}", "a:"},
+            // Missing colon, exact byte prefix match
+            {"{\"a\":1}", "\"a\""},
+            {"{\"foo\":1}", "\"foo\""},
+            {"{\"foo\" :1}", "\"foo\" "},
+            {"{\"\"x:1}", "\"\"x"},
+            // Missing opening quote, exact byte prefix match
+            {"{a\":1}", "a\":"},
+            {"{foo\":1}", "foo\":"},
+            {"{:\":1}", ":\":"},
+            // Missing closing quote before colon, exact byte prefix match
+            {"{\"ab:1}", "\"ab:"},
+            {"{\"foo:\":1}", "\"foo:"},
+            // Missing both quotes, exact byte prefix match
+            {"{foo:1}", "foo:"},
+            {"{abc:1}", "abc"},
+        };
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "string" : "utf8";
+            for (String[] pair : matchingInvalidPairs) {
+                String json = pair[0];
+                String badStr = pair[1];
+                byte[] badBytes = utf8(badStr);
+                String label = mode + " json=" + json + " bad=" + badStr;
+
+                JsonReader r1 = stringMode ? JsonReader.of(json) : JsonReader.of(utf8(json));
+                r1.beginObject();
+                assertEquals(JsonSpi.MATCH_EXIT, r1.tryMatchField(badBytes), label + " single-arg");
+                assertEquals(1, r1.pos, label + " single-arg pos");
+                assertEquals(JsonReader.STATE_OBJECT_START, r1.state, label + " single-arg state");
+                assertEquals(JsonSpi.MATCH_EXIT, r1.tryMatchField(badBytes, badStr), label + " dual-arg");
+                assertEquals(1, r1.pos, label + " dual-arg pos");
+                assertEquals(JsonReader.STATE_OBJECT_START, r1.state, label + " dual-arg state");
+            }
+
+            // Invalid expected keys after comma (STATE_OBJECT_AFTER_VALUE) with exact prefix match leave state intact.
+            String afterCommaJson = "{\"a\":1,\"foo\":2}";
+            JsonReader ac = stringMode ? JsonReader.of(afterCommaJson) : JsonReader.of(utf8(afterCommaJson));
+            ac.beginObject();
+            assertEquals(JsonSpi.MATCH_VALUE, ac.tryMatchField(utf8("\"a\":"), "\"a\":"), mode);
+            assertEquals(1, ac.readInt32(), mode);
+            for (String badStr : new String[]{"", "\"", "\"f", "\"fo", "\"foo", "\"foo\"", "foo\":", "\"foo:"}) {
+                byte[] badBytes = utf8(badStr);
+                assertEquals(JsonSpi.MATCH_EXIT, ac.tryMatchField(badBytes), mode + " after-comma single " + badStr);
+                assertEquals(JsonSpi.MATCH_EXIT, ac.tryMatchField(badBytes, badStr), mode + " after-comma dual " + badStr);
+            }
+            assertEquals(JsonSpi.MATCH_VALUE, ac.tryMatchField(utf8("\"foo\":"), "\"foo\":"), mode);
+            assertEquals(2, ac.readInt32(), mode);
+            assertTrue(ac.tryEndObject(), mode);
+            ac.ensureEnd();
+
+            // 2. Shortest valid key ("":) at object start, after comma, with null, with colon spacing, and on miss.
+            byte[] keyEmpty = utf8("\"\":");
+            String emptyKeyJson = "{\"\":1,\"\":null,\"\": 42}";
+            JsonReader ek = stringMode ? JsonReader.of(emptyKeyJson) : JsonReader.of(utf8(emptyKeyJson));
+            ek.beginObject();
+            assertEquals(JsonSpi.MATCH_MISS, ek.tryMatchField(utf8("\"a\":"), "\"a\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, ek.tryMatchField(keyEmpty, "\"\":"), mode);
+            assertEquals(1, ek.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_NULL, ek.tryMatchField(keyEmpty), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, ek.tryMatchField(keyEmpty, "\"\":"), mode);
+            assertEquals(42, ek.readInt32(), mode);
+            assertTrue(ek.tryEndObject(), mode);
+            ek.ensureEnd();
+
+            String spacedEmptyKey = "{\"\" :9}";
+            JsonReader sek = stringMode ? JsonReader.of(spacedEmptyKey) : JsonReader.of(utf8(spacedEmptyKey));
+            sek.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, sek.tryMatchField(keyEmpty, "\"\":"), mode);
+            assertTrue(sek.nextField(), mode);
+            assertEquals("", sek.fieldName(), mode);
+            assertEquals(9, sek.readInt32(), mode);
+            assertFalse(sek.nextField(), mode);
+            sek.endObject();
+            sek.ensureEnd();
+
+            // 3. In-order hits + first/middle/last/prefix/longer byte mismatches (both start and after-comma).
+            String seqJson = "{\"abcdef\":10,\"alphaBetaGammaDelta\":20,\"z\":30}";
+            JsonReader seq = stringMode ? JsonReader.of(seqJson) : JsonReader.of(utf8(seqJson));
+            seq.beginObject();
+            for (String miss : new String[]{
+                "\"xbcdef\":",   // first interior byte mismatch
+                "\"abxdef\":",   // middle byte mismatch
+                "\"abcxef\":",   // middle byte mismatch
+                "\"abcdex\":",   // last interior byte mismatch
+                "\"abc\":",      // shorter prefix mismatch
+                "\"abcdefg\":"   // longer extension mismatch
+            }) {
+                assertEquals(JsonSpi.MATCH_MISS, seq.tryMatchField(utf8(miss)), mode + " start miss " + miss);
+                assertEquals(JsonSpi.MATCH_MISS, seq.tryMatchField(utf8(miss), miss), mode + " start dual miss " + miss);
+            }
+            assertEquals(JsonSpi.MATCH_VALUE, seq.tryMatchField(utf8("\"abcdef\":"), "\"abcdef\":"), mode);
+            assertEquals(10, seq.readInt32(), mode);
+
+            for (String miss : new String[]{
+                "\"XlphaBetaGammaDelta\":",
+                "\"alphaBetaXammaDelta\":",
+                "\"alphaBetaGammaDeltX\":",
+                "\"alphaBeta\":"
+            }) {
+                assertEquals(JsonSpi.MATCH_MISS, seq.tryMatchField(utf8(miss), miss), mode + " comma miss " + miss);
+            }
+            assertEquals(JsonSpi.MATCH_VALUE,
+                seq.tryMatchField(utf8("\"alphaBetaGammaDelta\":"), "\"alphaBetaGammaDelta\":"), mode);
+            assertEquals(20, seq.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, seq.tryMatchField(utf8("\"z\":"), "\"z\":"), mode);
+            assertEquals(30, seq.readInt32(), mode);
+            assertTrue(seq.tryEndObject(), mode);
+            seq.ensureEnd();
+
+            // 4. Escaped field names: leading escape exits unless expected also starts with '\\'; interior escapes match/miss symmetrically.
+            String leadingEsc = "{\"\\u0061bc\":1}";
+            JsonReader le = stringMode ? JsonReader.of(leadingEsc) : JsonReader.of(utf8(leadingEsc));
+            le.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, le.tryMatchField(utf8("\"abc\":"), "\"abc\":"), mode);
+            assertTrue(le.nextField(), mode);
+            assertEquals("abc", le.fieldName(), mode);
+            assertEquals(1, le.readInt32(), mode);
+            le.endObject();
+            le.ensureEnd();
+
+            String slashKeys = "{\"\\\\a\":1,\"a\\\"b\":2,\"a\\\\b\":3}";
+            JsonReader sk = stringMode ? JsonReader.of(slashKeys) : JsonReader.of(utf8(slashKeys));
+            sk.beginObject();
+            // Both input and expected start with '\\': mismatch is MATCH_MISS, exact match is MATCH_VALUE.
+            assertEquals(JsonSpi.MATCH_MISS, sk.tryMatchField(utf8("\"\\\\b\":"), "\"\\\\b\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, sk.tryMatchField(utf8("\"\\\\a\":"), "\"\\\\a\":"), mode);
+            assertEquals(1, sk.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_MISS, sk.tryMatchField(utf8("\"a\\\"c\":"), "\"a\\\"c\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, sk.tryMatchField(utf8("\"a\\\"b\":"), "\"a\\\"b\":"), mode);
+            assertEquals(2, sk.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, sk.tryMatchField(utf8("\"a\\\\b\":"), "\"a\\\\b\":"), mode);
+            assertEquals(3, sk.readInt32(), mode);
+            assertTrue(sk.tryEndObject(), mode);
+            sk.ensureEnd();
+
+            // 5. Whitespace before key, before colon, before comma, after comma, and after colon.
+            for (String wsExit : new String[]{
+                "{ \"a\":1}", "{\t\"a\":1}", "{\n\"a\":1}", "{\r\"a\":1}",
+                "{\"a\" :1}", "{\"a\"\t:1}", "{\"a\"\n:1}", "{\"a\"\r:1}"
+            }) {
+                JsonReader wr = stringMode ? JsonReader.of(wsExit) : JsonReader.of(utf8(wsExit));
+                wr.beginObject();
+                assertEquals(JsonSpi.MATCH_EXIT, wr.tryMatchField(utf8("\"a\":"), "\"a\":"), mode + " " + wsExit);
+                assertTrue(wr.nextField(), mode + " " + wsExit);
+                assertEquals("a", wr.fieldName(), mode + " " + wsExit);
+                assertEquals(1, wr.readInt32(), mode + " " + wsExit);
+                wr.endObject();
+                wr.ensureEnd();
+            }
+
+            for (String wsAroundComma : new String[]{
+                "{\"a\":1 ,\"b\":2}",
+                "{\"a\":1, \"b\":2}",
+                "{\"a\":1,\t\"b\":2}",
+                "{\"a\":1,\n\"b\":2}"
+            }) {
+                JsonReader wacComma = stringMode ? JsonReader.of(wsAroundComma) : JsonReader.of(utf8(wsAroundComma));
+                wacComma.beginObject();
+                assertEquals(JsonSpi.MATCH_VALUE, wacComma.tryMatchField(utf8("\"a\":"), "\"a\":"), mode + " " + wsAroundComma);
+                assertEquals(1, wacComma.readInt32(), mode + " " + wsAroundComma);
+                int posBeforeExit = wacComma.pos;
+                assertEquals(JsonSpi.MATCH_EXIT, wacComma.tryMatchField(utf8("\"b\":"), "\"b\":"), mode + " " + wsAroundComma);
+                assertEquals(posBeforeExit, wacComma.pos, mode + " pos unchanged " + wsAroundComma);
+                assertEquals(JsonReader.STATE_OBJECT_AFTER_VALUE, wacComma.state, mode + " state unchanged " + wsAroundComma);
+                assertTrue(wacComma.nextField(), mode + " " + wsAroundComma);
+                assertEquals("b", wacComma.fieldName(), mode + " " + wsAroundComma);
+                assertEquals(2, wacComma.readInt32(), mode + " " + wsAroundComma);
+                wacComma.endObject();
+                wacComma.ensureEnd();
+            }
+
+            String wsAfterColon = "{\"a\":\t\r\n 5,\"b\": \n null}";
+            JsonReader wac = stringMode ? JsonReader.of(wsAfterColon) : JsonReader.of(utf8(wsAfterColon));
+            wac.beginObject();
+            assertEquals(JsonSpi.MATCH_VALUE, wac.tryMatchField(utf8("\"a\":"), "\"a\":"), mode);
+            assertEquals(5, wac.readInt32(), mode);
+            assertEquals(JsonSpi.MATCH_NULL, wac.tryMatchField(utf8("\"b\":"), "\"b\":"), mode);
+            assertTrue(wac.tryEndObject(), mode);
+            wac.ensureEnd();
+
+            // 6. Truncated inputs and insufficient remaining length (rem = 0, 1, 2, 3, < key.length).
+            for (String truncExit : new String[]{"{", "{\"", "{\"a", "{\"\"", "{\"b\":1,"}) {
+                JsonReader tr = stringMode ? JsonReader.of(truncExit) : JsonReader.of(utf8(truncExit));
+                tr.beginObject();
+                if (truncExit.startsWith("{\"b\"")) {
+                    assertEquals(JsonSpi.MATCH_VALUE, tr.tryMatchField(utf8("\"b\":"), "\"b\":"), mode);
+                    assertEquals(1, tr.readInt32(), mode);
+                }
+                assertEquals(JsonSpi.MATCH_EXIT, tr.tryMatchField(keyEmpty, "\"\":"), mode + " trunc=" + truncExit);
+                assertEquals(JsonSpi.MATCH_EXIT, tr.tryMatchField(utf8("\"a\":"), "\"a\":"), mode + " trunc=" + truncExit);
+            }
+            // rem == 3 ("\"\" ") exits on len==3 keyEmpty (whitespace at len-1), misses on longer key "\"a\":" (len 4 > rem 3).
+            JsonReader truncSpacedEmpty = stringMode ? JsonReader.of("{\"\" ") : JsonReader.of(utf8("{\"\" "));
+            truncSpacedEmpty.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, truncSpacedEmpty.tryMatchField(keyEmpty, "\"\":"), mode);
+            assertEquals(JsonSpi.MATCH_MISS, truncSpacedEmpty.tryMatchField(utf8("\"a\":"), "\"a\":"), mode);
+
+            // rem == 3 ("\"a\"") with valid key "\"a\":" (len 4 > rem 3) -> MATCH_MISS in both modes.
+            JsonReader truncMiss = stringMode ? JsonReader.of("{\"a\"") : JsonReader.of(utf8("{\"a\""));
+            truncMiss.beginObject();
+            assertEquals(JsonSpi.MATCH_MISS, truncMiss.tryMatchField(utf8("\"a\":"), "\"a\":"), mode);
+
+            // 7. Multi-byte UTF-8 keys (2-byte Latin-1, 3-byte CJK, 4-byte emoji) and high-byte mismatches.
+            String multiByteJson = "{\"café\":1,\"姓名\":2,\"🚀\":null,\"end\":3}";
+            JsonReader mb = stringMode ? JsonReader.of(multiByteJson) : JsonReader.of(utf8(multiByteJson));
+            mb.beginObject();
+            // 2-byte UTF-8: café (C3 A9) vs cafè (C3 A8) - differs only in trailing high byte.
+            assertEquals(JsonSpi.MATCH_MISS, mb.tryMatchField(utf8("\"cafè\":"), "\"cafè\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, mb.tryMatchField(utf8("\"café\":"), "\"café\":"), mode);
+            assertEquals(1, mb.readInt32(), mode);
+            // 3-byte UTF-8: 姓名 (E5 A7 93 E5 90 8D) vs 妹名 (first char high-byte diff) & 姓吉 (last byte 8D vs 89).
+            assertEquals(JsonSpi.MATCH_MISS, mb.tryMatchField(utf8("\"妹名\":"), "\"妹名\":"), mode);
+            assertEquals(JsonSpi.MATCH_MISS, mb.tryMatchField(utf8("\"姓吉\":"), "\"姓吉\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, mb.tryMatchField(utf8("\"姓名\":"), "\"姓名\":"), mode);
+            assertEquals(2, mb.readInt32(), mode);
+            // 4-byte UTF-8: 🚀 (F0 9F 9A 80) vs 🚁 (F0 9F 9A 81) - differs only in 4th byte.
+            assertEquals(JsonSpi.MATCH_MISS, mb.tryMatchField(utf8("\"🚁\":"), "\"🚁\":"), mode);
+            assertEquals(JsonSpi.MATCH_NULL, mb.tryMatchField(utf8("\"🚀\":"), "\"🚀\":"), mode);
+            assertEquals(JsonSpi.MATCH_VALUE, mb.tryMatchField(utf8("\"end\":"), "\"end\":"), mode);
+            assertEquals(3, mb.readInt32(), mode);
+            assertTrue(mb.tryEndObject(), mode);
+            mb.ensureEnd();
+
+            // Multi-byte UTF-8 key with space before colon -> MATCH_EXIT and clean fallback.
+            String spacedEmoji = "{\"🚀\" :7}";
+            JsonReader se = stringMode ? JsonReader.of(spacedEmoji) : JsonReader.of(utf8(spacedEmoji));
+            se.beginObject();
+            assertEquals(JsonSpi.MATCH_EXIT, se.tryMatchField(utf8("\"🚀\":"), "\"🚀\":"), mode);
+            assertTrue(se.nextField(), mode);
+            assertEquals("🚀", se.fieldName(), mode);
+            assertEquals(7, se.readInt32(), mode);
+            se.endObject();
+            se.ensureEnd();
+        }
+
+        // 8. UTF-8 non-zero offset slice must strictly respect limit and never read trailing backing-array bytes.
+        byte[] backed = utf8("PAD{\"alpha\":1,\"姓名\":2}TRAIL");
+        int start = 3;
+        int fullLen = backed.length - start - 5;
+        JsonReader sliced = JsonReader.of(backed, start, fullLen);
+        sliced.beginObject();
+        assertEquals(JsonSpi.MATCH_EXIT, sliced.tryMatchField(utf8("\"alpha\"")), "sliced invalid key matching bytes");
+        assertEquals(JsonSpi.MATCH_MISS, sliced.tryMatchField(utf8("\"alphb\":")), "sliced last-byte miss");
+        assertEquals(JsonSpi.MATCH_VALUE, sliced.tryMatchField(utf8("\"alpha\":")), "sliced hit 1");
+        assertEquals(1, sliced.readInt32());
+        assertEquals(JsonSpi.MATCH_MISS, sliced.tryMatchField(utf8("\"姓吉\":")), "sliced UTF-8 high-byte miss");
+        assertEquals(JsonSpi.MATCH_VALUE, sliced.tryMatchField(utf8("\"姓名\":")), "sliced hit 2");
+        assertEquals(2, sliced.readInt32());
+        assertTrue(sliced.tryEndObject());
+        sliced.ensureEnd();
+
+        // Backing array contains ':' right after slice limit (offset+len): must NOT match past limit!
+        byte[] full = utf8("{\"alpha\":1}");
+        JsonReader cutBeforeColon = JsonReader.of(full, 0, 8); // "{\"alpha\""
+        cutBeforeColon.beginObject();
+        assertEquals(JsonSpi.MATCH_MISS, cutBeforeColon.tryMatchField(utf8("\"alpha\":")));
+
+        JsonReader cutRemTwo = JsonReader.of(full, 0, 3); // "{\"a"
+        cutRemTwo.beginObject();
+        assertEquals(JsonSpi.MATCH_EXIT, cutRemTwo.tryMatchField(utf8("\"alpha\":")));
+    }
+
+    @Test
     void tryReadStringSliceAndFieldNameAsciiParityBothModes() {
         byte[] quotedOk = utf8("\"METRIC_STATE_OK\"");
         byte[] quotedEmpty = utf8("\"\"");
@@ -2819,6 +3092,312 @@ class JsonReaderTest {
             JsonReader rd39 = stringMode ? JsonReader.of("1e+39") : JsonReader.of(utf8("1e+39"));
             assertEquals(Double.doubleToRawLongBits(1e+39d), Double.doubleToRawLongBits(rd39.readDouble()), mode);
             rd39.ensureEnd();
+        }
+    }
+
+    @Test
+    void floatAndDoubleUtf8AndStrParityEdgeCases() {
+        record FloatCase(String json, float expected) {
+        }
+        record DoubleCase(String json, double expected) {
+        }
+
+        String floatHalf = "1.000000059604644775390625"; // 1 + 2^-24 (24 frac digits)
+        String doubleHalf = "1.00000000000000011102230246251565404236316680908203125"; // 1 + 2^-53 (53 frac digits)
+        String minDoublePrefix = "0." + "0".repeat(323);
+
+        FloatCase[] floatCases = {
+            // Signed zeros (fast path & ultra-long zero fractions 350/351/360)
+            new FloatCase("0", 0.0f),
+            new FloatCase("-0", -0.0f),
+            new FloatCase("0.0", 0.0f),
+            new FloatCase("-0.0", -0.0f),
+            new FloatCase("0." + "0".repeat(350), 0.0f),
+            new FloatCase("-0." + "0".repeat(350), -0.0f),
+            new FloatCase("0." + "0".repeat(351), 0.0f),
+            new FloatCase("-0." + "0".repeat(351), -0.0f),
+            new FloatCase("0." + "0".repeat(360), 0.0f),
+            new FloatCase("-0." + "0".repeat(360), -0.0f),
+            new FloatCase("-0e0", -0.0f),
+            new FloatCase("-0.0E+10", -0.0f),
+            new FloatCase("-0e-9999", -0.0f),
+            // Non-zero ultra-long fractions (fracDigits = 350, 351, 360)
+            new FloatCase("0." + "0".repeat(349) + "1", 0.0f),
+            new FloatCase("-0." + "0".repeat(349) + "1", -0.0f),
+            new FloatCase("0." + "0".repeat(350) + "1", 0.0f),
+            new FloatCase("-0." + "0".repeat(350) + "1", -0.0f),
+            new FloatCase("0." + "0".repeat(359) + "1", 0.0f),
+            new FloatCase("-0." + "0".repeat(359) + "1", -0.0f),
+            new FloatCase("0." + "0".repeat(349) + "1e+350", 1.0f),
+            new FloatCase("0." + "0".repeat(350) + "1e+351", 1.0f),
+            new FloatCase("0." + "0".repeat(359) + "1e+360", 1.0f),
+            new FloatCase("-0." + "0".repeat(350) + "25e+352", -25.0f),
+            // Exact IEEE-754 halfway-tie rounding at fracDigits 24 / 350 / 351 / 360
+            new FloatCase(floatHalf, 1.0f),
+            new FloatCase("-" + floatHalf, -1.0f),
+            new FloatCase(floatHalf + "0".repeat(325) + "1", Math.nextUp(1.0f)),
+            new FloatCase(floatHalf + "0".repeat(326) + "1", Math.nextUp(1.0f)),
+            new FloatCase(floatHalf + "0".repeat(335) + "1", Math.nextUp(1.0f)),
+            new FloatCase("-" + floatHalf + "0".repeat(326) + "1", Math.nextDown(-1.0f)),
+            // Extremes, subnormals, scientific notation, and quoted numbers
+            new FloatCase(Float.toString(Float.MIN_VALUE), Float.MIN_VALUE),
+            new FloatCase(Float.toString(-Float.MIN_VALUE), -Float.MIN_VALUE),
+            new FloatCase(Float.toString(Float.MIN_NORMAL), Float.MIN_NORMAL),
+            new FloatCase(Float.toString(Float.MAX_VALUE), Float.MAX_VALUE),
+            new FloatCase(Float.toString(-Float.MAX_VALUE), -Float.MAX_VALUE),
+            new FloatCase("1.401298464324817e-45", Float.MIN_VALUE),
+            new FloatCase("3.4028235677973366e38", Float.MAX_VALUE),
+            new FloatCase("1e-50", 0.0f),
+            new FloatCase("-1e-50", -0.0f),
+            new FloatCase("1.23456789012345678901", 1.2345679f),
+            new FloatCase("\"1.5\"", 1.5f),
+            new FloatCase("\"-0.0\"", -0.0f),
+            new FloatCase("\"0.0\"", 0.0f),
+            new FloatCase("\"Infinity\"", Float.POSITIVE_INFINITY),
+            new FloatCase("\"-Infinity\"", Float.NEGATIVE_INFINITY),
+        };
+
+        for (FloatCase tc : floatCases) {
+            int expectedBits = Float.floatToRawIntBits(tc.expected);
+            JsonReader rStr = JsonReader.of(tc.json);
+            int strBits = Float.floatToRawIntBits(rStr.readFloat());
+            rStr.ensureEnd();
+
+            byte[] raw = utf8(tc.json);
+            JsonReader rUtf8 = JsonReader.of(raw);
+            int utf8Bits = Float.floatToRawIntBits(rUtf8.readFloat());
+            rUtf8.ensureEnd();
+
+            byte[] padded = new byte[5 + raw.length + 3];
+            System.arraycopy(raw, 0, padded, 5, raw.length);
+            JsonReader rSlice = JsonReader.of(padded, 5, raw.length);
+            int sliceBits = Float.floatToRawIntBits(rSlice.readFloat());
+            rSlice.ensureEnd();
+
+            assertEquals(expectedBits, strBits, "String float: " + tc.json);
+            assertEquals(expectedBits, utf8Bits, "UTF-8 float: " + tc.json);
+            assertEquals(strBits, utf8Bits, "UTF-8 vs String float bits: " + tc.json);
+            assertEquals(utf8Bits, sliceBits, "UTF-8 slice float bits: " + tc.json);
+        }
+
+        DoubleCase[] doubleCases = {
+            // Signed zeros (fast path & ultra-long zero fractions 350/351/360)
+            new DoubleCase("0", 0.0d),
+            new DoubleCase("-0", -0.0d),
+            new DoubleCase("0.0", 0.0d),
+            new DoubleCase("-0.0", -0.0d),
+            new DoubleCase("0." + "0".repeat(350), 0.0d),
+            new DoubleCase("-0." + "0".repeat(350), -0.0d),
+            new DoubleCase("0." + "0".repeat(351), 0.0d),
+            new DoubleCase("-0." + "0".repeat(351), -0.0d),
+            new DoubleCase("0." + "0".repeat(360), 0.0d),
+            new DoubleCase("-0." + "0".repeat(360), -0.0d),
+            new DoubleCase("-0e0", -0.0d),
+            new DoubleCase("-0.0E+10", -0.0d),
+            new DoubleCase("-0e-9999", -0.0d),
+            // Non-zero ultra-long fractions (fracDigits = 350, 351, 360)
+            new DoubleCase("0." + "0".repeat(349) + "1", 0.0d),
+            new DoubleCase("-0." + "0".repeat(349) + "1", -0.0d),
+            new DoubleCase("0." + "0".repeat(350) + "1", 0.0d),
+            new DoubleCase("-0." + "0".repeat(350) + "1", -0.0d),
+            new DoubleCase("0." + "0".repeat(359) + "1", 0.0d),
+            new DoubleCase("-0." + "0".repeat(359) + "1", -0.0d),
+            new DoubleCase("0." + "0".repeat(349) + "1e+350", 1.0d),
+            new DoubleCase("0." + "0".repeat(350) + "1e+351", 1.0d),
+            new DoubleCase("0." + "0".repeat(359) + "1e+360", 1.0d),
+            new DoubleCase("-0." + "0".repeat(350) + "25e+352", -25.0d),
+            // Exact subnormal rounding boundary around Double.MIN_VALUE / 2 at fracDigits = 350, 351, 360
+            new DoubleCase(minDoublePrefix + "247032822920623272088284396", 0.0d),
+            new DoubleCase(minDoublePrefix + "247032822920623272088284397", Double.MIN_VALUE),
+            new DoubleCase(minDoublePrefix + "2470328229206232720882843964", 0.0d),
+            new DoubleCase(minDoublePrefix + "2470328229206232720882843965", Double.MIN_VALUE),
+            new DoubleCase(minDoublePrefix + "2470328229206232720882843964341106861", 0.0d),
+            new DoubleCase(minDoublePrefix + "2470328229206232720882843964341106862", Double.MIN_VALUE),
+            // Exact IEEE-754 halfway-tie rounding at fracDigits 53 / 350 / 351 / 360
+            new DoubleCase(doubleHalf, 1.0d),
+            new DoubleCase("-" + doubleHalf, -1.0d),
+            new DoubleCase(doubleHalf + "0".repeat(296) + "1", Math.nextUp(1.0d)),
+            new DoubleCase(doubleHalf + "0".repeat(297) + "1", Math.nextUp(1.0d)),
+            new DoubleCase(doubleHalf + "0".repeat(306) + "1", Math.nextUp(1.0d)),
+            new DoubleCase("-" + doubleHalf + "0".repeat(297) + "1", Math.nextDown(-1.0d)),
+            // Extremes, subnormals, scientific notation, and quoted numbers
+            new DoubleCase(Double.toString(Double.MIN_VALUE), Double.MIN_VALUE),
+            new DoubleCase(Double.toString(-Double.MIN_VALUE), -Double.MIN_VALUE),
+            new DoubleCase(Double.toString(Double.MIN_NORMAL), Double.MIN_NORMAL),
+            new DoubleCase(Double.toString(Double.MAX_VALUE), Double.MAX_VALUE),
+            new DoubleCase(Double.toString(-Double.MAX_VALUE), -Double.MAX_VALUE),
+            new DoubleCase("1e-400", 0.0d),
+            new DoubleCase("-1e-400", -0.0d),
+            new DoubleCase("1.23456789012345678901", 1.2345678901234567d),
+            new DoubleCase("\"1.5\"", 1.5d),
+            new DoubleCase("\"-0.0\"", -0.0d),
+            new DoubleCase("\"0.0\"", 0.0d),
+            new DoubleCase("\"Infinity\"", Double.POSITIVE_INFINITY),
+            new DoubleCase("\"-Infinity\"", Double.NEGATIVE_INFINITY),
+        };
+
+        for (DoubleCase tc : doubleCases) {
+            long expectedBits = Double.doubleToRawLongBits(tc.expected);
+            JsonReader rStr = JsonReader.of(tc.json);
+            long strBits = Double.doubleToRawLongBits(rStr.readDouble());
+            rStr.ensureEnd();
+
+            byte[] raw = utf8(tc.json);
+            JsonReader rUtf8 = JsonReader.of(raw);
+            long utf8Bits = Double.doubleToRawLongBits(rUtf8.readDouble());
+            rUtf8.ensureEnd();
+
+            byte[] padded = new byte[5 + raw.length + 3];
+            System.arraycopy(raw, 0, padded, 5, raw.length);
+            JsonReader rSlice = JsonReader.of(padded, 5, raw.length);
+            long sliceBits = Double.doubleToRawLongBits(rSlice.readDouble());
+            rSlice.ensureEnd();
+
+            assertEquals(expectedBits, strBits, "String double: " + tc.json);
+            assertEquals(expectedBits, utf8Bits, "UTF-8 double: " + tc.json);
+            assertEquals(strBits, utf8Bits, "UTF-8 vs String double bits: " + tc.json);
+            assertEquals(utf8Bits, sliceBits, "UTF-8 slice double bits: " + tc.json);
+        }
+
+        // Quoted NaN parity in both modes
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+            JsonReader rf = stringMode ? JsonReader.of("\"NaN\"") : JsonReader.of(utf8("\"NaN\""));
+            assertTrue(Float.isNaN(rf.readFloat()), mode + " float NaN");
+            rf.ensureEnd();
+            JsonReader rd = stringMode ? JsonReader.of("\"NaN\"") : JsonReader.of(utf8("\"NaN\""));
+            assertTrue(Double.isNaN(rd.readDouble()), mode + " double NaN");
+            rd.ensureEnd();
+        }
+
+        // Malformed inputs rejected symmetrically in both UTF-8 and String modes
+        String[] badBoth = {
+            "", "   ", "-", "- ", "+1.0", "+0",
+            "00", "01", "-01", "00.5", "-00.5", "01.5",
+            "0.", "-0.", "1.", "0.e2", "1.e2", ".5", "-.5", "1.2.3",
+            "1e", "1E", "1e+", "1e-", "1ea", "1.5e+",
+            "NaN", "Infinity", "-Infinity",
+            "\"1.5", "\"\"", "\"01\"", "\"1.\"", "\"+1.0\"",
+            "1é", "1.5é"
+        };
+        for (String bad : badBoth) {
+            assertWireFormat(() -> JsonReader.of(bad).readFloat(), "String float bad: " + bad);
+            assertWireFormat(() -> JsonReader.of(utf8(bad)).readFloat(), "UTF-8 float bad: " + bad);
+            assertWireFormat(() -> JsonReader.of(bad).readDouble(), "String double bad: " + bad);
+            assertWireFormat(() -> JsonReader.of(utf8(bad)).readDouble(), "UTF-8 double bad: " + bad);
+        }
+
+        // Signed-byte boundary checks in UTF-8 mode: high-bit bytes whose low 7 bits match 'e'/'E'/'0'/'.'/'-'
+        byte[][] signedByteInvalid = {
+            new byte[]{'1', (byte) 0xE5, '2'}, // 0xE5 & 0x7F == 'e'
+            new byte[]{'1', (byte) 0xC5, '2'}, // 0xC5 & 0x7F == 'E'
+            new byte[]{(byte) 0xB0},           // 0xB0 & 0x7F == '0'
+            new byte[]{'1', (byte) 0xAE, '2'}, // 0xAE & 0x7F == '.'
+            new byte[]{(byte) 0xAD, '1'},      // 0xAD & 0x7F == '-'
+        };
+        for (int i = 0; i < signedByteInvalid.length; i++) {
+            byte[] badBytes = signedByteInvalid[i];
+            int idx = i;
+            assertWireFormat(() -> JsonReader.of(badBytes).readFloat(), "UTF-8 signed byte float #" + idx);
+            assertWireFormat(() -> JsonReader.of(badBytes).readDouble(), "UTF-8 signed byte double #" + idx);
+        }
+    }
+
+    @Test
+    void readInt64Utf8AndStrBoundaryParity() {
+        record LongCase(String json, long expected) {
+        }
+        LongCase[] validCases = {
+            new LongCase("0", 0L),
+            new LongCase("-0", 0L),
+            new LongCase("\"0\"", 0L),
+            new LongCase("\"-0\"", 0L),
+            new LongCase("1", 1L),
+            new LongCase("-1", -1L),
+            new LongCase("\"1\"", 1L),
+            new LongCase("\"-1\"", -1L),
+            // 18-digit fast-path max boundary
+            new LongCase("999999999999999999", 999_999_999_999_999_999L),
+            new LongCase("-999999999999999999", -999_999_999_999_999_999L),
+            new LongCase("\"999999999999999999\"", 999_999_999_999_999_999L),
+            new LongCase("\"-999999999999999999\"", -999_999_999_999_999_999L),
+            // 19-digit slow-path boundary & Long.MIN_VALUE / Long.MAX_VALUE
+            new LongCase("1000000000000000000", 1_000_000_000_000_000_000L),
+            new LongCase("-1000000000000000000", -1_000_000_000_000_000_000L),
+            new LongCase("9223372036854775807", Long.MAX_VALUE),
+            new LongCase("-9223372036854775808", Long.MIN_VALUE),
+            new LongCase("\"9223372036854775807\"", Long.MAX_VALUE),
+            new LongCase("\"-9223372036854775808\"", Long.MIN_VALUE),
+            // Exact integers via exponent/fraction slow path
+            new LongCase("1e5", 100_000L),
+            new LongCase("1.0", 1L),
+            new LongCase("-2.5e1", -25L),
+            new LongCase("\"1e5\"", 100_000L),
+        };
+
+        for (LongCase tc : validCases) {
+            JsonReader rStr = JsonReader.of(tc.json);
+            long strVal = rStr.readInt64();
+            rStr.ensureEnd();
+
+            byte[] raw = utf8(tc.json);
+            JsonReader rUtf8 = JsonReader.of(raw);
+            long utf8Val = rUtf8.readInt64();
+            rUtf8.ensureEnd();
+
+            byte[] padded = new byte[4 + raw.length + 4];
+            System.arraycopy(raw, 0, padded, 4, raw.length);
+            JsonReader rSlice = JsonReader.of(padded, 4, raw.length);
+            long sliceVal = rSlice.readInt64();
+            rSlice.ensureEnd();
+
+            assertEquals(tc.expected, strVal, "String int64: " + tc.json);
+            assertEquals(tc.expected, utf8Val, "UTF-8 int64: " + tc.json);
+            assertEquals(strVal, utf8Val, "UTF-8 vs String int64: " + tc.json);
+            assertEquals(utf8Val, sliceVal, "UTF-8 slice int64: " + tc.json);
+        }
+
+        // Delimiter contexts (',', ']', '}', whitespace) in both modes
+        String container = "[0,-0,999999999999999999,\"-9223372036854775808\",{\"max\":\"9223372036854775807\"\t\r\n}]";
+        for (boolean stringMode : new boolean[]{false, true}) {
+            String mode = stringMode ? "String" : "UTF-8";
+            JsonReader r = stringMode ? JsonReader.of(container) : JsonReader.of(utf8(container));
+            r.beginArray();
+            assertTrue(r.nextElement());
+            assertEquals(0L, r.readInt64(), mode);
+            assertTrue(r.nextElement());
+            assertEquals(0L, r.readInt64(), mode);
+            assertTrue(r.nextElement());
+            assertEquals(999_999_999_999_999_999L, r.readInt64(), mode);
+            assertTrue(r.nextElement());
+            assertEquals(Long.MIN_VALUE, r.readInt64(), mode);
+            assertTrue(r.nextElement());
+            r.beginObject();
+            assertTrue(r.nextField());
+            assertEquals("max", r.fieldName(), mode);
+            assertEquals(Long.MAX_VALUE, r.readInt64(), mode);
+            assertFalse(r.nextField());
+            r.endObject();
+            assertFalse(r.nextElement());
+            r.endArray();
+            r.ensureEnd();
+        }
+
+        // All 6 fast-path fallback exits + overflow & malformed inputs rejected symmetrically
+        String[] rejected = {
+            "", "   ",
+            "\"", " \"",
+            "-", "\"-",
+            "+1", "\"+1\"", "abc", "\"abc\"", ".5", "\"\"", "\" \"",
+            "\"123", "\"01\"", "\"-01\"", "\"123 \"", "\"123x\"",
+            "00", "01", "-01", "123x", "123é", "1.5",
+            "9223372036854775808", "-9223372036854775809",
+            "\"9223372036854775808\"", "\"-9223372036854775809\"",
+            "99999999999999999999"
+        };
+        for (String bad : rejected) {
+            assertWireFormat(() -> JsonReader.of(bad).readInt64(), "String int64 bad: " + bad);
+            assertWireFormat(() -> JsonReader.of(utf8(bad)).readInt64(), "UTF-8 int64 bad: " + bad);
         }
     }
 

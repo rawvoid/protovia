@@ -19,9 +19,9 @@ package io.github.rawvoid.protovia.json.io;
 import io.github.rawvoid.protovia.ProtoException;
 
 /**
- * Package-private helper hosting {@link JsonReader}'s String-mode slow paths, chunked SIMD
- * validation, iterative {@code skipValue}, and RFC 8259 unescaping so {@link JsonReader}'s hot
- * methods stay well below C2's {@code FreqInlineSize} threshold.
+ * Package-private helper hosting {@link JsonReader}'s String-mode slow paths, iterative
+ * {@code skipValue}, and RFC 8259 unescaping so {@link JsonReader}'s hot methods stay well below
+ * C2's {@code FreqInlineSize} threshold.
  *
  * @author Rawvoid
  */
@@ -339,34 +339,6 @@ final class JsonStringReaderOps {
             }
             r.pos = p;
         }
-    }
-
-    /**
-     * Validates {@code s[p..end)} (where {@code '"'} is guaranteed absent) in fixed {@code 512 + 1}
-     * char chunks using {@link JsonCharStrings#validateNoBackslashCtrlSurrogate}, ensuring
-     * {@code charScratch} stays bounded to 513 chars even for multi-megabyte strings and never
-     * splits a valid surrogate pair across chunk boundaries.
-     */
-    static boolean validateChunkedStr(JsonReader r, String s, int p, int end) {
-        int total = end - p;
-        if (total <= 0) {
-            return true;
-        }
-        int cap = Math.min(total, JsonCharStrings.VALIDATION_CHUNK_SIZE + 1);
-        char[] scratch = r.ensureCharScratchForValidation(cap);
-        while (p < end) {
-            int chunkEnd = p + Math.min(JsonCharStrings.VALIDATION_CHUNK_SIZE, end - p);
-            if (chunkEnd < end && Character.isHighSurrogate(s.charAt(chunkEnd - 1))) {
-                chunkEnd++;
-            }
-            int chunkLen = chunkEnd - p;
-            s.getChars(p, chunkEnd, scratch, 0);
-            if (JsonCharStrings.validateNoBackslashCtrlSurrogate(scratch, 0, chunkLen) < 0) {
-                return false;
-            }
-            p = chunkEnd;
-        }
-        return true;
     }
 
     /**
@@ -1048,7 +1020,7 @@ final class JsonStringReaderOps {
         String s = r.str;
         int start = r.pos + 1;
         int end = s.indexOf('"', start);
-        if (end >= 0 && validateChunkedStr(r, s, start, end)) {
+        if (end >= 0 && JsonCharStrings.validateNoBackslashCtrlSurrogate(s, start, end)) {
             r.pos = end + 1;
             return;
         }
