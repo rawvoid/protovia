@@ -20,10 +20,12 @@ import io.github.rawvoid.protovia.ProtoAny;
 import io.github.rawvoid.protovia.ProtoException;
 import io.github.rawvoid.protovia.ProtoLimits;
 import io.github.rawvoid.protovia.json.JsonCodec;
+import io.github.rawvoid.protovia.json.JsonOptions;
 import io.github.rawvoid.protovia.json.JsonTypeRegistry;
 import io.github.rawvoid.protovia.json.io.JsonReader;
 import io.github.rawvoid.protovia.json.io.JsonSpi;
 import io.github.rawvoid.protovia.json.io.JsonWriter;
+import io.github.rawvoid.protovia.wire.ProtoReader;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
@@ -86,18 +88,21 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
             throw ProtoException.encodeError("Invalid Any type_url: " + typeUrl);
         }
 
-        JsonTypeRegistry.Entry<?> entry = writer.options().typeRegistry().find(typeName);
+        JsonOptions options = writer.options();
+        JsonTypeRegistry.Entry<?> entry = options.typeRegistry().find(typeName);
         if (entry == null) {
             throw ProtoException.typeMismatch("Unregistered Any type: " + typeUrl);
         }
 
-        int maxDepth = writer.options().limits().maxDepth();
-        if (writer.depth() >= maxDepth) {
+        ProtoLimits limits = options.limits();
+        int depth = writer.depth();
+        int maxDepth = limits.maxDepth();
+        if (depth >= maxDepth) {
             throw ProtoException.limitExceeded("max nesting depth exceeded: " + maxDepth);
         }
-        ProtoLimits remaining = ProtoLimits.of(
-            writer.options().limits().maxMessageSize(),
-            maxDepth - writer.depth());
+        ProtoLimits remaining = depth == 0
+            ? limits
+            : ProtoLimits.of(limits.maxMessageSize(), maxDepth - depth);
         writeEntry(writer, typeUrl, value.value(), remaining, entry);
     }
 
@@ -107,7 +112,7 @@ public final class AnyJsonCodec extends JsonCodec<ProtoAny> {
         byte[] payload,
         ProtoLimits remaining,
         JsonTypeRegistry.Entry<T> entry) {
-        T decoded = entry.protoCodec().withLimits(remaining).fromBytes(payload);
+        T decoded = entry.protoCodec().readFrom(ProtoReader.of(payload, 0, payload.length, remaining));
         JsonCodec<T> jsonCodec = entry.jsonCodec();
         if (jsonCodec.hasSpecialJsonMapping()) {
             writer.beginObject();

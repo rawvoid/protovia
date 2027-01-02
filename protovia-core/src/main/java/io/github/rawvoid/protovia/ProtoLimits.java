@@ -30,6 +30,7 @@ public final class ProtoLimits {
     public static final int DEFAULT_MAX_MESSAGE_SIZE = 64 * 1024 * 1024;
     public static final int DEFAULT_MAX_DEPTH = 100;
     public static final ProtoLimits DEFAULT = new ProtoLimits(DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_MAX_DEPTH);
+    private static final ProtoLimits[] DEFAULT_SIZE_BY_DEPTH = createDefaultSizeByDepth();
 
     private final int maxMessageSize;
     private final int maxDepth;
@@ -45,16 +46,29 @@ public final class ProtoLimits {
         this.maxDepth = maxDepth;
     }
 
+    private static ProtoLimits[] createDefaultSizeByDepth() {
+        ProtoLimits[] table = new ProtoLimits[DEFAULT_MAX_DEPTH];
+        for (int depth = 1; depth < DEFAULT_MAX_DEPTH; depth++) {
+            table[depth - 1] = new ProtoLimits(DEFAULT_MAX_MESSAGE_SIZE, depth);
+        }
+        table[DEFAULT_MAX_DEPTH - 1] = DEFAULT;
+        return table;
+    }
+
     /**
-     * Returns {@link #DEFAULT} when the values match the defaults, otherwise a new instance.
+     * Returns {@link #DEFAULT} when the values match the defaults, a cached instance for
+     * {@link #DEFAULT_MAX_MESSAGE_SIZE} with {@code maxDepth} in {@code [1, DEFAULT_MAX_DEPTH]},
+     * or a new instance otherwise.
      *
      * @param maxMessageSize positive byte cap
      * @param maxDepth       positive nesting depth cap
      * @return limits instance
      */
     public static ProtoLimits of(int maxMessageSize, int maxDepth) {
-        if (maxMessageSize == DEFAULT_MAX_MESSAGE_SIZE && maxDepth == DEFAULT_MAX_DEPTH) {
-            return DEFAULT;
+        if (maxMessageSize == DEFAULT_MAX_MESSAGE_SIZE
+            && maxDepth >= 1
+            && maxDepth <= DEFAULT_MAX_DEPTH) {
+            return DEFAULT_SIZE_BY_DEPTH[maxDepth - 1];
         }
         return new ProtoLimits(maxMessageSize, maxDepth);
     }
